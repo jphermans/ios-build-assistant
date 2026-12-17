@@ -1,0 +1,285 @@
+<p align="center">
+  <img src="docs/banner.png" alt="iOS Build Assistant — build, sign, export and install iOS and iPadOS apps from a native macOS app" width="100%">
+</p>
+
+<p align="center">
+  <a href="https://github.com/jphermans/ios-build-assistant/releases/latest">
+    <img src="https://img.shields.io/badge/Download-DMG-2f81f7?style=for-the-badge&logo=apple&logoColor=white" alt="Download the latest DMG">
+  </a>
+  <img src="https://img.shields.io/badge/macOS-14%2B-111827?style=for-the-badge&logo=apple&logoColor=white" alt="macOS 14 or newer">
+  <img src="https://img.shields.io/badge/SwiftUI-native-14b8a6?style=for-the-badge&logo=swift&logoColor=white" alt="Native SwiftUI app">
+  <img src="https://img.shields.io/badge/universal-arm64%20%2B%20x86__64-8b5cf6?style=for-the-badge&logo=apple&logoColor=white" alt="Universal binary">
+  <a href="LICENSE"><img src="https://img.shields.io/badge/License-MIT-f59e0b?style=for-the-badge" alt="MIT License"></a>
+</p>
+
+<p align="center">
+  <b>Archive, sign, export and install iOS / iPadOS apps from a clean macOS window — without opening Xcode.</b><br>
+  A native SwiftUI front end for <code>xcodebuild</code>, <code>simctl</code> and <code>devicectl</code>.
+</p>
+
+---
+
+## ⬇️ Download & install
+
+1. Grab the latest **DMG** from the [Releases page](https://github.com/jphermans/ios-build-assistant/releases/latest).
+2. Open it and drag **iOS Build Assistant.app** onto **Applications**.
+3. Launch the app. The **Environment** panel checks your toolchain and tells you what is required and what is optional.
+
+> The DMG is ad-hoc signed but not notarized. On first launch, macOS may ask you to confirm it in **System Settings › Privacy & Security** or via right-click → **Open**.
+
+> **Requirements:** macOS 14+ and full **Xcode 16+** selected with `xcode-select`. The standalone Command Line Tools do not include the iOS SDK.
+
+---
+
+## ✨ At a glance
+
+| 🧰 Tool check | 🏗 Build | 🔐 Sign | 📤 Export | 📲 Install |
+| :--- | :--- | :--- | :--- | :--- |
+| Required vs optional tools, with inline install actions | Release / Debug, configurable minimum iOS version | Automatic team signing or manual `.mobileprovision` profiles | Development, Ad Hoc or App Store Connect `.ipa` | Simulator with `simctl`, paired devices with `devicectl` |
+
+- Opens `.xcodeproj` or `.xcworkspace`, or scans a folder for projects.
+- Lists shared schemes with `xcodebuild -list -json`.
+- Supports **iPhone**, **iPad** and **Simulator** destinations.
+- Shows every command and line of tool output in a live build log; **Save Log…** writes it to disk.
+- Keeps each run in a timestamped output folder with the archive, IPA and generated `ExportOptions.plist`.
+- No account, no telemetry, no background service.
+
+---
+
+## 📸 Screenshots
+
+<p align="center">
+  <img src="docs/screenshots/main.png" alt="iOS Build Assistant main window showing a completed simulator build for HelloBuild" width="900">
+</p>
+
+<p align="center"><sub><b>Build completed.</b> A real simulator build of <code>HelloBuild</code>, with the live log, output folder and success state.</sub></p>
+
+### 🧰 Environment check
+
+| All clear | Missing something |
+| :---: | :---: |
+| <img src="docs/screenshots/environment.png" alt="Environment panel with all required and optional tools ready" width="100%"> | <img src="docs/screenshots/missing-tools.png" alt="Environment panel showing Xcode not selected and a Use Xcode action" width="100%"> |
+| Required tools (Xcode + iOS SDK) and optional tools (XcodeGen, Homebrew) are clearly separated. | Missing required tools are highlighted with an inline fix: **Open App Store**, **Use Xcode**, **Install** or **Get Homebrew**. |
+
+### 📖 Built-in Help & About
+
+<p align="center">
+  <img src="docs/screenshots/help.png" alt="Built-in Help window showing Environment & tools" width="620">
+  <br>
+  <sub>Help → iOS Build Assistant Help (⌘?) covers the tool check, destinations, signing, export methods and troubleshooting.</sub>
+</p>
+
+<p align="center">
+  <img src="docs/screenshots/about.png" alt="About iOS Build Assistant" width="360">
+</p>
+
+---
+
+## 🚀 How to use
+
+### 1. Check the Environment panel
+
+The first panel at the top lists what your Mac has:
+
+- **REQUIRED TO BUILD:** full Xcode 16+ and its iOS SDK.
+- **OPTIONAL · NOT NEEDED TO BUILD:** XcodeGen and Homebrew.
+
+When everything required is ready, the panel collapses to a short summary. Click the chevron to see versions and optional-tool status. If Xcode is missing, use **Open App Store**; if Xcode is installed but the command-line tools are selected, **Use Xcode** asks macOS for administrator approval and switches it with `xcode-select`. **Review Build…** stays disabled until the required tools are ready.
+
+### 2. Open a project
+
+- **Open Project…** — choose a `.xcodeproj` or `.xcworkspace`.
+- **Scan Folder…** — choose a folder; if it contains several projects, pick one from the sheet.
+- Pick a shared scheme once the scheme list loads.
+
+### 3. Set up the build
+
+- **Configuration:** Release (default) or Debug.
+- **Minimum iOS:** passed as `IPHONEOS_DEPLOYMENT_TARGET` (default `18.0`).
+- **Destination:** iPhone, iPad or Simulator.
+  - iPhone and iPad use `generic/platform=iOS`.
+  - Simulator uses `generic/platform=iOS Simulator` and needs no signing.
+
+### 4. Choose signing and export options (device builds)
+
+- **Automatic:** uses the project team, adds `-allowProvisioningUpdates`. Optionally enter a 10-character **Team ID**.
+- **Manual:** choose an archive `.mobileprovision` and, optionally, a separate export profile for the main app. Profiles are validated for UUID, expiry and team, and copied into Xcode's user profiles folder if needed.
+- **Export method:** Development, Ad Hoc or App Store Connect. The app maps these to the export methods supported by your Xcode version.
+
+### 5. Optionally install after build
+
+- **Simulator:** pick an available simulator; the app boots it, opens Simulator and installs with `simctl`.
+- **iPhone / iPad:** pick a paired device detected by `devicectl`; after exporting the `.ipa`, the app installs its app bundle with `devicectl`.
+- **App Store Connect** exports do not offer direct installation.
+
+### 6. Review and build
+
+Click **Review Build…**, confirm the summary, and watch the **Build Log**:
+
+- Every `xcodebuild`, `simctl` and `devicectl` command is shown with its arguments.
+- **Save Log…** exports the log text.
+- **Show Output** opens the run folder in Finder.
+
+Each run creates a folder next to your project by default:
+
+```text
+build/
+└── Build-2026-12-17T16-02-46Z-181F1393/
+    ├── App.xcarchive
+    ├── ExportOptions.plist
+    └── Export/                  # device builds only
+        └── *.ipa
+```
+
+---
+
+## 🧭 Build pipeline
+
+```mermaid
+flowchart LR
+    A["📁 Project or folder"] --> B["🧰 Environment check"]
+    B --> C["⚙️ Scheme and settings"]
+    C --> D["📦 xcodebuild archive"]
+    D --> E{"Destination?"}
+    E -->|Simulator| F["📱 simctl install"]
+    E -->|iPhone / iPad| G["📤 xcodebuild -exportArchive"]
+    G --> H["📲 devicectl install"]
+    G --> I["💾 Export/*.ipa"]
+
+    classDef blue fill:#1e3a5f,stroke:#4aa3f0,color:#ffffff
+    classDef teal fill:#134e4a,stroke:#2dd4bf,color:#ffffff
+    classDef purple fill:#3b2a66,stroke:#a78bfa,color:#ffffff
+    classDef amber fill:#5a3b12,stroke:#fbbf24,color:#ffffff
+    class B,C blue
+    class D purple
+    class E amber
+    class F,G,H,I teal
+```
+
+---
+
+## 🧰 What gets installed — and what does not
+
+| Tool | Needed to build apps? | Used for | What the app can do |
+| :--- | :--- | :--- | :--- |
+| **Xcode 16+** | ✅ Required | `xcodebuild`, `simctl`, `devicectl`, iOS SDK | Open the App Store page, or switch to an installed Xcode with admin approval |
+| **iOS SDK** | ✅ Required | Compiling for iPhone/iPad and Simulator | Open Xcode once if its components are missing |
+| **XcodeGen** | Optional | Regenerating this app's own project from `project.yml` | Offer `brew install xcodegen` when Homebrew is present |
+| **Homebrew** | Optional | Installing source tools such as XcodeGen | Open [brew.sh](https://brew.sh) |
+
+The app never silently downloads Xcode, Homebrew or package managers. It installs XcodeGen through Homebrew only when you press **Install**, and asks for administrator approval only when you press **Use Xcode**.
+
+---
+
+## 🛠 Build from source
+
+Requirements for working on the app itself: Xcode 16+, [XcodeGen](https://github.com/yonaskolb/XcodeGen), and Python 3 with Pillow + NumPy only if you regenerate the icon/banner.
+
+```bash
+git clone https://github.com/jphermans/ios-build-assistant.git
+cd ios-build-assistant
+
+xcodegen generate
+xcodebuild -project IOSBuildAssistant.xcodeproj \
+  -scheme IOSBuildAssistant -configuration Release \
+  -destination 'generic/platform=macOS' \
+  -derivedDataPath .build CODE_SIGN_IDENTITY=- build
+```
+
+The built app is at `.build/Build/Products/Release/iOS Build Assistant.app`. You can also open `IOSBuildAssistant.xcodeproj` in Xcode and run it.
+
+### Create the DMG
+
+```bash
+./scripts/make_dmg.sh
+```
+
+The script regenerates the project, builds a universal Release app, verifies the ad-hoc signature, stages the app with an Applications symlink and volume icon, and creates and verifies:
+
+```text
+dist/iOS-Build-Assistant-0.1.1.dmg
+```
+
+### Regenerate artwork
+
+```bash
+python3 Tools/make_icon.py      # app icon (tool icon + macOS iconset)
+python3 Tools/make_banner.py    # docs/banner.png
+```
+
+---
+
+## 🧪 Tests & headless checks
+
+The smoke test builds a tiny SwiftUI fixture through the same `BuildTools` pipeline the GUI uses:
+
+```bash
+python3 Tests/smoke.py '.build/Build/Products/Debug/iOS Build Assistant.app'
+```
+
+It verifies scheme discovery, rejection of an invalid scheme, simulator archiving and the built app's bundle ID/platform. Pass a simulator UDID to install and verify the app container too:
+
+```bash
+python3 Tests/smoke.py '.build/Build/Products/Debug/iOS Build Assistant.app' \
+  --simulator <SIMULATOR-UDID>
+```
+
+Check the Environment logic without opening the UI:
+
+```bash
+APP='.build/Build/Products/Debug/iOS Build Assistant.app'
+"$APP/Contents/MacOS/iOS Build Assistant" --print-setup
+
+# Simulate a Mac where full Xcode exists but is not the selected toolchain:
+DEVELOPER_DIR=/Library/Developer/CommandLineTools \
+  "$APP/Contents/MacOS/iOS Build Assistant" --print-setup
+```
+
+---
+
+## 🗂 Project layout
+
+```text
+App/
+  Main.swift          app entry point + headless setup/smoke hooks
+  BuilderView.swift   main window, Environment panel, form, build log
+  Pipeline.swift      BuildTools: schemes, devices, archive, export, install
+  Setup.swift         required/optional tool checks and install actions
+  AppWindows.swift    Help/About windows and app attribution
+  HelpView.swift      built-in Help topics
+  Resources/          AppIcon, AccentColor
+Tests/
+  smoke.py            real-Xcode pipeline smoke test
+  Fixture/            minimal SwiftUI project used by the smoke test
+Tools/
+  make_icon.py        reproducible app icon generator
+  make_banner.py      reproducible README banner generator
+scripts/
+  make_dmg.sh         Release build + DMG packaging
+docs/
+  banner.png
+  screenshots/
+```
+
+---
+
+## ⚠️ Notes
+
+- **Device signing** requires an Apple account in Xcode's Settings › Accounts, or a valid manual profile and certificate.
+- App Store Connect export prepares an `.ipa`; uploading to App Store Connect is not part of this app.
+- The app is sandbox-disabled so it can read projects anywhere in your home folder and invoke Xcode tools. It has no network code of its own.
+- Built-in Help is also available with **⌘?** or the **Help** button.
+
+---
+
+## 🤝 Contributing
+
+Issues and pull requests are welcome. If you hit a toolchain or signing edge case, include the app version, Xcode version and the relevant Build Log excerpt.
+
+## 📄 License
+
+[MIT](LICENSE) © 2026 JPHsystems
+
+<p align="center">
+  <sub>Made with ❤️ for people who ship iOS apps from the terminal.</sub>
+</p>

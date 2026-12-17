@@ -1,0 +1,17 @@
+name: Smoke Fixture
+options:
+  deploymentTarget:
+    iOS: '18.0'
+targets:
+  Smoke Fixture:
+    type: application
+    platform: iOS
+    sources:
+      - App.swift
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: io.jphsystems.iosbuilder.fixture
+        GENERATE_INFOPLIST_FILE: YES
+        TARGETED_DEVICE_FAMILY: '1,2'
+        ENABLE_APP_INTENTS_METADATA: NO
+    scheme: {}

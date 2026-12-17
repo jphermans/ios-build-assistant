@@ -1,0 +1,283 @@
+import Foundation
+
+struct BuildError: LocalizedError {
+    let message: String
+    init(_ message: String) { self.message = message }
+    var errorDescription: String? { message }
+}
+
+enum Destination: String, CaseIterable, Identifiable {
+    case phone = "iPhone", pad = "iPad", simulator = "Simulator"
+    var id: String { rawValue }
+    var xcode: String { self == .simulator ? "generic/platform=iOS Simulator" : "generic/platform=iOS" }
+}
+
+enum Signing: String, CaseIterable, Identifiable {
+    case automatic = "Automatic", manual = "Manual"
+    var id: String { rawValue }
+}
+
+enum Export: String, CaseIterable, Identifiable {
+    case development = "Development", adHoc = "Ad Hoc", appStore = "App Store Connect"
+    var id: String { rawValue }
+    var modern: String {
+        switch self { case .development: return "debugging"; case .adHoc: return "release-testing"; case .appStore: return "app-store-connect" }
+    }
+    var legacy: String {
+        switch self { case .development: return "development"; case .adHoc: return "ad-hoc"; case .appStore: return "app-store" }
+    }
+}
+
+struct TargetDevice: Identifiable {
+    let id: String
+    let label: String
+}
+
+struct BuildRequest {
+    let project: URL
+    let scheme: String
+    let configuration: String
+    let minimum: String
+    let target: Destination
+    let signing: Signing
+    let team: String
+    let profile: URL?
+    let exportProfile: URL?
+    let export: Export
+    let installID: String?
+    let output: URL
+    var openSimulator = true
+}
+
+struct BuildTools {
+    var log: (String) -> Void = { _ in }
+    var stage: (String) -> Void = { _ in }
+    private let fm = FileManager.default
+
+    @discardableResult private func run(_ tool: String, _ args: [String], stage name: String, at cwd: URL? = nil, capture: Bool = false, logCommand: Bool = true) throws -> Data {
+        if logCommand { log("\n$ \(([tool] + args).map { "'" + $0.replacingOccurrences(of: "'", with: "'\\''") + "'" }.joined(separator: " "))\n") }
+        let process = Process()
+        let pipe = Pipe()
+        process.executableURL = URL(fileURLWithPath: tool)
+        process.arguments = args
+        process.currentDirectoryURL = cwd
+        process.standardOutput = pipe
+        process.standardError = pipe
+        process.standardInput = FileHandle.nullDevice
+        var environment = ProcessInfo.processInfo.environment
+        environment.removeValue(forKey: "SDKROOT")
+        let inherited = environment["PATH"] ?? "/usr/bin:/bin:/usr/sbin:/sbin"
+        environment["PATH"] = "/opt/homebrew/bin:/usr/local/bin:" + inherited
+        process.environment = environment
+        try process.run()
+        var result = Data()
+        var pending = Data()
+        while true {
+            let chunk = pipe.fileHandleForReading.availableData
+            if chunk.isEmpty { break }
+            if capture { result.append(chunk) }
+            else {
+                pending.append(chunk)
+                if let end = pending.lastIndex(of: 10) {
+                    log(String(decoding: pending[...end], as: UTF8.self))
+                    pending.removeSubrange(...end)
+                }
+            }
+        }
+        if !pending.isEmpty { log(String(decoding: pending, as: UTF8.self)) }
+        process.waitUntilExit()
+        if process.terminationStatus != 0 {
+            if capture && logCommand { log(String(decoding: result, as: UTF8.self)) }
+            throw BuildError("\(name) failed (exit \(process.terminationStatus)). See the log for details.")
+        }
+        return result
+    }
+
+    private func projectArgs(_ project: URL) throws -> [String] {
+        let ext = project.pathExtension
+        var directory: ObjCBool = false
+        guard ["xcworkspace", "xcodeproj"].contains(ext), fm.fileExists(atPath: project.path, isDirectory: &directory), directory.boolValue else {
+            throw BuildError("Scheme listing requires an existing .xcodeproj or .xcworkspace.")
+        }
+        return [ext == "xcworkspace" ? "-workspace" : "-project", project.path]
+    }
+
+    private func json(_ data: Data) throws -> [String: Any] {
+        guard let start = data.firstIndex(of: 123), let end = data.lastIndex(of: 125), start < end,
+              let value = try JSONSerialization.jsonObject(with: Data(data[start...end])) as? [String: Any] else {
+            throw BuildError("Could not read the tool’s JSON output.")
+        }
+        return value
+    }
+
+    func schemes(_ project: URL) throws -> [String] {
+        let data = try run("/usr/bin/xcodebuild", projectArgs(project) + ["-list", "-json"], stage: "Scheme listing", at: project.deletingLastPathComponent(), capture: true)
+        let parsed = try json(data)
+        guard let details = (parsed["workspace"] ?? parsed["project"]) as? [String: Any] else { throw BuildError("No project details returned by xcodebuild.") }
+        return (details["schemes"] as? [String] ?? []).sorted()
+    }
+
+    func discoverProjects(in directory: URL) throws -> [URL] {
+        try fm.contentsOfDirectory(at: directory, includingPropertiesForKeys: [.isDirectoryKey], options: .skipsHiddenFiles)
+            .filter { (try? projectArgs($0)) != nil }
+            .sorted { ($0.pathExtension == $1.pathExtension) ? $0.lastPathComponent.localizedStandardCompare($1.lastPathComponent) == .orderedAscending : $0.pathExtension == "xcworkspace" }
+    }
+
+    func devices(_ target: Destination) throws -> [TargetDevice] {
+        if target == .simulator {
+            let root = try json(run("/usr/bin/xcrun", ["simctl", "list", "devices", "available", "-j"], stage: "Simulator listing", capture: true))
+            let groups = root["devices"] as? [String: [[String: Any]]] ?? [:]
+            return groups.filter { $0.key.contains(".iOS-") }.flatMap { runtime, entries in
+                entries.compactMap { item in
+                    guard let id = item["udid"] as? String, let name = item["name"] as? String else { return nil }
+                    let version = runtime.components(separatedBy: ".iOS-").last?.split(separator: "-").prefix(2).joined(separator: ".") ?? ""
+                    let booted = item["state"] as? String == "Booted" ? " · Booted" : ""
+                    return TargetDevice(id: id, label: "\(name) · iOS \(version)\(booted) · \(id.suffix(4))")
+                }
+            }.sorted { $0.label.localizedStandardCompare($1.label) == .orderedAscending }
+        }
+        let folder = try temporaryFolder()
+        defer { try? fm.removeItem(at: folder) }
+        let file = folder.appendingPathComponent("devices.json")
+        try run("/usr/bin/xcrun", ["devicectl", "list", "devices", "--timeout", "20", "--json-output", file.path], stage: "Device listing", capture: true)
+        let root = try json(Data(contentsOf: file))
+        let entries = (root["result"] as? [String: Any])?["devices"] as? [[String: Any]] ?? []
+        return entries.compactMap { item in
+            let hardware = item["hardwareProperties"] as? [String: Any]
+            let connection = item["connectionProperties"] as? [String: Any]
+            let details = item["deviceProperties"] as? [String: Any]
+            guard hardware?["reality"] as? String == "physical", hardware?["deviceType"] as? String == target.rawValue,
+                  connection?["pairingState"] as? String == "paired", connection?["tunnelState"] as? String != "unavailable",
+                  let id = item["identifier"] as? String else { return nil }
+            return TargetDevice(id: id, label: "\(details?["name"] as? String ?? target.rawValue) · \(id.suffix(4))")
+        }.sorted { $0.label.localizedStandardCompare($1.label) == .orderedAscending }
+    }
+
+    private func temporaryFolder() throws -> URL {
+        let url = fm.temporaryDirectory.appendingPathComponent("IOSBuildAssistant-\(UUID().uuidString)", isDirectory: true)
+        try fm.createDirectory(at: url, withIntermediateDirectories: false, attributes: [.posixPermissions: 0o700])
+        return url
+    }
+
+    private func profileInfo(_ source: URL) throws -> (uuid: String, team: String?) {
+        let data = try run("/usr/bin/security", ["cms", "-D", "-i", source.path], stage: "Read provisioning profile", capture: true, logCommand: false)
+        // security can print a diagnostic before its XML on some macOS versions.
+        guard let xml = data.range(of: Data("<?xml".utf8)), let end = data.range(of: Data("</plist>".utf8), options: .backwards), xml.lowerBound < end.upperBound,
+              let plist = try PropertyListSerialization.propertyList(from: data[xml.lowerBound..<end.upperBound], format: nil) as? [String: Any],
+              let uuid = plist["UUID"] as? String, UUID(uuidString: uuid) != nil else { throw BuildError("Invalid provisioning profile: \(source.lastPathComponent)") }
+        if let expires = plist["ExpirationDate"] as? Date, expires <= Date() { throw BuildError("Provisioning profile has expired: \(source.lastPathComponent)") }
+        return (uuid, (plist["TeamIdentifier"] as? [String])?.first)
+    }
+
+    private func installProfile(_ source: URL) throws -> (uuid: String, team: String?) {
+        let info = try profileInfo(source)
+        let folder = fm.homeDirectoryForCurrentUser.appendingPathComponent("Library/Developer/Xcode/UserData/Provisioning Profiles")
+        try fm.createDirectory(at: folder, withIntermediateDirectories: true)
+        let dest = folder.appendingPathComponent("\(info.uuid).mobileprovision")
+        if !fm.fileExists(atPath: dest.path) { try fm.copyItem(at: source, to: dest) }
+        log("Using provisioning profile \(info.uuid).\n")
+        return info
+    }
+
+    private func onlyArtifact(in directory: URL, extension ext: String) throws -> URL {
+        let entries = (try? fm.contentsOfDirectory(at: directory, includingPropertiesForKeys: nil, options: .skipsHiddenFiles)) ?? []
+        let matches = entries.filter { $0.pathExtension == ext }
+        guard matches.count == 1, let match = matches.first else {
+            throw BuildError("Expected one .\(ext) in \(directory.path), found \(matches.count). Check the scheme builds one iOS app.")
+        }
+        return match
+    }
+
+    private func exportProfiles(in app: URL, replacement: String?) throws -> [String: String] {
+        var map: [String: String] = [:]
+        var bundles = [app]
+        if let items = fm.enumerator(at: app, includingPropertiesForKeys: nil) {
+            for case let url as URL in items where ["appex", "app"].contains(url.pathExtension) { bundles.append(url) }
+        }
+        for bundle in bundles {
+            let embedded = bundle.appendingPathComponent("embedded.mobileprovision")
+            let uuid: String
+            if bundle == app, let replacement { uuid = replacement }
+            else if fm.fileExists(atPath: embedded.path) { uuid = try profileInfo(embedded).uuid }
+            else { continue }
+            let plist = try PropertyListSerialization.propertyList(from: Data(contentsOf: bundle.appendingPathComponent("Info.plist")), format: nil) as? [String: Any]
+            if let id = plist?["CFBundleIdentifier"] as? String { map[id] = uuid }
+        }
+        return map
+    }
+
+    func build(_ request: BuildRequest) throws -> URL {
+        guard request.minimum.range(of: #"^[0-9]+\.[0-9]+(\.[0-9]+)?$"#, options: .regularExpression) != nil else { throw BuildError("Enter an iOS version such as 18.0.") }
+        guard request.team.isEmpty || request.team.range(of: #"^[A-Z0-9]{10}$"#, options: .regularExpression) != nil else { throw BuildError("Team ID must be exactly 10 uppercase letters or digits.") }
+        if request.target != .simulator, request.export == .appStore, request.installID != nil { throw BuildError("App Store Connect exports cannot be installed directly.") }
+        let project = try projectArgs(request.project)
+        let cwd = request.project.deletingLastPathComponent()
+        let version = String(decoding: try run("/usr/bin/xcodebuild", ["-version"], stage: "Check Xcode", capture: true), as: UTF8.self)
+        let major = version.split(whereSeparator: { $0 == " " || $0 == "." || $0.isNewline }).dropFirst().first.flatMap { Int($0) } ?? 0
+        guard major >= 16 else { throw BuildError("Select a full Xcode 16 or newer installation in xcode-select. The Command Line Tools alone do not include the iOS SDK.") }
+
+        let timestamp = ISO8601DateFormatter().string(from: Date()).replacingOccurrences(of: ":", with: "-")
+        let output = request.output.appendingPathComponent("Build-\(timestamp)-\(UUID().uuidString.prefix(8))")
+        try fm.createDirectory(at: output, withIntermediateDirectories: true)
+        log("Output: \(output.path)\n\(version)")
+        let archive = output.appendingPathComponent("App.xcarchive")
+        var args = project + ["-scheme", request.scheme, "-configuration", request.configuration, "-destination", request.target.xcode, "-archivePath", archive.path, "IPHONEOS_DEPLOYMENT_TARGET=\(request.minimum)"]
+        var team = request.team
+        var manualExportUUID: String?
+        if request.target == .simulator {
+            args += ["CODE_SIGNING_ALLOWED=NO"]
+        } else if request.signing == .automatic {
+            args += ["CODE_SIGN_STYLE=Automatic", "-allowProvisioningUpdates"]
+        } else {
+            args += ["CODE_SIGN_STYLE=Manual"]
+            if let selected = request.profile {
+                let info = try installProfile(selected)
+                if team.isEmpty { team = info.team ?? "" }
+                if let profileTeam = info.team, team != profileTeam { throw BuildError("The archive profile belongs to a different team.") }
+                args += ["PROVISIONING_PROFILE_SPECIFIER=\(info.uuid)"]
+            }
+            if let selected = request.exportProfile {
+                let info = try installProfile(selected)
+                if team.isEmpty { team = info.team ?? "" }
+                if let profileTeam = info.team, team != profileTeam { throw BuildError("The export profile belongs to a different team.") }
+                manualExportUUID = info.uuid
+            }
+        }
+        if request.target != .simulator && !team.isEmpty { args += ["DEVELOPMENT_TEAM=\(team)"] }
+        stage("Archiving…")
+        try run("/usr/bin/xcodebuild", args + ["archive"], stage: "Archive", at: cwd)
+        let app = try onlyArtifact(in: archive.appendingPathComponent("Products/Applications"), extension: "app")
+        if request.target == .simulator {
+            if let id = request.installID {
+                stage("Installing in Simulator…")
+                if request.openSimulator { try run("/usr/bin/open", ["-a", "Simulator"], stage: "Open Simulator") }
+                try run("/usr/bin/xcrun", ["simctl", "bootstatus", id, "-b"], stage: "Boot simulator")
+                try run("/usr/bin/xcrun", ["simctl", "install", id, app.path], stage: "Simulator install")
+            }
+            return output
+        }
+        stage("Exporting IPA…")
+        let plist = output.appendingPathComponent("ExportOptions.plist")
+        let help = (try? run("/usr/bin/xcodebuild", ["-help"], stage: "Read export methods", capture: true, logCommand: false)).map { String(decoding: $0, as: UTF8.self) } ?? ""
+        let method = help.contains("release-testing") ? request.export.modern : request.export.legacy
+        var options: [String: Any] = ["method": method, "signingStyle": request.signing == .automatic ? "automatic" : "manual", "destination": "export"]
+        if !team.isEmpty { options["teamID"] = team }
+        if request.signing == .manual { options["provisioningProfiles"] = try exportProfiles(in: app, replacement: manualExportUUID) }
+        try PropertyListSerialization.data(fromPropertyList: options, format: .xml, options: 0).write(to: plist, options: .atomic)
+        let exports = output.appendingPathComponent("Export")
+        var exportArgs = ["-exportArchive", "-archivePath", archive.path, "-exportPath", exports.path, "-exportOptionsPlist", plist.path]
+        if request.signing == .automatic { exportArgs.append("-allowProvisioningUpdates") }
+        try run("/usr/bin/xcodebuild", exportArgs, stage: "IPA export", at: cwd)
+        let ipa = try onlyArtifact(in: exports, extension: "ipa")
+        log("IPA: \(ipa.path)\n")
+        if let id = request.installID {
+            stage("Installing on \(request.target.rawValue)…")
+            let scratch = try temporaryFolder()
+            defer { try? fm.removeItem(at: scratch) }
+            try run("/usr/bin/ditto", ["-x", "-k", ipa.path, scratch.path], stage: "Unpack exported IPA")
+            let exportedApp = try onlyArtifact(in: scratch.appendingPathComponent("Payload"), extension: "app")
+            try run("/usr/bin/xcrun", ["devicectl", "device", "install", "app", "--device", id, exportedApp.path], stage: "Device install")
+        }
+        return output
+    }
+}
