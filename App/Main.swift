@@ -17,6 +17,29 @@ import SwiftUI
                 exit(1)
             }
         }
+        if args.count >= 6 && args[1] == "--create-project" {
+            guard args.count == 6 || args.count == 7 else { exit(64) }
+            let devices: ProjectDeviceSupport
+            if args.count == 7 {
+                guard let selected = ProjectDeviceSupport(rawValue: args[6]) else {
+                    print("Device support must be one of: \(ProjectDeviceSupport.allCases.map(\.rawValue).joined(separator: ", "))")
+                    exit(64)
+                }
+                devices = selected
+            } else {
+                devices = .universal
+            }
+            let request = NewProjectRequest(name: args[2], organization: args[3], minimum: args[4], devices: devices, destination: URL(fileURLWithPath: args[5], isDirectory: true))
+            do {
+                let created = try ProjectCreator(log: { print($0, terminator: "") }).create(request)
+                print("Created: \(created.project.path)")
+                print("Folder: \(created.folder.path)")
+                exit(0)
+            } catch {
+                print(error.localizedDescription)
+                exit(1)
+            }
+        }
         if args.count >= 2 && args[1] == "--print-setup" {
             let report = SetupChecker.check()
             for item in report.items {
@@ -40,6 +63,10 @@ struct IOSBuildAssistant: App {
         Window("iOS Build Assistant", id: "main") { BuilderView() }
             .defaultSize(width: 1060, height: 710)
             .commands {
+                CommandGroup(replacing: .newItem) {
+                    Button("New iOS Project…") { AppWindows.showNewProject() }
+                        .keyboardShortcut("n", modifiers: .command)
+                }
                 CommandGroup(replacing: .help) {
                     Button("iOS Build Assistant Help") { AppWindows.showHelp() }
                         .keyboardShortcut("?", modifiers: .command)

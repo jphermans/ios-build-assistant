@@ -1,0 +1,238 @@
+import Foundation
+
+enum ProjectDeviceSupport: String, CaseIterable, Identifiable {
+    case phone = "iPhone"
+    case pad = "iPad"
+    case universal = "iPhone + iPad"
+
+    var id: String { rawValue }
+
+    var family: String {
+        switch self {
+        case .phone: return "1"
+        case .pad: return "2"
+        case .universal: return "1,2"
+        }
+    }
+}
+
+struct NewProjectRequest {
+    let name: String
+    let organization: String
+    let minimum: String
+    let devices: ProjectDeviceSupport
+    let destination: URL
+
+    init(name: String, organization: String, minimum: String, devices: ProjectDeviceSupport, destination: URL) {
+        self.name = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        self.organization = organization.trimmingCharacters(in: .whitespacesAndNewlines)
+        self.minimum = minimum.trimmingCharacters(in: .whitespacesAndNewlines)
+        self.devices = devices
+        self.destination = destination.standardizedFileURL
+    }
+
+    var folder: URL { destination.appendingPathComponent(name, isDirectory: true) }
+    var project: URL { folder.appendingPathComponent("\(name).xcodeproj", isDirectory: true) }
+    var bundleID: String { "\(organization).\(name)" }
+
+    func validationError(fileManager: FileManager = .default) -> String? {
+        if name.isEmpty { return "Enter an app name to continue." }
+        guard name.range(of: #"^[A-Za-z][A-Za-z0-9]*$"#, options: .regularExpression) != nil else {
+            return "Use letters and numbers only, starting with a letter (for example, MyApp)."
+        }
+        if organization.isEmpty { return "Enter an organization identifier (for example, com.example)." }
+        guard organization.range(of: #"^[A-Za-z0-9-]+(\.[A-Za-z0-9-]+)+$"#, options: .regularExpression) != nil else {
+            return "Use a reverse-DNS identifier such as com.example."
+        }
+        guard minimum.range(of: #"^[0-9]+\.[0-9]+(\.[0-9]+)?$"#, options: .regularExpression) != nil else {
+            return "Enter an iOS version such as 18.0."
+        }
+        var isDirectory: ObjCBool = false
+        if fileManager.fileExists(atPath: destination.path, isDirectory: &isDirectory), !isDirectory.boolValue {
+            return "The selected location is not a folder."
+        }
+        if fileManager.fileExists(atPath: folder.path) {
+            return "A folder named \(name) already exists there. Choose another name or location."
+        }
+        return nil
+    }
+}
+
+struct CreatedProject {
+    let folder: URL
+    let project: URL
+    let scheme: String
+}
+
+struct ProjectCreator {
+    var log: (String) -> Void = { _ in }
+
+    func create(_ request: NewProjectRequest) throws -> CreatedProject {
+        let fm = FileManager.default
+        if let issue = request.validationError(fileManager: fm) { throw BuildError(issue) }
+        guard SetupChecker.xcodegenVersion() != nil else {
+            throw BuildError("XcodeGen is required to generate the new project. Install it from the Environment panel (or run brew install xcodegen), then try again.")
+        }
+        let folder = request.folder
+        let appFolder = folder.appendingPathComponent(request.name, isDirectory: true)
+        let assets = appFolder.appendingPathComponent("Assets.xcassets", isDirectory: true)
+        let accent = assets.appendingPathComponent("AccentColor.colorset", isDirectory: true)
+        do {
+            try fm.createDirectory(at: accent, withIntermediateDirectories: true)
+            try write(templateSpec(request), to: folder.appendingPathComponent("project.yml"))
+            try write(gitignore, to: folder.appendingPathComponent(".gitignore"))
+            try write(starterApp(request), to: appFolder.appendingPathComponent("\(request.name)App.swift"))
+            try write(contentView(request), to: appFolder.appendingPathComponent("ContentView.swift"))
+            try write(assetsContents, to: assets.appendingPathComponent("Contents.json"))
+            try write(accentContents, to: accent.appendingPathComponent("Contents.json"))
+        } catch {
+            throw BuildError("Could not write the new project: \(error.localizedDescription)")
+        }
+        log("$ xcodegen generate\n")
+        let generated = SetupChecker.runCommand("/usr/bin/env", ["xcodegen", "generate"], currentDirectory: folder)
+        if !generated.output.isEmpty { log(generated.output + "\n") }
+        guard generated.succeeded else {
+            try? fm.removeItem(at: folder)
+            let reason = generated.output.split(whereSeparator: \.isNewline).last.map(String.init) ?? "XcodeGen failed."
+            throw BuildError("XcodeGen could not generate the project: \(reason)")
+        }
+        guard fm.fileExists(atPath: request.project.path) else {
+            try? fm.removeItem(at: folder)
+            throw BuildError("XcodeGen finished but \(request.project.lastPathComponent) was not created.")
+        }
+        return CreatedProject(folder: folder, project: request.project, scheme: request.name)
+    }
+
+    private func write(_ text: String, to url: URL) throws {
+        try text.write(to: url, atomically: true, encoding: .utf8)
+    }
+
+    private func templateSpec(_ request: NewProjectRequest) -> String {
+        var lines = ["name: \(request.name)", "options:"]
+        if let xcodeVersion = selectedXcodeVersion() {
+            lines.append("  xcodeVersion: \"\(xcodeVersion)\"")
+        }
+        lines += [
+            "  deploymentTarget:",
+            "    iOS: \"\(request.minimum)\"",
+            "targets:",
+            "  \(request.name):",
+            "    type: application",
+            "    platform: iOS",
+            "    sources:",
+            "      - \(request.name)",
+            "    settings:",
+            "      base:",
+            "        PRODUCT_BUNDLE_IDENTIFIER: \(request.bundleID)",
+            "        PRODUCT_NAME: \(request.name)",
+            "        MARKETING_VERSION: 0.1.0",
+            "        CURRENT_PROJECT_VERSION: 1",
+            "        GENERATE_INFOPLIST_FILE: YES",
+            "        INFOPLIST_KEY_CFBundleDisplayName: \(request.name)",
+            "        INFOPLIST_KEY_UILaunchScreen_Generation: YES",
+            "        INFOPLIST_KEY_UIApplicationSceneManifest_Generation: YES",
+            "        INFOPLIST_KEY_UISupportedInterfaceOrientations_iPhone: \"UIInterfaceOrientationPortrait UIInterfaceOrientationLandscapeLeft UIInterfaceOrientationLandscapeRight\"",
+            "        INFOPLIST_KEY_UISupportedInterfaceOrientations_iPad: \"UIInterfaceOrientationPortrait UIInterfaceOrientationPortraitUpsideDown UIInterfaceOrientationLandscapeLeft UIInterfaceOrientationLandscapeRight\"",
+            "        TARGETED_DEVICE_FAMILY: \"\(request.devices.family)\"",
+            "        SWIFT_VERSION: 5.0",
+            "        ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME: AccentColor",
+            "        ASSETCATALOG_COMPILER_APPICON_NAME: \"\"",
+            "        ENABLE_APP_INTENTS_METADATA: NO",
+            "    scheme: {}",
+        ]
+        return lines.joined(separator: "\n") + "\n"
+    }
+
+    private func selectedXcodeVersion() -> String? {
+        let result = SetupChecker.runCommand("/usr/bin/xcodebuild", ["-version"])
+        guard result.succeeded,
+              let first = result.output.split(whereSeparator: \.isNewline).first.map(String.init),
+              first.hasPrefix("Xcode ") else { return nil }
+        let version = first.dropFirst("Xcode ".count).trimmingCharacters(in: .whitespaces)
+        return version.isEmpty ? nil : version
+    }
+
+    private func starterApp(_ request: NewProjectRequest) -> String {
+        """
+        import SwiftUI
+
+        @main
+        struct \(request.name)App: App {
+            var body: some Scene {
+                WindowGroup {
+                    ContentView()
+                }
+            }
+        }
+        """
+        + "\n"
+    }
+
+    private func contentView(_ request: NewProjectRequest) -> String {
+        """
+        import SwiftUI
+
+        struct ContentView: View {
+            var body: some View {
+                VStack(spacing: 14) {
+                    Image(systemName: "swift")
+                        .font(.system(size: 52, weight: .semibold))
+                        .foregroundStyle(.orange)
+                    Text("\(request.name)")
+                        .font(.title.bold())
+                    Text("Built with SwiftUI")
+                        .foregroundStyle(.secondary)
+                }
+                .padding(24)
+            }
+        }
+
+        #Preview {
+            ContentView()
+        }
+        """
+        + "\n"
+    }
+
+    private let gitignore = """
+    .DS_Store
+    build/
+    DerivedData/
+    xcuserdata/
+    *.xcuserstate
+    """
+
+    private let assetsContents = """
+    {
+      "info" : {
+        "author" : "xcode",
+        "version" : 1
+      }
+    }
+
+    """
+
+    private let accentContents = """
+    {
+      "colors" : [
+        {
+          "color" : {
+            "color-space" : "srgb",
+            "components" : {
+              "alpha" : "1.000",
+              "blue" : "0.941",
+              "green" : "0.643",
+              "red" : "0.369"
+            }
+          },
+          "idiom" : "universal"
+        }
+      ],
+      "info" : {
+        "author" : "xcode",
+        "version" : 1
+      }
+    }
+
+    """
+}

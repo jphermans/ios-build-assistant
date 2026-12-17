@@ -13,8 +13,8 @@
 </p>
 
 <p align="center">
-  <b>Archive, sign, export and install iOS / iPadOS apps from a clean macOS window — without opening Xcode.</b><br>
-  A native SwiftUI front end for <code>xcodebuild</code>, <code>simctl</code> and <code>devicectl</code>.
+  <b>Create, archive, sign, export and install iOS / iPadOS apps from a clean macOS window — without opening Xcode.</b><br>
+  A native SwiftUI front end for <code>xcodebuild</code>, <code>simctl</code> and <code>devicectl</code>, with a separate New Project window for SwiftUI starters.
 </p>
 
 ---
@@ -73,6 +73,7 @@ That is macOS quarantine, not a corrupted app. After dragging **iOS Build Assist
 | :--- | :--- | :--- | :--- | :--- |
 | Required vs optional tools, with inline install actions | Release / Debug, configurable minimum iOS version | Automatic team signing or manual `.mobileprovision` profiles | Development, Ad Hoc or App Store Connect `.ipa` | Simulator with `simctl`, paired devices with `devicectl` |
 
+- **New Project…** creates a SwiftUI starter and an `.xcodeproj` in a separate window, then loads it for building.
 - Opens `.xcodeproj` or `.xcworkspace`, or scans a folder for projects.
 - Lists shared schemes with `xcodebuild -list -json`.
 - Supports **iPhone**, **iPad** and **Simulator** destinations.
@@ -85,10 +86,18 @@ That is macOS quarantine, not a corrupted app. After dragging **iOS Build Assist
 ## 📸 Screenshots
 
 <p align="center">
-  <img src="docs/screenshots/main.png" alt="iOS Build Assistant main window showing a completed simulator build for HelloBuild" width="900">
+  <img src="docs/screenshots/main.png" alt="iOS Build Assistant main window showing a completed simulator build for MyApp" width="900">
 </p>
 
-<p align="center"><sub><b>Build completed.</b> A real simulator build of <code>HelloBuild</code>, with the live log, output folder and success state.</sub></p>
+<p align="center"><sub><b>Build completed.</b> A real simulator build of <code>MyApp</code> — created in the New Project window above — with the live log, output folder and success state.</sub></p>
+
+### 🆕 New iOS Project
+
+<p align="center">
+  <img src="docs/screenshots/new-project.png" alt="New iOS Project window with app name, organization identifier, target settings, location, preview and XcodeGen status" width="860">
+</p>
+
+<p align="center"><sub><b>Create a project without Xcode.</b> Name, bundle ID, device support, minimum iOS and destination are previewed before a single file is written. The app writes a SwiftUI starter, runs XcodeGen and loads <code>MyApp.xcodeproj</code> into Build &amp; Install.</sub></p>
 
 ### 🧰 Environment check
 
@@ -102,7 +111,7 @@ That is macOS quarantine, not a corrupted app. After dragging **iOS Build Assist
 <p align="center">
   <img src="docs/screenshots/help.png" alt="Built-in Help window showing Environment & tools" width="620">
   <br>
-  <sub>Help → iOS Build Assistant Help (⌘?) covers the tool check, destinations, signing, export methods and troubleshooting.</sub>
+  <sub>Help → iOS Build Assistant Help (⌘?) covers new projects, the tool check, destinations, signing, export methods and troubleshooting.</sub>
 </p>
 
 <p align="center">
@@ -113,7 +122,21 @@ That is macOS quarantine, not a corrupted app. After dragging **iOS Build Assist
 
 ## 🚀 How to use
 
-### 1. Check the Environment panel
+### 1. Create a new project (optional)
+
+Click **New Project…** in the header, or press **⌘N** (File › New iOS Project). This opens a separate window, not a panel in the build form:
+
+- **App name** — letters and numbers, starting with a letter, such as `MyApp`.
+- **Organization identifier** — reverse-DNS, such as `com.example`; the bundle ID is derived as `com.example.MyApp`.
+- **Device support** — iPhone, iPad or iPhone + iPad (`TARGETED_DEVICE_FAMILY` 1, 2 or `1,2`).
+- **Minimum iOS** — deployment target for the generated app (default `18.0`).
+- **Location** — parent folder; the project is created in `<location>/<AppName>`. Existing folders are refused so nothing is overwritten.
+
+The preview panel shows the generated app screen and file layout before you commit. **Create Project** writes a SwiftUI starter, `Assets.xcassets/AccentColor.colorset`, `project.yml`, `.gitignore` and runs `xcodegen generate`. It creates a shared scheme, starts the app at version `0.1.0` (build 1), closes the window and loads the new `.xcodeproj` into Build & Install.
+
+XcodeGen is required only to create or regenerate projects — it is not needed to build existing apps. If it is missing, the preview panel shows an **Install** action when Homebrew is available. Full Xcode and the iOS SDK are still required to compile the generated app.
+
+### 2. Check the Environment panel
 
 The first panel at the top lists what your Mac has:
 
@@ -122,13 +145,13 @@ The first panel at the top lists what your Mac has:
 
 When everything required is ready, the panel collapses to a short summary. Click the chevron to see versions and optional-tool status. If Xcode is missing, use **Open App Store**; if Xcode is installed but the command-line tools are selected, **Use Xcode** asks macOS for administrator approval and switches it with `xcode-select`. **Review Build…** stays disabled until the required tools are ready.
 
-### 2. Open a project
+### 3. Open a project
 
 - **Open Project…** — choose a `.xcodeproj` or `.xcworkspace`.
 - **Scan Folder…** — choose a folder; if it contains several projects, pick one from the sheet.
 - Pick a shared scheme once the scheme list loads.
 
-### 3. Set up the build
+### 4. Set up the build
 
 - **Configuration:** Release (default) or Debug.
 - **Minimum iOS:** passed as `IPHONEOS_DEPLOYMENT_TARGET` (default `18.0`).
@@ -136,19 +159,19 @@ When everything required is ready, the panel collapses to a short summary. Click
   - iPhone and iPad use `generic/platform=iOS`.
   - Simulator uses `generic/platform=iOS Simulator` and needs no signing.
 
-### 4. Choose signing and export options (device builds)
+### 5. Choose signing and export options (device builds)
 
 - **Automatic:** uses the project team, adds `-allowProvisioningUpdates`. Optionally enter a 10-character **Team ID**.
 - **Manual:** choose an archive `.mobileprovision` and, optionally, a separate export profile for the main app. Profiles are validated for UUID, expiry and team, and copied into Xcode's user profiles folder if needed.
 - **Export method:** Development, Ad Hoc or App Store Connect. The app maps these to the export methods supported by your Xcode version.
 
-### 5. Optionally install after build
+### 6. Optionally install after build
 
 - **Simulator:** pick an available simulator; the app boots it, opens Simulator and installs with `simctl`.
 - **iPhone / iPad:** pick a paired device detected by `devicectl`; after exporting the `.ipa`, the app installs its app bundle with `devicectl`.
 - **App Store Connect** exports do not offer direct installation.
 
-### 6. Review and build
+### 7. Review and build
 
 Click **Review Build…**, confirm the summary, and watch the **Build Log**:
 
@@ -200,10 +223,10 @@ flowchart TD
 | :--- | :--- | :--- | :--- |
 | **Xcode 16+** | ✅ Required | `xcodebuild`, `simctl`, `devicectl`, iOS SDK | Open the App Store page, or switch to an installed Xcode with admin approval |
 | **iOS SDK** | ✅ Required | Compiling for iPhone/iPad and Simulator | Open Xcode once if its components are missing |
-| **XcodeGen** | Optional | Regenerating this app's own project from `project.yml` | Offer `brew install xcodegen` when Homebrew is present |
+| **XcodeGen** | Optional for building | Creating new SwiftUI projects and regenerating this app's own project from `project.yml` | Offer `brew install xcodegen` from the Environment panel or the New Project window when Homebrew is present |
 | **Homebrew** | Optional | Installing source tools such as XcodeGen | Open [brew.sh](https://brew.sh) |
 
-The app never silently downloads Xcode, Homebrew or package managers. It installs XcodeGen through Homebrew only when you press **Install**, and asks for administrator approval only when you press **Use Xcode**.
+The app never silently downloads Xcode, Homebrew or package managers. It installs XcodeGen through Homebrew only when you press **Install**, and asks for administrator approval only when you press **Use Xcode**. Creating a new project requires XcodeGen; building an existing project does not.
 
 ---
 
@@ -233,7 +256,7 @@ The built app is at `.build/Build/Products/Release/iOS Build Assistant.app`. You
 The script regenerates the project, builds a universal Release app, verifies the ad-hoc signature, stages the app with an Applications symlink and volume icon, and creates and verifies:
 
 ```text
-dist/iOS-Build-Assistant-0.1.1.dmg
+dist/iOS-Build-Assistant-0.2.0.dmg
 ```
 
 ### Regenerate artwork
@@ -260,6 +283,19 @@ python3 Tests/smoke.py '.build/Build/Products/Debug/iOS Build Assistant.app' \
   --simulator <SIMULATOR-UDID>
 ```
 
+The new-project test creates a starter through the same headless hook, checks validation, shared scheme and files, then builds the generated app:
+
+```bash
+python3 Tests/new_project.py '.build/Build/Products/Debug/iOS Build Assistant.app'
+```
+
+You can also create a project directly from Terminal using the app's hook:
+
+```bash
+APP='.build/Build/Products/Debug/iOS Build Assistant.app'
+"$APP/Contents/MacOS/iOS Build Assistant" --create-project MyApp com.example 18.0 ~/Developer 'iPhone + iPad'
+```
+
 Check the Environment logic without opening the UI:
 
 ```bash
@@ -277,15 +313,18 @@ DEVELOPER_DIR=/Library/Developer/CommandLineTools \
 
 ```text
 App/
-  Main.swift          app entry point + headless setup/smoke hooks
+  Main.swift          app entry point + headless setup/smoke/create hooks
   BuilderView.swift   main window, Environment panel, form, build log
+  NewProjectView.swift separate New iOS Project window and live preview
+  ProjectCreator.swift SwiftUI starter template, validation and XcodeGen run
   Pipeline.swift      BuildTools: schemes, devices, archive, export, install
   Setup.swift         required/optional tool checks and install actions
-  AppWindows.swift    Help/About windows and app attribution
+  AppWindows.swift    Help/About/New Project windows and app attribution
   HelpView.swift      built-in Help topics
   Resources/          AppIcon, AccentColor
 Tests/
   smoke.py            real-Xcode pipeline smoke test
+  new_project.py      project creation + generated starter build test
   Fixture/            minimal SwiftUI project used by the smoke test
 Tools/
   make_icon.py        reproducible app icon generator

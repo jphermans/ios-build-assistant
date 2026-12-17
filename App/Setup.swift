@@ -106,7 +106,7 @@ enum SetupChecker {
             sdkDetail = "Not available until full Xcode is selected."
         }
 
-        let brewPath = ["/opt/homebrew/bin/brew", "/usr/local/bin/brew"].first { fm.isExecutableFile(atPath: $0) }
+        let brewPath = homebrewExecutable()
         var brewReady = false
         var brewDetail: String
         var brewAction: SetupItem.Action?
@@ -123,32 +123,43 @@ enum SetupChecker {
             brewAction = .openHomebrew
         }
 
-        let xcodegen = runCommand("/usr/bin/env", ["xcodegen", "--version"])
+        let xcodegenVersion = xcodegenVersion()
         var xcodegenDetail: String
         var xcodegenAction: SetupItem.Action?
-        if xcodegen.succeeded {
-            let version = firstLine(xcodegen.output).replacingOccurrences(of: "Version: ", with: "")
-            xcodegenDetail = "\(version) · optional, used only to regenerate this app's project."
+        if let version = xcodegenVersion {
+            xcodegenDetail = "\(version) · optional; needed to create new projects and regenerate this app's project."
         } else if brewReady, let brewPath {
-            xcodegenDetail = "Not installed · optional, used only to regenerate this app's project."
+            xcodegenDetail = "Not installed · optional for builds; needed to create new projects or regenerate this app's project."
             xcodegenAction = .installXcodeGen(brewPath)
         } else {
-            xcodegenDetail = "Not installed · optional; install Homebrew first if you want it."
+            xcodegenDetail = "Not installed · optional for builds; needed to create new projects. Install Homebrew first if you want it."
         }
 
         return SetupReport(items: [
             SetupItem(id: "xcode", title: "Xcode", required: true, status: xcodeReady ? .ready : .missing, detail: xcodeDetail, action: xcodeAction),
             SetupItem(id: "ios-sdk", title: "iOS SDK", required: true, status: sdkReady ? .ready : .missing, detail: sdkDetail, action: sdkAction),
-            SetupItem(id: "xcodegen", title: "XcodeGen", required: false, status: xcodegen.succeeded ? .ready : .optionalMissing, detail: xcodegenDetail, action: xcodegenAction),
+            SetupItem(id: "xcodegen", title: "XcodeGen", required: false, status: xcodegenVersion != nil ? .ready : .optionalMissing, detail: xcodegenDetail, action: xcodegenAction),
             SetupItem(id: "homebrew", title: "Homebrew", required: false, status: brewReady ? .ready : .optionalMissing, detail: brewDetail, action: brewAction),
         ])
     }
 
-    static func runCommand(_ executable: String, _ arguments: [String]) -> CommandOutput {
+    static func homebrewExecutable() -> String? {
+        ["/opt/homebrew/bin/brew", "/usr/local/bin/brew"].first { FileManager.default.isExecutableFile(atPath: $0) }
+    }
+
+    static func xcodegenVersion() -> String? {
+        let result = runCommand("/usr/bin/env", ["xcodegen", "--version"])
+        guard result.succeeded else { return nil }
+        let version = firstLine(result.output).replacingOccurrences(of: "Version: ", with: "")
+        return version.isEmpty ? nil : version
+    }
+
+    static func runCommand(_ executable: String, _ arguments: [String], currentDirectory: URL? = nil) -> CommandOutput {
         let process = Process()
         let pipe = Pipe()
         process.executableURL = URL(fileURLWithPath: executable)
         process.arguments = arguments
+        process.currentDirectoryURL = currentDirectory
         process.standardInput = FileHandle.nullDevice
         process.standardOutput = pipe
         process.standardError = pipe

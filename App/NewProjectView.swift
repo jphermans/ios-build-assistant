@@ -1,0 +1,529 @@
+import SwiftUI
+import AppKit
+
+extension Notification.Name {
+    static let openCreatedProject = Notification.Name("io.jphsystems.IOSBuildAssistant.openCreatedProject")
+}
+
+@MainActor struct NewProjectView: View {
+    @Environment(\.colorScheme) private var appearance
+    @FocusState private var focusedField: Field?
+    @State private var name = ""
+    @State private var organization = "com.example"
+    @State private var minimum = "18.0"
+    @State private var devices = ProjectDeviceSupport.universal
+    @State private var destination = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Developer", isDirectory: true)
+    @State private var busy = false
+    @State private var errorMessage: String?
+    @State private var checkingTools = true
+    @State private var xcodegenVersion: String?
+    @State private var xcodegenBusy = false
+    @State private var brewPath: String?
+
+    private enum Field: Hashable {
+        case name, organization, minimum
+    }
+
+    private var request: NewProjectRequest {
+        NewProjectRequest(name: name, organization: organization, minimum: minimum, devices: devices, destination: destination)
+    }
+
+    private var issue: String? { request.validationError() }
+    private var xcodegenReady: Bool { xcodegenVersion != nil }
+    private var canCreate: Bool { !busy && !xcodegenBusy && !checkingTools && xcodegenReady && issue == nil }
+
+    private var canvas: Color {
+        appearance == .dark ? Color(red: 17/255.0, green: 23/255.0, blue: 31/255.0) : Color(red: 235/255.0, green: 240/255.0, blue: 247/255.0)
+    }
+
+    private var previewName: String {
+        let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        return trimmed.isEmpty ? "MyApp" : trimmed
+    }
+
+    private var previewOrganization: String {
+        let trimmed = organization.trimmingCharacters(in: .whitespacesAndNewlines)
+        return trimmed.isEmpty ? "com.example" : trimmed
+    }
+
+    private var previewMinimum: String {
+        let trimmed = minimum.trimmingCharacters(in: .whitespacesAndNewlines)
+        return trimmed.isEmpty ? "18.0" : trimmed
+    }
+
+    private var previewBundleID: String { "\(previewOrganization).\(previewName)" }
+    private var previewFolder: URL { destination.appendingPathComponent(previewName, isDirectory: true) }
+    private var folderExists: Bool {
+        !name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && FileManager.default.fileExists(atPath: previewFolder.path)
+    }
+
+    private var fileTree: String {
+        """
+        \(previewName)/
+        ├── project.yml
+        ├── .gitignore
+        └── \(previewName)/
+            ├── \(previewName)App.swift
+            ├── ContentView.swift
+            └── Assets.xcassets/
+        """
+    }
+
+    var body: some View {
+        VStack(spacing: 0) {
+            header
+            Divider()
+            HStack(alignment: .top, spacing: 0) {
+                ScrollView {
+                    VStack(alignment: .leading, spacing: 14) {
+                        projectPanel
+                        targetPanel
+                        locationPanel
+                    }.padding(16)
+                }.frame(width: 430).disabled(busy || xcodegenBusy)
+                Divider()
+                ScrollView {
+                    previewPanel.padding(16)
+                }.frame(maxWidth: .infinity, maxHeight: .infinity)
+            }
+            .frame(maxHeight: .infinity)
+            Divider()
+            footer
+        }
+        .frame(minWidth: 860, minHeight: 620)
+        .background(canvas)
+        .task {
+            refreshTools()
+            focusedField = .name
+        }
+        .onChange(of: name) { errorMessage = nil }
+        .onChange(of: organization) { errorMessage = nil }
+        .onChange(of: minimum) { errorMessage = nil }
+        .onChange(of: devices) { errorMessage = nil }
+        .onChange(of: destination) { errorMessage = nil }
+    }
+
+    private var header: some View {
+        HStack(spacing: 14) {
+            ZStack {
+                RoundedRectangle(cornerRadius: 13, style: .continuous)
+                    .fill(LinearGradient(colors: [Color(red: 74/255.0, green: 150/255.0, blue: 244/255.0), Color(red: 38/255.0, green: 104/255.0, blue: 204/255.0)], startPoint: .topLeading, endPoint: .bottomTrailing))
+                Image(systemName: "plus")
+                    .font(.system(size: 23, weight: .bold))
+                    .foregroundStyle(.white)
+            }
+            .frame(width: 48, height: 48)
+            .accessibilityHidden(true)
+            VStack(alignment: .leading, spacing: 3) {
+                Text("New iOS Project").font(.title2.bold())
+                Text("Create a SwiftUI app and an Xcode project without opening Xcode.").foregroundStyle(.secondary)
+            }
+            Spacer()
+            Label("SwiftUI starter", systemImage: "swift")
+                .font(.caption.weight(.medium))
+                .foregroundStyle(Color.accentColor)
+                .padding(.horizontal, 10)
+                .padding(.vertical, 6)
+                .background(Color.accentColor.opacity(0.12), in: Capsule())
+        }
+        .padding(.horizontal, 22)
+        .padding(.vertical, 16)
+    }
+
+    private var projectPanel: some View {
+        panel("App", icon: "app.dashed") {
+            VStack(alignment: .leading, spacing: 11) {
+                fieldLabel("App name")
+                TextField("MyApp", text: $name)
+                    .textFieldStyle(.roundedBorder)
+                    .accessibilityLabel("App name")
+                    .focused($focusedField, equals: .name)
+                Text("Letters and numbers, starting with a letter.")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+
+                fieldLabel("Organization identifier")
+                TextField("com.example", text: $organization)
+                    .textFieldStyle(.roundedBorder)
+                    .accessibilityLabel("Organization identifier")
+                    .focused($focusedField, equals: .organization)
+
+                HStack(spacing: 6) {
+                    Image(systemName: "number")
+                        .font(.caption2.weight(.semibold))
+                        .foregroundStyle(.tertiary)
+                    Text("Bundle ID").font(.caption).foregroundStyle(.secondary)
+                    Spacer(minLength: 8)
+                    Text(previewBundleID)
+                        .font(.system(.caption, design: .monospaced))
+                        .foregroundStyle(.primary.opacity(0.82))
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.72)
+                        .textSelection(.enabled)
+                }
+                .padding(.horizontal, 9)
+                .padding(.vertical, 6)
+                .background(.primary.opacity(0.04), in: RoundedRectangle(cornerRadius: 7, style: .continuous))
+            }
+        }
+    }
+
+    private var targetPanel: some View {
+        panel("Target", icon: "iphone.and.ipad") {
+            VStack(alignment: .leading, spacing: 11) {
+                fieldLabel("Device support")
+                Picker("Device support", selection: $devices) {
+                    Text("iPhone").tag(ProjectDeviceSupport.phone)
+                    Text("iPad").tag(ProjectDeviceSupport.pad)
+                    Text("iPhone + iPad").tag(ProjectDeviceSupport.universal)
+                }
+                .pickerStyle(.segmented)
+                .labelsHidden()
+
+                HStack(alignment: .bottom, spacing: 12) {
+                    VStack(alignment: .leading, spacing: 5) {
+                        fieldLabel("Minimum iOS")
+                        TextField("18.0", text: $minimum)
+                            .textFieldStyle(.roundedBorder)
+                            .frame(width: 108)
+                            .accessibilityLabel("Minimum iOS version")
+                            .focused($focusedField, equals: .minimum)
+                    }
+                    Text("Deployment target for the generated app.")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .padding(.bottom, 5)
+                    Spacer(minLength: 0)
+                }
+            }
+        }
+    }
+
+    private var locationPanel: some View {
+        panel("Location", icon: "folder") {
+            VStack(alignment: .leading, spacing: 9) {
+                HStack(spacing: 8) {
+                    Image(systemName: "folder.fill")
+                        .foregroundStyle(.secondary)
+                    Text(displayPath(destination))
+                        .font(.callout)
+                        .lineLimit(1)
+                        .truncationMode(.middle)
+                        .help(destination.path)
+                    Spacer(minLength: 6)
+                    Button("Choose…") { chooseDestination() }
+                        .controlSize(.small)
+                }
+                .padding(.horizontal, 10)
+                .padding(.vertical, 8)
+                .background(.primary.opacity(0.04), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+
+                HStack(spacing: 6) {
+                    Text("Project folder").font(.caption).foregroundStyle(.secondary)
+                    Spacer(minLength: 8)
+                    Text(displayPath(previewFolder))
+                        .font(.system(.caption, design: .monospaced))
+                        .foregroundStyle(folderExists ? Color.red : Color.secondary)
+                        .lineLimit(1)
+                        .truncationMode(.middle)
+                        .help(previewFolder.path)
+                }
+            }
+        }
+    }
+
+    private var previewPanel: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            Label("Project preview", systemImage: "doc.text")
+                .font(.headline)
+
+            HStack(alignment: .top, spacing: 18) {
+                miniPhone
+                VStack(alignment: .leading, spacing: 9) {
+                    Text(previewName)
+                        .font(.title3.bold())
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.65)
+                    Text(previewBundleID)
+                        .font(.system(size: 11, design: .monospaced))
+                        .foregroundStyle(.secondary)
+                        .lineLimit(2)
+                        .textSelection(.enabled)
+                    Divider().padding(.vertical, 2)
+                    previewFact(icon: "iphone", text: "iOS \(previewMinimum)+")
+                    previewFact(icon: "square.grid.2x2", text: devices.rawValue)
+                    previewFact(icon: "paintbrush", text: "SwiftUI starter")
+                    previewFact(icon: "shippingbox", text: "Version 0.1.0 (1)")
+                }
+                Spacer(minLength: 0)
+            }
+            .padding(14)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(.primary.opacity(0.035), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+
+            VStack(alignment: .leading, spacing: 7) {
+                Text("Files to create").font(.caption.weight(.semibold)).foregroundStyle(.secondary)
+                Text(fileTree)
+                    .font(.system(size: 11, design: .monospaced))
+                    .foregroundStyle(.primary.opacity(0.82))
+                    .lineSpacing(3)
+                    .textSelection(.enabled)
+                    .padding(11)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .background(.primary.opacity(0.035), in: RoundedRectangle(cornerRadius: 9, style: .continuous))
+            }
+
+            generatorStatus
+
+            Text("The shared scheme opens in Build & Install automatically. Full Xcode is still required to compile the app.")
+                .font(.caption)
+                .foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+        .padding(14)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(.primary.opacity(0.042), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).strokeBorder(.primary.opacity(0.09)))
+    }
+
+    private var miniPhone: some View {
+        ZStack {
+            RoundedRectangle(cornerRadius: 24, style: .continuous)
+                .fill(appearance == .dark ? Color.black.opacity(0.35) : Color.white)
+                .overlay(RoundedRectangle(cornerRadius: 24, style: .continuous).strokeBorder(.primary.opacity(0.14), lineWidth: 1.5))
+                .shadow(color: .black.opacity(appearance == .dark ? 0 : 0.10), radius: 9, x: 0, y: 4)
+            VStack(spacing: 0) {
+                Capsule()
+                    .fill(.primary.opacity(0.22))
+                    .frame(width: 32, height: 5)
+                    .padding(.top, 10)
+                Spacer(minLength: 0)
+                VStack(spacing: 7) {
+                    Image(systemName: "swift")
+                        .font(.system(size: 32, weight: .semibold))
+                        .foregroundStyle(.orange)
+                    Text(previewName)
+                        .font(.system(size: 15, weight: .semibold))
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.55)
+                        .padding(.horizontal, 8)
+                    Text("Built with SwiftUI")
+                        .font(.system(size: 10))
+                        .foregroundStyle(.secondary)
+                }
+                Spacer(minLength: 0)
+            }
+            .frame(width: 130, height: 220)
+            .padding(.horizontal, 10)
+        }
+        .frame(width: 130, height: 220)
+        .accessibilityHidden(true)
+    }
+
+    private var generatorStatus: some View {
+        HStack(alignment: .top, spacing: 8) {
+            if checkingTools || xcodegenBusy {
+                ProgressView().controlSize(.small)
+            } else {
+                Image(systemName: xcodegenReady ? "checkmark.seal.fill" : "exclamationmark.triangle.fill")
+                    .foregroundStyle(xcodegenReady ? Color.green : Color.orange)
+            }
+            VStack(alignment: .leading, spacing: 2) {
+                Text(xcodegenTitle).font(.callout.weight(.medium))
+                Text(xcodegenDetail).font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+            }
+            Spacer(minLength: 6)
+            if let brewPath, !xcodegenReady, !xcodegenBusy, !checkingTools {
+                Button("Install") { installXcodeGen(brewPath) }
+                    .controlSize(.small)
+            }
+            Button { refreshTools() } label: { Image(systemName: "arrow.clockwise") }
+                .buttonStyle(.borderless)
+                .controlSize(.small)
+                .disabled(checkingTools || xcodegenBusy || busy)
+                .help("Recheck XcodeGen")
+                .accessibilityLabel("Recheck XcodeGen")
+        }
+        .padding(10)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(.primary.opacity(0.035), in: RoundedRectangle(cornerRadius: 9, style: .continuous))
+    }
+
+    private var xcodegenTitle: String {
+        if checkingTools { return "Checking XcodeGen…" }
+        if xcodegenBusy { return "Installing XcodeGen…" }
+        if let version = xcodegenVersion { return "XcodeGen \(version) ready" }
+        return "XcodeGen is required"
+    }
+
+    private var xcodegenDetail: String {
+        if checkingTools { return "The new project needs XcodeGen to create its .xcodeproj." }
+        if xcodegenBusy { return "Running brew install xcodegen with Homebrew." }
+        if xcodegenReady { return "Creates \(previewName).xcodeproj with a shared scheme." }
+        if brewPath != nil { return "Install it with Homebrew to generate the Xcode project. It is not needed to build existing projects." }
+        return "Install Homebrew and XcodeGen from the Environment panel, then recheck."
+    }
+
+    private var footer: some View {
+        HStack(spacing: 12) {
+            footerStatus
+            Spacer(minLength: 12)
+            Button("Cancel") { AppWindows.closeWindow("newProject") }
+                .keyboardShortcut(.cancelAction)
+                .disabled(busy)
+            Button(busy ? "Creating…" : "Create Project") { createProject() }
+                .buttonStyle(.borderedProminent)
+                .keyboardShortcut(.defaultAction)
+                .disabled(!canCreate)
+        }
+        .padding(.horizontal, 18)
+        .padding(.vertical, 12)
+    }
+
+    private var footerStatus: some View {
+        let state = footerState
+        return HStack(spacing: 9) {
+            if busy {
+                ProgressView().controlSize(.small)
+            } else {
+                Image(systemName: state.icon)
+                    .foregroundStyle(state.color)
+            }
+            VStack(alignment: .leading, spacing: 1) {
+                Text(state.title)
+                    .font(.callout.weight(.medium))
+                    .lineLimit(2)
+                    .help(state.title)
+                if let detail = state.detail {
+                    Text(detail)
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .lineLimit(2)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+            }
+        }
+    }
+
+    private var footerState: (icon: String, color: Color, title: String, detail: String?) {
+        if busy {
+            return ("circle", .secondary, "Creating project…", "Writing files and generating \(previewName).xcodeproj.")
+        }
+        if let errorMessage {
+            return ("exclamationmark.triangle.fill", .orange, errorMessage, nil)
+        }
+        if checkingTools {
+            return ("circle", .secondary, "Checking tools…", "Looking for XcodeGen.")
+        }
+        if xcodegenBusy {
+            return ("circle", .secondary, "Installing XcodeGen…", "Running brew install xcodegen.")
+        }
+        if !xcodegenReady {
+            return ("exclamationmark.triangle.fill", .orange, "XcodeGen is required", "Install it from the panel on the right, then try again.")
+        }
+        if let issue {
+            return ("circle", .secondary, issue, nil)
+        }
+        return ("checkmark.circle.fill", .green, "Ready to create \(previewName).xcodeproj", "The new project opens in Build & Install when it is ready.")
+    }
+
+    private func panel<Content: View>(_ title: String, icon: String, @ViewBuilder content: () -> Content) -> some View {
+        VStack(alignment: .leading, spacing: 11) {
+            Label(title, systemImage: icon).font(.headline)
+            content()
+        }
+        .padding(14)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(.primary.opacity(0.042), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).strokeBorder(.primary.opacity(0.09)))
+    }
+
+    private func fieldLabel(_ title: String) -> some View {
+        Text(title).font(.caption.weight(.semibold)).foregroundStyle(.secondary)
+    }
+
+    private func previewFact(icon: String, text: String) -> some View {
+        HStack(spacing: 7) {
+            Image(systemName: icon)
+                .font(.system(size: 11, weight: .medium))
+                .foregroundStyle(.secondary)
+                .frame(width: 15)
+            Text(text).font(.callout).foregroundStyle(.primary.opacity(0.82)).lineLimit(1)
+        }
+    }
+
+    private func displayPath(_ url: URL) -> String {
+        let home = FileManager.default.homeDirectoryForCurrentUser.path
+        let path = url.standardizedFileURL.path
+        if path == home { return "~" }
+        if path.hasPrefix(home + "/") { return "~" + path.dropFirst(home.count) }
+        return path
+    }
+
+    private func chooseDestination() {
+        let panel = NSOpenPanel()
+        panel.message = "Choose where to create the project folder"
+        panel.prompt = "Choose"
+        panel.canChooseFiles = false
+        panel.canChooseDirectories = true
+        panel.canCreateDirectories = true
+        if FileManager.default.fileExists(atPath: destination.path) { panel.directoryURL = destination }
+        if panel.runModal() == .OK, let url = panel.url {
+            destination = url.standardizedFileURL
+        }
+    }
+
+    private func refreshTools() {
+        checkingTools = true
+        DispatchQueue.global(qos: .userInitiated).async {
+            let current = SetupChecker.xcodegenVersion()
+            let brew = SetupChecker.homebrewExecutable()
+            DispatchQueue.main.async {
+                xcodegenVersion = current
+                brewPath = brew
+                checkingTools = false
+            }
+        }
+    }
+
+    private func installXcodeGen(_ brew: String) {
+        xcodegenBusy = true
+        errorMessage = nil
+        DispatchQueue.global(qos: .userInitiated).async {
+            let result = SetupChecker.runCommand(brew, ["install", "xcodegen"])
+            DispatchQueue.main.async {
+                xcodegenBusy = false
+                if result.succeeded {
+                    refreshTools()
+                } else {
+                    let reason = result.output.split(whereSeparator: \.isNewline).last.map(String.init) ?? "see Homebrew output"
+                    errorMessage = "XcodeGen install failed: \(reason)"
+                }
+            }
+        }
+    }
+
+    private func createProject() {
+        errorMessage = nil
+        let request = request
+        if let issue = request.validationError() {
+            errorMessage = issue
+            return
+        }
+        busy = true
+        focusedField = nil
+        DispatchQueue.global(qos: .userInitiated).async {
+            let outcome = Result { try ProjectCreator().create(request) }
+            DispatchQueue.main.async {
+                busy = false
+                switch outcome {
+                case .success(let created):
+                    NotificationCenter.default.post(name: .openCreatedProject, object: created.project)
+                    AppWindows.closeWindow("newProject")
+                case .failure(let error):
+                    errorMessage = error.localizedDescription
+                }
+            }
+        }
+    }
+}

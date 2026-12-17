@@ -55,6 +55,9 @@ import AppKit
                     Text("Archive an iOS or iPadOS project without opening Xcode.").foregroundStyle(.secondary)
                 }
                 Spacer()
+                Button { AppWindows.showNewProject() } label: { Label("New Project…", systemImage: "plus") }
+                    .buttonStyle(.bordered)
+                    .help("Create a new SwiftUI iOS project")
                 Button { AppWindows.showHelp() } label: { Label("Help", systemImage: "questionmark.circle") }
             }.padding(.horizontal, 22).padding(.vertical, 16)
             Divider()
@@ -173,6 +176,9 @@ import AppKit
             .onChange(of: target) { if install { loadDevices() } }
             .onChange(of: install) { if install { loadDevices() } }
             .onChange(of: export) { if !allowsInstall { install = false } }
+            .onReceive(NotificationCenter.default.publisher(for: .openCreatedProject)) { notification in
+                if let url = notification.object as? URL { loadSchemes(url) }
+            }
             .alert("Run this build?", isPresented: $confirm) {
                 Button("Cancel", role: .cancel) {}
                 Button("Build") { startBuild() }

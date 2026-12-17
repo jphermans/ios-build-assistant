@@ -10,6 +10,7 @@ private struct HelpTopic: Identifiable {
 private let topics: [HelpTopic] = [
     .init(id: "quick", icon: "play.circle", title: "Quick start", sections: [
         ("Build a project", [
+            "New Project… in the header (or File › New iOS Project, ⌘N) creates a new SwiftUI iOS project in a separate window.",
             "Check the Environment panel at the top first. It lists what is required to build and what is optional, and enables Review Build only when Xcode and the iOS SDK are ready.",
             "Open Project… selects a .xcodeproj or .xcworkspace. Scan Folder… looks inside the folder you pick; if it finds several projects, a picker lets you choose one.",
             "Choose one of the project’s shared schemes. Configuration defaults to Release, and the minimum iOS version is passed to the build as IPHONEOS_DEPLOYMENT_TARGET.",
@@ -23,16 +24,25 @@ private let topics: [HelpTopic] = [
             "The generated ExportOptions.plist is kept with the run so you can inspect the export settings. Show Output opens the run folder in Finder."
         ])
     ]),
+    .init(id: "newproject", icon: "plus.circle", title: "New project", sections: [
+        ("Create without Xcode", [
+            "New Project… in the header (or File › New iOS Project, ⌘N) opens a separate window that asks for an app name, organization identifier, minimum iOS version, device support and a parent folder.",
+            "The app name must use letters and numbers and start with a letter; the bundle ID is built as organization.appname. The project is created in a new folder named after the app; an existing folder is refused so nothing is overwritten.",
+            "Create Project writes a SwiftUI starter (App file, ContentView, AccentColor asset catalog, project.yml and .gitignore), runs xcodegen generate and opens the resulting .xcodeproj with its shared scheme loaded in Build & Install.",
+            "XcodeGen is required only to create or regenerate projects; it is not needed to build existing apps. The preview panel shows whether it is installed and can run brew install xcodegen when Homebrew is available. Full Xcode and the iOS SDK are still required to compile and install the generated app.",
+            "The new project starts at marketing version 0.1.0 and build 1, with iPhone/iPad orientations and a generated Info.plist. Add your own app icon and signing team in the project afterwards if you need them."
+        ])
+    ]),
     .init(id: "setup", icon: "wrench.and.screwdriver", title: "Environment & tools", sections: [
         ("Required vs optional", [
             "The Environment panel checks your toolchain on launch and whenever you press Recheck. Required to build: full Xcode 16 or newer, selected as the active developer directory, and its iOS SDK.",
-            "Optional rows are grouped under OPTIONAL · NOT NEEDED TO BUILD. XcodeGen is only used to regenerate this app's own Xcode project from project.yml; Homebrew is only used for source tools such as XcodeGen. Neither is needed to build or install your iOS apps.",
+            "Optional rows are grouped under OPTIONAL · NOT NEEDED TO BUILD. XcodeGen is not needed to build existing apps; it is used to create new projects and to regenerate this app's own Xcode project from project.yml. Homebrew is only used for source tools such as XcodeGen. Neither is needed to build or install existing iOS apps.",
             "Use the chevron beside Recheck to expand or collapse the full tool list. When everything required is installed, the panel collapses to a short summary."
         ]),
         ("Installing what is missing", [
             "Open App Store opens the App Store page for Xcode. After installing it, open Xcode once so it finishes its first-launch component setup, then press Recheck.",
             "If Xcode is installed but the command-line tools are selected, Use Xcode asks for administrator approval and switches the active developer directory with xcode-select. macOS handles the password prompt; the app never sees your password.",
-            "If XcodeGen is missing and Homebrew is available, Install runs brew install xcodegen in the background and writes its output to the Build Log. Get Homebrew opens brew.sh; Homebrew is never installed automatically.",
+            "If XcodeGen is missing and Homebrew is available, Install runs brew install xcodegen in the background and writes its output to the Build Log. The New Project window has the same Install action. Get Homebrew opens brew.sh; Homebrew is never installed automatically.",
             "Review Build stays disabled and the status bar shows Setup needed until Xcode and the iOS SDK are ready. Fix the required row, press Recheck, and the build controls unlock."
         ])
     ]),
