@@ -2,8 +2,8 @@ import SwiftUI
 import AppKit
 
 enum AppWindows {
-    static let marketingVersion = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "0.3.1"
-    static let buildNumber = Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? "5"
+    static let marketingVersion = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "0.3.2"
+    static let buildNumber = Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? "6"
     private static var windows: [String: NSWindowController] = [:]
 
     @MainActor
@@ -45,27 +45,31 @@ enum AppWindows {
     }
 
     @MainActor static func showAbout() {
-        present("about", title: "About iOS Build Assistant", size: NSSize(width: 510, height: 380), resizable: false) { AboutView() }
+        present("about", title: "About iOS Build Assistant", size: NSSize(width: 510, height: 402), resizable: false) { AboutView() }
     }
 }
 struct AboutView: View {
     var body: some View {
-        VStack(spacing: 13) {
+        VStack(spacing: 11) {
             if let icon = NSApp.applicationIconImage {
-                Image(nsImage: icon).resizable().frame(width: 88, height: 88)
+                Image(nsImage: icon).resizable().frame(width: 82, height: 82)
             }
             Text("iOS Build Assistant").font(.title2.bold())
             Text("Version \(AppWindows.marketingVersion) (build \(AppWindows.buildNumber))").foregroundStyle(.secondary)
-            Text("A native macOS interface for archiving, signing, exporting and installing iOS and iPadOS projects with Xcode’s command-line tools.")
-                .multilineTextAlignment(.center).foregroundStyle(.secondary)
+            Text("Compiler + AI app builder")
+                .font(.caption.weight(.semibold))
+                .foregroundStyle(Color.accentColor)
+            Text("Generate a multi-file SwiftUI app from a prompt with your own AI provider, then archive, sign, export and install iOS and iPadOS projects with Xcode’s command-line tools.")
+                .multilineTextAlignment(.center)
+                .foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
             Divider()
             VStack(spacing: 4) {
                 Text("JPHsystems").font(.headline)
-                Text("Made for developers who build from the terminal.")
-                    .font(.callout).foregroundStyle(.secondary)
+                Text("Made for developers who build from the terminal.").font(.callout).foregroundStyle(.secondary)
             }.accessibilityElement(children: .combine)
-            Spacer()
+            Spacer(minLength: 0)
             Text("© 2026 JPHsystems").font(.caption).foregroundStyle(.secondary)
-        }.padding(24).frame(width: 510, height: 380)
+        }.padding(24).frame(width: 510, height: 402)
     }
 }

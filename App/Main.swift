@@ -63,7 +63,7 @@ import SwiftUI
             let key = AISettingsStore.apiKey(for: settings)
             Task { @MainActor in
                 do {
-                    let files = try await CodingAgent.generate(request: request, prompt: idea, settings: settings, token: key)
+                    let files = try await CodingAgent.generate(request: request, prompt: idea, settings: settings, token: key, onOutput: { line in print(line) })
                     let created = try ProjectCreator(log: { print($0, terminator: "") }).create(request, generatedFiles: files)
                     print("Created: \(created.project.path)")
                     print("Folder: \(created.folder.path)")

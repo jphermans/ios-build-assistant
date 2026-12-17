@@ -76,6 +76,9 @@ That is macOS quarantine, not a corrupted app. After dragging **iOS Build Assist
 - **New Project…** creates a SwiftUI scaffold — `App/`, `Models/`, `Views/`, `Components/`, `Store/`, `Resources/` — and an `.xcodeproj` in a separate window, then loads it for building.
 - **AI builder (BYOK):** add an app idea and a coding agent writes a multi-file SwiftUI app using your own provider, model and API key. Tokens live in a protected owner-only file.
 - **Appearance:** System, Light or Dark from Settings, applied immediately to every window and remembered.
+- **One-click example:** **TipSplit example** fills a short, low-token tip-calculator prompt and app name ready for the AI builder.
+- **Live agent output:** while the agent works, an animated sparkle icon and an **Agent output** log show each step — provider/model, request, response size and time, validation results, file list, writes and XcodeGen — with a running timer.
+- **Compiler + AI in About:** the About window states that the app is both a compiler workbench and an AI app builder.
 - Opens `.xcodeproj` or `.xcworkspace`, or scans a folder for projects.
 - Lists shared schemes with `xcodebuild -list -json`.
 - Supports **iPhone**, **iPad** and **Simulator** destinations.
@@ -96,10 +99,16 @@ That is macOS quarantine, not a corrupted app. After dragging **iOS Build Assist
 ### 🆕 New iOS Project
 
 <p align="center">
-  <img src="docs/screenshots/new-project.png" alt="New iOS Project window with app name, AI builder prompt, scaffold preview and XcodeGen status" width="860">
+  <img src="docs/screenshots/new-project.png" alt="New iOS Project window with the TipSplit example button, AI builder prompt, AI multi-file app preview, scaffold folders and XcodeGen status" width="860">
 </p>
 
-<p align="center"><sub><b>Create a project without Xcode.</b> Enter an app idea for the AI builder, or leave the prompt empty for the plain SwiftUI starter. The preview shows the generated app screen, bundle ID and scaffold folders before a single file is written.</sub></p>
+<p align="center"><sub><b>Create a project without Xcode.</b> Press <b>TipSplit example</b> for a short, low-token demo prompt, or type your own. The preview shows the generated app screen, bundle ID and scaffold folders before a single file is written.</sub></p>
+
+<p align="center">
+  <img src="docs/screenshots/agent-working.png" alt="New iOS Project window while the AI agent is working, with an animated AI agent badge, running timer, live Agent output log and spinner" width="860">
+</p>
+
+<p align="center"><sub><b>Follow the agent while it works.</b> The sparkle icon animates, the badge shows <b>AI agent working</b>, and the <b>Agent output</b> panel logs each step with timestamps: provider/model, endpoint, prompt size, response bytes and time, validation, file list, writes and XcodeGen.</sub></p>
 
 ### ⚙️ Settings — appearance &amp; AI provider (BYOK)
 
@@ -126,7 +135,9 @@ That is macOS quarantine, not a corrupted app. After dragging **iOS Build Assist
 </p>
 
 <p align="center">
-  <img src="docs/screenshots/about.png" alt="About iOS Build Assistant" width="360">
+  <img src="docs/screenshots/about.png" alt="About iOS Build Assistant showing Compiler + AI app builder and version" width="360">
+  <br>
+  <sub>About makes it clear this is a compiler workbench <b>and</b> an AI app builder.</sub>
 </p>
 
 ---
@@ -152,7 +163,8 @@ Click **New Project…** in the header, or press **⌘N** (File › New iOS Proj
 
 - **App name** — letters and numbers, starting with a letter, such as `MyApp`.
 - **Organization identifier** — reverse-DNS, such as `com.example`; the bundle ID is derived as `com.example.MyApp`.
-- **AI builder prompt** — describe the app you want. With a configured provider the button becomes **Create with AI**; the agent returns a multi-file SwiftUI app and the app validates and writes it into the scaffold. Leave the prompt empty for the plain starter.
+- **AI builder prompt** — describe the app you want, or press **TipSplit example** to fill the name and a short, low-token tip-calculator prompt. With a configured provider the button becomes **Create with AI**; the agent returns a multi-file SwiftUI app and the app validates and writes it into the scaffold. Leave the prompt empty for the plain starter.
+- **Agent output** — while the agent works, an animated sparkle icon and a live **Agent output** panel show provider/model, endpoint, request, response size and timing, validation, the file list, writes and XcodeGen, plus a running timer.
 - **Device support** — iPhone, iPad or iPhone + iPad (`TARGETED_DEVICE_FAMILY` 1, 2 or `1,2`).
 - **Minimum iOS** — deployment target for the generated app (default `18.0`).
 - **Location** — parent folder; the project is created in `<location>/<AppName>`. Existing folders are refused so nothing is overwritten.
@@ -301,7 +313,7 @@ The built app is at `.build/Build/Products/Release/iOS Build Assistant.app`. You
 The script regenerates the project, builds a universal Release app, verifies the ad-hoc signature, stages the app with an Applications symlink and volume icon, and creates and verifies:
 
 ```text
-dist/iOS-Build-Assistant-0.3.1.dmg
+dist/iOS-Build-Assistant-0.3.2.dmg
 ```
 
 ### Regenerate artwork
@@ -348,7 +360,7 @@ After configuring a provider in Settings, use the coding agent from Terminal:
   'A modern tip calculator with bill, tip percentage, people and a summary card.'
 ```
 
-The agent reads the same saved provider/model and protected token file as the GUI, writes the multi-file SwiftUI app into the scaffold folders and prints the generated file list. `--print-ai` shows the configured provider, base URL, model, token fingerprint, token-file path and permissions (never the key itself). The **Test Token** / **Test Endpoint** button and the agent are verified against a local mock OpenAI-compatible server; real calls go only to the provider you configure.
+The agent reads the same saved provider/model and protected token file as the GUI, writes the multi-file SwiftUI app into the scaffold folders, prints live progress lines as it works and prints the generated file list. `--print-ai` shows the configured provider, base URL, model, token fingerprint, token-file path and permissions (never the key itself). The **Test Token** / **Test Endpoint** button and the agent are verified against a local mock OpenAI-compatible server; real calls go only to the provider you configure.
 
 Check the Environment logic without opening the UI:
 
@@ -378,6 +390,7 @@ App/
   Setup.swift         required/optional tool checks and install actions
   AppWindows.swift    Help/About/New Project/Settings windows and attribution
   Appearance.swift    System/Light/Dark appearance store and app-wide application
+  AgentIcon.swift     animated sparkle icon shown while the coding agent works
   HelpView.swift      built-in Help topics
   Resources/          AppIcon, AccentColor
 Tests/

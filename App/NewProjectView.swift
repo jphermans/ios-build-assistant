@@ -23,6 +23,10 @@ extension Notification.Name {
     @State private var aiSettings = AISettingsStore.load()
     @State private var aiKey = ""
     @State private var activity: String?
+    @State private var agentOutput: [String] = []
+    @State private var agentStartedAt: Date?
+
+    private static let examplePrompt = "A modern tip calculator with bill amount, tip percentage chips, number of people and a summary card."
 
     private enum Field: Hashable {
         case name, organization, minimum, prompt
@@ -142,12 +146,20 @@ extension Notification.Name {
                 Text("Create a SwiftUI app and an Xcode project without opening Xcode.").foregroundStyle(.secondary)
             }
             Spacer()
-            Label(usingAI ? "AI agent" : "SwiftUI starter", systemImage: usingAI ? "sparkles" : "swift")
+            HStack(spacing: 6) {
+                if usingAI {
+                    AgentIcon(active: busy, size: 12)
+                } else {
+                    Image(systemName: "swift")
+                }
+                Text(usingAI ? (busy ? "AI agent working" : "AI agent") : "SwiftUI starter")
+            }
                 .font(.caption.weight(.medium))
                 .foregroundStyle(Color.accentColor)
                 .padding(.horizontal, 10)
                 .padding(.vertical, 6)
-                .background(Color.accentColor.opacity(0.12), in: Capsule())
+                .background(Color.accentColor.opacity(busy && usingAI ? 0.18 : 0.12), in: Capsule())
+                .animation(.easeInOut(duration: 0.25), value: busy)
         }
         .padding(.horizontal, 22)
         .padding(.vertical, 16)
@@ -194,6 +206,16 @@ extension Notification.Name {
     private var aiPanel: some View {
         panel("AI builder", icon: "sparkles") {
             VStack(alignment: .leading, spacing: 9) {
+                HStack(spacing: 8) {
+                    Text("Low-token demo").font(.caption).foregroundStyle(.secondary)
+                    Spacer(minLength: 4)
+                    Button { loadTipSplitExample() } label: {
+                        Label("TipSplit example", systemImage: "wand.and.stars")
+                    }
+                    .controlSize(.small)
+                    .disabled(busy)
+                    .help("Fill a short tip-calculator prompt — a small example that works well with low-cost models")
+                }
                 ZStack(alignment: .topLeading) {
                     if prompt.isEmpty {
                         Text("Describe the app you want, e.g. a tip calculator with bill total, tip %, split and a card summary.")
@@ -331,7 +353,7 @@ extension Notification.Name {
                     Divider().padding(.vertical, 2)
                     previewFact(icon: "iphone", text: "iOS \(previewMinimum)+")
                     previewFact(icon: "square.grid.2x2", text: devices.rawValue)
-                    previewFact(icon: "paintbrush", text: "SwiftUI starter")
+                    previewFact(icon: "paintbrush", text: usingAI ? "AI multi-file app" : "SwiftUI starter")
                     previewFact(icon: "shippingbox", text: "Version 0.1.0 (1)")
                 }
                 Spacer(minLength: 0)
@@ -339,6 +361,10 @@ extension Notification.Name {
             .padding(14)
             .frame(maxWidth: .infinity, alignment: .leading)
             .background(.primary.opacity(0.035), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+
+            if !agentOutput.isEmpty {
+                agentOutputPanel
+            }
 
             VStack(alignment: .leading, spacing: 7) {
                 Text("Files to create").font(.caption.weight(.semibold)).foregroundStyle(.secondary)
@@ -369,6 +395,79 @@ extension Notification.Name {
         .frame(maxWidth: .infinity, alignment: .leading)
         .background(.primary.opacity(0.042), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
         .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).strokeBorder(.primary.opacity(0.09)))
+    }
+
+    private var agentOutputPanel: some View {
+        VStack(alignment: .leading, spacing: 7) {
+            HStack(spacing: 6) {
+                HStack(spacing: 5) {
+                    AgentIcon(active: busy, size: 12)
+                    Text("Agent output").font(.caption.weight(.semibold)).foregroundStyle(.secondary)
+                }
+                if busy, let started = agentStartedAt {
+                    TimelineView(.periodic(from: Date(), by: 1)) { context in
+                        Text("· working \(Int(max(0, context.date.timeIntervalSince(started))))s")
+                            .font(.system(.caption, design: .monospaced))
+                            .foregroundStyle(.secondary)
+                    }
+                }
+                Spacer(minLength: 6)
+                if !busy {
+                    Button { agentOutput = [] } label: { Image(systemName: "xmark.circle") }
+                        .buttonStyle(.borderless)
+                        .controlSize(.small)
+                        .help("Clear agent output")
+                        .accessibilityLabel("Clear agent output")
+                }
+            }
+            ScrollViewReader { proxy in
+                ScrollView {
+                    LazyVStack(alignment: .leading, spacing: 2) {
+                        ForEach(Array(agentOutput.enumerated()), id: \.offset) { index, line in
+                            Text(line)
+                                .font(.system(size: 10.5, design: .monospaced))
+                                .foregroundStyle(isProblemLogLine(line) ? Color.orange : Color.primary.opacity(0.86))
+                                .textSelection(.enabled)
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                                .id(index)
+                        }
+                    }
+                    .padding(9)
+                }
+                .frame(height: 140)
+                .background(.primary.opacity(0.035), in: RoundedRectangle(cornerRadius: 9, style: .continuous))
+                .overlay(RoundedRectangle(cornerRadius: 9, style: .continuous).strokeBorder(.primary.opacity(0.09)))
+                .onChange(of: agentOutput.count) { _, _ in
+                    guard !agentOutput.isEmpty else { return }
+                    withAnimation(.easeOut(duration: 0.15)) {
+                        proxy.scrollTo(agentOutput.count - 1, anchor: .bottom)
+                    }
+                }
+            }
+        }
+    }
+
+    private func isProblemLogLine(_ line: String) -> Bool {
+        line.contains("rejected") || line.contains("Stopped:") || line.contains("Error")
+    }
+
+    private func loadTipSplitExample() {
+        name = "TipSplit"
+        prompt = Self.examplePrompt
+        errorMessage = nil
+    }
+
+    private func appendAgentOutput(_ raw: String) {
+        let start = agentStartedAt ?? Date()
+        let elapsed = String(format: "%5.1fs", max(0, Date().timeIntervalSince(start)))
+        for part in raw.components(separatedBy: .newlines) {
+            let line = part.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !line.isEmpty else { continue }
+            agentOutput.append("\(elapsed)  \(line)")
+        }
+        if agentOutput.count > 240 {
+            agentOutput.removeFirst(agentOutput.count - 240)
+        }
     }
 
     private var miniPhone: some View {
@@ -492,7 +591,7 @@ extension Notification.Name {
 
     private var footerState: (icon: String, color: Color, title: String, detail: String?) {
         if busy {
-            let detail = usingAI ? "The model is writing multiple Swift files. This can take a moment." : "Writing files and generating \(previewName).xcodeproj."
+            let detail = usingAI ? "Writing multiple Swift files — follow progress in Agent output on the right." : "Writing files and generating \(previewName).xcodeproj."
             return ("circle", .secondary, activity ?? "Creating project…", detail)
         }
         if let errorMessage {
@@ -634,17 +733,26 @@ extension Notification.Name {
         let settings = aiSettings
         let key = aiKey
         busy = true
+        agentOutput = []
+        agentStartedAt = Date()
+        appendAgentOutput("Starting coding agent for \(previewName)…")
+        appendAgentOutput("Target folder: \(request.folder.path)")
         activity = "Asking \(settings.provider.rawValue) to design your app…"
         focusedField = nil
         Task {
             do {
-                let files = try await CodingAgent.generate(request: request, prompt: idea, settings: settings, token: key)
+                let files = try await CodingAgent.generate(request: request, prompt: idea, settings: settings, token: key) { line in
+                    appendAgentOutput(line)
+                }
+                appendAgentOutput("Writing \(files.count) Swift files into the scaffold folders…")
                 activity = "Writing \(files.count) Swift files and generating \(previewName).xcodeproj…"
                 let created = try await Task.detached(priority: .userInitiated) {
                     try ProjectCreator().create(request, generatedFiles: files)
                 }.value
+                appendAgentOutput("XcodeGen created \(created.project.lastPathComponent) · scheme \(created.scheme).")
                 finish(.success(created))
             } catch {
+                appendAgentOutput("Stopped: \(error.localizedDescription)")
                 finish(.failure(error))
             }
         }
@@ -653,6 +761,7 @@ extension Notification.Name {
     private func finish(_ outcome: Result<CreatedProject, Error>) {
         busy = false
         activity = nil
+        agentStartedAt = nil
         switch outcome {
         case .success(let created):
             NotificationCenter.default.post(name: .openCreatedProject, object: created.project)

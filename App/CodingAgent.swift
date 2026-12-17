@@ -38,11 +38,20 @@ enum CodingAgent {
     private static let maxFiles = 16
     private static let maxTotalBytes = 200_000
 
-    static func generate(request: NewProjectRequest, prompt: String, settings: AISettings, token: String) async throws -> [AgentFile] {
+    static func generate(
+        request: NewProjectRequest,
+        prompt: String,
+        settings: AISettings,
+        token: String,
+        onOutput: (@MainActor (String) -> Void)? = nil
+    ) async throws -> [AgentFile] {
         let trimmedPrompt = prompt.trimmingCharacters(in: .whitespacesAndNewlines)
         guard trimmedPrompt.count >= 6 else {
             throw AgentError.invalidPrompt("Describe the app you want in a sentence or two.")
         }
+        await onOutput?("Provider: \(settings.provider.rawValue) · model: \(settings.trimmedModel)")
+        await onOutput?("Endpoint: \(settings.trimmedBaseURL)")
+        await onOutput?("Prompt: \(trimmedPrompt.count) characters — requesting a multi-file SwiftUI app…")
         let client = AgentClient()
         var messages: [AgentMessage] = [
             AgentMessage(role: .system, content: systemPrompt(for: request)),
@@ -50,11 +59,25 @@ enum CodingAgent {
         ]
         var lastFailure = ""
         for attempt in 0..<2 {
+            if attempt > 0 {
+                await onOutput?("Retrying with a correction prompt (attempt 2 of 2)…")
+            }
+            let started = Date()
             let raw = try await client.complete(messages: messages, settings: settings, token: token)
+            let elapsed = Date().timeIntervalSince(started)
+            let sizeKB = Double(raw.utf8.count) / 1024.0
+            await onOutput?(String(format: "Model responded — %.1f KB in %.1fs. Parsing and validating files…", sizeKB, elapsed))
             do {
-                return try parseFiles(raw, appName: request.name)
+                let files = try parseFiles(raw, appName: request.name)
+                await onOutput?("Validated \(files.count) Swift files using the scaffold folders:")
+                for file in files {
+                    let lines = file.contents.split(separator: "\n", omittingEmptySubsequences: false).count
+                    await onOutput?("  • \(file.path) — \(lines) lines")
+                }
+                return files
             } catch {
                 lastFailure = error.localizedDescription
+                await onOutput?("Response rejected: \(lastFailure)")
                 guard attempt == 0 else { break }
                 messages.append(AgentMessage(role: .assistant, content: String(raw.prefix(60_000))))
                 messages.append(AgentMessage(role: .user, content: "That response could not be used: \(lastFailure)\nReturn only a valid JSON object with a \"files\" array of {\"path\":\"...\",\"contents\":\"...\"} objects. Fix the issue and do not include Markdown fences or commentary."))
