@@ -10,7 +10,7 @@ private struct HelpTopic: Identifiable {
 private let topics: [HelpTopic] = [
     .init(id: "quick", icon: "play.circle", title: "Quick start", sections: [
         ("Build a project", [
-            "New Project… in the header (or File › New iOS Project, ⌘N) creates a new SwiftUI iOS project in a separate window.",
+            "New Project… in the header (or File › New iOS Project, ⌘N) creates a new SwiftUI iOS project in a separate window. Add an app idea to let the AI builder write a multi-file SwiftUI app, or leave the prompt empty for the plain starter.",
             "Check the Environment panel at the top first. It lists what is required to build and what is optional, and enables Review Build only when Xcode and the iOS SDK are ready.",
             "Open Project… selects a .xcodeproj or .xcworkspace. Scan Folder… looks inside the folder you pick; if it finds several projects, a picker lets you choose one.",
             "Choose one of the project’s shared schemes. Configuration defaults to Release, and the minimum iOS version is passed to the build as IPHONEOS_DEPLOYMENT_TARGET.",
@@ -28,9 +28,26 @@ private let topics: [HelpTopic] = [
         ("Create without Xcode", [
             "New Project… in the header (or File › New iOS Project, ⌘N) opens a separate window that asks for an app name, organization identifier, minimum iOS version, device support and a parent folder.",
             "The app name must use letters and numbers and start with a letter; the bundle ID is built as organization.appname. The project is created in a new folder named after the app; an existing folder is refused so nothing is overwritten.",
-            "Create Project writes a SwiftUI starter (App file, ContentView, AccentColor asset catalog, project.yml and .gitignore), runs xcodegen generate and opens the resulting .xcodeproj with its shared scheme loaded in Build & Install.",
+            "Create Project writes a scaffold: App/<AppName>App.swift and App/ContentView.swift, plus Models/, Views/, Components/, Store/ and Resources/Assets.xcassets, project.yml and .gitignore. It runs xcodegen generate, creates a shared scheme, closes the window and loads the .xcodeproj into Build & Install.",
             "XcodeGen is required only to create or regenerate projects; it is not needed to build existing apps. The preview panel shows whether it is installed and can run brew install xcodegen when Homebrew is available. Full Xcode and the iOS SDK are still required to compile and install the generated app.",
             "The new project starts at marketing version 0.1.0 and build 1, with iPhone/iPad orientations and a generated Info.plist. Add your own app icon and signing team in the project afterwards if you need them."
+        ])
+    ]),
+    .init(id: "ai", icon: "sparkles", title: "AI builder (BYOK)", sections: [
+        ("Configure a provider", [
+            "AI Settings… in the header (or the app menu › Settings…, ⌘,) opens the provider page. Choose a provider, edit its base URL if needed, type or pick a model, paste your API key and press Save.",
+            "Tokens are stored per provider in a protected file (owner-only 0600) at ~/Library/Application Support/iOS Build Assistant/ai-tokens.json. They are never written to UserDefaults, project files or logs. Use Clear to remove a stored token.",
+            "Test Connection sends a tiny request to verify the provider, model and key. Custom (OpenAI-compatible) endpoints work without a key for local servers such as Ollama or LM Studio."
+        ]),
+        ("Generate an app", [
+            "Open New Project…, enter the app name and organization, then add an app idea in the AI builder panel. Create with AI asks the selected model for a complete multi-file SwiftUI app.",
+            "The agent returns a root ContentView plus separate Models, Views, Components and Store files using modern iOS 18 SwiftUI patterns such as @Observable, @State and @Bindable, NavigationStack, ContentUnavailableView and LazyVStack. It never writes the @main entry point; the app supplies that.",
+            "Returned files are validated (Swift files only, safe relative paths, at least four files, App/ContentView.swift required and at least one file in Models/, Views/, Components/ or Store/), written into the scaffold, then XcodeGen generates the .xcodeproj and shared scheme.",
+            "Leave the prompt empty to keep the plain SwiftUI starter. If the first model response is unusable, the app retries once with a correction request and shows the error if it still fails."
+        ]),
+        ("What is sent", [
+            "Only when you create with AI or press Test Connection: your prompt, app name, bundle ID, minimum iOS version, device support and selected model are sent directly to the base URL you configured, using your key. No account or analytics service is involved.",
+            "The generated app is written locally and still has to be built by you in Build & Install with full Xcode and the iOS SDK."
         ])
     ]),
     .init(id: "setup", icon: "wrench.and.screwdriver", title: "Environment & tools", sections: [
@@ -91,7 +108,7 @@ private let topics: [HelpTopic] = [
     ]),
     .init(id: "privacy", icon: "lock.shield", title: "Privacy & shortcuts", sections: [
         ("Local tools and files", [
-            "The app runs local Xcode command-line tools (xcodebuild, simctl, devicectl and security). It has no account, analytics or network service of its own.",
+            "The app runs local Xcode command-line tools (xcodebuild, simctl, devicectl and security). It has no account or analytics. When you use the AI builder or Test Connection, it contacts only the provider and base URL configured in AI Settings, using your token from the protected token file.",
             "Project paths, team IDs and log text stay on this Mac. Profiles are copied into your local Xcode profiles folder only when you choose manual signing.",
             "The app does not change your Xcode project, scheme definitions, source files or certificates."
         ]),

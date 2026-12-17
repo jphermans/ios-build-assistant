@@ -1,0 +1,382 @@
+import Foundation
+
+enum AIAPIFormat {
+    case openAI
+    case anthropic
+    case google
+}
+
+enum AIProviderKind: String, CaseIterable, Identifiable, Codable {
+    case openAI = "OpenAI"
+    case anthropic = "Anthropic"
+    case google = "Google Gemini"
+    case openRouter = "OpenRouter"
+    case xAI = "xAI"
+    case groq = "Groq"
+    case custom = "Custom (OpenAI-compatible)"
+
+    var id: String { rawValue }
+
+    var apiFormat: AIAPIFormat {
+        switch self {
+        case .anthropic: return .anthropic
+        case .google: return .google
+        default: return .openAI
+        }
+    }
+
+    var defaultBaseURL: String {
+        switch self {
+        case .openAI: return "https://api.openai.com/v1"
+        case .anthropic: return "https://api.anthropic.com/v1"
+        case .google: return "https://generativelanguage.googleapis.com/v1beta"
+        case .openRouter: return "https://openrouter.ai/api/v1"
+        case .xAI: return "https://api.x.ai/v1"
+        case .groq: return "https://api.groq.com/openai/v1"
+        case .custom: return "http://localhost:11434/v1"
+        }
+    }
+
+    var defaultModel: String {
+        switch self {
+        case .openAI: return "gpt-4o-mini"
+        case .anthropic: return "claude-sonnet-4-20250514"
+        case .google: return "gemini-2.5-flash"
+        case .openRouter: return "openai/gpt-4o-mini"
+        case .xAI: return "grok-3-mini"
+        case .groq: return "llama-3.3-70b-versatile"
+        case .custom: return ""
+        }
+    }
+
+    var suggestedModels: [String] {
+        switch self {
+        case .openAI: return ["gpt-4o-mini", "gpt-4o", "gpt-4.1-mini", "gpt-4.1", "o4-mini"]
+        case .anthropic: return ["claude-sonnet-4-20250514", "claude-3-5-sonnet-latest", "claude-3-5-haiku-latest"]
+        case .google: return ["gemini-2.5-flash", "gemini-2.5-pro", "gemini-2.0-flash"]
+        case .openRouter: return ["openai/gpt-4o-mini", "openai/gpt-4o", "anthropic/claude-sonnet-4", "google/gemini-2.5-flash"]
+        case .xAI: return ["grok-3-mini", "grok-3"]
+        case .groq: return ["llama-3.3-70b-versatile", "llama-3.1-8b-instant", "qwen/qwen3-32b"]
+        case .custom: return []
+        }
+    }
+
+    var requiresKey: Bool { self != .custom }
+
+    var keyPlaceholder: String {
+        switch self {
+        case .anthropic: return "sk-ant-…"
+        case .google: return "AIza…"
+        case .custom: return "Optional for local servers"
+        default: return "sk-…"
+        }
+    }
+
+    var baseURLHint: String {
+        switch self {
+        case .anthropic: return "Anthropic Messages API base URL."
+        case .google: return "Gemini API base URL."
+        case .custom: return "Any OpenAI-compatible /chat/completions endpoint; key is optional."
+        default: return "OpenAI-compatible base URL, usually ending in /v1."
+        }
+    }
+}
+
+struct AISettings: Codable, Equatable {
+    var provider: AIProviderKind = .openAI
+    var baseURL: String = AIProviderKind.openAI.defaultBaseURL
+    var model: String = AIProviderKind.openAI.defaultModel
+
+    static let `default` = AISettings()
+
+    var trimmedBaseURL: String { baseURL.trimmingCharacters(in: .whitespacesAndNewlines) }
+    var trimmedModel: String { model.trimmingCharacters(in: .whitespacesAndNewlines) }
+
+    func validationError(token: String) -> String? {
+        if trimmedModel.isEmpty {
+            return provider == .custom ? "Enter a model ID for your endpoint." : "Enter a model ID."
+        }
+        guard let url = URL(string: trimmedBaseURL),
+              let scheme = url.scheme?.lowercased(),
+              ["http", "https"].contains(scheme),
+              let host = url.host(), !host.isEmpty else {
+            return "Enter a valid http(s) base URL."
+        }
+        if provider.requiresKey && token.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            return "Enter an API key for \(provider.rawValue)."
+        }
+        return nil
+    }
+}
+
+enum AISettingsStore {
+    private static let storageKey = "ai.provider.settings.v1"
+
+    static func load() -> AISettings {
+        guard let data = UserDefaults.standard.data(forKey: storageKey),
+              let settings = try? JSONDecoder().decode(AISettings.self, from: data) else {
+            return .default
+        }
+        return settings
+    }
+
+    static func save(_ settings: AISettings) {
+        guard let data = try? JSONEncoder().encode(settings) else { return }
+        UserDefaults.standard.set(data, forKey: storageKey)
+    }
+
+    static func apiKey(for settings: AISettings) -> String {
+        AITokenStore.read(account: settings.provider.rawValue) ?? ""
+    }
+}
+
+enum AITokenStore {
+    private static let folderName = "iOS Build Assistant"
+    private static let fileName = "ai-tokens.json"
+
+    static var fileURL: URL {
+        let base = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first
+            ?? FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Library/Application Support", isDirectory: true)
+        return base.appendingPathComponent(folderName, isDirectory: true).appendingPathComponent(fileName, isDirectory: false)
+    }
+
+    static func read(account: String) -> String? {
+        loadAll()[account]
+    }
+
+    @discardableResult
+    static func save(_ key: String, account: String) -> Bool {
+        var tokens = loadAll()
+        let value = key.trimmingCharacters(in: .whitespacesAndNewlines)
+        if value.isEmpty {
+            tokens.removeValue(forKey: account)
+        } else {
+            tokens[account] = value
+        }
+        return saveAll(tokens)
+    }
+
+    static func delete(account: String) {
+        var tokens = loadAll()
+        if tokens.removeValue(forKey: account) != nil {
+            _ = saveAll(tokens)
+        }
+    }
+
+    static func fingerprint(_ key: String) -> String? {
+        let trimmed = key.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return nil }
+        return String(trimmed.suffix(4))
+    }
+
+    static var filePermissions: String? {
+        guard let attributes = try? FileManager.default.attributesOfItem(atPath: fileURL.path),
+              let permissions = attributes[.posixPermissions] as? NSNumber else { return nil }
+        return String(format: "%04o", permissions.intValue)
+    }
+
+    private static func loadAll() -> [String: String] {
+        guard let data = try? Data(contentsOf: fileURL),
+              let tokens = try? JSONDecoder().decode([String: String].self, from: data) else { return [:] }
+        return tokens
+    }
+
+    private static func saveAll(_ tokens: [String: String]) -> Bool {
+        let fm = FileManager.default
+        let directory = fileURL.deletingLastPathComponent()
+        do {
+            try fm.createDirectory(at: directory, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
+            try? fm.setAttributes([.posixPermissions: 0o700], ofItemAtPath: directory.path)
+            let data = try JSONEncoder().encode(tokens)
+            try data.write(to: fileURL, options: .atomic)
+            try fm.setAttributes([.posixPermissions: 0o600], ofItemAtPath: fileURL.path)
+            return true
+        } catch {
+            return false
+        }
+    }
+}
+
+enum AgentRole: String {
+    case system
+    case user
+    case assistant
+}
+
+struct AgentMessage {
+    let role: AgentRole
+    let content: String
+}
+
+enum AgentError: LocalizedError {
+    case configuration(String)
+    case http(String)
+    case invalidPrompt(String)
+    case invalidResponse(String)
+
+    var errorDescription: String? {
+        switch self {
+        case .configuration(let message), .http(let message), .invalidPrompt(let message), .invalidResponse(let message):
+            return message
+        }
+    }
+}
+
+struct AgentClient {
+    private let session: URLSession
+
+    init(session: URLSession? = nil) {
+        if let session {
+            self.session = session
+        } else {
+            let configuration = URLSessionConfiguration.default
+            configuration.timeoutIntervalForRequest = 120
+            configuration.timeoutIntervalForResource = 180
+            self.session = URLSession(configuration: configuration)
+        }
+    }
+
+    func complete(messages: [AgentMessage], settings: AISettings, token: String, maxOutputTokens: Int? = nil) async throws -> String {
+        let key = token.trimmingCharacters(in: .whitespacesAndNewlines)
+        if let issue = settings.validationError(token: key) {
+            throw AgentError.configuration(issue)
+        }
+        let base = settings.trimmedBaseURL
+        switch settings.provider.apiFormat {
+        case .openAI:
+            return try await completeOpenAI(messages: messages, settings: settings, base: base, key: key, maxOutputTokens: maxOutputTokens)
+        case .anthropic:
+            return try await completeAnthropic(messages: messages, settings: settings, base: base, key: key, maxOutputTokens: maxOutputTokens)
+        case .google:
+            return try await completeGoogle(messages: messages, settings: settings, base: base, key: key, maxOutputTokens: maxOutputTokens)
+        }
+    }
+
+    private func endpoint(_ base: String, _ path: String) throws -> URL {
+        let trimmed = base.hasSuffix("/") ? String(base.dropLast()) : base
+        guard let url = URL(string: trimmed + "/" + path) else {
+            throw AgentError.configuration("Enter a valid base URL.")
+        }
+        return url
+    }
+
+    private func send(_ request: URLRequest) async throws -> Data {
+        do {
+            let (data, response) = try await session.data(for: request)
+            guard let http = response as? HTTPURLResponse else {
+                throw AgentError.http("The provider returned an unexpected response.")
+            }
+            guard (200..<300).contains(http.statusCode) else {
+                throw AgentError.http(Self.errorMessage(from: data, status: http.statusCode))
+            }
+            return data
+        } catch let error as AgentError {
+            throw error
+        } catch {
+            throw AgentError.http("Could not reach the provider: \(error.localizedDescription)")
+        }
+    }
+
+    private func makeRequest(url: URL, headers: [String: String], body: [String: Any]) throws -> URLRequest {
+        var request = URLRequest(url: url)
+        request.httpMethod = "POST"
+        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        request.setValue("application/json", forHTTPHeaderField: "Accept")
+        for (name, value) in headers { request.setValue(value, forHTTPHeaderField: name) }
+        request.httpBody = try JSONSerialization.data(withJSONObject: body)
+        return request
+    }
+
+    private func completeOpenAI(messages: [AgentMessage], settings: AISettings, base: String, key: String, maxOutputTokens: Int?) async throws -> String {
+        let url = try endpoint(base, "chat/completions")
+        var headers: [String: String] = [:]
+        if !key.isEmpty { headers["Authorization"] = "Bearer \(key)" }
+        if settings.provider == .openRouter {
+            headers["HTTP-Referer"] = "https://github.com/jphermans/ios-build-assistant"
+            headers["X-Title"] = "iOS Build Assistant"
+        }
+        var payload: [String: Any] = [
+            "model": settings.trimmedModel,
+            "messages": messages.map { ["role": $0.role.rawValue, "content": $0.content] },
+        ]
+        if let maxOutputTokens { payload["max_tokens"] = maxOutputTokens }
+        let data = try await send(try makeRequest(url: url, headers: headers, body: payload))
+        guard let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+              let choices = json["choices"] as? [[String: Any]],
+              let message = choices.first?["message"] as? [String: Any] else {
+            throw AgentError.invalidResponse("The provider returned an unexpected response.")
+        }
+        if let text = message["content"] as? String, !text.isEmpty { return text }
+        if let parts = message["content"] as? [[String: Any]] {
+            let text = parts.compactMap { $0["text"] as? String }.joined()
+            if !text.isEmpty { return text }
+        }
+        throw AgentError.invalidResponse("The provider returned an empty message.")
+    }
+
+    private func completeAnthropic(messages: [AgentMessage], settings: AISettings, base: String, key: String, maxOutputTokens: Int?) async throws -> String {
+        let url = try endpoint(base, "messages")
+        let system = messages.filter { $0.role == .system }.map(\.content).joined(separator: "\n\n")
+        let turns = messages.filter { $0.role != .system }.map { message -> [String: Any] in
+            ["role": message.role == .assistant ? "assistant" : "user", "content": message.content]
+        }
+        var payload: [String: Any] = [
+            "model": settings.trimmedModel,
+            "max_tokens": maxOutputTokens ?? 8192,
+            "messages": turns,
+        ]
+        if !system.isEmpty { payload["system"] = system }
+        let headers = ["x-api-key": key, "anthropic-version": "2023-06-01"]
+        let data = try await send(try makeRequest(url: url, headers: headers, body: payload))
+        guard let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+              let blocks = json["content"] as? [[String: Any]] else {
+            throw AgentError.invalidResponse("The provider returned an unexpected response.")
+        }
+        let text = blocks.compactMap { block -> String? in
+            guard block["type"] as? String == "text" else { return nil }
+            return block["text"] as? String
+        }.joined()
+        if !text.isEmpty { return text }
+        throw AgentError.invalidResponse("The provider returned an empty message.")
+    }
+
+    private func completeGoogle(messages: [AgentMessage], settings: AISettings, base: String, key: String, maxOutputTokens: Int?) async throws -> String {
+        let rawModel = settings.trimmedModel.hasPrefix("models/") ? String(settings.trimmedModel.dropFirst("models/".count)) : settings.trimmedModel
+        let encodedModel = rawModel.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? rawModel
+        let url = try endpoint(base, "models/\(encodedModel):generateContent")
+        let system = messages.filter { $0.role == .system }.map(\.content).joined(separator: "\n\n")
+        let turns = messages.filter { $0.role != .system }.map { message -> [String: Any] in
+            ["role": message.role == .assistant ? "model" : "user", "parts": [["text": message.content]]]
+        }
+        var payload: [String: Any] = ["contents": turns]
+        if !system.isEmpty { payload["systemInstruction"] = ["parts": [["text": system]]] }
+        if let maxOutputTokens { payload["generationConfig"] = ["maxOutputTokens": maxOutputTokens] }
+        let headers = ["x-goog-api-key": key]
+        let data = try await send(try makeRequest(url: url, headers: headers, body: payload))
+        guard let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else {
+            throw AgentError.invalidResponse("The provider returned an unexpected response.")
+        }
+        if let candidates = json["candidates"] as? [[String: Any]],
+           let content = candidates.first?["content"] as? [String: Any],
+           let parts = content["parts"] as? [[String: Any]] {
+            let text = parts.compactMap { $0["text"] as? String }.joined()
+            if !text.isEmpty { return text }
+        }
+        if let feedback = json["promptFeedback"] as? [String: Any], let reason = feedback["blockReason"] as? String {
+            throw AgentError.invalidResponse("The provider blocked the prompt: \(reason).")
+        }
+        throw AgentError.invalidResponse("The provider returned an empty message.")
+    }
+
+    private static func errorMessage(from data: Data, status: Int) -> String {
+        if let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any] {
+            if let error = json["error"] as? [String: Any], let message = error["message"] as? String {
+                return "Provider error (\(status)): \(message)"
+            }
+            if let message = json["error"] as? String { return "Provider error (\(status)): \(message)" }
+            if let message = json["message"] as? String { return "Provider error (\(status)): \(message)" }
+        }
+        let raw = String(decoding: data.prefix(400), as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines)
+        return raw.isEmpty ? "Provider returned HTTP \(status)." : "Provider returned HTTP \(status): \(raw)"
+    }
+}

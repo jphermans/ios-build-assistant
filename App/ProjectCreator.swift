@@ -67,7 +67,7 @@ struct CreatedProject {
 struct ProjectCreator {
     var log: (String) -> Void = { _ in }
 
-    func create(_ request: NewProjectRequest) throws -> CreatedProject {
+    func create(_ request: NewProjectRequest, generatedFiles: [AgentFile]? = nil) throws -> CreatedProject {
         let fm = FileManager.default
         if let issue = request.validationError(fileManager: fm) { throw BuildError(issue) }
         guard SetupChecker.xcodegenVersion() != nil else {
@@ -75,16 +75,37 @@ struct ProjectCreator {
         }
         let folder = request.folder
         let appFolder = folder.appendingPathComponent(request.name, isDirectory: true)
-        let assets = appFolder.appendingPathComponent("Assets.xcassets", isDirectory: true)
+        let codeFolder = appFolder.appendingPathComponent("App", isDirectory: true)
+        let modelsFolder = appFolder.appendingPathComponent("Models", isDirectory: true)
+        let viewsFolder = appFolder.appendingPathComponent("Views", isDirectory: true)
+        let componentsFolder = appFolder.appendingPathComponent("Components", isDirectory: true)
+        let storeFolder = appFolder.appendingPathComponent("Store", isDirectory: true)
+        let resourcesFolder = appFolder.appendingPathComponent("Resources", isDirectory: true)
+        let assets = resourcesFolder.appendingPathComponent("Assets.xcassets", isDirectory: true)
         let accent = assets.appendingPathComponent("AccentColor.colorset", isDirectory: true)
         do {
             try fm.createDirectory(at: accent, withIntermediateDirectories: true)
+            for scaffold in [codeFolder, modelsFolder, viewsFolder, componentsFolder, storeFolder, resourcesFolder] {
+                try fm.createDirectory(at: scaffold, withIntermediateDirectories: true)
+            }
             try write(templateSpec(request), to: folder.appendingPathComponent("project.yml"))
             try write(gitignore, to: folder.appendingPathComponent(".gitignore"))
-            try write(starterApp(request), to: appFolder.appendingPathComponent("\(request.name)App.swift"))
-            try write(contentView(request), to: appFolder.appendingPathComponent("ContentView.swift"))
+            try write(starterApp(request), to: codeFolder.appendingPathComponent("\(request.name)App.swift"))
+            try write(contentView(request), to: codeFolder.appendingPathComponent("ContentView.swift"))
             try write(assetsContents, to: assets.appendingPathComponent("Contents.json"))
             try write(accentContents, to: accent.appendingPathComponent("Contents.json"))
+            if let generatedFiles {
+                let root = appFolder.standardizedFileURL.path + "/"
+                for file in generatedFiles {
+                    let target = appFolder.appendingPathComponent(file.path).standardizedFileURL
+                    guard target.path.hasPrefix(root), file.path != "App/\(request.name)App.swift" else {
+                        throw BuildError("The model returned an unsafe file path: \(file.path).")
+                    }
+                    try fm.createDirectory(at: target.deletingLastPathComponent(), withIntermediateDirectories: true)
+                    try write(file.contents, to: target)
+                }
+                log("AI-generated files: \(generatedFiles.map(\.path).joined(separator: ", "))\n")
+            }
         } catch {
             throw BuildError("Could not write the new project: \(error.localizedDescription)")
         }

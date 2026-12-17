@@ -19,18 +19,28 @@ extension Notification.Name {
     @State private var xcodegenVersion: String?
     @State private var xcodegenBusy = false
     @State private var brewPath: String?
+    @State private var prompt = ""
+    @State private var aiSettings = AISettingsStore.load()
+    @State private var aiKey = ""
+    @State private var activity: String?
 
     private enum Field: Hashable {
-        case name, organization, minimum
+        case name, organization, minimum, prompt
     }
 
     private var request: NewProjectRequest {
         NewProjectRequest(name: name, organization: organization, minimum: minimum, devices: devices, destination: destination)
     }
 
+    private var trimmedPrompt: String { prompt.trimmingCharacters(in: .whitespacesAndNewlines) }
+    private var usingAI: Bool { !trimmedPrompt.isEmpty }
+    private var aiReady: Bool { aiSettings.validationError(token: aiKey) == nil }
     private var issue: String? { request.validationError() }
     private var xcodegenReady: Bool { xcodegenVersion != nil }
-    private var canCreate: Bool { !busy && !xcodegenBusy && !checkingTools && xcodegenReady && issue == nil }
+    private var canCreate: Bool {
+        !busy && !xcodegenBusy && !checkingTools && xcodegenReady && issue == nil &&
+        (!usingAI || (aiReady && trimmedPrompt.count >= 6))
+    }
 
     private var canvas: Color {
         appearance == .dark ? Color(red: 17/255.0, green: 23/255.0, blue: 31/255.0) : Color(red: 235/255.0, green: 240/255.0, blue: 247/255.0)
@@ -63,9 +73,15 @@ extension Notification.Name {
         ├── project.yml
         ├── .gitignore
         └── \(previewName)/
-            ├── \(previewName)App.swift
-            ├── ContentView.swift
-            └── Assets.xcassets/
+            ├── App/
+            │   ├── \(previewName)App.swift
+            │   └── ContentView.swift
+            ├── Models/
+            ├── Views/
+            ├── Components/
+            ├── Store/
+            └── Resources/
+                └── Assets.xcassets/
         """
     }
 
@@ -77,6 +93,7 @@ extension Notification.Name {
                 ScrollView {
                     VStack(alignment: .leading, spacing: 14) {
                         projectPanel
+                        aiPanel
                         targetPanel
                         locationPanel
                     }.padding(16)
@@ -94,13 +111,19 @@ extension Notification.Name {
         .background(canvas)
         .task {
             refreshTools()
+            refreshAI()
             focusedField = .name
+        }
+        .onReceive(NotificationCenter.default.publisher(for: .aiSettingsChanged)) { _ in
+            refreshAI()
+            errorMessage = nil
         }
         .onChange(of: name) { errorMessage = nil }
         .onChange(of: organization) { errorMessage = nil }
         .onChange(of: minimum) { errorMessage = nil }
         .onChange(of: devices) { errorMessage = nil }
         .onChange(of: destination) { errorMessage = nil }
+        .onChange(of: prompt) { errorMessage = nil }
     }
 
     private var header: some View {
@@ -119,7 +142,7 @@ extension Notification.Name {
                 Text("Create a SwiftUI app and an Xcode project without opening Xcode.").foregroundStyle(.secondary)
             }
             Spacer()
-            Label("SwiftUI starter", systemImage: "swift")
+            Label(usingAI ? "AI agent" : "SwiftUI starter", systemImage: usingAI ? "sparkles" : "swift")
                 .font(.caption.weight(.medium))
                 .foregroundStyle(Color.accentColor)
                 .padding(.horizontal, 10)
@@ -167,6 +190,62 @@ extension Notification.Name {
             }
         }
     }
+
+    private var aiPanel: some View {
+        panel("AI builder", icon: "sparkles") {
+            VStack(alignment: .leading, spacing: 9) {
+                ZStack(alignment: .topLeading) {
+                    if prompt.isEmpty {
+                        Text("Describe the app you want, e.g. a tip calculator with bill total, tip %, split and a card summary.")
+                            .font(.callout)
+                            .foregroundStyle(.tertiary)
+                            .padding(.horizontal, 8)
+                            .padding(.vertical, 9)
+                            .allowsHitTesting(false)
+                    }
+                    TextEditor(text: $prompt)
+                        .font(.callout)
+                        .scrollContentBackground(.hidden)
+                        .padding(4)
+                        .accessibilityLabel("App idea prompt")
+                        .focused($focusedField, equals: .prompt)
+                }
+                .frame(height: 88)
+                .background(.primary.opacity(0.04), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+                .overlay(RoundedRectangle(cornerRadius: 8, style: .continuous).strokeBorder(.primary.opacity(0.10)))
+
+                HStack(alignment: .top, spacing: 7) {
+                    Image(systemName: aiReady ? "checkmark.circle.fill" : "exclamationmark.triangle.fill")
+                        .foregroundStyle(aiReady ? Color.green : Color.orange)
+                        .font(.system(size: 12, weight: .semibold))
+                        .frame(width: 15, height: 16)
+                    VStack(alignment: .leading, spacing: 1) {
+                        Text(aiTitle).font(.caption.weight(.semibold))
+                        Text(aiDetail).font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                    }
+                    Spacer(minLength: 4)
+                    Button("AI Settings…") { AppWindows.showSettings() }
+                        .controlSize(.small)
+                }
+            }
+        }
+    }
+
+    private var aiTitle: String {
+        if aiReady { return "\(aiSettings.provider.rawValue) · \(aiSettings.trimmedModel)" }
+        return "AI provider not ready"
+    }
+
+    private var aiDetail: String {
+        if let issue = aiSettings.validationError(token: aiKey) {
+            return issue + " Open AI Settings to choose a provider, model and key."
+        }
+        if usingAI {
+            return "The agent will write App/ContentView plus separate Models, Views, Components and Store files using modern iOS 18 SwiftUI."
+        }
+        return "Enter an idea to generate a multi-file app, or leave empty for the starter. Tokens stay in a protected file."
+    }
+
 
     private var targetPanel: some View {
         panel("Target", icon: "iphone.and.ipad") {
@@ -271,6 +350,12 @@ extension Notification.Name {
                     .padding(11)
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .background(.primary.opacity(0.035), in: RoundedRectangle(cornerRadius: 9, style: .continuous))
+                if usingAI {
+                    Label("The agent will replace App/ContentView.swift and write more Swift files into Models/, Views/, Components/ and Store/.", systemImage: "sparkles")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
             }
 
             generatorStatus
@@ -371,7 +456,7 @@ extension Notification.Name {
             Button("Cancel") { AppWindows.closeWindow("newProject") }
                 .keyboardShortcut(.cancelAction)
                 .disabled(busy)
-            Button(busy ? "Creating…" : "Create Project") { createProject() }
+            Button(busy ? "Creating…" : (usingAI ? "Create with AI" : "Create Project")) { createProject() }
                 .buttonStyle(.borderedProminent)
                 .keyboardShortcut(.defaultAction)
                 .disabled(!canCreate)
@@ -407,7 +492,8 @@ extension Notification.Name {
 
     private var footerState: (icon: String, color: Color, title: String, detail: String?) {
         if busy {
-            return ("circle", .secondary, "Creating project…", "Writing files and generating \(previewName).xcodeproj.")
+            let detail = usingAI ? "The model is writing multiple Swift files. This can take a moment." : "Writing files and generating \(previewName).xcodeproj."
+            return ("circle", .secondary, activity ?? "Creating project…", detail)
         }
         if let errorMessage {
             return ("exclamationmark.triangle.fill", .orange, errorMessage, nil)
@@ -423,6 +509,15 @@ extension Notification.Name {
         }
         if let issue {
             return ("circle", .secondary, issue, nil)
+        }
+        if usingAI && trimmedPrompt.count < 6 {
+            return ("circle", .secondary, "Describe the app a bit more", "Use at least a short sentence so the agent knows what to build.")
+        }
+        if usingAI && !aiReady {
+            return ("exclamationmark.triangle.fill", .orange, "AI provider not ready", aiSettings.validationError(token: aiKey) ?? "Open AI Settings to configure it.")
+        }
+        if usingAI {
+            return ("checkmark.circle.fill", .green, "Ready to create \(previewName) with AI", "\(aiSettings.provider.rawValue) · \(aiSettings.trimmedModel) writes the Swift files, then XcodeGen creates the project.")
         }
         return ("checkmark.circle.fill", .green, "Ready to create \(previewName).xcodeproj", "The new project opens in Build & Install when it is ready.")
     }
@@ -503,6 +598,13 @@ extension Notification.Name {
         }
     }
 
+    private func refreshAI() {
+        let settings = AISettingsStore.load()
+        let key = AITokenStore.read(account: settings.provider.rawValue) ?? ""
+        aiSettings = settings
+        aiKey = key
+    }
+
     private func createProject() {
         errorMessage = nil
         let request = request
@@ -510,20 +612,53 @@ extension Notification.Name {
             errorMessage = issue
             return
         }
-        busy = true
-        focusedField = nil
-        DispatchQueue.global(qos: .userInitiated).async {
-            let outcome = Result { try ProjectCreator().create(request) }
-            DispatchQueue.main.async {
-                busy = false
-                switch outcome {
-                case .success(let created):
-                    NotificationCenter.default.post(name: .openCreatedProject, object: created.project)
-                    AppWindows.closeWindow("newProject")
-                case .failure(let error):
-                    errorMessage = error.localizedDescription
-                }
+        let idea = trimmedPrompt
+        if idea.isEmpty {
+            busy = true
+            activity = "Creating project…"
+            focusedField = nil
+            DispatchQueue.global(qos: .userInitiated).async {
+                let outcome = Result { try ProjectCreator().create(request) }
+                DispatchQueue.main.async { finish(outcome) }
             }
+            return
+        }
+        guard idea.count >= 6 else {
+            errorMessage = "Describe the app a bit more so the agent knows what to build."
+            return
+        }
+        guard aiReady else {
+            errorMessage = aiSettings.validationError(token: aiKey) ?? "Configure an AI provider in AI Settings."
+            return
+        }
+        let settings = aiSettings
+        let key = aiKey
+        busy = true
+        activity = "Asking \(settings.provider.rawValue) to design your app…"
+        focusedField = nil
+        Task {
+            do {
+                let files = try await CodingAgent.generate(request: request, prompt: idea, settings: settings, token: key)
+                activity = "Writing \(files.count) Swift files and generating \(previewName).xcodeproj…"
+                let created = try await Task.detached(priority: .userInitiated) {
+                    try ProjectCreator().create(request, generatedFiles: files)
+                }.value
+                finish(.success(created))
+            } catch {
+                finish(.failure(error))
+            }
+        }
+    }
+
+    private func finish(_ outcome: Result<CreatedProject, Error>) {
+        busy = false
+        activity = nil
+        switch outcome {
+        case .success(let created):
+            NotificationCenter.default.post(name: .openCreatedProject, object: created.project)
+            AppWindows.closeWindow("newProject")
+        case .failure(let error):
+            errorMessage = error.localizedDescription
         }
     }
 }

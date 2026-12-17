@@ -14,7 +14,7 @@
 
 <p align="center">
   <b>Create, archive, sign, export and install iOS / iPadOS apps from a clean macOS window — without opening Xcode.</b><br>
-  A native SwiftUI front end for <code>xcodebuild</code>, <code>simctl</code> and <code>devicectl</code>, with a separate New Project window for SwiftUI starters.
+  A native SwiftUI front end for <code>xcodebuild</code>, <code>simctl</code> and <code>devicectl</code>, with a prompt-to-app coding agent and bring-your-own-key AI settings.
 </p>
 
 ---
@@ -73,7 +73,8 @@ That is macOS quarantine, not a corrupted app. After dragging **iOS Build Assist
 | :--- | :--- | :--- | :--- | :--- |
 | Required vs optional tools, with inline install actions | Release / Debug, configurable minimum iOS version | Automatic team signing or manual `.mobileprovision` profiles | Development, Ad Hoc or App Store Connect `.ipa` | Simulator with `simctl`, paired devices with `devicectl` |
 
-- **New Project…** creates a SwiftUI starter and an `.xcodeproj` in a separate window, then loads it for building.
+- **New Project…** creates a SwiftUI scaffold — `App/`, `Models/`, `Views/`, `Components/`, `Store/`, `Resources/` — and an `.xcodeproj` in a separate window, then loads it for building.
+- **AI builder (BYOK):** add an app idea and a coding agent writes a multi-file SwiftUI app using your own provider, model and API key. Tokens live in a protected owner-only file.
 - Opens `.xcodeproj` or `.xcworkspace`, or scans a folder for projects.
 - Lists shared schemes with `xcodebuild -list -json`.
 - Supports **iPhone**, **iPad** and **Simulator** destinations.
@@ -86,18 +87,26 @@ That is macOS quarantine, not a corrupted app. After dragging **iOS Build Assist
 ## 📸 Screenshots
 
 <p align="center">
-  <img src="docs/screenshots/main.png" alt="iOS Build Assistant main window showing a completed simulator build for MyApp" width="900">
+  <img src="docs/screenshots/main.png" alt="iOS Build Assistant main window showing a completed simulator build for the AI-generated TipSplit app" width="900">
 </p>
 
-<p align="center"><sub><b>Build completed.</b> A real simulator build of <code>MyApp</code> — created in the New Project window above — with the live log, output folder and success state.</sub></p>
+<p align="center"><sub><b>Build completed.</b> <code>TipSplit</code> — generated from a prompt by the coding agent, then archived for Simulator in Build &amp; Install with the live log and success state.</sub></p>
 
 ### 🆕 New iOS Project
 
 <p align="center">
-  <img src="docs/screenshots/new-project.png" alt="New iOS Project window with app name, organization identifier, target settings, location, preview and XcodeGen status" width="860">
+  <img src="docs/screenshots/new-project.png" alt="New iOS Project window with app name, AI builder prompt, scaffold preview and XcodeGen status" width="860">
 </p>
 
-<p align="center"><sub><b>Create a project without Xcode.</b> Name, bundle ID, device support, minimum iOS and destination are previewed before a single file is written. The app writes a SwiftUI starter, runs XcodeGen and loads <code>MyApp.xcodeproj</code> into Build &amp; Install.</sub></p>
+<p align="center"><sub><b>Create a project without Xcode.</b> Enter an app idea for the AI builder, or leave the prompt empty for the plain SwiftUI starter. The preview shows the generated app screen, bundle ID and scaffold folders before a single file is written.</sub></p>
+
+### 🤖 AI Settings (BYOK)
+
+<p align="center">
+  <img src="docs/screenshots/settings.png" alt="AI Settings window with provider picker, base URL, model, masked API key and protected token-file status" width="760">
+</p>
+
+<p align="center"><sub><b>Bring your own key.</b> Choose OpenAI, Anthropic, Google Gemini, OpenRouter, xAI, Groq or any OpenAI-compatible endpoint; pick or type a model; store your token in a protected owner-only file and test the connection.</sub></p>
 
 ### 🧰 Environment check
 
@@ -122,21 +131,54 @@ That is macOS quarantine, not a corrupted app. After dragging **iOS Build Assist
 
 ## 🚀 How to use
 
-### 1. Create a new project (optional)
+### 1. Configure an AI provider (optional, BYOK)
+
+AI is optional. To let the coding agent write an app from a prompt, open **AI Settings…** in the header or **Settings…** in the app menu (**⌘,**):
+
+- **Provider** — OpenAI, Anthropic, Google Gemini, OpenRouter, xAI, Groq or **Custom (OpenAI-compatible)** for local servers / proxies.
+- **Base URL** — prefilled for the selected provider and editable; for custom endpoints it accepts any OpenAI-compatible URL.
+- **Model** — type any model ID or pick one from the provider’s suggestions menu.
+- **API key** — paste your own key. It is stored per provider in a **protected token file** (`~/Library/Application Support/iOS Build Assistant/ai-tokens.json`, owner-only permissions `0600`, directory `0700`), never in UserDefaults, project files or logs. Use the eye button to reveal, **Clear** to remove, and **Test Connection** to verify provider, model and key.
+- **Save** stores the non-secret provider/model/base URL and posts a change notification so an open New Project window updates immediately.
+
+Custom endpoints work without a key for local servers such as Ollama or LM Studio. No key is needed until you actually use the AI builder or press Test Connection.
+
+### 2. Create a new project (optional)
 
 Click **New Project…** in the header, or press **⌘N** (File › New iOS Project). This opens a separate window, not a panel in the build form:
 
 - **App name** — letters and numbers, starting with a letter, such as `MyApp`.
 - **Organization identifier** — reverse-DNS, such as `com.example`; the bundle ID is derived as `com.example.MyApp`.
+- **AI builder prompt** — describe the app you want. With a configured provider the button becomes **Create with AI**; the agent returns a multi-file SwiftUI app and the app validates and writes it into the scaffold. Leave the prompt empty for the plain starter.
 - **Device support** — iPhone, iPad or iPhone + iPad (`TARGETED_DEVICE_FAMILY` 1, 2 or `1,2`).
 - **Minimum iOS** — deployment target for the generated app (default `18.0`).
 - **Location** — parent folder; the project is created in `<location>/<AppName>`. Existing folders are refused so nothing is overwritten.
 
-The preview panel shows the generated app screen and file layout before you commit. **Create Project** writes a SwiftUI starter, `Assets.xcassets/AccentColor.colorset`, `project.yml`, `.gitignore` and runs `xcodegen generate`. It creates a shared scheme, starts the app at version `0.1.0` (build 1), closes the window and loads the new `.xcodeproj` into Build & Install.
+Every project is created with this scaffold:
+
+```text
+MyApp/
+├── project.yml
+├── .gitignore
+└── MyApp/
+    ├── App/
+    │   ├── MyAppApp.swift       # entry point (provided by the app)
+    │   └── ContentView.swift    # root view
+    ├── Models/                  # value types, enums, sample data
+    ├── Views/                   # feature screens
+    ├── Components/              # reusable rows, cards, chips
+    ├── Store/                   # @Observable state holders
+    └── Resources/
+        └── Assets.xcassets/     # AccentColor
+```
+
+With **Create with AI**, the agent returns a root `App/ContentView.swift` plus separate files in `Models/`, `Views/`, `Components/` and `Store/` using modern iOS 18 SwiftUI (`@Observable`, `@State`/`@Bindable`, `NavigationStack`, `ContentUnavailableView`, etc.). The app validates every path (Swift files only, no traversal, no second `@main`, at least four files and uses the scaffold folders), writes the files, runs `xcodegen generate` and loads the new project. If the model’s first response is unusable, it retries once with a correction message. AI-generated code is model output — review it and build it in Build & Install.
+
+The plain starter begins at version `0.1.0` (build 1). **Create Project** writes the scaffold, `project.yml` and `.gitignore`, runs `xcodegen generate`, creates a shared scheme, closes the window and loads the new `.xcodeproj` into Build & Install.
 
 XcodeGen is required only to create or regenerate projects — it is not needed to build existing apps. If it is missing, the preview panel shows an **Install** action when Homebrew is available. Full Xcode and the iOS SDK are still required to compile the generated app.
 
-### 2. Check the Environment panel
+### 3. Check the Environment panel
 
 The first panel at the top lists what your Mac has:
 
@@ -145,13 +187,13 @@ The first panel at the top lists what your Mac has:
 
 When everything required is ready, the panel collapses to a short summary. Click the chevron to see versions and optional-tool status. If Xcode is missing, use **Open App Store**; if Xcode is installed but the command-line tools are selected, **Use Xcode** asks macOS for administrator approval and switches it with `xcode-select`. **Review Build…** stays disabled until the required tools are ready.
 
-### 3. Open a project
+### 4. Open a project
 
 - **Open Project…** — choose a `.xcodeproj` or `.xcworkspace`.
 - **Scan Folder…** — choose a folder; if it contains several projects, pick one from the sheet.
 - Pick a shared scheme once the scheme list loads.
 
-### 4. Set up the build
+### 5. Set up the build
 
 - **Configuration:** Release (default) or Debug.
 - **Minimum iOS:** passed as `IPHONEOS_DEPLOYMENT_TARGET` (default `18.0`).
@@ -159,19 +201,19 @@ When everything required is ready, the panel collapses to a short summary. Click
   - iPhone and iPad use `generic/platform=iOS`.
   - Simulator uses `generic/platform=iOS Simulator` and needs no signing.
 
-### 5. Choose signing and export options (device builds)
+### 6. Choose signing and export options (device builds)
 
 - **Automatic:** uses the project team, adds `-allowProvisioningUpdates`. Optionally enter a 10-character **Team ID**.
 - **Manual:** choose an archive `.mobileprovision` and, optionally, a separate export profile for the main app. Profiles are validated for UUID, expiry and team, and copied into Xcode's user profiles folder if needed.
 - **Export method:** Development, Ad Hoc or App Store Connect. The app maps these to the export methods supported by your Xcode version.
 
-### 6. Optionally install after build
+### 7. Optionally install after build
 
 - **Simulator:** pick an available simulator; the app boots it, opens Simulator and installs with `simctl`.
 - **iPhone / iPad:** pick a paired device detected by `devicectl`; after exporting the `.ipa`, the app installs its app bundle with `devicectl`.
 - **App Store Connect** exports do not offer direct installation.
 
-### 7. Review and build
+### 8. Review and build
 
 Click **Review Build…**, confirm the summary, and watch the **Build Log**:
 
@@ -256,7 +298,7 @@ The built app is at `.build/Build/Products/Release/iOS Build Assistant.app`. You
 The script regenerates the project, builds a universal Release app, verifies the ad-hoc signature, stages the app with an Applications symlink and volume icon, and creates and verifies:
 
 ```text
-dist/iOS-Build-Assistant-0.2.0.dmg
+dist/iOS-Build-Assistant-0.3.0.dmg
 ```
 
 ### Regenerate artwork
@@ -296,6 +338,15 @@ APP='.build/Build/Products/Debug/iOS Build Assistant.app'
 "$APP/Contents/MacOS/iOS Build Assistant" --create-project MyApp com.example 18.0 ~/Developer 'iPhone + iPad'
 ```
 
+After configuring a provider in AI Settings, use the coding agent from Terminal:
+
+```bash
+"$APP/Contents/MacOS/iOS Build Assistant" --agent-create MyApp com.example 18.0 ~/Developer 'iPhone + iPad' \
+  'A modern tip calculator with bill, tip percentage, people and a summary card.'
+```
+
+The agent reads the same saved provider/model and protected token file as the GUI, writes the multi-file SwiftUI app into the scaffold folders and prints the generated file list. `--print-ai` shows the configured provider, base URL, model, token fingerprint, token-file path and permissions (never the key itself). `Test Connection` and the agent are verified against a local mock OpenAI-compatible server; real calls go only to the provider you configure.
+
 Check the Environment logic without opening the UI:
 
 ```bash
@@ -313,13 +364,16 @@ DEVELOPER_DIR=/Library/Developer/CommandLineTools \
 
 ```text
 App/
-  Main.swift          app entry point + headless setup/smoke/create hooks
+  Main.swift          app entry point + headless setup/smoke/create/agent hooks
   BuilderView.swift   main window, Environment panel, form, build log
-  NewProjectView.swift separate New iOS Project window and live preview
-  ProjectCreator.swift SwiftUI starter template, validation and XcodeGen run
+  NewProjectView.swift separate New iOS Project window, prompt, live preview
+  ProjectCreator.swift scaffold template, validation and XcodeGen run
+  AIProvider.swift    provider catalog, AI settings store, token file, HTTP client
+  CodingAgent.swift   system prompt, JSON parsing/validation, multi-file output
+  SettingsView.swift  AI Settings window (provider, model, base URL, BYOK key)
   Pipeline.swift      BuildTools: schemes, devices, archive, export, install
   Setup.swift         required/optional tool checks and install actions
-  AppWindows.swift    Help/About/New Project windows and app attribution
+  AppWindows.swift    Help/About/New Project/AI Settings windows and attribution
   HelpView.swift      built-in Help topics
   Resources/          AppIcon, AccentColor
 Tests/
@@ -342,7 +396,9 @@ docs/
 
 - **Device signing** requires an Apple account in Xcode's Settings › Accounts, or a valid manual profile and certificate.
 - App Store Connect export prepares an `.ipa`; uploading to App Store Connect is not part of this app.
-- The app is sandbox-disabled so it can read projects anywhere in your home folder and invoke Xcode tools. It has no network code of its own.
+- The app is sandbox-disabled so it can read projects anywhere in your home folder and invoke Xcode tools. It has no account or analytics. Local Xcode tools stay on this Mac; the AI builder contacts only the provider and base URL configured in AI Settings, sending your prompt, project details and chosen model with your token from the protected file.
+- **BYOK tokens are stored per provider in a protected file** with owner-only permissions (`0600`, directory `0700`) at `~/Library/Application Support/iOS Build Assistant/ai-tokens.json`. The file is readable and writable by this app, never written to UserDefaults, project files, logs or the README, and is not encrypted at rest. Custom OpenAI-compatible endpoints may be used without a token for local servers.
+- **AI-generated apps are model output.** The app validates paths, file types, file count, `App/ContentView.swift` and the scaffold folders, but you should review generated Swift before shipping and build it in Build & Install.
 - Built-in Help is also available with **⌘?** or the **Help** button.
 
 ---

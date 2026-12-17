@@ -2,8 +2,8 @@ import SwiftUI
 import AppKit
 
 enum AppWindows {
-    static let marketingVersion = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "0.2.0"
-    static let buildNumber = Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? "3"
+    static let marketingVersion = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "0.3.0"
+    static let buildNumber = Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? "4"
     private static var windows: [String: NSWindowController] = [:]
 
     @MainActor
@@ -31,7 +31,11 @@ enum AppWindows {
     }
 
     @MainActor static func showNewProject() {
-        present("newProject", title: "New iOS Project", size: NSSize(width: 900, height: 680)) { NewProjectView() }
+        present("newProject", title: "New iOS Project", size: NSSize(width: 900, height: 720)) { NewProjectView() }
+    }
+
+    @MainActor static func showSettings() {
+        present("settings", title: "AI Settings", size: NSSize(width: 760, height: 740)) { SettingsView() }
     }
 
     @MainActor static func closeWindow(_ id: String) {

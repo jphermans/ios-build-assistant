@@ -31,12 +31,14 @@ with tempfile.TemporaryDirectory(prefix='ios-builder-newproject-') as tmp:
     assert 'TARGETED_DEVICE_FAMILY: "1,2"' in spec
     assert 'MARKETING_VERSION: 0.1.0' in spec
     for relative in [
-        'StarterApp/StarterAppApp.swift',
-        'StarterApp/ContentView.swift',
-        'StarterApp/Assets.xcassets/AccentColor.colorset/Contents.json',
+        'StarterApp/App/StarterAppApp.swift',
+        'StarterApp/App/ContentView.swift',
+        'StarterApp/Resources/Assets.xcassets/AccentColor.colorset/Contents.json',
         '.gitignore',
     ]:
         assert (folder / relative).is_file(), relative
+    for directory in ['Models', 'Views', 'Components', 'Store']:
+        assert (folder / 'StarterApp' / directory).is_dir(), directory
 
     duplicate = subprocess.run(
         [str(exe), '--create-project', 'StarterApp', 'com.example', '18.0', str(tmp)],

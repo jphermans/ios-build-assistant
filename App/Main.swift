@@ -40,6 +40,42 @@ import SwiftUI
                 exit(1)
             }
         }
+        if args.count >= 2 && args[1] == "--print-ai" {
+            let settings = AISettingsStore.load()
+            let key = AISettingsStore.apiKey(for: settings)
+            print("provider=\(settings.provider.rawValue)")
+            print("baseURL=\(settings.trimmedBaseURL)")
+            print("model=\(settings.trimmedModel)")
+            print("key=\(key.isEmpty ? "missing" : "stored, ends in " + (AITokenStore.fingerprint(key) ?? ""))")
+            print("tokenFile=\(AITokenStore.fileURL.path)")
+            print("tokenPermissions=\(AITokenStore.filePermissions ?? "none")")
+            print("configured=\(settings.validationError(token: key) == nil)")
+            exit(0)
+        }
+        if args.count == 8 && args[1] == "--agent-create" {
+            guard let devices = ProjectDeviceSupport(rawValue: args[6]) else {
+                print("Device support must be one of: \(ProjectDeviceSupport.allCases.map(\.rawValue).joined(separator: ", "))")
+                exit(64)
+            }
+            let request = NewProjectRequest(name: args[2], organization: args[3], minimum: args[4], devices: devices, destination: URL(fileURLWithPath: args[5], isDirectory: true))
+            let idea = args[7]
+            let settings = AISettingsStore.load()
+            let key = AISettingsStore.apiKey(for: settings)
+            Task { @MainActor in
+                do {
+                    let files = try await CodingAgent.generate(request: request, prompt: idea, settings: settings, token: key)
+                    let created = try ProjectCreator(log: { print($0, terminator: "") }).create(request, generatedFiles: files)
+                    print("Created: \(created.project.path)")
+                    print("Folder: \(created.folder.path)")
+                    print("Files: \(files.map(\.path).joined(separator: ", "))")
+                    exit(0)
+                } catch {
+                    print(error.localizedDescription)
+                    exit(1)
+                }
+            }
+            dispatchMain()
+        }
         if args.count >= 2 && args[1] == "--print-setup" {
             let report = SetupChecker.check()
             for item in report.items {
@@ -66,6 +102,10 @@ struct IOSBuildAssistant: App {
                 CommandGroup(replacing: .newItem) {
                     Button("New iOS Project…") { AppWindows.showNewProject() }
                         .keyboardShortcut("n", modifiers: .command)
+                }
+                CommandGroup(replacing: .appSettings) {
+                    Button("Settings…") { AppWindows.showSettings() }
+                        .keyboardShortcut(",", modifiers: .command)
                 }
                 CommandGroup(replacing: .help) {
                     Button("iOS Build Assistant Help") { AppWindows.showHelp() }
