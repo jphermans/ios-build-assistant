@@ -95,6 +95,10 @@ import SwiftUI
 }
 
 struct IOSBuildAssistant: App {
+    init() {
+        AppearanceStore.applyCurrent()
+    }
+
     var body: some Scene {
         Window("iOS Build Assistant", id: "main") { BuilderView() }
             .defaultSize(width: 1060, height: 710)

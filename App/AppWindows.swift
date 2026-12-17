@@ -2,8 +2,8 @@ import SwiftUI
 import AppKit
 
 enum AppWindows {
-    static let marketingVersion = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "0.3.0"
-    static let buildNumber = Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? "4"
+    static let marketingVersion = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "0.3.1"
+    static let buildNumber = Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? "5"
     private static var windows: [String: NSWindowController] = [:]
 
     @MainActor
@@ -24,6 +24,7 @@ enum AppWindows {
         windows[id] = controller
         controller.showWindow(nil)
         NSApp.activate(ignoringOtherApps: true)
+        AppearanceStore.applyCurrent()
     }
 
     @MainActor static func showHelp() {
@@ -35,7 +36,7 @@ enum AppWindows {
     }
 
     @MainActor static func showSettings() {
-        present("settings", title: "AI Settings", size: NSSize(width: 760, height: 740)) { SettingsView() }
+        present("settings", title: "Settings", size: NSSize(width: 760, height: 800)) { SettingsView() }
     }
 
     @MainActor static func closeWindow(_ id: String) {

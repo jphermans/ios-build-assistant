@@ -75,6 +75,7 @@ That is macOS quarantine, not a corrupted app. After dragging **iOS Build Assist
 
 - **New Project…** creates a SwiftUI scaffold — `App/`, `Models/`, `Views/`, `Components/`, `Store/`, `Resources/` — and an `.xcodeproj` in a separate window, then loads it for building.
 - **AI builder (BYOK):** add an app idea and a coding agent writes a multi-file SwiftUI app using your own provider, model and API key. Tokens live in a protected owner-only file.
+- **Appearance:** System, Light or Dark from Settings, applied immediately to every window and remembered.
 - Opens `.xcodeproj` or `.xcworkspace`, or scans a folder for projects.
 - Lists shared schemes with `xcodebuild -list -json`.
 - Supports **iPhone**, **iPad** and **Simulator** destinations.
@@ -100,13 +101,14 @@ That is macOS quarantine, not a corrupted app. After dragging **iOS Build Assist
 
 <p align="center"><sub><b>Create a project without Xcode.</b> Enter an app idea for the AI builder, or leave the prompt empty for the plain SwiftUI starter. The preview shows the generated app screen, bundle ID and scaffold folders before a single file is written.</sub></p>
 
-### 🤖 AI Settings (BYOK)
+### ⚙️ Settings — appearance &amp; AI provider (BYOK)
 
 <p align="center">
-  <img src="docs/screenshots/settings.png" alt="AI Settings window with provider picker, base URL, model, masked API key and protected token-file status" width="760">
+  <img src="docs/screenshots/settings.png" alt="Settings window in dark mode with System/Light/Dark appearance picker, provider picker, base URL, model, masked API key, Test Token button and protected token-file status" width="388">
+  <img src="docs/screenshots/settings-light.png" alt="Settings window in light mode with Light appearance selected, OpenAI settings and Test Token button" width="388">
 </p>
 
-<p align="center"><sub><b>Bring your own key.</b> Choose OpenAI, Anthropic, Google Gemini, OpenRouter, xAI, Groq or any OpenAI-compatible endpoint; pick or type a model; store your token in a protected owner-only file and test the connection.</sub></p>
+<p align="center"><sub><b>Appearance and bring-your-own-key.</b> Switch between System, Light and Dark instantly, choose OpenAI, Anthropic, Google Gemini, OpenRouter, xAI, Groq or any OpenAI-compatible endpoint, pick a model, store your token in a protected owner-only file and test it once entered.</sub></p>
 
 ### 🧰 Environment check
 
@@ -131,17 +133,18 @@ That is macOS quarantine, not a corrupted app. After dragging **iOS Build Assist
 
 ## 🚀 How to use
 
-### 1. Configure an AI provider (optional, BYOK)
+### 1. Settings: appearance and AI provider (optional, BYOK)
 
-AI is optional. To let the coding agent write an app from a prompt, open **AI Settings…** in the header or **Settings…** in the app menu (**⌘,**):
+Open **Settings…** in the header or the app menu (**⌘,**):
 
+- **Appearance** — System, Light or Dark. The choice is saved and applied to every window immediately; System follows macOS.
 - **Provider** — OpenAI, Anthropic, Google Gemini, OpenRouter, xAI, Groq or **Custom (OpenAI-compatible)** for local servers / proxies.
 - **Base URL** — prefilled for the selected provider and editable; for custom endpoints it accepts any OpenAI-compatible URL.
 - **Model** — type any model ID or pick one from the provider’s suggestions menu.
-- **API key** — paste your own key. It is stored per provider in a **protected token file** (`~/Library/Application Support/iOS Build Assistant/ai-tokens.json`, owner-only permissions `0600`, directory `0700`), never in UserDefaults, project files or logs. Use the eye button to reveal, **Clear** to remove, and **Test Connection** to verify provider, model and key.
+- **API key** — paste your own key. It is stored per provider in a **protected token file** (`~/Library/Application Support/iOS Build Assistant/ai-tokens.json`, owner-only permissions `0600`, directory `0700`), never in UserDefaults, project files or logs. Once a token is entered, a **Test Token** button appears in the API Key panel (keyless custom endpoints show **Test Endpoint**). Use the eye button to reveal and **Clear** to remove a stored token.
 - **Save** stores the non-secret provider/model/base URL and posts a change notification so an open New Project window updates immediately.
 
-Custom endpoints work without a key for local servers such as Ollama or LM Studio. No key is needed until you actually use the AI builder or press Test Connection.
+Custom endpoints work without a key for local servers such as Ollama or LM Studio. No token is needed until you actually use the AI builder or press Test Token / Test Endpoint.
 
 ### 2. Create a new project (optional)
 
@@ -298,7 +301,7 @@ The built app is at `.build/Build/Products/Release/iOS Build Assistant.app`. You
 The script regenerates the project, builds a universal Release app, verifies the ad-hoc signature, stages the app with an Applications symlink and volume icon, and creates and verifies:
 
 ```text
-dist/iOS-Build-Assistant-0.3.0.dmg
+dist/iOS-Build-Assistant-0.3.1.dmg
 ```
 
 ### Regenerate artwork
@@ -338,14 +341,14 @@ APP='.build/Build/Products/Debug/iOS Build Assistant.app'
 "$APP/Contents/MacOS/iOS Build Assistant" --create-project MyApp com.example 18.0 ~/Developer 'iPhone + iPad'
 ```
 
-After configuring a provider in AI Settings, use the coding agent from Terminal:
+After configuring a provider in Settings, use the coding agent from Terminal:
 
 ```bash
 "$APP/Contents/MacOS/iOS Build Assistant" --agent-create MyApp com.example 18.0 ~/Developer 'iPhone + iPad' \
   'A modern tip calculator with bill, tip percentage, people and a summary card.'
 ```
 
-The agent reads the same saved provider/model and protected token file as the GUI, writes the multi-file SwiftUI app into the scaffold folders and prints the generated file list. `--print-ai` shows the configured provider, base URL, model, token fingerprint, token-file path and permissions (never the key itself). `Test Connection` and the agent are verified against a local mock OpenAI-compatible server; real calls go only to the provider you configure.
+The agent reads the same saved provider/model and protected token file as the GUI, writes the multi-file SwiftUI app into the scaffold folders and prints the generated file list. `--print-ai` shows the configured provider, base URL, model, token fingerprint, token-file path and permissions (never the key itself). The **Test Token** / **Test Endpoint** button and the agent are verified against a local mock OpenAI-compatible server; real calls go only to the provider you configure.
 
 Check the Environment logic without opening the UI:
 
@@ -370,10 +373,11 @@ App/
   ProjectCreator.swift scaffold template, validation and XcodeGen run
   AIProvider.swift    provider catalog, AI settings store, token file, HTTP client
   CodingAgent.swift   system prompt, JSON parsing/validation, multi-file output
-  SettingsView.swift  AI Settings window (provider, model, base URL, BYOK key)
+  SettingsView.swift  Settings window (appearance, provider, model, base URL, BYOK key)
   Pipeline.swift      BuildTools: schemes, devices, archive, export, install
   Setup.swift         required/optional tool checks and install actions
-  AppWindows.swift    Help/About/New Project/AI Settings windows and attribution
+  AppWindows.swift    Help/About/New Project/Settings windows and attribution
+  Appearance.swift    System/Light/Dark appearance store and app-wide application
   HelpView.swift      built-in Help topics
   Resources/          AppIcon, AccentColor
 Tests/
@@ -396,7 +400,7 @@ docs/
 
 - **Device signing** requires an Apple account in Xcode's Settings › Accounts, or a valid manual profile and certificate.
 - App Store Connect export prepares an `.ipa`; uploading to App Store Connect is not part of this app.
-- The app is sandbox-disabled so it can read projects anywhere in your home folder and invoke Xcode tools. It has no account or analytics. Local Xcode tools stay on this Mac; the AI builder contacts only the provider and base URL configured in AI Settings, sending your prompt, project details and chosen model with your token from the protected file.
+- The app is sandbox-disabled so it can read projects anywhere in your home folder and invoke Xcode tools. It has no account or analytics. Local Xcode tools stay on this Mac; the AI builder contacts only the provider and base URL configured in Settings, sending your prompt, project details and chosen model with your token from the protected file.
 - **BYOK tokens are stored per provider in a protected file** with owner-only permissions (`0600`, directory `0700`) at `~/Library/Application Support/iOS Build Assistant/ai-tokens.json`. The file is readable and writable by this app, never written to UserDefaults, project files, logs or the README, and is not encrypted at rest. Custom OpenAI-compatible endpoints may be used without a token for local servers.
 - **AI-generated apps are model output.** The app validates paths, file types, file count, `App/ContentView.swift` and the scaffold folders, but you should review generated Swift before shipping and build it in Build & Install.
 - Built-in Help is also available with **⌘?** or the **Help** button.

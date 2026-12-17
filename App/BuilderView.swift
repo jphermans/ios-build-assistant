@@ -58,8 +58,8 @@ import AppKit
                 Button { AppWindows.showNewProject() } label: { Label("New Project…", systemImage: "plus") }
                     .buttonStyle(.bordered)
                     .help("Create a new SwiftUI iOS project")
-                Button { AppWindows.showSettings() } label: { Label("AI Settings…", systemImage: "gearshape") }
-                    .help("AI provider, model and API key")
+                Button { AppWindows.showSettings() } label: { Label("Settings…", systemImage: "gearshape") }
+                    .help("Appearance, AI provider, model and API key")
                 Button { AppWindows.showHelp() } label: { Label("Help", systemImage: "questionmark.circle") }
             }.padding(.horizontal, 22).padding(.vertical, 16)
             Divider()

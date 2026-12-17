@@ -11,6 +11,7 @@ private let topics: [HelpTopic] = [
     .init(id: "quick", icon: "play.circle", title: "Quick start", sections: [
         ("Build a project", [
             "New Project… in the header (or File › New iOS Project, ⌘N) creates a new SwiftUI iOS project in a separate window. Add an app idea to let the AI builder write a multi-file SwiftUI app, or leave the prompt empty for the plain starter.",
+            "Settings › Appearance switches the whole app between System, Light and Dark. The choice is saved and applied to every window immediately.",
             "Check the Environment panel at the top first. It lists what is required to build and what is optional, and enables Review Build only when Xcode and the iOS SDK are ready.",
             "Open Project… selects a .xcodeproj or .xcworkspace. Scan Folder… looks inside the folder you pick; if it finds several projects, a picker lets you choose one.",
             "Choose one of the project’s shared schemes. Configuration defaults to Release, and the minimum iOS version is passed to the build as IPHONEOS_DEPLOYMENT_TARGET.",
@@ -35,9 +36,9 @@ private let topics: [HelpTopic] = [
     ]),
     .init(id: "ai", icon: "sparkles", title: "AI builder (BYOK)", sections: [
         ("Configure a provider", [
-            "AI Settings… in the header (or the app menu › Settings…, ⌘,) opens the provider page. Choose a provider, edit its base URL if needed, type or pick a model, paste your API key and press Save.",
+            "Settings… in the header (or the app menu › Settings…, ⌘,) opens the settings page. At the top, Appearance lets you choose System, Light or Dark; it applies to every window immediately and is remembered. Below that, choose a provider, edit its base URL if needed, type or pick a model, paste your API key and press Save.",
             "Tokens are stored per provider in a protected file (owner-only 0600) at ~/Library/Application Support/iOS Build Assistant/ai-tokens.json. They are never written to UserDefaults, project files or logs. Use Clear to remove a stored token.",
-            "Test Connection sends a tiny request to verify the provider, model and key. Custom (OpenAI-compatible) endpoints work without a key for local servers such as Ollama or LM Studio."
+            "A Test Token button appears beside the key status as soon as a token is entered (keyless custom endpoints show Test Endpoint). It sends a tiny request to verify the provider, model and key; the result appears in the footer. Custom (OpenAI-compatible) endpoints work without a key for local servers such as Ollama or LM Studio."
         ]),
         ("Generate an app", [
             "Open New Project…, enter the app name and organization, then add an app idea in the AI builder panel. Create with AI asks the selected model for a complete multi-file SwiftUI app.",
@@ -46,7 +47,7 @@ private let topics: [HelpTopic] = [
             "Leave the prompt empty to keep the plain SwiftUI starter. If the first model response is unusable, the app retries once with a correction request and shows the error if it still fails."
         ]),
         ("What is sent", [
-            "Only when you create with AI or press Test Connection: your prompt, app name, bundle ID, minimum iOS version, device support and selected model are sent directly to the base URL you configured, using your key. No account or analytics service is involved.",
+            "Only when you create with AI or press Test Token: your prompt, app name, bundle ID, minimum iOS version, device support and selected model are sent directly to the base URL you configured, using your token. No account or analytics service is involved.",
             "The generated app is written locally and still has to be built by you in Build & Install with full Xcode and the iOS SDK."
         ])
     ]),
@@ -108,7 +109,7 @@ private let topics: [HelpTopic] = [
     ]),
     .init(id: "privacy", icon: "lock.shield", title: "Privacy & shortcuts", sections: [
         ("Local tools and files", [
-            "The app runs local Xcode command-line tools (xcodebuild, simctl, devicectl and security). It has no account or analytics. When you use the AI builder or Test Connection, it contacts only the provider and base URL configured in AI Settings, using your token from the protected token file.",
+            "The app runs local Xcode command-line tools (xcodebuild, simctl, devicectl and security). It has no account or analytics. When you use the AI builder or Test Token, it contacts only the provider and base URL configured in Settings, using your token from the protected token file.",
             "Project paths, team IDs and log text stay on this Mac. Profiles are copied into your local Xcode profiles folder only when you choose manual signing.",
             "The app does not change your Xcode project, scheme definitions, source files or certificates."
         ]),

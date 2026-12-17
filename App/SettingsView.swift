@@ -18,6 +18,7 @@ extension Notification.Name {
     @State private var loaded = false
     @State private var testing = false
     @State private var status: SettingsStatus?
+    @State private var appearanceMode = AppearanceStore.load()
 
     private enum Field: Hashable {
         case baseURL, model, key
@@ -38,6 +39,11 @@ extension Notification.Name {
 
     private var trimmedKey: String { apiKey.trimmingCharacters(in: .whitespacesAndNewlines) }
     private var canTest: Bool { !testing && currentSettings.validationError(token: trimmedKey) == nil }
+    private var showsTestButton: Bool { !trimmedKey.isEmpty || !provider.requiresKey }
+    private var testButtonTitle: String {
+        if provider.requiresKey { return "Test Token" }
+        return trimmedKey.isEmpty ? "Test Endpoint" : "Test Token"
+    }
 
     private var providerBinding: Binding<AIProviderKind> {
         Binding(get: { provider }, set: { selectProvider($0) })
@@ -49,6 +55,7 @@ extension Notification.Name {
             Divider()
             ScrollView {
                 VStack(alignment: .leading, spacing: 14) {
+                    appearancePanel
                     providerPanel
                     keyPanel
                     agentNote
@@ -77,8 +84,8 @@ extension Notification.Name {
             .frame(width: 48, height: 48)
             .accessibilityHidden(true)
             VStack(alignment: .leading, spacing: 3) {
-                Text("AI Settings").font(.title2.bold())
-                Text("Bring your own key. Requests go directly from this Mac to your provider.").foregroundStyle(.secondary)
+                Text("Settings").font(.title2.bold())
+                Text("Appearance, AI provider and bring-your-own-key controls.").foregroundStyle(.secondary)
             }
             Spacer()
             Label("BYOK", systemImage: "key.fill")
@@ -90,6 +97,34 @@ extension Notification.Name {
         }
         .padding(.horizontal, 22)
         .padding(.vertical, 16)
+    }
+
+    private var appearanceBinding: Binding<AppAppearance> {
+        Binding(get: { appearanceMode }, set: { mode in
+            appearanceMode = mode
+            AppearanceStore.save(mode)
+            status = SettingsStatus(message: "Appearance set to \(mode.rawValue).", isError: false)
+        })
+    }
+
+    private var appearancePanel: some View {
+        panel("Appearance", icon: "circle.lefthalf.filled") {
+            HStack(alignment: .center, spacing: 14) {
+                Picker("Appearance", selection: appearanceBinding) {
+                    ForEach(AppAppearance.allCases) { mode in
+                        Text(mode.rawValue).tag(mode)
+                    }
+                }
+                .pickerStyle(.segmented)
+                .labelsHidden()
+                .frame(width: 300)
+                Text(appearanceMode == .system ? "Follows macOS. Changes apply to every window immediately." : "\(appearanceMode.rawValue) mode applies to every window immediately.")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+                Spacer(minLength: 0)
+            }
+        }
     }
 
     private var providerPanel: some View {
@@ -173,6 +208,22 @@ extension Notification.Name {
                         .font(.caption)
                         .foregroundStyle(.secondary)
                         .fixedSize(horizontal: false, vertical: true)
+                    Spacer(minLength: 8)
+                    if showsTestButton {
+                        Button { testConnection() } label: {
+                            HStack(spacing: 5) {
+                                if testing {
+                                    ProgressView().controlSize(.small)
+                                } else {
+                                    Image(systemName: "bolt.fill")
+                                }
+                                Text(testing ? "Testing…" : testButtonTitle)
+                            }
+                        }
+                        .controlSize(.small)
+                        .disabled(!canTest)
+                        .help("Send a tiny request to verify the provider, model and token")
+                    }
                 }
                 Text("Stored in a protected file (owner-only 0600) in Application Support, never in project files, logs or UserDefaults. The key is sent only to your selected provider.")
                     .help(AITokenStore.fileURL.path)
@@ -197,9 +248,6 @@ extension Notification.Name {
         HStack(spacing: 12) {
             footerStatus
             Spacer(minLength: 12)
-            Button("Test Connection") { testConnection() }
-                .disabled(!canTest)
-                .help(currentSettings.validationError(token: trimmedKey) ?? "Send a tiny request to verify the provider, model and key")
             Button("Close") { AppWindows.closeWindow("settings") }
                 .keyboardShortcut(.cancelAction)
             Button("Save") { save() }
@@ -260,6 +308,7 @@ extension Notification.Name {
         provider = settings.provider
         baseURL = settings.baseURL
         model = settings.model
+        appearanceMode = AppearanceStore.load()
         let key = AITokenStore.read(account: settings.provider.rawValue) ?? ""
         apiKey = key
         loadedKey = key.trimmingCharacters(in: .whitespacesAndNewlines)

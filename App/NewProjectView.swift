@@ -224,7 +224,7 @@ extension Notification.Name {
                         Text(aiDetail).font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
                     }
                     Spacer(minLength: 4)
-                    Button("AI Settings…") { AppWindows.showSettings() }
+                    Button("Settings…") { AppWindows.showSettings() }
                         .controlSize(.small)
                 }
             }
@@ -238,7 +238,7 @@ extension Notification.Name {
 
     private var aiDetail: String {
         if let issue = aiSettings.validationError(token: aiKey) {
-            return issue + " Open AI Settings to choose a provider, model and key."
+            return issue + " Open Settings to choose a provider, model and key."
         }
         if usingAI {
             return "The agent will write App/ContentView plus separate Models, Views, Components and Store files using modern iOS 18 SwiftUI."
@@ -514,7 +514,7 @@ extension Notification.Name {
             return ("circle", .secondary, "Describe the app a bit more", "Use at least a short sentence so the agent knows what to build.")
         }
         if usingAI && !aiReady {
-            return ("exclamationmark.triangle.fill", .orange, "AI provider not ready", aiSettings.validationError(token: aiKey) ?? "Open AI Settings to configure it.")
+            return ("exclamationmark.triangle.fill", .orange, "AI provider not ready", aiSettings.validationError(token: aiKey) ?? "Open Settings to configure it.")
         }
         if usingAI {
             return ("checkmark.circle.fill", .green, "Ready to create \(previewName) with AI", "\(aiSettings.provider.rawValue) · \(aiSettings.trimmedModel) writes the Swift files, then XcodeGen creates the project.")
@@ -628,7 +628,7 @@ extension Notification.Name {
             return
         }
         guard aiReady else {
-            errorMessage = aiSettings.validationError(token: aiKey) ?? "Configure an AI provider in AI Settings."
+            errorMessage = aiSettings.validationError(token: aiKey) ?? "Configure an AI provider in Settings."
             return
         }
         let settings = aiSettings
