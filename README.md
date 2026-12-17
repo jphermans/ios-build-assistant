@@ -137,14 +137,14 @@ build/
 
 ```mermaid
 flowchart LR
-    A["📁 Project or folder"] --> B["🧰 Environment check"]
-    B --> C["⚙️ Scheme and settings"]
-    C --> D["📦 xcodebuild archive"]
-    D --> E{"Destination?"}
-    E -->|Simulator| F["📱 simctl install"]
-    E -->|iPhone / iPad| G["📤 xcodebuild -exportArchive"]
-    G --> H["📲 devicectl install"]
-    G --> I["💾 Export/*.ipa"]
+    A[Project or folder] --> B[Environment check]
+    B --> C[Scheme and settings]
+    C --> D[xcodebuild archive]
+    D --> E{Destination?}
+    E -->|Simulator| F[simctl install]
+    E -->|iPhone or iPad| G[xcodebuild -exportArchive]
+    G --> H[devicectl install]
+    G --> I[Export IPA]
 
     classDef blue fill:#1e3a5f,stroke:#4aa3f0,color:#ffffff
     classDef teal fill:#134e4a,stroke:#2dd4bf,color:#ffffff
