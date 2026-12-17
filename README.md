@@ -76,6 +76,7 @@ That is macOS quarantine, not a corrupted app. After dragging **iOS Build Assist
 - **New Project…** creates a SwiftUI scaffold — `App/`, `Models/`, `Views/`, `Components/`, `Store/`, `Resources/` — and an `.xcodeproj` in a separate window, then loads it for building.
 - **AI builder (BYOK):** add an app idea and a coding agent writes a multi-file SwiftUI app using your own provider, model and API key. Tokens live in a protected owner-only file.
 - **Appearance:** System, Light or Dark from Settings, applied immediately to every window and remembered.
+- **Signing from Xcode settings:** Team IDs are read from Xcode’s saved Accounts teams and installed provisioning profiles when available, and Manual signing lists installed Xcode profiles — so signing can be configured without opening Xcode.
 - **One-click example:** **TipSplit example** fills a short, low-token tip-calculator prompt and app name ready for the AI builder.
 - **Live agent output:** while the agent works, an animated sparkle icon and an **Agent output** log show each step — provider/model, request, response size and time, validation results, file list, writes and XcodeGen — with a running timer.
 - **Compiler + AI in About:** the About window states that the app is both a compiler workbench and an AI app builder.
@@ -118,6 +119,14 @@ That is macOS quarantine, not a corrupted app. After dragging **iOS Build Assist
 </p>
 
 <p align="center"><sub><b>Appearance and bring-your-own-key.</b> Switch between System, Light and Dark instantly, choose OpenAI, Anthropic, Google Gemini, OpenRouter, xAI, Groq or any OpenAI-compatible endpoint, pick a model, store your token in a protected owner-only file and test it once entered.</sub></p>
+
+### 🔐 Signing from Xcode settings
+
+<p align="center">
+  <img src="docs/screenshots/signing.png" alt="Signing & export panel with Team ID auto-filled from Xcode Settings, an Xcode team menu and the count of installed profiles" width="700">
+</p>
+
+<p align="center"><sub><b>Team and profiles read from Xcode.</b> When Xcode’s saved Accounts teams are available, the Team ID is filled automatically so Xcode does not have to be open to get the team. In Manual mode, Archive and Export list the provisioning profiles installed in Xcode’s profiles folders, with expired profiles marked.</sub></p>
 
 ### 🧰 Environment check
 
@@ -218,8 +227,8 @@ When everything required is ready, the panel collapses to a short summary. Click
 
 ### 6. Choose signing and export options (device builds)
 
-- **Automatic:** uses the project team, adds `-allowProvisioningUpdates`. Optionally enter a 10-character **Team ID**.
-- **Manual:** choose an archive `.mobileprovision` and, optionally, a separate export profile for the main app. Profiles are validated for UUID, expiry and team, and copied into Xcode's user profiles folder if needed.
+- **Automatic:** uses the project team, adds `-allowProvisioningUpdates`. When the Team ID field is empty, it is filled from the teams saved in **Xcode Settings › Accounts** (the last used team when available) so Xcode does not need to be open to get the team. Use the **Xcode** menu beside the field to choose another team read from Xcode or installed profiles, or the refresh button to re-read. You can always type or clear it.
+- **Manual:** The Archive and Export menus list the provisioning profiles installed in Xcode’s `Provisioning Profiles` folders (name, app ID, expired profiles disabled) as well as **Choose File…** for an external `.mobileprovision`. Choosing a profile also fills the Team ID from the profile. Profiles are validated for UUID, expiry and team, and copied into Xcode's user profiles folder if needed.
 - **Export method:** Development, Ad Hoc or App Store Connect. The app maps these to the export methods supported by your Xcode version.
 
 ### 7. Optionally install after build
@@ -313,7 +322,7 @@ The built app is at `.build/Build/Products/Release/iOS Build Assistant.app`. You
 The script regenerates the project, builds a universal Release app, verifies the ad-hoc signature, stages the app with an Applications symlink and volume icon, and creates and verifies:
 
 ```text
-dist/iOS-Build-Assistant-0.3.2.dmg
+dist/iOS-Build-Assistant-0.3.3.dmg
 ```
 
 ### Regenerate artwork
@@ -391,6 +400,7 @@ App/
   AppWindows.swift    Help/About/New Project/Settings windows and attribution
   Appearance.swift    System/Light/Dark appearance store and app-wide application
   AgentIcon.swift     animated sparkle icon shown while the coding agent works
+  XcodeSigning.swift  reads Xcode account teams and installed provisioning profiles
   HelpView.swift      built-in Help topics
   Resources/          AppIcon, AccentColor
 Tests/

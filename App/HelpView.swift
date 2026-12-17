@@ -80,13 +80,13 @@ private let topics: [HelpTopic] = [
     ]),
     .init(id: "signing", icon: "checkmark.seal", title: "Signing", sections: [
         ("Automatic", [
-            "Automatic uses the project’s signing configuration, sets CODE_SIGN_STYLE=Automatic and passes -allowProvisioningUpdates to both archive and export.",
-            "Team ID is optional. Enter exactly 10 uppercase letters or digits; leave it blank when the project already has a valid team.",
-            "Xcode must be signed in to the right Apple account in Settings › Accounts. This app does not read or store your Apple password."
+            "Automatic uses the project’s signing configuration, sets CODE_SIGN_STYLE=Automatic and passes -allowProvisioningUpdates to both archive and export. When available, the Team ID is filled from the teams saved in Xcode Settings › Accounts so Xcode does not have to be open to find the team.",
+            "Team ID is optional. Enter exactly 10 uppercase letters or digits; leave it blank when the project already has a valid team. Use the Xcode menu beside the field to choose a team read from Xcode Settings › Accounts or installed provisioning profiles, or click the refresh button to read them again.",
+            "Xcode must be signed in to the right Apple account in Settings › Accounts. This app only reads the saved team IDs and installed provisioning profiles; it never reads or stores your Apple password."
         ]),
         ("Manual", [
             "Manual sets CODE_SIGN_STYLE=Manual. The Archive profile is used for the archive with PROVISIONING_PROFILE_SPECIFIER; leave it blank to use the target’s existing profile.",
-            "The Export profile is optional and is for the main app when exporting. Both files are .mobileprovision profiles; choose them with the file panel.",
+            "The Export profile is optional and is for the main app when exporting. The Archive and Export menus list the provisioning profiles installed in Xcode’s Provisioning Profiles folders (name and app identifier, expired profiles disabled) and also offer Choose File… for a .mobileprovision file. Choosing a profile fills the Team ID from that profile when known.",
             "Profiles are checked for a UUID, expiry and team. A copy is stored in Xcode’s user Provisioning Profiles folder if it is not already there. No certificate or profile is modified.",
             "The export profile map covers the main app and any embedded app or app extension that has an embedded.mobileprovision. Teams must match when both are known."
         ]),

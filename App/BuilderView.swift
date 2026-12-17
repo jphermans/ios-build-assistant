@@ -15,6 +15,9 @@ import AppKit
     @State private var team = ""
     @State private var profile: URL?
     @State private var exportProfile: URL?
+    @State private var xcodeTeams: [XcodeTeam] = []
+    @State private var installedProfiles: [XcodeSigningProfile] = []
+    @State private var loadingXcodeSigning = false
     @State private var export = Export.development
     @State private var install = false
     @State private var devices: [TargetDevice] = []
@@ -113,11 +116,18 @@ import AppKit
                                     Text("Manual").tag(Signing.manual)
                                 }
                                     .pickerStyle(.segmented)
-                                row("Team ID") { TextField("Use project team if blank", text: $team).accessibilityLabel("Team ID") }
+                                row("Team ID") {
+                                    HStack(spacing: 6) {
+                                        TextField("Use project team if blank", text: $team).accessibilityLabel("Team ID")
+                                        if !xcodeTeams.isEmpty { teamMenu }
+                                    }
+                                }
+                                xcodeSigningNote
                                 if signing == .manual {
                                     profileRow("Archive", url: $profile)
                                     profileRow("Export", url: $exportProfile)
-                                    Text("Leave Archive blank for per-target profiles from the project. Export can use a separate main-app profile.").font(.caption).foregroundStyle(.secondary)
+                                    Text("Choose an installed Xcode profile or a .mobileprovision file. Expired profiles are marked.")
+                                        .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
                                 }
                                 Picker("Export method", selection: $export) { ForEach(Export.allCases) { Text($0.rawValue).tag($0) } }
                             }
@@ -174,7 +184,10 @@ import AppKit
             }.padding(.horizontal, 17).padding(.vertical, 12)
         }.frame(minWidth: 870, minHeight: 610)
             .background(canvas)
-            .task { checkSetup() }
+            .task {
+                checkSetup()
+                loadXcodeSigning()
+            }
             .onChange(of: target) { if install { loadDevices() } }
             .onChange(of: install) { if install { loadDevices() } }
             .onChange(of: export) { if !allowsInstall { install = false } }
@@ -414,16 +427,136 @@ import AppKit
         HStack { Text(label).frame(width: 89, alignment: .leading); content() }
     }
 
+    private var teamMenu: some View {
+        Menu {
+            ForEach(xcodeTeams) { option in
+                Button {
+                    team = option.id
+                } label: {
+                    if team == option.id {
+                        Label(option.menuTitle, systemImage: "checkmark")
+                    } else {
+                        Text(option.menuTitle)
+                    }
+                }
+            }
+            Divider()
+            Button("Clear Team ID") { team = "" }
+        } label: {
+            Label("Xcode", systemImage: "person.crop.circle.badge.checkmark")
+        }
+        .controlSize(.small)
+        .fixedSize()
+        .help("Choose a team read from Xcode Settings › Accounts and installed profiles")
+        .accessibilityLabel("Choose team from Xcode")
+    }
+
+    private var xcodeSigningNote: some View {
+        HStack(alignment: .top, spacing: 6) {
+            if loadingXcodeSigning {
+                ProgressView().controlSize(.small)
+            } else {
+                Image(systemName: xcodeTeams.isEmpty && installedProfiles.isEmpty ? "info.circle" : "checkmark.seal.fill")
+                    .foregroundStyle(xcodeTeams.isEmpty && installedProfiles.isEmpty ? Color.secondary : Color.green)
+                    .font(.system(size: 11, weight: .semibold))
+                    .frame(width: 14, height: 14)
+            }
+            Text(xcodeSigningText)
+                .font(.caption)
+                .foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+            Spacer(minLength: 4)
+            Button { loadXcodeSigning() } label: { Image(systemName: "arrow.clockwise") }
+                .buttonStyle(.borderless)
+                .controlSize(.small)
+                .disabled(loadingXcodeSigning || busy)
+                .help("Read teams and provisioning profiles from Xcode settings")
+                .accessibilityLabel("Reload Xcode teams and profiles")
+        }
+    }
+
+    private var xcodeSigningText: String {
+        if loadingXcodeSigning { return "Reading teams and profiles from Xcode settings…" }
+        if xcodeTeams.isEmpty && installedProfiles.isEmpty {
+            return "No Xcode account teams or profiles found. Open Xcode › Settings › Accounts, or type a Team ID."
+        }
+        var parts: [String] = []
+        if let selected = xcodeTeams.first(where: { $0.id == team }) {
+            parts.append("Team from Xcode: \(selected.displayName) · \(selected.id)")
+        } else if let last = xcodeTeams.first(where: { $0.isLastSelected }) {
+            parts.append("Xcode team: \(last.displayName) · \(last.id)")
+        } else if xcodeTeams.count == 1, let only = xcodeTeams.first {
+            parts.append("Xcode team: \(only.displayName) · \(only.id)")
+        } else if !xcodeTeams.isEmpty {
+            parts.append("\(xcodeTeams.count) Xcode teams available")
+        }
+        if !installedProfiles.isEmpty {
+            let active = installedProfiles.filter { !$0.isExpired }.count
+            parts.append("\(active) active profile\(active == 1 ? "" : "s")")
+        }
+        return parts.joined(separator: " · ") + "."
+    }
+
+    private func loadXcodeSigning() {
+        guard !loadingXcodeSigning else { return }
+        loadingXcodeSigning = true
+        DispatchQueue.global(qos: .userInitiated).async {
+            let info = XcodeSigningReader.scan()
+            DispatchQueue.main.async {
+                xcodeTeams = info.teams
+                installedProfiles = info.profiles
+                loadingXcodeSigning = false
+                if team.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty, let defaultTeam = info.defaultTeamID {
+                    team = defaultTeam
+                }
+            }
+        }
+    }
+
     private func profileRow(_ name: String, url: Binding<URL?>) -> some View {
         row(name) {
-            Button(url.wrappedValue?.lastPathComponent ?? "Choose Profile…") {
-                let panel = NSOpenPanel()
-                panel.message = "Select a .mobileprovision file"
-                panel.allowedContentTypes = [.init(filenameExtension: "mobileprovision") ?? .data]
-                if panel.runModal() == .OK { url.wrappedValue = panel.url }
-            }.lineLimit(1).help(url.wrappedValue?.path ?? "Select a provisioning profile")
-            if url.wrappedValue != nil { Button("Clear") { url.wrappedValue = nil } }
+            Menu {
+                if installedProfiles.isEmpty {
+                    Button("No profiles found in Xcode settings") {}
+                        .disabled(true)
+                } else {
+                    ForEach(installedProfiles) { profile in
+                        Button {
+                            url.wrappedValue = profile.url
+                            if !profile.teamID.isEmpty { team = profile.teamID }
+                        } label: {
+                            Text(profile.menuTitle)
+                        }
+                        .disabled(profile.isExpired)
+                    }
+                }
+                Divider()
+                Button("Choose File…") { chooseProfileFile(url) }
+                if url.wrappedValue != nil {
+                    Button("Clear") { url.wrappedValue = nil }
+                }
+            } label: {
+                Label(profileLabel(url.wrappedValue), systemImage: "doc.badge.gearshape")
+                    .lineLimit(1)
+                    .truncationMode(.middle)
+            }
+            .help(url.wrappedValue?.path ?? "Choose an installed Xcode profile or a .mobileprovision file")
         }
+    }
+
+    private func profileLabel(_ url: URL?) -> String {
+        guard let url else { return "Choose Profile…" }
+        if let installed = installedProfiles.first(where: { $0.url.standardizedFileURL == url.standardizedFileURL }) {
+            return installed.name
+        }
+        return url.lastPathComponent
+    }
+
+    private func chooseProfileFile(_ url: Binding<URL?>) {
+        let panel = NSOpenPanel()
+        panel.message = "Select a .mobileprovision file"
+        panel.allowedContentTypes = [.init(filenameExtension: "mobileprovision") ?? .data]
+        if panel.runModal() == .OK { url.wrappedValue = panel.url }
     }
 
     private func openProject() {
