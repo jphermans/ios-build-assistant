@@ -136,7 +136,7 @@ build/
 ## 🧭 Build pipeline
 
 ```mermaid
-flowchart LR
+flowchart TD
     A[Project or folder] --> B[Environment check]
     B --> C[Scheme and settings]
     C --> D[xcodebuild archive]
