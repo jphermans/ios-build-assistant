@@ -118,7 +118,7 @@ That is macOS quarantine, not a corrupted app. After dragging **iOS Build Assist
 ### 📖 Built-in Help & About
 
 <p align="center">
-  <img src="docs/screenshots/help.png" alt="Built-in Help window showing the New project topic" width="620">
+  <img src="docs/screenshots/help.png" alt="Built-in Help window showing the AI builder (BYOK) topic" width="620">
   <br>
   <sub>Help → iOS Build Assistant Help (⌘?) covers new projects, the tool check, destinations, signing, export methods and troubleshooting.</sub>
 </p>
