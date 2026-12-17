@@ -25,9 +25,45 @@
 2. Open it and drag **iOS Build Assistant.app** onto **Applications**.
 3. Launch the app. The **Environment** panel checks your toolchain and tells you what is required and what is optional.
 
-> The DMG is ad-hoc signed but not notarized. On first launch, macOS may ask you to confirm it in **System Settings › Privacy & Security** or via right-click → **Open**.
+> The DMG is ad-hoc signed but not notarized, so macOS may block the first launch. See **If macOS blocks the app** below for exact steps.
 
 > **Requirements:** macOS 14+ and full **Xcode 16+** selected with `xcode-select`. The standalone Command Line Tools do not include the iOS SDK.
+
+---
+
+## 🚧 If macOS blocks the app (not signed / not notarized)
+
+The app is **ad-hoc signed** ("Sign to Run Locally"), not signed with an Apple Developer ID and not notarized. Gatekeeper can therefore block a downloaded copy with messages such as:
+
+- “iOS Build Assistant” can’t be opened because Apple cannot check it for malicious software.
+- “iOS Build Assistant” can’t be opened because it is from an unidentified developer.
+- “iOS Build Assistant” is damaged and can’t be opened. You should move it to the Trash.
+
+That is macOS quarantine, not a corrupted app. After dragging **iOS Build Assistant.app** to **Applications**:
+
+1. Open **System Settings → Privacy & Security**, scroll to **Security**, click **Open Anyway**, authenticate, then click **Open**.
+2. Or, in Finder, Control-click **iOS Build Assistant** in Applications → **Open** → confirm **Open**.
+3. If macOS still says “damaged” or refuses to open it, remove the quarantine flag from the installed copy and try again:
+
+   ```bash
+   xattr -dr com.apple.quarantine "/Applications/iOS Build Assistant.app"
+   open "/Applications/iOS Build Assistant.app"
+   ```
+
+   If `xattr` reports a permission error, run it with `sudo`.
+
+4. Check that the bundle itself is intact:
+
+   ```bash
+   codesign --verify --deep --strict "/Applications/iOS Build Assistant.app"
+   codesign -dvv "/Applications/iOS Build Assistant.app" 2>&1 | grep -E 'Identifier|Signature'
+   ```
+
+   A release from this repo reports `Signature=adhoc`: that is the expected local signature, not Apple notarization.
+
+5. Prefer not to bypass Gatekeeper? [Build from source](#-build-from-source) instead — the public source is in this repository, and the release DMG is built from the same code.
+
+**Only approve or de-quarantine a DMG downloaded from this repository's official [Releases](https://github.com/jphermans/ios-build-assistant/releases) page.** Do not disable Gatekeeper system-wide.
 
 ---
 
