@@ -1,0 +1,220 @@
+import Foundation
+
+enum ProjectDraftError: LocalizedError {
+    case tooLarge(Int)
+    case unsupportedSchema(Int)
+    case invalidSchema(Int)
+    case invalidField(String, String)
+    case unreadable(String)
+
+    var errorDescription: String? {
+        switch self {
+        case .tooLarge(let bytes):
+            return "The project file is too large to be a saved draft (\(bytes) bytes; the limit is \(ProjectDraft.maxFileSize) bytes)."
+        case .unsupportedSchema(let version):
+            return "This project file was saved by a newer version of iOS Build Assistant (format \(version); this app supports format \(ProjectDraft.currentSchemaVersion))."
+        case .invalidSchema(let version):
+            return "The project file has an unsupported format version (\(version))."
+        case .invalidField(let field, let value):
+            return "The project file has an invalid value for \(field): \(value)."
+        case .unreadable(let detail):
+            return "The project file could not be read: \(detail)"
+        }
+    }
+}
+
+/// Codable snapshot of the New iOS Project page, saved as a `.iosproject` file.
+/// It stores the form fields plus any app-icon preview so a draft can be resumed later.
+struct ProjectDraft: Codable, Equatable {
+    static let currentSchemaVersion = 1
+    static let fileExtension = "iosproject"
+    static let maxFileSize = 16 * 1024 * 1024
+
+    enum IconChoice: String, Codable {
+        case pending
+        case accepted
+        case keepCurrent
+    }
+
+    var schemaVersion: Int
+    var name: String
+    var organization: String
+    var minimum: String
+    var version: String
+    var devices: ProjectDeviceSupport
+    var destinationPath: String
+    var prompt: String
+    var iconDescription: String
+    var generateIcon: Bool
+    var iconPreviewPNG: Data?
+    var iconPreviewAppName: String?
+    var iconPreviewDescription: String?
+    var iconPreviewVariation: Int?
+    var iconChoice: IconChoice?
+
+    init(
+        name: String,
+        organization: String,
+        minimum: String,
+        version: String = "0.1.0",
+        devices: ProjectDeviceSupport,
+        destinationPath: String,
+        prompt: String = "",
+        iconDescription: String = "",
+        generateIcon: Bool = false,
+        iconPreviewPNG: Data? = nil,
+        iconPreviewAppName: String? = nil,
+        iconPreviewDescription: String? = nil,
+        iconPreviewVariation: Int? = nil,
+        iconChoice: IconChoice? = nil
+    ) {
+        self.schemaVersion = Self.currentSchemaVersion
+        self.name = name
+        self.organization = organization
+        self.minimum = minimum
+        self.version = version
+        self.devices = devices
+        self.destinationPath = destinationPath
+        self.prompt = prompt
+        self.iconDescription = iconDescription
+        self.generateIcon = generateIcon
+        self.iconPreviewPNG = iconPreviewPNG
+        self.iconPreviewAppName = iconPreviewAppName
+        self.iconPreviewDescription = iconPreviewDescription
+        self.iconPreviewVariation = iconPreviewVariation
+        self.iconChoice = iconChoice
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case schemaVersion
+        case name
+        case organization
+        case minimum
+        case version
+        case devices
+        case destinationPath
+        case prompt
+        case iconDescription
+        case generateIcon
+        case iconPreviewPNG
+        case iconPreviewAppName
+        case iconPreviewDescription
+        case iconPreviewVariation
+        case iconChoice
+    }
+
+    func encode(to encoder: Encoder) throws {
+        var container = encoder.container(keyedBy: CodingKeys.self)
+        try container.encode(Self.currentSchemaVersion, forKey: .schemaVersion)
+        try container.encode(name, forKey: .name)
+        try container.encode(organization, forKey: .organization)
+        try container.encode(minimum, forKey: .minimum)
+        try container.encode(version, forKey: .version)
+        try container.encode(devices.rawValue, forKey: .devices)
+        try container.encode(destinationPath, forKey: .destinationPath)
+        try container.encode(prompt, forKey: .prompt)
+        try container.encode(iconDescription, forKey: .iconDescription)
+        try container.encode(generateIcon, forKey: .generateIcon)
+        try container.encodeIfPresent(iconPreviewPNG, forKey: .iconPreviewPNG)
+        try container.encodeIfPresent(iconPreviewAppName, forKey: .iconPreviewAppName)
+        try container.encodeIfPresent(iconPreviewDescription, forKey: .iconPreviewDescription)
+        try container.encodeIfPresent(iconPreviewVariation, forKey: .iconPreviewVariation)
+        try container.encodeIfPresent(iconChoice?.rawValue, forKey: .iconChoice)
+    }
+
+    func encoded() throws -> Data {
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
+        return try encoder.encode(self)
+    }
+
+    static func decode(_ data: Data) throws -> ProjectDraft {
+        guard data.count <= maxFileSize else {
+            throw ProjectDraftError.tooLarge(data.count)
+        }
+        do {
+            return try JSONDecoder().decode(ProjectDraft.self, from: data)
+        } catch let error as ProjectDraftError {
+            throw error
+        } catch let error as DecodingError {
+            throw ProjectDraftError.unreadable(describe(error))
+        } catch {
+            throw ProjectDraftError.unreadable(error.localizedDescription)
+        }
+    }
+
+    static func decode(contentsOf url: URL) throws -> ProjectDraft {
+        let data = try Data(contentsOf: url)
+        return try decode(data)
+    }
+
+    static func baseName(for appName: String) -> String {
+        let trimmed = appName.trimmingCharacters(in: .whitespacesAndNewlines)
+        let base = trimmed.isEmpty ? "MyApp" : trimmed
+        let safe = base.map { character -> Character in
+            if character.isLetter || character.isNumber || character == "-" || character == "_" { return character }
+            return "-"
+        }
+        let cleaned = String(safe).trimmingCharacters(in: CharacterSet(charactersIn: "-"))
+        return cleaned.isEmpty ? "MyApp" : cleaned
+    }
+
+    static func fileName(for appName: String) -> String {
+        "\(baseName(for: appName)).\(fileExtension)"
+    }
+
+    private static func describe(_ error: DecodingError) -> String {
+        switch error {
+        case .keyNotFound(let key, _):
+            return "the required field '\(key.stringValue)' is missing."
+        case .typeMismatch(_, let context):
+            let field = context.codingPath.last?.stringValue ?? "a value"
+            return "the field '\(field)' has the wrong type."
+        case .valueNotFound(_, let context):
+            let field = context.codingPath.last?.stringValue ?? "a value"
+            return "the field '\(field)' is missing a value."
+        case .dataCorrupted(let context):
+            return context.debugDescription
+        @unknown default:
+            return error.localizedDescription
+        }
+    }
+}
+
+extension ProjectDraft {
+    init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        schemaVersion = try container.decodeIfPresent(Int.self, forKey: .schemaVersion) ?? Self.currentSchemaVersion
+        guard schemaVersion >= 1 else {
+            throw ProjectDraftError.invalidSchema(schemaVersion)
+        }
+        guard schemaVersion <= Self.currentSchemaVersion else {
+            throw ProjectDraftError.unsupportedSchema(schemaVersion)
+        }
+        name = try container.decode(String.self, forKey: .name)
+        organization = try container.decode(String.self, forKey: .organization)
+        minimum = try container.decode(String.self, forKey: .minimum)
+        version = try container.decode(String.self, forKey: .version)
+        let rawDevices = try container.decode(String.self, forKey: .devices)
+        guard let decodedDevices = ProjectDeviceSupport(rawValue: rawDevices) else {
+            throw ProjectDraftError.invalidField("devices", rawDevices)
+        }
+        devices = decodedDevices
+        destinationPath = try container.decode(String.self, forKey: .destinationPath)
+        prompt = try container.decodeIfPresent(String.self, forKey: .prompt) ?? ""
+        iconDescription = try container.decodeIfPresent(String.self, forKey: .iconDescription) ?? ""
+        generateIcon = try container.decodeIfPresent(Bool.self, forKey: .generateIcon) ?? false
+        iconPreviewPNG = try container.decodeIfPresent(Data.self, forKey: .iconPreviewPNG)
+        iconPreviewAppName = try container.decodeIfPresent(String.self, forKey: .iconPreviewAppName)
+        iconPreviewDescription = try container.decodeIfPresent(String.self, forKey: .iconPreviewDescription)
+        iconPreviewVariation = try container.decodeIfPresent(Int.self, forKey: .iconPreviewVariation)
+        if let rawChoice = try container.decodeIfPresent(String.self, forKey: .iconChoice) {
+            guard let decodedChoice = IconChoice(rawValue: rawChoice) else {
+                throw ProjectDraftError.invalidField("iconChoice", rawChoice)
+            }
+            iconChoice = decodedChoice
+        } else {
+            iconChoice = nil
+        }
+    }
+}

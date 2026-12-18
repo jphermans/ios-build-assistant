@@ -1,5 +1,6 @@
 import SwiftUI
 import AppKit
+import UniformTypeIdentifiers
 
 extension Notification.Name {
     static let openCreatedProject = Notification.Name("io.jphsystems.IOSBuildAssistant.openCreatedProject")
@@ -36,6 +37,7 @@ extension Notification.Name {
     @State private var iconPreviewDescription = ""
     @State private var iconPreviewVariation = 0
     @State private var iconChoice: IconChoice = .pending
+    @State private var iconPreviewInvalidated = false
     @State private var iconGenerating = false
     @State private var iconPreviewError: String?
     @State private var allSkills: [AgentSkill] = []
@@ -82,6 +84,9 @@ extension Notification.Name {
         if trimmedIconDescription.count < 3 { return "Describe the app icon or turn off the free icon generator." }
         if iconGenerating { return "Generating the icon preview — choose Use icon, Regenerate or Keep current when it finishes." }
         guard iconPreviewImage != nil, iconPreviewPNG != nil else {
+            if iconPreviewInvalidated {
+                return "The previous app icon preview is no longer valid. Press Preview icon and choose Use icon or Keep current before creating the project."
+            }
             return "Press Preview icon and choose Use icon or Keep current before creating the project."
         }
         if iconChoice == .pending {
@@ -251,6 +256,20 @@ extension Notification.Name {
                 Text("Create a SwiftUI app and an Xcode project without opening Xcode.").foregroundStyle(.secondary)
             }
             Spacer()
+            HStack(spacing: 8) {
+                Button { saveProjectDraft() } label: {
+                    Label("Save", systemImage: "square.and.arrow.down")
+                }
+                .controlSize(.small)
+                .disabled(busy || xcodegenBusy)
+                .help("Save this New Project draft, fields and accepted icon preview as a .iosproject file")
+                Button { loadProjectDraft() } label: {
+                    Label("Load", systemImage: "square.and.arrow.up")
+                }
+                .controlSize(.small)
+                .disabled(busy || xcodegenBusy)
+                .help("Load a .iosproject file saved by iOS Build Assistant into this New Project draft")
+            }
             HStack(spacing: 6) {
                 if usingAI {
                     AgentIcon(active: busy, size: 12)
@@ -1033,11 +1052,15 @@ extension Notification.Name {
     private func invalidateIconPreviewIfChanged() {
         guard iconPreviewImage != nil || iconPreviewPNG != nil || iconChoice != .pending else { return }
         if iconPreviewAppName != previewName || iconPreviewDescription != trimmedIconDescription {
-            clearIconPreview()
+            let hadPreview = iconPreviewImage != nil || iconPreviewPNG != nil
+            clearIconPreview(invalidated: true)
+            appendAgentOutput(hadPreview
+                ? "App icon preview cleared — the app name or icon description changed after it was generated. Press Preview icon and choose Use icon or Keep current."
+                : "App icon choice reset — the app name or icon description changed. Press Preview icon and choose Use icon or Keep current.")
         }
     }
 
-    private func clearIconPreview() {
+    private func clearIconPreview(invalidated: Bool = false) {
         iconPreviewPNG = nil
         iconPreviewImage = nil
         iconPreviewAppName = ""
@@ -1045,6 +1068,7 @@ extension Notification.Name {
         iconPreviewVariation = 0
         iconChoice = .pending
         iconPreviewError = nil
+        iconPreviewInvalidated = invalidated
     }
 
     private func generateIconPreview(variation: Int? = nil) {
@@ -1055,6 +1079,7 @@ extension Notification.Name {
         let seed = AppIconGenerator.seed(for: appName + "|" + description) &+ UInt64(nextVariation)
         iconGenerating = true
         iconPreviewError = nil
+        iconPreviewInvalidated = false
         errorMessage = nil
         Task { @MainActor in
             defer { iconGenerating = false }
@@ -1070,11 +1095,13 @@ extension Notification.Name {
                 iconPreviewDescription = description
                 iconPreviewVariation = nextVariation
                 iconChoice = .pending
+                iconPreviewInvalidated = false
                 appendAgentOutput("App icon preview generated — 1024×1024 opaque PNG (variation \(nextVariation + 1), not saved until you choose Use icon).")
             } catch {
                 iconPreviewPNG = nil
                 iconPreviewImage = nil
                 iconChoice = .pending
+                iconPreviewInvalidated = false
                 iconPreviewError = error.localizedDescription
                 appendAgentOutput("App icon preview stopped: \(error.localizedDescription)")
             }
@@ -1084,14 +1111,129 @@ extension Notification.Name {
     private func acceptIconPreview() {
         guard iconPreviewPNG != nil else { return }
         iconChoice = .accepted
+        iconPreviewInvalidated = false
         errorMessage = nil
         appendAgentOutput("App icon: preview accepted — AppIcon-1024.png will be written to AppIcon.appiconset when the project is created.")
     }
 
     private func keepCurrentIcon() {
         iconChoice = .keepCurrent
+        iconPreviewInvalidated = false
         errorMessage = nil
         appendAgentOutput("App icon: kept current (no custom icon) — Assets.xcassets stays clean and no AppIcon set is referenced.")
+    }
+
+    private var projectFileType: UTType {
+        UTType(filenameExtension: ProjectDraft.fileExtension) ?? .json
+    }
+
+    private var currentDraft: ProjectDraft {
+        let hasPreview = generateIcon && iconPreviewImage != nil && iconPreviewPNG != nil
+        let choice: ProjectDraft.IconChoice?
+        if generateIcon {
+            switch iconChoice {
+            case .pending: choice = .pending
+            case .accepted: choice = .accepted
+            case .keepCurrent: choice = .keepCurrent
+            }
+        } else {
+            choice = nil
+        }
+        return ProjectDraft(
+            name: name,
+            organization: organization,
+            minimum: minimum,
+            version: initialVersion,
+            devices: devices,
+            destinationPath: destination.path,
+            prompt: prompt,
+            iconDescription: iconDescription,
+            generateIcon: generateIcon,
+            iconPreviewPNG: hasPreview ? iconPreviewPNG : nil,
+            iconPreviewAppName: hasPreview ? iconPreviewAppName : nil,
+            iconPreviewDescription: hasPreview ? iconPreviewDescription : nil,
+            iconPreviewVariation: hasPreview ? iconPreviewVariation : nil,
+            iconChoice: choice
+        )
+    }
+
+    private func saveProjectDraft() {
+        let panel = NSSavePanel()
+        panel.title = "Save Project Draft"
+        panel.message = "Save the New Project settings and app icon preview as a .iosproject file"
+        panel.nameFieldStringValue = ProjectDraft.baseName(for: previewName)
+        panel.allowedContentTypes = [projectFileType]
+        panel.canCreateDirectories = true
+        panel.isExtensionHidden = false
+        guard panel.runModal() == .OK, var url = panel.url else { return }
+        if url.pathExtension.lowercased() != ProjectDraft.fileExtension {
+            url = url.appendingPathExtension(ProjectDraft.fileExtension)
+        }
+        do {
+            try currentDraft.encoded().write(to: url, options: .atomic)
+            errorMessage = nil
+            appendAgentOutput("Project draft saved to \(url.path).")
+        } catch {
+            errorMessage = "Could not save the project file: \(error.localizedDescription)"
+        }
+    }
+
+    private func loadProjectDraft() {
+        let panel = NSOpenPanel()
+        panel.title = "Load Project Draft"
+        panel.message = "Choose a .iosproject file saved by iOS Build Assistant"
+        panel.allowedContentTypes = [projectFileType]
+        panel.allowsMultipleSelection = false
+        panel.canChooseDirectories = false
+        panel.canChooseFiles = true
+        guard panel.runModal() == .OK, let url = panel.url else { return }
+        do {
+            let draft = try ProjectDraft.decode(contentsOf: url)
+            applyDraft(draft)
+            errorMessage = nil
+            let loadedName = draft.name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? "Untitled" : draft.name
+            appendAgentOutput("Project draft loaded from \(url.path) — \(loadedName) · version \(draft.version) · \(draft.devices.rawValue).")
+        } catch {
+            errorMessage = "Could not load the project file: \(error.localizedDescription)"
+        }
+    }
+
+    private func applyDraft(_ draft: ProjectDraft) {
+        name = draft.name
+        organization = draft.organization
+        minimum = draft.minimum
+        initialVersion = draft.version
+        devices = draft.devices
+        if !draft.destinationPath.isEmpty {
+            destination = URL(fileURLWithPath: draft.destinationPath, isDirectory: true).standardizedFileURL
+        }
+        prompt = draft.prompt
+        iconDescription = draft.iconDescription
+        generateIcon = draft.generateIcon
+        clearIconPreview()
+        errorMessage = nil
+        guard generateIcon else { return }
+        if let data = draft.iconPreviewPNG {
+            if AppIconGenerator.isUsableIconPNG(data), let image = NSImage(data: data) {
+                iconPreviewPNG = data
+                iconPreviewImage = image
+                iconPreviewAppName = previewName
+                iconPreviewDescription = trimmedIconDescription
+                iconPreviewVariation = max(0, draft.iconPreviewVariation ?? 0)
+                switch draft.iconChoice ?? .pending {
+                case .pending: iconChoice = .pending
+                case .accepted: iconChoice = .accepted
+                case .keepCurrent: iconChoice = .keepCurrent
+                }
+                iconPreviewInvalidated = false
+            } else {
+                iconPreviewInvalidated = true
+                appendAgentOutput("Saved app icon preview is not a usable 1024×1024 opaque PNG — press Preview icon and choose Use icon or Keep current.")
+            }
+        } else if draft.iconChoice == .accepted || draft.iconChoice == .keepCurrent {
+            iconPreviewInvalidated = true
+            appendAgentOutput("Saved project file did not include a usable app icon preview — press Preview icon and choose Use icon or Keep current.")
+        }
     }
 
     private func createProject() {

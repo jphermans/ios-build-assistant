@@ -799,6 +799,71 @@ struct QuotaTests {
             check(false, "skill injection test failed: \(error)")
         }
 
+        // Project drafts: save/load .iosproject model (fields + embedded icon preview).
+        let draft = ProjectDraft(
+            name: "Game2048",
+            organization: "com.example",
+            minimum: "18.0",
+            version: "1.2.3",
+            devices: .universal,
+            destinationPath: "/Users/example/Developer",
+            prompt: "A sleek 2048 puzzle game with a 4x4 grid",
+            iconDescription: "A glossy blue 2x2 grid icon",
+            generateIcon: true,
+            iconPreviewPNG: Data([0x89, 0x50, 0x4E, 0x47, 0x01, 0x02, 0x03]),
+            iconPreviewAppName: "Game2048",
+            iconPreviewDescription: "A glossy blue 2x2 grid icon",
+            iconPreviewVariation: 2,
+            iconChoice: .accepted
+        )
+        do {
+            let encodedDraft = try draft.encoded()
+            let decodedDraft = try ProjectDraft.decode(encodedDraft)
+            check(decodedDraft == draft, "project draft .iosproject round-trips all fields and icon preview")
+            let draftURL = FileManager.default.temporaryDirectory.appendingPathComponent("draft-\(UUID().uuidString).iosproject")
+            defer { try? FileManager.default.removeItem(at: draftURL) }
+            try encodedDraft.write(to: draftURL, options: .atomic)
+            let loadedDraft = try ProjectDraft.decode(contentsOf: draftURL)
+            check(loadedDraft.name == "Game2048" && loadedDraft.version == "1.2.3" && loadedDraft.devices == .universal && loadedDraft.iconChoice == .accepted && loadedDraft.iconPreviewPNG == draft.iconPreviewPNG, "saved .iosproject file reloads from disk")
+            let encodedText = String(decoding: encodedDraft, as: UTF8.self)
+            check(encodedText.contains("\"schemaVersion\" : 1") && encodedText.contains("\"iconChoice\" : \"accepted\"") && encodedText.contains("\"devices\" : \"iPhone + iPad\""), "project draft JSON is readable and versioned")
+            let minimalDraft = ProjectDraft(name: "", organization: "com.example", minimum: "18.0", devices: .phone, destinationPath: "/tmp")
+            let minimalData = try minimalDraft.encoded()
+            let minimalDecoded = try ProjectDraft.decode(minimalData)
+            check(minimalDecoded == minimalDraft && minimalDecoded.iconPreviewPNG == nil, "minimal project draft round-trips without icon preview")
+            check(ProjectDraft.fileName(for: "Game2048") == "Game2048.iosproject", "draft file name uses the app name and .iosproject extension")
+            check(ProjectDraft.baseName(for: "Game2048") == "Game2048" && ProjectDraft.fileName(for: "") == "MyApp.iosproject" && ProjectDraft.fileName(for: "My App/1") == "My-App-1.iosproject", "draft file names are sanitized")
+            let futureDraft = encodedText.replacingOccurrences(of: "\"schemaVersion\" : 1", with: "\"schemaVersion\" : 99")
+            do {
+                _ = try ProjectDraft.decode(Data(futureDraft.utf8))
+                check(false, "project draft from a newer schema should be rejected")
+            } catch {
+                check(error.localizedDescription.contains("newer version"), "project draft from a newer version is rejected with a clear message")
+            }
+            let badDevices = encodedText.replacingOccurrences(of: "iPhone + iPad", with: "Watch")
+            do {
+                _ = try ProjectDraft.decode(Data(badDevices.utf8))
+                check(false, "project draft with an invalid devices value should be rejected")
+            } catch {
+                check(error.localizedDescription.contains("devices"), "invalid project draft devices value is reported")
+            }
+            let badChoice = encodedText.replacingOccurrences(of: "\"iconChoice\" : \"accepted\"", with: "\"iconChoice\" : \"maybe\"")
+            do {
+                _ = try ProjectDraft.decode(Data(badChoice.utf8))
+                check(false, "project draft with an invalid icon choice should be rejected")
+            } catch {
+                check(error.localizedDescription.contains("iconChoice"), "invalid project draft icon choice value is reported")
+            }
+            do {
+                _ = try ProjectDraft.decode(Data("{not valid json".utf8))
+                check(false, "malformed project file should be rejected")
+            } catch {
+                check(error.localizedDescription.contains("could not be read"), "malformed project file is rejected with a clear message")
+            }
+        } catch {
+            check(false, "project draft test failed: \(error)")
+        }
+
         AITokenStore.delete(account: "mcp.context7")
         for server in MCPStore.load() where !server.builtIn { AITokenStore.delete(account: server.tokenAccount) }
         defaults.removeObject(forKey: MCPStore.storageKey)
