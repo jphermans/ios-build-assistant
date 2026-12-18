@@ -10,6 +10,7 @@ enum SettingsTab: String, CaseIterable, Identifiable {
     case app = "App"
     case ai = "AI"
     case mcp = "MCP"
+    case skills = "Skills"
 
     var id: String { rawValue }
 }
@@ -99,8 +100,10 @@ enum SettingsTab: String, CaseIterable, Identifiable {
                         providerPanel
                         keyPanel
                         agentNote
-                    } else {
+                    } else if selectedTab == .mcp {
                         MCPSettingsView()
+                    } else {
+                        SkillsSettingsView()
                     }
                 }
                 .padding(18)
@@ -171,6 +174,7 @@ enum SettingsTab: String, CaseIterable, Identifiable {
         case .app: return "App Settings"
         case .ai: return "AI Settings"
         case .mcp: return "MCP Servers"
+        case .skills: return "Agent Skills"
         }
     }
 
@@ -179,6 +183,7 @@ enum SettingsTab: String, CaseIterable, Identifiable {
         case .app: return "Application appearance and preferences."
         case .ai: return "AI provider, live coding models, free quota switching and bring-your-own-key controls."
         case .mcp: return "Model Context Protocol servers that supply current docs to the coding agent."
+        case .skills: return "Reusable SKILL.md instructions injected into the coding agent during Create with AI."
         }
     }
 
@@ -187,6 +192,7 @@ enum SettingsTab: String, CaseIterable, Identifiable {
         case .app: return "App"
         case .ai: return "BYOK"
         case .mcp: return "MCP"
+        case .skills: return "Skills"
         }
     }
 
@@ -195,6 +201,7 @@ enum SettingsTab: String, CaseIterable, Identifiable {
         case .app: return "gearshape.fill"
         case .ai: return "key.fill"
         case .mcp: return "puzzlepiece.extension.fill"
+        case .skills: return "book.closed.fill"
         }
     }
 
@@ -203,6 +210,7 @@ enum SettingsTab: String, CaseIterable, Identifiable {
         case .app: return "Applied immediately to every window."
         case .ai: return "Provider, model, router and key are stored on Save."
         case .mcp: return "Tokens are stored in the protected file; server switches save immediately."
+        case .skills: return "SKILL.md files are saved immediately; toggles apply to the next generation."
         }
     }
 
@@ -215,7 +223,7 @@ enum SettingsTab: String, CaseIterable, Identifiable {
             }
             .pickerStyle(.segmented)
             .labelsHidden()
-            .frame(width: 300)
+            .frame(width: 380)
             .accessibilityLabel("Settings area")
             Spacer(minLength: 8)
             Text(tabHint)
@@ -1025,9 +1033,17 @@ enum SettingsTab: String, CaseIterable, Identifiable {
                     .lineLimit(2)
                     .help(status.message)
             } else {
-                Image(systemName: selectedTab == .app ? "checkmark.circle" : "lock.shield").foregroundStyle(.secondary)
-                Text(selectedTab == .app ? "Changes apply immediately." : "Tokens stay in a protected file.").appFont(.callout).foregroundStyle(.secondary)
+                Image(systemName: selectedTab == .app || selectedTab == .skills ? "checkmark.circle" : "lock.shield").foregroundStyle(.secondary)
+                Text(footerHint).appFont(.callout).foregroundStyle(.secondary)
             }
+        }
+    }
+
+    private var footerHint: String {
+        switch selectedTab {
+        case .app: return "Changes apply immediately."
+        case .skills: return "Skills are saved immediately and injected into Create with AI."
+        case .ai, .mcp: return "Tokens stay in a protected file."
         }
     }
 

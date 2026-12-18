@@ -17,16 +17,19 @@ enum ProjectDeviceSupport: String, CaseIterable, Identifiable {
 }
 
 struct NewProjectRequest {
+    static let defaultVersion = "0.1.0"
     let name: String
     let organization: String
     let minimum: String
+    let version: String
     let devices: ProjectDeviceSupport
     let destination: URL
 
-    init(name: String, organization: String, minimum: String, devices: ProjectDeviceSupport, destination: URL) {
+    init(name: String, organization: String, minimum: String, version: String = NewProjectRequest.defaultVersion, devices: ProjectDeviceSupport, destination: URL) {
         self.name = name.trimmingCharacters(in: .whitespacesAndNewlines)
         self.organization = organization.trimmingCharacters(in: .whitespacesAndNewlines)
         self.minimum = minimum.trimmingCharacters(in: .whitespacesAndNewlines)
+        self.version = version.trimmingCharacters(in: .whitespacesAndNewlines)
         self.devices = devices
         self.destination = destination.standardizedFileURL
     }
@@ -46,6 +49,9 @@ struct NewProjectRequest {
         }
         guard minimum.range(of: #"^[0-9]+\.[0-9]+(\.[0-9]+)?$"#, options: .regularExpression) != nil else {
             return "Enter an iOS version such as 18.0."
+        }
+        guard version.range(of: #"^[0-9]+\.[0-9]+(\.[0-9]+)?$"#, options: .regularExpression) != nil else {
+            return "Enter an initial app version such as 0.1.0, 1.0.0 or 2.1 (MAJOR.MINOR or MAJOR.MINOR.PATCH)."
         }
         var isDirectory: ObjCBool = false
         if fileManager.fileExists(atPath: destination.path, isDirectory: &isDirectory), !isDirectory.boolValue {
@@ -88,16 +94,26 @@ struct ProjectCreator {
             for scaffold in [codeFolder, modelsFolder, viewsFolder, componentsFolder, storeFolder, resourcesFolder] {
                 try fm.createDirectory(at: scaffold, withIntermediateDirectories: true)
             }
-            try write(templateSpec(request, hasIcon: appIconPNG != nil), to: folder.appendingPathComponent("project.yml"))
+            // Only a valid, approved 1024×1024 opaque PNG becomes AppIcon.appiconset.
+            // Without one the asset catalog stays clean (no empty/placeholder icon set),
+            // and ASSETCATALOG_COMPILER_APPICON_NAME is cleared so the app falls back to
+            // the standard system placeholder icon without missing-asset warnings.
+            let usableIcon: Data? = appIconPNG.flatMap { AppIconGenerator.isUsableIconPNG($0) ? $0 : nil }
+            if appIconPNG != nil, usableIcon == nil {
+                log("App icon: supplied icon was not a valid 1024×1024 opaque PNG — keeping the clean default asset catalog.\n")
+            } else if usableIcon == nil {
+                log("App icon: none selected — Assets.xcassets left clean with no AppIcon set or icon build setting.\n")
+            }
+            try write(templateSpec(request, hasIcon: usableIcon != nil), to: folder.appendingPathComponent("project.yml"))
             try write(gitignore, to: folder.appendingPathComponent(".gitignore"))
             try write(starterApp(request), to: codeFolder.appendingPathComponent("\(request.name)App.swift"))
             try write(contentView(request), to: codeFolder.appendingPathComponent("ContentView.swift"))
             try write(assetsContents, to: assets.appendingPathComponent("Contents.json"))
             try write(accentContents, to: accent.appendingPathComponent("Contents.json"))
-            if let appIconPNG {
+            if let usableIcon {
                 let iconSet = assets.appendingPathComponent("AppIcon.appiconset", isDirectory: true)
                 try fm.createDirectory(at: iconSet, withIntermediateDirectories: true)
-                try appIconPNG.write(to: iconSet.appendingPathComponent(AppIconGenerator.iconFileName), options: .atomic)
+                try usableIcon.write(to: iconSet.appendingPathComponent(AppIconGenerator.iconFileName), options: .atomic)
                 try write(AppIconGenerator.appIconSetContentsJSON(), to: iconSet.appendingPathComponent("Contents.json"))
                 log("App icon: wrote AppIcon-1024.png (1024×1024 opaque PNG, iOS 26 rules).\n")
             }
@@ -153,7 +169,7 @@ struct ProjectCreator {
             "      base:",
             "        PRODUCT_BUNDLE_IDENTIFIER: \(request.bundleID)",
             "        PRODUCT_NAME: \(request.name)",
-            "        MARKETING_VERSION: 0.1.0",
+            "        MARKETING_VERSION: \(request.version)",
             "        CURRENT_PROJECT_VERSION: 1",
             "        GENERATE_INFOPLIST_FILE: YES",
             "        INFOPLIST_KEY_CFBundleDisplayName: \(request.name)",
@@ -201,6 +217,8 @@ struct ProjectCreator {
         import SwiftUI
 
         struct ContentView: View {
+            @Environment(\\.horizontalSizeClass) private var horizontalSizeClass
+
             var body: some View {
                 VStack(spacing: 14) {
                     Image(systemName: "swift")
@@ -208,10 +226,14 @@ struct ProjectCreator {
                         .foregroundStyle(.orange)
                     Text("\(request.name)")
                         .font(.title.bold())
+                        .multilineTextAlignment(.center)
                     Text("Built with SwiftUI")
                         .foregroundStyle(.secondary)
                 }
                 .padding(24)
+                .frame(maxWidth: horizontalSizeClass == .regular ? 620 : 520)
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .multilineTextAlignment(.center)
             }
         }
 

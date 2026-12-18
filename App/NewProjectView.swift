@@ -13,6 +13,7 @@ extension Notification.Name {
     @State private var name = ""
     @State private var organization = "com.example"
     @State private var minimum = "18.0"
+    @State private var initialVersion = NewProjectRequest.defaultVersion
     @State private var devices = ProjectDeviceSupport.universal
     @State private var destination = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Developer", isDirectory: true)
     @State private var busy = false
@@ -29,6 +30,15 @@ extension Notification.Name {
     @State private var agentStartedAt: Date?
     @State private var iconDescription = ""
     @State private var generateIcon = false
+    @State private var iconPreviewPNG: Data?
+    @State private var iconPreviewImage: NSImage?
+    @State private var iconPreviewAppName = ""
+    @State private var iconPreviewDescription = ""
+    @State private var iconPreviewVariation = 0
+    @State private var iconChoice: IconChoice = .pending
+    @State private var iconGenerating = false
+    @State private var iconPreviewError: String?
+    @State private var allSkills: [AgentSkill] = []
     @State private var paidTierPrompt: PaidTierPrompt?
     @State private var paidTierSelection = ""
     @State private var showingPaidTierAlert = false
@@ -36,30 +46,58 @@ extension Notification.Name {
     @State private var paidTierApproved = false
     @State private var paidTierContinuation: CheckedContinuation<PaidTierOption?, Never>?
 
-    private static let examplePrompt = "A modern tip calculator with bill amount, tip percentage chips, number of people and a summary card."
+    private static let examplePrompt = "A cheerful Hello World app with a colorful gradient, a waving hand symbol and a friendly greeting that cycles through languages."
+    private static let exampleIconDescription = "A joyful glossy sky-blue sun with a friendly waving hand and tiny sparkles, soft gradient, bold centered symbol"
 
     private enum Field: Hashable {
-        case name, organization, minimum, prompt, iconDescription
+        case name, organization, minimum, version, prompt, iconDescription
+    }
+
+    private enum IconChoice {
+        case pending
+        case accepted
+        case keepCurrent
     }
 
     private var request: NewProjectRequest {
-        NewProjectRequest(name: name, organization: organization, minimum: minimum, devices: devices, destination: destination)
+        NewProjectRequest(name: name, organization: organization, minimum: minimum, version: initialVersion, devices: devices, destination: destination)
     }
 
     private var trimmedPrompt: String { prompt.trimmingCharacters(in: .whitespacesAndNewlines) }
     private var trimmedIconDescription: String { iconDescription.trimmingCharacters(in: .whitespacesAndNewlines) }
     private var usingAI: Bool { !trimmedPrompt.isEmpty }
     private var aiReady: Bool { aiSettings.validationError(token: aiKey) == nil }
+    private var effectivePrompt: String {
+        SkillsStore().promptByStrippingInvocations(from: trimmedPrompt, skills: allSkills)
+    }
+    private var activeSkills: [AgentSkill] {
+        SkillsStore().activeSkills(forPrompt: trimmedPrompt, from: allSkills)
+    }
+    private var promptIssue: String? {
+        guard usingAI, effectivePrompt.count < 6 else { return nil }
+        return "Describe the app a bit more (after any /skill-name) so the agent knows what to build."
+    }
     private var iconIssue: String? {
         guard generateIcon else { return nil }
         if trimmedIconDescription.count < 3 { return "Describe the app icon or turn off the free icon generator." }
+        if iconGenerating { return "Generating the icon preview — choose Use icon, Regenerate or Keep current when it finishes." }
+        guard iconPreviewImage != nil, iconPreviewPNG != nil else {
+            return "Press Preview icon and choose Use icon or Keep current before creating the project."
+        }
+        if iconChoice == .pending {
+            return "Confirm the generated icon: choose Use icon, Regenerate or Keep current."
+        }
         return nil
     }
-    private var issue: String? { request.validationError() ?? iconIssue }
+    private var approvedIconPNG: Data? {
+        guard generateIcon, iconChoice == .accepted, let iconPreviewPNG, AppIconGenerator.isUsableIconPNG(iconPreviewPNG) else { return nil }
+        return iconPreviewPNG
+    }
+    private var issue: String? { request.validationError() ?? iconIssue ?? promptIssue }
     private var xcodegenReady: Bool { xcodegenVersion != nil }
     private var canCreate: Bool {
-        !busy && !xcodegenBusy && !checkingTools && xcodegenReady && issue == nil &&
-        (!usingAI || (aiReady && trimmedPrompt.count >= 6))
+        !busy && !xcodegenBusy && !iconGenerating && !checkingTools && xcodegenReady && issue == nil &&
+        (!usingAI || (aiReady && effectivePrompt.count >= 6))
     }
 
     private var canvas: Color {
@@ -79,6 +117,11 @@ extension Notification.Name {
     private var previewMinimum: String {
         let trimmed = minimum.trimmingCharacters(in: .whitespacesAndNewlines)
         return trimmed.isEmpty ? "18.0" : trimmed
+    }
+
+    private var previewVersion: String {
+        let trimmed = initialVersion.trimmingCharacters(in: .whitespacesAndNewlines)
+        return trimmed.isEmpty ? NewProjectRequest.defaultVersion : trimmed
     }
 
     private var previewBundleID: String { "\(previewOrganization).\(previewName)" }
@@ -106,6 +149,44 @@ extension Notification.Name {
     }
 
     var body: some View {
+        pageContent
+            .onChange(of: iconDescription) {
+                errorMessage = nil
+                invalidateIconPreviewIfChanged()
+            }
+            .onChange(of: generateIcon) { _, isOn in
+                errorMessage = nil
+                if !isOn { clearIconPreview() }
+            }
+            .alert("Free tiers are out of tokens", isPresented: $showingPaidTierAlert) {
+                Button("Use a paid tier…") {
+                    paidTierApproved = true
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.25) {
+                        if paidTierContinuation != nil { showingPaidTierPicker = true }
+                    }
+                }
+                Button("Cancel", role: .cancel) {
+                    resolvePaidTier(nil)
+                }
+            } message: {
+                Text(paidTierPrompt?.reason ?? "No free model or provider with free tokens is left.")
+            }
+            .sheet(isPresented: $showingPaidTierPicker) {
+                paidTierPickerSheet
+            }
+            .onChange(of: showingPaidTierAlert) { _, showing in
+                if !showing, !paidTierApproved, paidTierContinuation != nil {
+                    resolvePaidTier(nil)
+                }
+            }
+            .onChange(of: showingPaidTierPicker) { _, showing in
+                if !showing, paidTierContinuation != nil {
+                    resolvePaidTier(nil)
+                }
+            }
+    }
+
+    private var pageContent: some View {
         VStack(spacing: 0) {
             header
             Divider()
@@ -132,46 +213,26 @@ extension Notification.Name {
         .task {
             refreshTools()
             refreshAI()
+            refreshSkills()
             focusedField = .name
         }
         .onReceive(NotificationCenter.default.publisher(for: .aiSettingsChanged)) { _ in
             refreshAI()
             errorMessage = nil
         }
-        .onChange(of: name) { errorMessage = nil }
+        .onReceive(NotificationCenter.default.publisher(for: .skillsChanged)) { _ in
+            refreshSkills()
+        }
+        .onChange(of: name) {
+            errorMessage = nil
+            invalidateIconPreviewIfChanged()
+        }
         .onChange(of: organization) { errorMessage = nil }
         .onChange(of: minimum) { errorMessage = nil }
+        .onChange(of: initialVersion) { errorMessage = nil }
         .onChange(of: devices) { errorMessage = nil }
         .onChange(of: destination) { errorMessage = nil }
         .onChange(of: prompt) { errorMessage = nil }
-        .onChange(of: iconDescription) { errorMessage = nil }
-        .onChange(of: generateIcon) { errorMessage = nil }
-        .alert("Free tiers are out of tokens", isPresented: $showingPaidTierAlert) {
-            Button("Use a paid tier…") {
-                paidTierApproved = true
-                DispatchQueue.main.asyncAfter(deadline: .now() + 0.25) {
-                    if paidTierContinuation != nil { showingPaidTierPicker = true }
-                }
-            }
-            Button("Cancel", role: .cancel) {
-                resolvePaidTier(nil)
-            }
-        } message: {
-            Text(paidTierPrompt?.reason ?? "No free model or provider with free tokens is left.")
-        }
-        .sheet(isPresented: $showingPaidTierPicker) {
-            paidTierPickerSheet
-        }
-        .onChange(of: showingPaidTierAlert) { _, showing in
-            if !showing, !paidTierApproved, paidTierContinuation != nil {
-                resolvePaidTier(nil)
-            }
-        }
-        .onChange(of: showingPaidTierPicker) { _, showing in
-            if !showing, paidTierContinuation != nil {
-                resolvePaidTier(nil)
-            }
-        }
     }
 
     private var header: some View {
@@ -255,10 +316,19 @@ extension Notification.Name {
                         .textFieldStyle(.roundedBorder)
                         .accessibilityLabel("App icon description")
                         .focused($focusedField, equals: .iconDescription)
-                    Text("Free image generator (Pollinations.ai, no account). Produces a 1024×1024 square, full-bleed, sRGB, opaque PNG: no text, no rounded corners, no transparency — iOS applies the squircle mask and Liquid Glass treatment.")
+                    Text("Free image generator (Pollinations.ai, no account). Produces a 1024×1024 square, full-bleed, sRGB, opaque PNG: no text, no rounded corners, no transparency — iOS applies the squircle mask and Liquid Glass treatment. Preview first; nothing is saved until you choose Use icon.")
                         .appFont(.caption)
                         .foregroundStyle(.secondary)
                         .fixedSize(horizontal: false, vertical: true)
+                    HStack(spacing: 8) {
+                        Button { generateIconPreview() } label: {
+                            Label(iconGenerating ? "Generating preview…" : (iconPreviewImage == nil ? "Preview icon" : "Generate another preview"), systemImage: iconPreviewImage == nil ? "eye" : "arrow.triangle.2.circlepath")
+                        }
+                        .controlSize(.small)
+                        .disabled(busy || iconGenerating || trimmedIconDescription.count < 3)
+                        .help("Generate an icon preview without saving it. Review it on light and dark backgrounds, then choose Use icon, Regenerate or Keep current.")
+                        if iconGenerating { ProgressView().controlSize(.small) }
+                    }
                 }
             }
         }
@@ -270,16 +340,16 @@ extension Notification.Name {
                 HStack(spacing: 8) {
                     Text("Low-token demo").appFont(.caption).foregroundStyle(.secondary)
                     Spacer(minLength: 4)
-                    Button { loadTipSplitExample() } label: {
-                        Label("TipSplit example", systemImage: "wand.and.stars")
+                    Button { loadHelloWorldExample() } label: {
+                        Label("HelloWorld example", systemImage: "wand.and.stars")
                     }
                     .controlSize(.small)
                     .disabled(busy)
-                    .help("Fill a short tip-calculator prompt — a small example that works well with low-cost models")
+                    .help("Fill the HelloWorld example app name, AI prompt, app icon description and icon generator setting — a small standard demo that works well with low-cost models")
                 }
                 ZStack(alignment: .topLeading) {
                     if prompt.isEmpty {
-                        Text("Describe the app you want, e.g. a tip calculator with bill total, tip %, split and a card summary.")
+                        Text("Describe the app you want, e.g. a Hello World app with a waving hand greeting (optional /skill-name applies a skill).")
                             .appFont(.callout)
                             .foregroundStyle(.tertiary)
                             .padding(.horizontal, 8)
@@ -310,8 +380,36 @@ extension Notification.Name {
                     Button("AI Settings…") { AppWindows.showSettings(tab: .ai) }
                         .controlSize(.small)
                 }
+
+                Divider().opacity(0.6).padding(.vertical, 1)
+                HStack(spacing: 6) {
+                    Image(systemName: "book.closed.fill")
+                        .appFont(.caption2, weight: .semibold)
+                        .foregroundStyle(.secondary)
+                    Text(activeSkillSummary)
+                        .appFont(.caption)
+                        .foregroundStyle(.secondary)
+                        .lineLimit(2)
+                        .fixedSize(horizontal: false, vertical: true)
+                    Spacer(minLength: 4)
+                    Button("Manage Skills…") { AppWindows.showSettings(tab: .skills) }
+                        .controlSize(.small)
+                }
             }
         }
+    }
+
+    private var activeSkillSummary: String {
+        let active = activeSkills
+        if active.isEmpty {
+            return "No skills active — type /skill-id or enable skills in Settings."
+        }
+        let invokedTokens = SkillsStore.invocationTokens(in: trimmedPrompt)
+        let names = active.map { skill -> String in
+            let isInvoked = invokedTokens.contains(where: { SkillsStore.matchesInvocation(skill, token: $0) })
+            return isInvoked ? "\(skill.name) (invoked)" : skill.name
+        }
+        return "Active skills: " + names.joined(separator: ", ")
     }
 
     private var aiTitle: String {
@@ -352,6 +450,31 @@ extension Notification.Name {
                             .focused($focusedField, equals: .minimum)
                     }
                     Text("Deployment target for the generated app.")
+                        .appFont(.caption)
+                        .foregroundStyle(.secondary)
+                        .padding(.bottom, 5)
+                    Spacer(minLength: 0)
+                }
+
+                HStack(alignment: .bottom, spacing: 8) {
+                    VStack(alignment: .leading, spacing: 5) {
+                        fieldLabel("Initial version")
+                        TextField("0.1.0", text: $initialVersion)
+                            .textFieldStyle(.roundedBorder)
+                            .frame(width: 108)
+                            .accessibilityLabel("Initial app version")
+                            .focused($focusedField, equals: .version)
+                    }
+                    Menu("Presets") {
+                        Button("0.1.0") { initialVersion = "0.1.0" }
+                        Button("0.5.0") { initialVersion = "0.5.0" }
+                        Button("1.0.0") { initialVersion = "1.0.0" }
+                    }
+                    .menuStyle(.borderlessButton)
+                    .fixedSize()
+                    .controlSize(.small)
+                    .padding(.bottom, 5)
+                    Text("MARKETING_VERSION; build stays 1.")
                         .appFont(.caption)
                         .foregroundStyle(.secondary)
                         .padding(.bottom, 5)
@@ -399,6 +522,8 @@ extension Notification.Name {
             Label("Project preview", systemImage: "doc.text")
                 .appFont(.headline)
 
+            if generateIcon { iconPreviewPanel }
+
             HStack(alignment: .top, spacing: 18) {
                 miniPhone
                 VStack(alignment: .leading, spacing: 9) {
@@ -415,7 +540,7 @@ extension Notification.Name {
                     previewFact(icon: "iphone", text: "iOS \(previewMinimum)+")
                     previewFact(icon: "square.grid.2x2", text: devices.rawValue)
                     previewFact(icon: "paintbrush", text: usingAI ? "AI multi-file app" : "SwiftUI starter")
-                    previewFact(icon: "shippingbox", text: "Version 0.1.0 (1)")
+                    previewFact(icon: "shippingbox", text: "Version \(previewVersion) (1)")
                 }
                 Spacer(minLength: 0)
             }
@@ -456,6 +581,135 @@ extension Notification.Name {
         .frame(maxWidth: .infinity, alignment: .leading)
         .background(.primary.opacity(0.042), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
         .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).strokeBorder(.primary.opacity(0.09)))
+    }
+
+    private var iconPreviewPanel: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            HStack(spacing: 8) {
+                Label("App icon preview", systemImage: "app.badge")
+                    .appFont(.callout, weight: .semibold)
+                Spacer(minLength: 6)
+                if iconGenerating {
+                    ProgressView().controlSize(.small)
+                    Text("Generating…").appFont(.caption).foregroundStyle(.secondary)
+                } else if iconPreviewImage != nil {
+                    Text(iconPreviewBadge)
+                        .appFont(.caption2, weight: .semibold)
+                        .foregroundStyle(iconChoice == .accepted ? Color.green : (iconChoice == .keepCurrent ? Color.secondary : Color.orange))
+                        .padding(.horizontal, 7)
+                        .padding(.vertical, 3)
+                        .background((iconChoice == .accepted ? Color.green : (iconChoice == .keepCurrent ? Color.secondary : Color.orange)).opacity(0.12), in: Capsule())
+                }
+            }
+            if let image = iconPreviewImage {
+                HStack(alignment: .center, spacing: 12) {
+                    iconPreviewTile(image: image, dark: true)
+                    iconPreviewTile(image: image, dark: false)
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text(iconPreviewStatusTitle)
+                            .appFont(.callout, weight: .semibold)
+                            .fixedSize(horizontal: false, vertical: true)
+                        Text(iconPreviewStatusDetail)
+                            .appFont(.caption)
+                            .foregroundStyle(.secondary)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                    Spacer(minLength: 0)
+                }
+                HStack(spacing: 8) {
+                    Button("Use icon") { acceptIconPreview() }
+                        .buttonStyle(.borderedProminent)
+                        .controlSize(.small)
+                        .disabled(busy || iconGenerating || iconChoice == .accepted)
+                        .help("Accept this icon and write AppIcon-1024.png into AppIcon.appiconset when the project is created")
+                    Button("Regenerate") { generateIconPreview(variation: iconPreviewVariation + 1) }
+                        .controlSize(.small)
+                        .disabled(busy || iconGenerating || trimmedIconDescription.count < 3)
+                        .help("Generate a new variation of the icon preview — nothing is saved until you accept")
+                    Button("Keep current") { keepCurrentIcon() }
+                        .controlSize(.small)
+                        .disabled(busy || iconGenerating || iconChoice == .keepCurrent)
+                        .help("Do not use a custom icon; Assets.xcassets stays clean and the app uses the default system placeholder icon")
+                    Spacer(minLength: 0)
+                }
+                if let iconPreviewError {
+                    Label(iconPreviewError, systemImage: "exclamationmark.triangle.fill")
+                        .appFont(.caption)
+                        .foregroundStyle(.orange)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+            } else {
+                HStack(alignment: .top, spacing: 8) {
+                    if iconGenerating {
+                        ProgressView().controlSize(.small).padding(.top, 2)
+                    } else {
+                        Image(systemName: iconPreviewError == nil ? "photo.on.rectangle.angled" : "exclamationmark.triangle.fill")
+                            .foregroundStyle(iconPreviewError == nil ? Color.secondary : Color.orange)
+                            .padding(.top, 2)
+                    }
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(iconGenerating ? "Generating a preview with the free image generator…" : (iconPreviewError == nil ? "Preview before you apply" : "Preview failed"))
+                            .appFont(.callout, weight: .medium)
+                        Text(iconPreviewError ?? "Type an icon description and press Preview icon. The generated 1024×1024 opaque PNG is shown with the iOS squircle mask on dark and light backgrounds; it is not written to the project until you choose Use icon.")
+                            .appFont(.caption)
+                            .foregroundStyle(.secondary)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                    Spacer(minLength: 0)
+                }
+            }
+        }
+        .padding(12)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(.primary.opacity(0.035), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).strokeBorder(.primary.opacity(0.09)))
+    }
+
+    private func iconPreviewTile(image: NSImage, dark: Bool) -> some View {
+        VStack(spacing: 4) {
+            Image(nsImage: image)
+                .resizable()
+                .interpolation(.high)
+                .frame(width: 100, height: 100)
+                .clipShape(RoundedRectangle(cornerRadius: 23, style: .continuous))
+            Text(dark ? "Dark" : "Light")
+                .appFont(.caption2)
+                .foregroundStyle(.secondary)
+        }
+        .padding(8)
+        .background(
+            dark ? Color(red: 17/255.0, green: 23/255.0, blue: 31/255.0) : Color(red: 242/255.0, green: 245/255.0, blue: 250/255.0),
+            in: RoundedRectangle(cornerRadius: 12, style: .continuous)
+        )
+        .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).strokeBorder(.primary.opacity(0.10)))
+        .accessibilityLabel(dark ? "App icon preview on a dark background with rounded corners" : "App icon preview on a light background with rounded corners")
+    }
+
+    private var iconPreviewBadge: String {
+        switch iconChoice {
+        case .pending: return "Not saved yet"
+        case .accepted: return "Accepted"
+        case .keepCurrent: return "No custom icon"
+        }
+    }
+
+    private var iconPreviewStatusTitle: String {
+        switch iconChoice {
+        case .pending: return "Preview — not saved yet"
+        case .accepted: return "Accepted — will be written as AppIcon-1024.png"
+        case .keepCurrent: return "Keeping current — no custom icon will be saved"
+        }
+    }
+
+    private var iconPreviewStatusDetail: String {
+        switch iconChoice {
+        case .pending:
+            return "Choose Use icon to apply this squircle-masked 1024×1024 opaque icon, Regenerate for a new variation, or Keep current to create the project with a clean asset catalog and the default system placeholder icon."
+        case .accepted:
+            return "When the project is created, the icon is written to Resources/Assets.xcassets/AppIcon.appiconset and ASSETCATALOG_COMPILER_APPICON_NAME is set to AppIcon."
+        case .keepCurrent:
+            return "Nothing will be written to Assets.xcassets and no AppIcon set will be referenced, so the app builds without missing-icon warnings and uses the standard placeholder icon. Preview or regenerate any time to change your mind."
+        }
     }
 
     private var agentOutputPanel: some View {
@@ -512,9 +766,16 @@ extension Notification.Name {
         line.contains("rejected") || line.contains("Stopped:") || line.contains("Error")
     }
 
-    private func loadTipSplitExample() {
-        name = "TipSplit"
+    private func loadHelloWorldExample() {
+        name = "HelloWorld"
+        organization = "com.example"
+        minimum = "18.0"
+        initialVersion = NewProjectRequest.defaultVersion
+        devices = .universal
         prompt = Self.examplePrompt
+        iconDescription = Self.exampleIconDescription
+        generateIcon = true
+        clearIconPreview()
         errorMessage = nil
     }
 
@@ -765,6 +1026,74 @@ extension Notification.Name {
         aiKey = key
     }
 
+    private func refreshSkills() {
+        allSkills = SkillsStore().load()
+    }
+
+    private func invalidateIconPreviewIfChanged() {
+        guard iconPreviewImage != nil || iconPreviewPNG != nil || iconChoice != .pending else { return }
+        if iconPreviewAppName != previewName || iconPreviewDescription != trimmedIconDescription {
+            clearIconPreview()
+        }
+    }
+
+    private func clearIconPreview() {
+        iconPreviewPNG = nil
+        iconPreviewImage = nil
+        iconPreviewAppName = ""
+        iconPreviewDescription = ""
+        iconPreviewVariation = 0
+        iconChoice = .pending
+        iconPreviewError = nil
+    }
+
+    private func generateIconPreview(variation: Int? = nil) {
+        guard !busy, !iconGenerating, trimmedIconDescription.count >= 3 else { return }
+        let description = trimmedIconDescription
+        let appName = previewName
+        let nextVariation = variation ?? (iconPreviewImage == nil ? 0 : iconPreviewVariation + 1)
+        let seed = AppIconGenerator.seed(for: appName + "|" + description) &+ UInt64(nextVariation)
+        iconGenerating = true
+        iconPreviewError = nil
+        errorMessage = nil
+        Task { @MainActor in
+            defer { iconGenerating = false }
+            do {
+                let generated = try await AppIconGenerator.generate(description: description, appName: appName, seedOverride: seed)
+                guard let image = NSImage(data: generated.pngData) else {
+                    throw AppIconGeneratorError.processingFailed("the preview image could not be displayed")
+                }
+                guard previewName == appName, trimmedIconDescription == description else { return }
+                iconPreviewPNG = generated.pngData
+                iconPreviewImage = image
+                iconPreviewAppName = appName
+                iconPreviewDescription = description
+                iconPreviewVariation = nextVariation
+                iconChoice = .pending
+                appendAgentOutput("App icon preview generated — 1024×1024 opaque PNG (variation \(nextVariation + 1), not saved until you choose Use icon).")
+            } catch {
+                iconPreviewPNG = nil
+                iconPreviewImage = nil
+                iconChoice = .pending
+                iconPreviewError = error.localizedDescription
+                appendAgentOutput("App icon preview stopped: \(error.localizedDescription)")
+            }
+        }
+    }
+
+    private func acceptIconPreview() {
+        guard iconPreviewPNG != nil else { return }
+        iconChoice = .accepted
+        errorMessage = nil
+        appendAgentOutput("App icon: preview accepted — AppIcon-1024.png will be written to AppIcon.appiconset when the project is created.")
+    }
+
+    private func keepCurrentIcon() {
+        iconChoice = .keepCurrent
+        errorMessage = nil
+        appendAgentOutput("App icon: kept current (no custom icon) — Assets.xcassets stays clean and no AppIcon set is referenced.")
+    }
+
     private func createProject() {
         errorMessage = nil
         let request = request
@@ -776,17 +1105,26 @@ extension Notification.Name {
             errorMessage = iconIssue
             return
         }
+        if let promptIssue {
+            errorMessage = promptIssue
+            return
+        }
+        let iconPNG = approvedIconPNG
+        let active = activeSkills
         let idea = trimmedPrompt
         if idea.isEmpty {
             busy = true
-            activity = generateIcon ? "Generating app icon…" : "Creating project…"
+            activity = iconPNG != nil ? "Creating project with the accepted app icon…" : "Creating project…"
             focusedField = nil
             agentOutput = []
             agentStartedAt = Date()
             Task {
                 do {
-                    let iconPNG = try await generateIconIfNeeded()
-                    activity = "Writing files and generating \(previewName).xcodeproj…"
+                    if iconPNG != nil {
+                        appendAgentOutput("Using the accepted app icon preview (AppIcon-1024.png).")
+                    } else if generateIcon {
+                        appendAgentOutput("No custom app icon selected — Assets.xcassets will stay clean with no AppIcon set.")
+                    }
                     let created = try await Task.detached(priority: .userInitiated) {
                         try ProjectCreator(log: { message in Task { @MainActor in appendAgentOutput(message) } })
                             .create(request, appIconPNG: iconPNG)
@@ -799,8 +1137,8 @@ extension Notification.Name {
             }
             return
         }
-        guard idea.count >= 6 else {
-            errorMessage = "Describe the app a bit more so the agent knows what to build."
+        guard effectivePrompt.count >= 6 else {
+            errorMessage = promptIssue ?? "Describe the app a bit more so the agent knows what to build."
             return
         }
         guard aiReady else {
@@ -814,17 +1152,20 @@ extension Notification.Name {
         agentStartedAt = Date()
         appendAgentOutput("Starting coding agent for \(previewName)…")
         appendAgentOutput("Target folder: \(request.folder.path)")
+        if iconPNG != nil {
+            appendAgentOutput("Using the accepted app icon preview (AppIcon-1024.png).")
+        }
         activity = "Preparing \(previewName)…"
         focusedField = nil
         Task {
             do {
-                let iconPNG = try await generateIconIfNeeded()
                 activity = "Asking \(settings.provider.rawValue) to design your app…"
                 let files = try await CodingAgent.generate(
                     request: request,
                     prompt: idea,
                     settings: settings,
                     token: key,
+                    skills: active,
                     paidTierConsent: { prompt in
                         await requestPaidTierConsent(prompt)
                     },
@@ -844,15 +1185,6 @@ extension Notification.Name {
                 finish(.failure(error))
             }
         }
-    }
-
-    private func generateIconIfNeeded() async throws -> Data? {
-        guard generateIcon else { return nil }
-        appendAgentOutput("Generating app icon with free image generator…")
-        activity = "Generating app icon…"
-        let icon = try await AppIconGenerator.generate(description: trimmedIconDescription, appName: previewName)
-        appendAgentOutput("App icon generated — 1024×1024 opaque PNG.")
-        return icon.pngData
     }
 
     private func requestPaidTierConsent(_ prompt: PaidTierPrompt) async -> PaidTierOption? {

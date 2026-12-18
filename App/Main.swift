@@ -18,18 +18,18 @@ import SwiftUI
             }
         }
         if args.count >= 6 && args[1] == "--create-project" {
-            guard args.count == 6 || args.count == 7 else { exit(64) }
-            let devices: ProjectDeviceSupport
-            if args.count == 7 {
-                guard let selected = ProjectDeviceSupport(rawValue: args[6]) else {
+            var rest = args.count > 6 ? Array(args[6...]) : []
+            var devices: ProjectDeviceSupport = .universal
+            if let first = rest.first, !first.hasPrefix("--") {
+                guard let selected = ProjectDeviceSupport(rawValue: first) else {
                     print("Device support must be one of: \(ProjectDeviceSupport.allCases.map(\.rawValue).joined(separator: ", "))")
                     exit(64)
                 }
                 devices = selected
-            } else {
-                devices = .universal
+                rest.removeFirst()
             }
-            let request = NewProjectRequest(name: args[2], organization: args[3], minimum: args[4], devices: devices, destination: URL(fileURLWithPath: args[5], isDirectory: true))
+            guard let options = parseCreateOptions(rest, allowSkills: false) else { exit(64) }
+            let request = NewProjectRequest(name: args[2], organization: args[3], minimum: args[4], version: options.version, devices: devices, destination: URL(fileURLWithPath: args[5], isDirectory: true))
             do {
                 let created = try ProjectCreator(log: { print($0, terminator: "") }).create(request)
                 print("Created: \(created.project.path)")
@@ -52,7 +52,7 @@ import SwiftUI
             print("configured=\(settings.validationError(token: key) == nil)")
             exit(0)
         }
-        if args.count == 8 && args[1] == "--create-project-icon" {
+        if args.count >= 8 && args[1] == "--create-project-icon" {
             guard let devices = ProjectDeviceSupport(rawValue: args[6]) else {
                 print("Device support must be one of: \(ProjectDeviceSupport.allCases.map(\.rawValue).joined(separator: ", "))")
                 exit(64)
@@ -62,7 +62,8 @@ import SwiftUI
                 print("Could not read icon PNG at \(iconURL.path)")
                 exit(1)
             }
-            let request = NewProjectRequest(name: args[2], organization: args[3], minimum: args[4], devices: devices, destination: URL(fileURLWithPath: args[5], isDirectory: true))
+            guard let options = parseCreateOptions(Array(args[8...]), allowSkills: false) else { exit(64) }
+            let request = NewProjectRequest(name: args[2], organization: args[3], minimum: args[4], version: options.version, devices: devices, destination: URL(fileURLWithPath: args[5], isDirectory: true))
             do {
                 let created = try ProjectCreator(log: { print($0, terminator: "") }).create(request, appIconPNG: iconData)
                 print("Created: \(created.project.path)")
@@ -73,18 +74,35 @@ import SwiftUI
                 exit(1)
             }
         }
-        if args.count == 8 && args[1] == "--agent-create" {
+        if args.count >= 8 && args[1] == "--agent-create" {
             guard let devices = ProjectDeviceSupport(rawValue: args[6]) else {
                 print("Device support must be one of: \(ProjectDeviceSupport.allCases.map(\.rawValue).joined(separator: ", "))")
                 exit(64)
             }
-            let request = NewProjectRequest(name: args[2], organization: args[3], minimum: args[4], devices: devices, destination: URL(fileURLWithPath: args[5], isDirectory: true))
+            guard let options = parseCreateOptions(Array(args[8...]), allowSkills: true) else { exit(64) }
+            let request = NewProjectRequest(name: args[2], organization: args[3], minimum: args[4], version: options.version, devices: devices, destination: URL(fileURLWithPath: args[5], isDirectory: true))
             let idea = args[7]
+            let skillsStore = SkillsStore()
+            let allSkills = skillsStore.load()
+            var activeSkills: [AgentSkill]?
+            if !options.skillIDs.isEmpty {
+                var combined = skillsStore.activeSkills(forPrompt: idea, from: allSkills)
+                for rawID in options.skillIDs {
+                    let token = rawID.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+                    guard let skill = allSkills.first(where: { $0.id == token || SkillsStore.slug(for: $0.name) == token }) else {
+                        print("Unknown skill: \(rawID). Run --print-skills to list skill ids.")
+                        exit(64)
+                    }
+                    combined.append(skill)
+                }
+                var seen = Set<String>()
+                activeSkills = combined.filter { seen.insert($0.id).inserted }
+            }
             let settings = AISettingsStore.load()
             let key = AISettingsStore.apiKey(for: settings)
             Task { @MainActor in
                 do {
-                    let files = try await CodingAgent.generate(request: request, prompt: idea, settings: settings, token: key, onOutput: { line in print(line) })
+                    let files = try await CodingAgent.generate(request: request, prompt: idea, settings: settings, token: key, skills: activeSkills, onOutput: { line in print(line) })
                     let created = try ProjectCreator(log: { print($0, terminator: "") }).create(request, generatedFiles: files)
                     print("Created: \(created.project.path)")
                     print("Folder: \(created.folder.path)")
@@ -96,6 +114,27 @@ import SwiftUI
                 }
             }
             dispatchMain()
+        }
+        if args.count >= 2 && args[1] == "--print-skills" {
+            let skills = SkillsStore().load()
+            if skills.isEmpty {
+                print("No skills configured.")
+            } else {
+                for skill in skills {
+                    print("\(skill.id)\t\(skill.enabled ? "enabled" : "disabled")\t\(skill.builtIn ? "built-in" : "custom")\t\(skill.name)\t\(skill.description)")
+                }
+            }
+            exit(0)
+        }
+        if args.count == 3 && args[1] == "--import-skill" {
+            do {
+                let imported = try SkillsStore().importSkill(from: URL(fileURLWithPath: args[2]))
+                print("Imported skill: \(imported.id) — \(imported.name)")
+                exit(0)
+            } catch {
+                print(error.localizedDescription)
+                exit(1)
+            }
         }
         if args.count >= 2 && args[1] == "--print-setup" {
             let report = SetupChecker.check()
@@ -112,6 +151,53 @@ import SwiftUI
             exit(0)
         }
         IOSBuildAssistant.main()
+    }
+
+    private struct CreateOptions {
+        let version: String
+        let skillIDs: [String]
+    }
+
+    /// Optional flags appended after the positional arguments of a create hook:
+    /// `--version X.Y.Z` (and `--skill <id>` for --agent-create). Existing CLI
+    /// invocations without flags continue to work unchanged.
+    private static func parseCreateOptions(_ tokens: [String], allowSkills: Bool) -> CreateOptions? {
+        var version = NewProjectRequest.defaultVersion
+        var skillIDs: [String] = []
+        var index = 0
+        while index < tokens.count {
+            let token = tokens[index]
+            if token == "--version" {
+                guard index + 1 < tokens.count, !tokens[index + 1].isEmpty else {
+                    print("--version needs a value such as 0.1.0 or 1.2.3.")
+                    return nil
+                }
+                version = tokens[index + 1]
+                index += 2
+            } else if token.hasPrefix("--version=") {
+                let value = String(token.dropFirst("--version=".count))
+                guard !value.isEmpty else {
+                    print("--version needs a value such as 0.1.0 or 1.2.3.")
+                    return nil
+                }
+                version = value
+                index += 1
+            } else if allowSkills && token == "--skill" {
+                guard index + 1 < tokens.count else {
+                    print("--skill needs a skill id (for example swiftdata-persistence).")
+                    return nil
+                }
+                skillIDs.append(tokens[index + 1])
+                index += 2
+            } else if allowSkills && token.hasPrefix("--skill=") {
+                skillIDs.append(String(token.dropFirst("--skill=".count)))
+                index += 1
+            } else {
+                print("Unknown option: \(token). Supported options: --version <version>\(allowSkills ? ", --skill <id>" : "").")
+                return nil
+            }
+        }
+        return CreateOptions(version: version, skillIDs: skillIDs)
     }
 }
 

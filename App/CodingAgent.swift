@@ -51,21 +51,29 @@ enum CodingAgent {
         prompt: String,
         settings: AISettings,
         token: String,
+        skills: [AgentSkill]? = nil,
         session: URLSession? = nil,
         paidTierConsent: (@MainActor (PaidTierPrompt) async -> PaidTierOption?)? = nil,
         onOutput: (@MainActor (String) -> Void)? = nil
     ) async throws -> [AgentFile] {
         let trimmedPrompt = prompt.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard trimmedPrompt.count >= 6 else {
-            throw AgentError.invalidPrompt("Describe the app you want in a sentence or two.")
+        let skillsStore = SkillsStore()
+        let allSkills = skillsStore.load()
+        let activeSkills = skills ?? skillsStore.activeSkills(forPrompt: trimmedPrompt, from: allSkills)
+        let effectivePrompt = skillsStore.promptByStrippingInvocations(from: trimmedPrompt, skills: skills ?? allSkills)
+        guard effectivePrompt.count >= 6 else {
+            throw AgentError.invalidPrompt("Describe the app you want in a sentence or two (or add a description after any /skill-name).")
         }
         await onOutput?("Provider: \(settings.provider.rawValue) · model: \(settings.trimmedModel)")
         await onOutput?("Endpoint: \(settings.trimmedBaseURL)")
-        await onOutput?("Prompt: \(trimmedPrompt.count) characters — requesting a multi-file SwiftUI app…")
-        let mcpContext = await MCPContextProvider.gather(prompt: trimmedPrompt, requestName: request.name, onOutput: onOutput, session: session)
+        await onOutput?("Prompt: \(effectivePrompt.count) characters — requesting a multi-file SwiftUI app…")
+        if !activeSkills.isEmpty {
+            await onOutput?("Skills: \(activeSkills.map { "\($0.name) (/\($0.id))" }.joined(separator: ", "))")
+        }
+        let mcpContext = await MCPContextProvider.gather(prompt: effectivePrompt, requestName: request.name, onOutput: onOutput, session: session)
         let client = AgentClient(session: session)
-        let systemMessage = AgentMessage(role: .system, content: systemPrompt(for: request, mcpContext: mcpContext))
-        let userMessage = AgentMessage(role: .user, content: "App idea:\n\(trimmedPrompt)")
+        let systemMessage = AgentMessage(role: .system, content: systemPrompt(for: request, mcpContext: mcpContext, skills: activeSkills))
+        let userMessage = AgentMessage(role: .user, content: "App idea:\n\(effectivePrompt)")
         let routing = AgentRoutingPlan.current(for: settings.provider)
         let savedFallbackProviders = routing.enabled && routing.crossProviderEnabled ? fallbackProviders(excluding: settings.provider) : []
         var activeSettings = settings
@@ -929,7 +937,7 @@ enum CodingAgent {
         """
     }
 
-    private static func systemPrompt(for request: NewProjectRequest, mcpContext: String = "") -> String {
+    private static func systemPrompt(for request: NewProjectRequest, mcpContext: String = "", skills: [AgentSkill] = []) -> String {
         let base = """
         You are an expert SwiftUI engineer building a complete, modern iOS 18 app. Return only source files for the app; the app shell and Xcode project are supplied separately.
 
@@ -973,14 +981,20 @@ enum CodingAgent {
         Use the latest, clean code for iOS 18 and Swift 5 language mode:
         - Prefer modern SwiftUI: `@Observable` (with `import Observation`) for shared state, `@State` to own it and `@Bindable` for bindings, `NavigationStack` / `NavigationDestination` / `.sheet(item:)`, `.task`, `ContentUnavailableView`, `LazyVStack` / `LazyVGrid`, `Form` / `Section`, `LabeledContent`, `Chart` only if it clearly improves the app. Avoid deprecated `ObservableObject` / `@Published` (use `@Observable`), `NavigationView`, and legacy APIs where a modern equivalent exists.
         - Use `foregroundStyle`, `clipShape`, `containerRelativeFrame` or `GeometryReader` appropriately, and keep layout safe for small and large iPhone/iPad screens.
+        - Adaptive layout for every iPhone and iPad, including iPhone Duo (Apple's foldable): never use fixed screen widths/heights, UIScreen.main.bounds, or dimensions that assume one device size. Fill the available scene with flexible SwiftUI containers and drive layout from size classes and available geometry (@Environment(\\.horizontalSizeClass), GeometryReader/onGeometryChange, containerRelativeFrame, ViewThatFits, adaptive stacks and grids). Use a compact single-column layout on the outer display and a real multi-column or NavigationSplitView arrangement on the large inner display, Split View and iPad rather than stretching the phone UI. Keep state in @State/@Observable above the layout with stable identities so folding, unfolding, flex/tabletop poses, resizing and rotation preserve continuity. Respect safe areas, the keyboard and reserved hinge/crease regions: never place controls under the hinge or system bars; use safeAreaInset for custom bars and ignore safe areas only for backgrounds.
         - Use SwiftUI and Foundation (+ Observation) only. Do not use third-party packages, network requests, external assets, images or database files; use SF Symbols for icons.
         - Keep the app local and offline. Do not use permissions or services such as camera, photos, location, notifications, contacts, microphone, health, or Bluetooth.
         - Avoid unavailable APIs, placeholder TODOs, force unwraps and runtime crashes. Handle empty states and user input carefully.
         - Make the UI polished and genuinely useful: clear hierarchy, generous spacing, system colours/materials, rounded cards, accessible labels and sensible state.
         """
+        let skillSection = SkillsStore.promptSection(for: skills)
+        var combined = base
+        if !skillSection.isEmpty {
+            combined += "\n\n" + skillSection
+        }
         let trimmedContext = mcpContext.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmedContext.isEmpty else { return base }
-        return base + """
+        guard !trimmedContext.isEmpty else { return combined }
+        return combined + """
 
 
         Up-to-date reference context from the user's configured MCP servers (for example Context7):

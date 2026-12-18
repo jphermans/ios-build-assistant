@@ -48,6 +48,12 @@ with tempfile.TemporaryDirectory(prefix='ios-builder-newproject-') as tmp:
     assert 'PRODUCT_BUNDLE_IDENTIFIER: com.example.StarterApp' in spec
     assert 'TARGETED_DEVICE_FAMILY: "1,2"' in spec
     assert 'MARKETING_VERSION: 0.1.0' in spec
+    assert 'CURRENT_PROJECT_VERSION: 1' in spec
+    # Standard app icon fallback: no custom icon means a clean asset catalog with
+    # no AppIcon.appiconset and no AppIcon build setting.
+    assert 'ASSETCATALOG_COMPILER_APPICON_NAME: ""' in spec, spec
+    assert not (folder / 'StarterApp/Resources/Assets.xcassets/AppIcon.appiconset').exists()
+    assert 'App icon: none selected' in create.stdout, create.stdout
     for relative in [
         'StarterApp/App/StarterAppApp.swift',
         'StarterApp/App/ContentView.swift',
@@ -69,6 +75,7 @@ with tempfile.TemporaryDirectory(prefix='ios-builder-newproject-') as tmp:
         check=True, text=True, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
     )
     assert 'ARCHIVE SUCCEEDED' in build.stdout, build.stdout
+    assert 'AppIcon.appiconset' not in build.stdout and 'None of the input catalogs contained a matching app icon set' not in build.stdout, build.stdout
     archives = list((tmp / 'out').glob('*/App.xcarchive'))
     assert len(archives) == 1, archives
     (built,) = (archives[0] / 'Products/Applications').glob('*.app')
@@ -108,4 +115,25 @@ with tempfile.TemporaryDirectory(prefix='ios-builder-newproject-') as tmp:
     )
     assert 'ARCHIVE SUCCEEDED' in icon_build.stdout, icon_build.stdout
     print('AppIcon.appiconset generation, project setting and asset-catalog compile verified.')
+
+    # Configurable initial version: --version sets MARKETING_VERSION while build stays 1.
+    version_root = tmp / 'versioned'
+    version_root.mkdir()
+    version_create = subprocess.run(
+        [str(exe), '--create-project', 'VersionedApp', 'com.example', '18.0', str(version_root), 'iPhone', '--version', '1.4.2'],
+        check=True, capture_output=True, text=True,
+    )
+    version_spec = (version_root / 'VersionedApp' / 'project.yml').read_text()
+    assert 'MARKETING_VERSION: 1.4.2' in version_spec, version_spec
+    assert 'CURRENT_PROJECT_VERSION: 1' in version_spec, version_spec
+    assert 'MARKETING_VERSION: 0.1.0' not in version_spec, version_spec
+    assert (version_root / 'VersionedApp' / 'VersionedApp.xcodeproj').is_dir(), version_create.stdout
+
+    bad_version = subprocess.run(
+        [str(exe), '--create-project', 'BadVersionApp', 'com.example', '18.0', str(version_root), '--version', 'v1'],
+        capture_output=True, text=True,
+    )
+    assert bad_version.returncode == 1 and 'initial app version' in bad_version.stdout, bad_version.stdout + bad_version.stderr
+    assert not (version_root / 'BadVersionApp').exists()
+    print('Configurable initial version (--version) verified and invalid versions rejected.')
     print('New project creation, validation, shared scheme, starter build and archive verified.')

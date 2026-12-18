@@ -33,6 +33,7 @@ final class TestLog {
 
 final class MockRecorder {
     var chatRequests: [String] = []
+    var chatBodies: [String] = []
     var scenario = "modelLevel"
 }
 
@@ -421,6 +422,7 @@ struct QuotaTests {
             prompt: "Build a tiny test app",
             settings: modelSettings,
             token: "synthetic-test-key-openrouter",
+            skills: [],
             session: mockSession,
             onOutput: { line in modelLog.append(line) }
         )
@@ -446,6 +448,7 @@ struct QuotaTests {
             prompt: "Build a tiny test app",
             settings: modelSettings,
             token: "synthetic-test-key-openrouter",
+            skills: [],
             session: mockSession,
             onOutput: { line in autoLog.append(line) }
         )
@@ -468,6 +471,7 @@ struct QuotaTests {
             prompt: "Build a tiny test app",
             settings: modelSettings,
             token: "synthetic-test-key-openrouter",
+            skills: [],
             session: mockSession,
             onOutput: { line in providerLog.append(line) }
         )
@@ -490,6 +494,7 @@ struct QuotaTests {
             prompt: "Build a tiny test app",
             settings: modelSettings,
             token: "synthetic-test-key-openrouter",
+            skills: [],
             session: mockSession,
             onOutput: { line in preflightLog.append(line) }
         )
@@ -515,6 +520,7 @@ struct QuotaTests {
             prompt: "Build a tiny test app",
             settings: modelSettings,
             token: "synthetic-test-key-openrouter",
+            skills: [],
             session: mockSession,
             paidTierConsent: { prompt in
                 paidPrompts.append(prompt)
@@ -545,6 +551,7 @@ struct QuotaTests {
                 prompt: "Build a tiny test app",
                 settings: modelSettings,
                 token: "synthetic-test-key-openrouter",
+                skills: [],
                 session: mockSession,
                 paidTierConsent: { _ in cancelPrompts += 1; return nil },
                 onOutput: { line in cancelLog.append(line) }
@@ -674,6 +681,9 @@ struct QuotaTests {
         } else {
             check(false, "could not build test PNG")
         }
+        if let rawSmallPNG = makeTestPNG(width: 64, height: 64, transparent: false) {
+            check(!AppIconGenerator.isUsableIconPNG(rawSmallPNG), "icon validation rejects non-1024 or transparent artwork")
+        }
         let iconRecorder = MockRecorder()
         MockURLProtocol.handler = { request in
             iconRecorder.chatRequests.append(request.url?.absoluteString ?? "")
@@ -686,12 +696,107 @@ struct QuotaTests {
             let generated = try await AppIconGenerator.generate(description: "a bold orange rocket", appName: "RocketDemo", session: mockSession)
             let dims = AppIconGenerator.pixelDimensions(ofPNG: generated.pngData)
             check(dims?.width == 1024 && dims?.height == 1024 && dims?.hasAlpha == false, "free icon generator returns a normalized opaque 1024 PNG")
+            check(AppIconGenerator.isUsableIconPNG(generated.pngData), "normalized icon passes AppIcon validation")
             check(iconRecorder.chatRequests.first?.contains("image.pollinations.ai/prompt/") == true, "free icon generator calls Pollinations image endpoint")
             check(iconRecorder.chatRequests.first?.contains("width=1024&height=1024") == true, "free icon request asks for a square 1024 image")
             let decodedURL = iconRecorder.chatRequests.first?.removingPercentEncoding ?? ""
             check(decodedURL.contains("bold orange rocket") && decodedURL.contains("no text"), "free icon request carries the description and icon rules")
+            _ = try await AppIconGenerator.generate(description: "a bold orange rocket", appName: "RocketDemo", seedOverride: 12345, session: mockSession)
+            check(iconRecorder.chatRequests.last?.contains("seed=12345") == true, "icon preview variations use a different seed")
         } catch {
             check(false, "free icon generator failed: \(error)")
+        }
+
+        // Agent Skills: SKILL.md parsing, built-in starter skills, storage, invocation and CodingAgent injection.
+        let skillsRoot = FileManager.default.temporaryDirectory.appendingPathComponent("ios-builder-skills-\(UUID().uuidString)", isDirectory: true)
+        let skillDefaultsName = "ios-builder-skills-tests-\(UUID().uuidString)"
+        let skillDefaults = UserDefaults(suiteName: skillDefaultsName) ?? .standard
+        defer {
+            try? FileManager.default.removeItem(at: skillsRoot)
+            skillDefaults.removePersistentDomain(forName: skillDefaultsName)
+            FreeModelRouterStore.setEnabled(true)
+        }
+        let skillStore = SkillsStore(directory: skillsRoot)
+        let seededSkills = skillStore.load(defaults: skillDefaults)
+        check(seededSkills.count == 3, "three built-in starter skills are seeded")
+        check(seededSkills.contains(where: { $0.id == "iphone-duo-adaptive-layout" && $0.enabled && $0.builtIn }), "built-in iPhone Duo adaptive-layout skill is enabled")
+        check(seededSkills.contains(where: { $0.id == "accessibility-voiceover" && $0.enabled }), "built-in Accessibility & VoiceOver skill is enabled")
+        check(seededSkills.contains(where: { $0.id == "swiftdata-persistence" && !$0.enabled }), "built-in SwiftData skill is seeded disabled (opt-in)")
+        let skillMarkdown = """
+        ---
+        name: "Chart Styling"
+        description: 'Use Swift Charts with accessible styling'
+        enabled: true
+        builtIn: false
+        ---
+        Always add accessibilityLabel to charts.
+        """
+        do {
+            let parsedSkill = try SkillsStore.parseSkillMarkdown(skillMarkdown, id: "chart-styling")
+            check(parsedSkill.name == "Chart Styling", "SKILL.md YAML frontmatter name parses quoted values")
+            check(parsedSkill.description == "Use Swift Charts with accessible styling", "SKILL.md YAML frontmatter description parses single-quoted values")
+            check(parsedSkill.enabled && !parsedSkill.builtIn, "SKILL.md frontmatter booleans parse")
+            check(parsedSkill.instructions == "Always add accessibilityLabel to charts.", "SKILL.md Markdown body becomes the skill instructions")
+            let savedSkill = try skillStore.save(parsedSkill)
+            let skillFile = skillStore.fileURL(for: savedSkill.id)
+            check(FileManager.default.fileExists(atPath: skillFile.path) && skillFile.lastPathComponent == "SKILL.md", "skills are stored as Skills/<id>/SKILL.md")
+            let rawSkillFile = try String(contentsOf: skillFile, encoding: .utf8)
+            check(rawSkillFile.contains("name: Chart Styling") && rawSkillFile.contains("enabled: true") && rawSkillFile.contains("Always add accessibilityLabel"), "saved SKILL.md serializes frontmatter and body")
+            let loadedSkills = skillStore.allSkills()
+            check(loadedSkills.contains(where: { $0.id == "chart-styling" }), "saved skill reloads from disk")
+            let activeFromPrompt = skillStore.activeSkills(forPrompt: "Build a health dashboard /chart-styling", from: loadedSkills)
+            check(activeFromPrompt.contains(where: { $0.id == "chart-styling" }) && activeFromPrompt.contains(where: { $0.id == "accessibility-voiceover" }), "enabled skills and /skill invocation are active")
+            check(!activeFromPrompt.contains(where: { $0.id == "swiftdata-persistence" }), "a disabled skill is not active by default")
+            let disabledInvoked = skillStore.activeSkills(forPrompt: "Track my habits /swiftdata-persistence", from: loadedSkills)
+            check(disabledInvoked.contains(where: { $0.id == "swiftdata-persistence" }), "slash invocation applies a disabled skill for that generation")
+            let strippedPrompt = skillStore.promptByStrippingInvocations(from: "Build a health dashboard /chart-styling", skills: loadedSkills)
+            check(strippedPrompt == "Build a health dashboard", "slash skill invocation is stripped from the app idea")
+            try skillStore.setEnabled(false, id: "chart-styling")
+            check(skillStore.skill(id: "chart-styling")?.enabled == false, "toggling a skill persists to SKILL.md")
+            try skillStore.delete(id: "chart-styling")
+            check(skillStore.skill(id: "chart-styling") == nil, "deleting a skill removes its folder")
+            let importURL = FileManager.default.temporaryDirectory.appendingPathComponent("skill-import-\(UUID().uuidString).md")
+            try skillMarkdown.write(to: importURL, atomically: true, encoding: .utf8)
+            defer { try? FileManager.default.removeItem(at: importURL) }
+            let importedSkill = try skillStore.importSkill(from: importURL)
+            let duplicateImportedSkill = try skillStore.importSkill(from: importURL)
+            check(importedSkill.id == "chart-styling" && !importedSkill.builtIn && importedSkill.enabled, "importing a SKILL.md creates an enabled custom skill")
+            check(duplicateImportedSkill.id == "chart-styling-2", "importing a duplicate skill gets a unique id")
+        } catch {
+            check(false, "SkillsStore test failed: \(error)")
+        }
+
+        let injectionRecorder = MockRecorder()
+        MockURLProtocol.handler = { request in
+            injectionRecorder.chatRequests.append(request.url?.absoluteString ?? "")
+            if let body = MockURLProtocol.body(of: request) {
+                injectionRecorder.chatBodies.append(String(decoding: body, as: UTF8.self))
+            }
+            let response = HTTPURLResponse(url: request.url!, statusCode: 200, httpVersion: nil, headerFields: ["Content-Type": "application/json"])!
+            return (response, successOpenAI.data(using: .utf8)!)
+        }
+        FreeModelRouterStore.setEnabled(false)
+        let skillSettings = AISettings(provider: .custom, baseURL: "http://127.0.0.1:9/v1", model: "mock")
+        let injectedSkill = AgentSkill(id: "chart-styling", name: "Chart Styling", description: "Use Swift Charts with accessible styling", instructions: "Always add accessibilityLabel to charts.", enabled: true, builtIn: false)
+        let skillLog = TestLog()
+        do {
+            let skillFiles = try await CodingAgent.generate(
+                request: NewProjectRequest(name: "SkillDemo"),
+                prompt: "Build a health dashboard /chart-styling",
+                settings: skillSettings,
+                token: "",
+                skills: [injectedSkill],
+                session: mockSession,
+                onOutput: { line in skillLog.append(line) }
+            )
+            check(skillFiles.count == 4, "CodingAgent succeeds with an injected skill")
+            let requestBody = injectionRecorder.chatBodies.first(where: { $0.contains("\"messages\"") }) ?? ""
+            check(requestBody.contains("Agent Skills") && requestBody.contains("Always add accessibilityLabel to charts."), "CodingAgent injects enabled skill instructions into the system prompt")
+            check(requestBody.contains("App idea:\\nBuild a health dashboard") && !requestBody.contains("Build a health dashboard /chart-styling"), "slash skill invocation is stripped from the user prompt")
+            check(requestBody.contains("iPhone Duo") && requestBody.contains("Adaptive layout for every iPhone"), "CodingAgent system prompt includes iPhone Duo adaptive-layout rules")
+            check(skillLog.lines.contains(where: { $0.contains("Skills: Chart Styling (/chart-styling)") }), "active skills are logged in Agent output")
+        } catch {
+            check(false, "skill injection test failed: \(error)")
         }
 
         AITokenStore.delete(account: "mcp.context7")

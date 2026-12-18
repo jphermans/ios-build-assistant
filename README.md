@@ -78,11 +78,14 @@ That is macOS quarantine, not a corrupted app. After dragging **iOS Build Assist
 - **Free model quota switching:** when a free model runs out of tokens (OpenRouter `:free` daily/minute pool, Retry-After/X-RateLimit-Reset, 402 credits, daily quota), the app records the reset time, shows a warning icon before exhausted model names, and automatically switches to the next free model with tokens. When the current provider has no free tokens left, it can switch to another free-tier provider with a saved API key (Google Gemini, Groq, Cerebras, Mistral, NVIDIA NIM, SambaNova, Nebius, Qwen or OpenRouter).
 - **Paid tiers with consent:** if every free model and fallback provider is out of tokens, an alert asks whether a paid tier may be used and a picker lets you choose which provider and model to continue with. Paid models are never used silently and the choice applies only to that generation.
 - **MCP servers (Context7 built in):** the **MCP** tab in Settings includes a built-in Context7 server with an optional API-key field and supports adding more remote Streamable HTTP MCP servers with their own optional tokens. Enabled servers are queried automatically during Create with AI for current framework docs and added to the agent prompt as reference context.
-- **Free iOS 26 app icon generator:** New Project has an **App icon description** field and **Generate app icon with free image generator** toggle. The free, keyless Pollinations image service creates artwork that the app normalizes to a 1024×1024 opaque sRGB PNG — full-bleed, no text, no rounded corners, no transparency, and with the free service's corner wordmark blended away from the surrounding artwork — written into `AppIcon.appiconset` with the project's app-icon build setting enabled.
+- **Agent Skills (`SKILL.md`):** a **Skills** tab in Settings manages reusable `SKILL.md` files (YAML frontmatter + Markdown instructions) stored in `~/Library/Application Support/iOS Build Assistant/Skills/<id>/SKILL.md`. Create, edit, import and delete skills; toggle them on or invoke one with `/skill-id` in the app prompt. Enabled skills are injected into the coding agent's system prompt and logged in Agent output. Three built-in starter skills ship: **iPhone Duo & Adaptive Layout** and **Accessibility & VoiceOver** (enabled) and **SwiftData Persistence** (opt-in).
+- **iPhone Duo ready generated apps:** every generated app is instructed to use adaptive SwiftUI layouts for Apple's foldable iPhone Duo and all iPhone/iPad sizes — no hard-coded screen dimensions, size-class/geometry-driven compact and multi-column layouts, preserved state across folding/unfolding/resizing/rotation, safe-area and hinge-safe controls, and adaptive navigation. The core rules are always in the system prompt; the **iPhone Duo & Adaptive Layout** skill adds the detailed checklist.
+- **Free iOS 26 app icon generator with preview & approval:** New Project has an **App icon description** field and **Generate app icon with free image generator** toggle. Press **Preview icon** to generate a 1024×1024 opaque sRGB PNG with the free, keyless Pollinations image service and inspect it with the iOS squircle mask on dark and light backgrounds. Nothing is saved until you explicitly choose **Use icon**; choose **Regenerate** for a new variation or **Keep current** to create the project without a custom icon. If no custom icon is approved, the asset catalog stays clean with no `AppIcon.appiconset` and `ASSETCATALOG_COMPILER_APPICON_NAME` empty, so the app builds without missing-icon warnings and shows the standard system placeholder icon.
+- **Configurable initial version:** New Project has an **Initial version** field (default `0.1.0`, with `0.1.0` / `0.5.0` / `1.0.0` presets). It validates `MAJOR.MINOR` or `MAJOR.MINOR.PATCH`, writes `MARKETING_VERSION` in `project.yml` and keeps `CURRENT_PROJECT_VERSION: 1`; CLI create hooks accept an optional `--version` while staying backward compatible.
 - **Appearance:** System, Light or Dark from App Settings, applied immediately to every page and remembered.
 - **Font size &amp; app preferences:** App Settings includes **Font size** (Small, Default, Large, Extra Large) for all interface text, a separate **Build log &amp; Agent output** font size, **Confirm before starting a build**, **Reveal output folder after a successful build** and **Reset App Settings** — all applied immediately and remembered.
 - **Signing from Xcode settings:** Team IDs are read from Xcode’s saved Accounts teams and installed provisioning profiles when available, and Manual signing lists installed Xcode profiles — so signing can be configured without opening Xcode.
-- **One-click example:** **TipSplit example** fills a short, low-token tip-calculator prompt and app name ready for the AI builder.
+- **One-click HelloWorld example:** **HelloWorld example** fills the app name `HelloWorld`, a short Hello World prompt, the app icon description and turns on the free icon generator — a standard low-token demo ready for the AI builder.
 - **Live agent output:** while the agent works, an animated sparkle icon and an **Agent output** log show each step — provider/model, request, response size and time, validation results, file list, writes and XcodeGen — with a running timer.
 - **Compiler + AI in About:** the About page states that the app is both a compiler workbench and an AI app builder.
 - Opens `.xcodeproj` or `.xcworkspace`, or scans a folder for projects.
@@ -105,10 +108,10 @@ That is macOS quarantine, not a corrupted app. After dragging **iOS Build Assist
 ### 🆕 New iOS Project
 
 <p align="center">
-  <img src="docs/screenshots/new-project.png" alt="New iOS Project page with the app icon description and free image generator toggle, TipSplit example button, AI builder prompt, AI multi-file app preview, scaffold folders and XcodeGen status" width="860">
+  <img src="docs/screenshots/new-project.png" alt="New iOS Project page with the HelloWorld example filled in, accepted app icon preview on dark and light backgrounds with Use icon, Regenerate and Keep current, AI builder prompt, Agent output and Ready to create with AI status" width="860">
 </p>
 
-<p align="center"><sub><b>Create a project without Xcode.</b> Press <b>TipSplit example</b> for a short, low-token demo prompt, or type your own. The preview shows the generated app screen, bundle ID and scaffold folders before a single file is written.</sub></p>
+<p align="center"><sub><b>Create a project without Xcode.</b> Press <b>HelloWorld example</b> to fill the app name, a short HelloWorld prompt, the icon description and the free icon generator, or type your own. Set the initial version, preview and accept the app icon, and check the preview, bundle ID and scaffold folders before a single file is written.</sub></p>
 
 <p align="center">
   <img src="docs/screenshots/agent-working.png" alt="New iOS Project page while the AI agent is working, with an animated AI agent badge, running timer, live Agent output log and spinner" width="860">
@@ -143,11 +146,11 @@ The demo app uses five SwiftUI files — `App/ContentView.swift`, `Models/Greeti
 <p align="center"><sub><b>App Settings.</b> Appearance, a font-size scale for the whole interface, a separate Build log &amp; Agent output font size, build confirmation and reveal-output behaviour, plus Reset. Changes apply immediately and stay out of the way.</sub></p>
 
 <p align="center">
-  <img src="docs/screenshots/settings.png" alt="AI Settings page in dark mode showing loaded coding models from OpenRouter, Free models only enabled, the Free model router list and the API key panel" width="388">
-  <img src="docs/screenshots/settings-light.png" alt="AI Settings page in light mode showing the live model list, free-only filter, free model router and API key panel" width="388">
+  <img src="docs/screenshots/settings.png" alt="AI Settings page in dark mode with App, AI, MCP and Skills tabs, loaded coding models from OpenRouter, Free models only enabled, the Free model router list and the API key panel" width="388">
+  <img src="docs/screenshots/settings-light.png" alt="AI Settings page in light mode with App, AI, MCP and Skills tabs, the live model list, free-only filter, free model router and API key panel" width="388">
 </p>
 
-<p align="center"><sub><b>AI Settings: live coding models, free-only filter and free model router.</b> Choose a provider; load its real coding-capable model list with your token; filter to <code>$0</code> models where the provider publishes pricing; and put the free models you want into the router in your own order for automatic failover. App Settings and AI Settings are separate tabs in the same single window.</sub></p>
+<p align="center"><sub><b>AI Settings: live coding models, free-only filter and free model router.</b> Choose a provider; load its real coding-capable model list with your token; filter to <code>$0</code> models where the provider publishes pricing; and put the free models you want into the router in your own order for automatic failover. App Settings, AI Settings, MCP and Skills are separate tabs in the same single window.</sub></p>
 
 <p align="center">
   <img src="docs/screenshots/free-quota.png" alt="AI Settings showing a warning icon before a free model with no free tokens left, the cross-provider fallback toggle and a router list with a warning icon before the exhausted model" width="760">
@@ -160,6 +163,12 @@ The demo app uses five SwiftUI files — `App/ContentView.swift`, `Models/Greeti
 </p>
 
 <p align="center"><sub><b>MCP servers.</b> The MCP tab includes Context7 with an optional API-key field stored in the protected token file, plus user-added remote Streamable HTTP servers with their own tokens. Enabled servers supply current framework docs to Create with AI.</sub></p>
+
+<p align="center">
+  <img src="docs/screenshots/skills.png" alt="Agent Skills settings tab showing the three built-in SKILL.md skills with enable toggles, ids, descriptions and Edit/Delete buttons plus New Skill and Import actions" width="760">
+</p>
+
+<p align="center"><sub><b>Agent Skills.</b> The Skills tab manages reusable <code>SKILL.md</code> files (YAML frontmatter + Markdown instructions) saved under <code>~/Library/Application Support/iOS Build Assistant/Skills/&lt;id&gt;/SKILL.md</code>. Built-in starters cover iPhone Duo &amp; Adaptive Layout, Accessibility &amp; VoiceOver and opt-in SwiftData Persistence; create, edit, import, toggle or delete skills, or invoke one with <code>/skill-id</code> in the app prompt. Agent output logs the active skills.</sub></p>
 
 ### 🔐 Signing from Xcode settings
 
@@ -179,7 +188,7 @@ The demo app uses five SwiftUI files — `App/ContentView.swift`, `Models/Greeti
 ### 📖 Built-in Help & About
 
 <p align="center">
-  <img src="docs/screenshots/help.png" alt="Built-in Help page showing the MCP servers topic in the single main window" width="620">
+  <img src="docs/screenshots/help.png" alt="Built-in Help page showing the Agent Skills topic in the single main window" width="620">
   <br>
   <sub>Help → iOS Build Assistant Help (⌘?) opens in the same window and covers new projects, the tool check, destinations, signing, export methods and troubleshooting.</sub>
 </p>
@@ -196,7 +205,7 @@ The demo app uses five SwiftUI files — `App/ContentView.swift`, `Models/Greeti
 
 ### 1. App Settings and AI Settings
 
-All pages open in the **same single main window**: New Project, App/AI Settings, Help and About overlay Build & Install (which stays alive underneath), so Command-Tab shows one iOS Build Assistant window. Open settings from the header or the app menu (**App Settings… ⌘,**, **AI Settings… ⇧⌘,**). The **AI Settings…** button on the New Project page opens the AI tab; closing settings returns to the New Project draft. **⌘W** closes the current page before the window, and Escape closes a page from its Close/Cancel button.
+All pages open in the **same single main window**: New Project, App/AI/MCP/Skills Settings, Help and About overlay Build & Install (which stays alive underneath), so Command-Tab shows one iOS Build Assistant window. Open settings from the header or the app menu (**App Settings… ⌘,**, **AI Settings… ⇧⌘,**). The **AI Settings…** button on the New Project page opens the AI tab; closing settings returns to the New Project draft. **⌘W** closes the current page before the window, and Escape closes a page from its Close/Cancel button.
 
 **App Settings** — applied immediately and remembered; nothing is sent over the network:
 
@@ -217,6 +226,7 @@ All pages open in the **same single main window**: New Project, App/AI Settings,
 - **Free quota switching &amp; cross-provider fallback** — quota/cooldown rules are modelled on FreeLLMAPI, OmniRoute and LiteLLM. A model- or provider-level quota mark stores the reset time and is shown as an **orange warning triangle before the model name** in Browse…, the router list, Add free model…, the Model field and the provider panel (hover for reason and time); short rate-limits use a clock icon and unavailable models a red octagon. OpenRouter’s shared `:free` pool marks all `:free` routes on a platform 429/402, while an upstream 429 marks only that model. Reset hints are parsed from `Retry-After`, `X-RateLimit-Reset` (milliseconds on OpenRouter), and body fields such as Gemini’s `retryDelay`; daily quotas fall back to next UTC midnight (Google: midnight Pacific), with all waits capped at 24 hours. **Switch to another provider when this provider has no free tokens left** is on by default: when no free model on the current provider has tokens, the agent checks other free-tier providers with a saved API key (configured routers first, then their live preferred free models, up to three per provider). An already-marked selected model is skipped before a request. **Reset quota marks** clears the marks immediately; marks also expire at their reset time or clear after a successful request.
 - **Paid tiers when free models run out** — when the last free route is exhausted during Create with AI, the app lists paid-capable models from the providers that already have saved keys. If there are any, an alert asks **Use a paid tier…** or **Cancel**; Use opens a sheet listing **Provider · Model**, shows the provider/model and a warning that paid credits may be charged, and retries once with that model. Paid models are never used silently; the decision is per generation and does not change AI Settings or clear free-pool quota marks.
 - **MCP tab** — Context7 (`https://mcp.context7.com/mcp`) is built in with a **Context7 API key (optional)** field; saving a key stores it in the protected token file under `mcp.context7` and turns Context7 on. **Add server…** adds any remote Streamable HTTP MCP endpoint with a name, URL and optional token (stored as `mcp.<id>` and sent only to that server). **Test** runs MCP `initialize` + `tools/list` and reports the tools. A master toggle controls use during Create with AI. When enabled, Context7 resolves the framework from the prompt (default SwiftUI) and calls `query-docs`/`get-library-docs`; other servers are queried through their first search/docs/query tool that accepts a prompt. MCP results go into the system prompt as untrusted reference documentation; failures are logged in Agent output and never block generation.
+- **Skills tab** — manages reusable `SKILL.md` files under `~/Library/Application Support/iOS Build Assistant/Skills/<id>/SKILL.md`. A skill is YAML frontmatter (`name`, `description`, `enabled`, `builtIn`) plus Markdown instructions; use **New Skill**, **Edit**, **Import…**, toggle or delete. Changes save immediately. Built-in starter skills are seeded once: **iPhone Duo & Adaptive Layout** (enabled), **Accessibility & VoiceOver** (enabled) and **SwiftData Persistence** (disabled, opt-in). Enabled skills are injected into the agent prompt during Create with AI; invoke a skill for one generation by typing `/skill-id` in the app prompt (works even when the skill is toggled off; the `/skill-id` token is removed from the app idea). Agent output logs active skills; the New Project active-skills row shows what applies.
 - **API key** — paste your own key. It is stored per provider in a **protected token file** (`~/Library/Application Support/iOS Build Assistant/ai-tokens.json`, owner-only permissions `0600`, directory `0700`), never in UserDefaults, project files or logs. Once a token is entered, a **Test Token** button appears in the API Key panel (keyless custom endpoints show **Test Endpoint**). Use the eye button to reveal and **Clear** to remove a stored token.
 - **Save** stores the non-secret provider/model/base URL and posts a change notification so an open New Project page updates immediately.
 
@@ -228,11 +238,13 @@ Click **New Project…** in the header, or press **⌘N** (File › New iOS Proj
 
 - **App name** — letters and numbers, starting with a letter, such as `MyApp`.
 - **Organization identifier** — reverse-DNS, such as `com.example`; the bundle ID is derived as `com.example.MyApp`.
-- **AI builder prompt** — describe the app you want, or press **TipSplit example** to fill the name and a short, low-token tip-calculator prompt. With a configured provider the button becomes **Create with AI**; the agent returns a multi-file SwiftUI app and the app validates and writes it into the scaffold. Leave the prompt empty for the plain starter.
-- **App icon description / free icon generator** — turn on **Generate app icon with free image generator** and describe the icon (symbol/colours, no text). Before anything is written the app asks the free, keyless Pollinations.ai image service for artwork, normalizes it to a 1024×1024 sRGB opaque PNG (alpha stripped, aspect-filled, no rounded corners or baked-in text) and writes `Resources/Assets.xcassets/AppIcon.appiconset/AppIcon-1024.png` + `Contents.json`; `project.yml` sets `ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon`. The free service burns a small corner wordmark into its JPEG; normalization masks that corner with a feathered mirror of the artwork above it and a light blur so the final icon has no visible watermark. Works for both plain Create Project and Create with AI; a failed icon request stops before spending AI tokens.
-- **Agent output** — while the agent works, an animated sparkle icon and a live **Agent output** panel show provider/model, endpoint, request, response size and timing, MCP context retrieval, validation, the file list, writes and XcodeGen, plus a running timer. If every free model/provider runs out of tokens, an alert asks whether to use a paid tier and which provider/model to continue with.
+- **AI builder prompt** — describe the app you want, or press **HelloWorld example** to fill `HelloWorld`, a short Hello World prompt, the icon description and the free icon generator. With a configured provider the button becomes **Create with AI**; the agent returns a multi-file SwiftUI app and the app validates and writes it into the scaffold. Leave the prompt empty for the plain starter. Type `/skill-id` in the prompt to apply a specific Agent Skill for that generation (for example `/swiftdata-persistence`), even if its Skills toggle is off.
+- **Agent Skills** — the **Skills** tab in Settings manages `SKILL.md` files (`~/Library/Application Support/iOS Build Assistant/Skills/<id>/SKILL.md`) with YAML frontmatter (`name`, `description`, `enabled`, `builtIn`) and Markdown instructions. Create with **New Skill**, **Edit**, **Import…** an existing `SKILL.md`, toggle or delete. Three built-ins are seeded once: **iPhone Duo & Adaptive Layout** (on), **Accessibility & VoiceOver** (on) and **SwiftData Persistence** (off, opt-in). Enabled skills are injected into the agent system prompt; Agent output logs the active skills. The active-skills row in New Project shows which skills (and which invoked ones) apply. Core iPhone Duo adaptive rules are always in the base system prompt: no hard-coded screen sizes, size-class/geometry-driven compact and multi-column layouts, state preserved across folding/unfolding/resizing/rotation, safe-area and hinge-safe controls, adaptive navigation.
+- **App icon description / free icon generator** — turn on **Generate app icon with free image generator** and describe the icon (symbol/colours, no text). Press **Preview icon**; the free, keyless Pollinations.ai image service returns artwork that is normalized to a 1024×1024 sRGB opaque PNG (alpha stripped, aspect-filled, no rounded corners or baked-in text, wordmark corner blended away) and displayed with the iOS squircle mask on dark and light backgrounds. Nothing is written yet. Choose **Use icon** to accept it, **Regenerate** for a new variation, or **Keep current** to create the project with no custom icon. Changing the app name or icon description invalidates the preview. Only an accepted icon is written to `Resources/Assets.xcassets/AppIcon.appiconset/AppIcon-1024.png` + `Contents.json`, and `project.yml` sets `ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon`. Otherwise no `AppIcon.appiconset` is created and the app-icon build setting stays empty, so the asset catalog compiles with no missing-icon warnings and the app uses the standard system placeholder icon. Works for both plain Create Project and Create with AI; a failed preview stops before spending AI tokens. The CLI `--create-project-icon` path validates a supplied 1024×1024 opaque PNG and falls back cleanly with a log note if the file is not usable.
+- **Agent output** — while the agent works, an animated sparkle icon and a live **Agent output** panel show active skills, provider/model, endpoint, request, response size and timing, MCP context retrieval, validation, the file list, writes and XcodeGen, plus a running timer. If every free model/provider runs out of tokens, an alert asks whether to use a paid tier and which provider/model to continue with.
 - **Device support** — iPhone, iPad or iPhone + iPad (`TARGETED_DEVICE_FAMILY` 1, 2 or `1,2`).
 - **Minimum iOS** — deployment target for the generated app (default `18.0`).
+- **Initial version** — semantic/Apple version string (`MAJOR.MINOR` or `MAJOR.MINOR.PATCH`, default `0.1.0`, presets `0.1.0`, `0.5.0`, `1.0.0`). Written to `MARKETING_VERSION` in `project.yml`; `CURRENT_PROJECT_VERSION` stays `1`. Invalid values block creation with a clear message.
 - **Location** — parent folder; the project is created in `<location>/<AppName>`. Existing folders are refused so nothing is overwritten.
 
 Every project is created with this scaffold:
@@ -387,7 +399,7 @@ The built app is at `.build/Build/Products/Release/iOS Build Assistant.app`. You
 The script regenerates the project, builds a universal Release app, verifies the ad-hoc signature, stages the app with an Applications symlink and volume icon, and creates and verifies:
 
 ```text
-dist/iOS-Build-Assistant-0.6.1.dmg
+dist/iOS-Build-Assistant-0.7.0.dmg
 ```
 
 ### Regenerate artwork
@@ -425,15 +437,15 @@ python3 Tests/smoke.py '.build/Build/Products/Debug/iOS Build Assistant.app' \
   --simulator <SIMULATOR-UDID>
 ```
 
-The quota/router test is a standalone Swift executable with a mock HTTP layer; it verifies router JSON persistence and legacy migration, quota classification/reset times, same-provider free model failover, OpenRouter pool exhaustion switching to Google Gemini, preflight skipping of an already exhausted model, the paid-tier consent/cancel flow, MCP Context7 store/handshake/docs context, and free icon generation/normalization:
+The quota/router test is a standalone Swift executable with a mock HTTP layer; it verifies router JSON persistence and legacy migration, quota classification/reset times, same-provider free model failover, OpenRouter pool exhaustion switching to Google Gemini, preflight skipping of an already exhausted model, the paid-tier consent/cancel flow, MCP Context7 store/handshake/docs context, free icon generation/normalization/corner cleanup, AppIcon validation, and Agent Skills `SKILL.md` parsing, storage, `/skill` invocation, built-in starter skills and CodingAgent prompt injection:
 
 ```bash
 swiftc -swift-version 5 -O -o "$TMPDIR/quota_tests" \
-  Tests/quota_tests.swift App/AIProvider.swift App/FreeModelRouter.swift App/FreeQuota.swift App/ModelCatalog.swift App/CodingAgent.swift App/MCPServers.swift App/PaidTier.swift App/AppIconGenerator.swift
+  Tests/quota_tests.swift App/AIProvider.swift App/FreeModelRouter.swift App/FreeQuota.swift App/ModelCatalog.swift App/CodingAgent.swift App/MCPServers.swift App/PaidTier.swift App/AppIconGenerator.swift App/SkillsStore.swift
 "$TMPDIR/quota_tests"
 ```
 
-The new-project test creates a starter through the same headless hook, checks validation, shared scheme and files, builds the generated app, then creates a second project with a generated 1024 PNG icon and verifies `AppIcon.appiconset` and its asset-catalog compile:
+The new-project test creates a starter through the same headless hook, checks validation, shared scheme and files, verifies the clean no-icon asset-catalog fallback and builds the generated app, then creates a second project with a generated 1024 PNG icon and verifies `AppIcon.appiconset` and its asset-catalog compile. It also creates a project with a custom `--version` and verifies `MARKETING_VERSION` in `project.yml` while rejecting invalid versions:
 
 ```bash
 python3 Tests/new_project.py '.build/Build/Products/Debug/iOS Build Assistant.app'
@@ -446,17 +458,31 @@ APP='.build/Build/Products/Debug/iOS Build Assistant.app'
 "$APP/Contents/MacOS/iOS Build Assistant" --create-project MyApp com.example 18.0 ~/Developer 'iPhone + iPad'
 ```
 
-To test the app-icon write path from Terminal, pass an opaque 1024×1024 PNG with `--create-project-icon`; it writes `AppIcon.appiconset` and sets `ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon`:
+Add an optional initial version after the existing arguments (existing calls are unchanged) — `--version 1.2.3` writes `MARKETING_VERSION` and keeps build 1:
 
 ```bash
-"$APP/Contents/MacOS/iOS Build Assistant" --create-project-icon MyApp com.example 18.0 ~/Developer 'iPhone + iPad' ~/icon.png
+"$APP/Contents/MacOS/iOS Build Assistant" --create-project MyApp com.example 18.0 ~/Developer 'iPhone + iPad' --version 1.2.3
 ```
 
-After configuring a provider in Settings, use the coding agent from Terminal:
+To test the app-icon write path from Terminal, pass an opaque 1024×1024 PNG with `--create-project-icon`; it writes `AppIcon.appiconset` and sets `ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon` (without a valid 1024 opaque PNG, the clean asset-catalog fallback is kept):
+
+```bash
+"$APP/Contents/MacOS/iOS Build Assistant" --create-project-icon MyApp com.example 18.0 ~/Developer 'iPhone + iPad' ~/icon.png --version 1.0.0
+```
+
+After configuring a provider in Settings, use the coding agent from Terminal. It reads the same saved provider/model, protected token file and Skills folder as the GUI; enabled skills are injected automatically. Append `--skill <id>` to apply a specific skill and `--version` to set the project version:
 
 ```bash
 "$APP/Contents/MacOS/iOS Build Assistant" --agent-create MyApp com.example 18.0 ~/Developer 'iPhone + iPad' \
-  'A modern tip calculator with bill, tip percentage, people and a summary card.'
+  'A cheerful Hello World app with a colorful gradient, a waving hand symbol and a friendly greeting that cycles through languages.' \
+  --version 1.0.0 --skill accessibility-voiceover
+```
+
+Manage Agent Skills from Terminal too: `--print-skills` lists each skill's id, enabled state, built-in/custom origin, name and description; `--import-skill <path>` imports a `SKILL.md` into `~/Library/Application Support/iOS Build Assistant/Skills/`:
+
+```bash
+"$APP/Contents/MacOS/iOS Build Assistant" --print-skills
+"$APP/Contents/MacOS/iOS Build Assistant" --import-skill ~/Downloads/my-skill/SKILL.md
 ```
 
 The agent reads the same saved provider/model and protected token file as the GUI, writes the multi-file SwiftUI app into the scaffold folders, prints live progress lines as it works and prints the generated file list. `--print-ai` shows the configured provider, base URL, model, token fingerprint, token-file path and permissions (never the key itself). The **Test Token** / **Test Endpoint** button and the agent are verified against a local mock OpenAI-compatible server; real calls go only to the provider you configure.
@@ -490,11 +516,13 @@ App/
   FreeModelRouter.swift per-provider free router JSON list, cross-provider flag and routing plan
   FreeQuota.swift     free quota/cooldown store, reset-time parser/classifier and quota icons data
   PaidTier.swift      paid-tier prompt/option types for the consent flow
+  SkillsStore.swift   SKILL.md parser/store, built-in starter skills, /skill invocation, agent prompt section
+  SkillsSettingsView.swift Skills tab: create, edit, import, toggle and delete Agent Skills
   MCPServers.swift    MCP config store, Streamable HTTP JSON-RPC/SSE client, Context7 docs context provider
   MCPSettingsView.swift MCP Servers tab: Context7 API-key field, add/test/remove servers
-  AppIconGenerator.swift free Pollinations icon generation, iOS 26 opaque 1024 PNG normalization, AppIcon Contents.json
-  CodingAgent.swift   system prompt, file-block/JSON parsing, validation, multi-file output
-  SettingsView.swift  App/AI Settings page (appearance, fonts, behaviour, provider, model, BYOK key)
+  AppIconGenerator.swift free Pollinations icon generation, iOS 26 opaque 1024 PNG normalization, AppIcon validation, Contents.json
+  CodingAgent.swift   system prompt (incl. iPhone Duo adaptive rules + skills), file-block/JSON parsing, validation, multi-file output
+  SettingsView.swift  App/AI/MCP/Skills settings page (appearance, fonts, behaviour, provider, model, BYOK key)
   Pipeline.swift      BuildTools: schemes, devices, archive, export, install
   Setup.swift         required/optional tool checks and install actions
   AppWindows.swift    Help/About/Settings/New Project routing, version info and attribution
@@ -505,8 +533,8 @@ App/
   Resources/          AppIcon, AccentColor
 Tests/
   smoke.py            real-Xcode pipeline smoke test
-  quota_tests.swift   quota/router/cooldown + mock cross-provider failover + MCP + paid-tier + icon tests
-  new_project.py      project creation + generated starter/icon build test
+  quota_tests.swift   quota/router/cooldown + mock cross-provider failover + MCP + paid-tier + icon + Agent Skills tests
+  new_project.py      project creation + standard-icon fallback + generated starter/icon build + custom --version test
   Fixture/            minimal SwiftUI project used by the smoke test
 Tools/
   make_icon.py        reproducible app icon generator

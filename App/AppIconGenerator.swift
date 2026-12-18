@@ -71,11 +71,12 @@ enum AppIconGenerator {
 
     /// Downloads a free generated icon and normalizes it to an opaque 1024×1024
     /// PNG. Retries once on a transient service/network failure.
-    static func generate(description: String, appName: String, session: URLSession? = nil) async throws -> GeneratedAppIcon {
+    static func generate(description: String, appName: String, seedOverride: UInt64? = nil, session: URLSession? = nil) async throws -> GeneratedAppIcon {
         let trimmed = description.trimmingCharacters(in: .whitespacesAndNewlines)
         guard trimmed.count >= 3 else { throw AppIconGeneratorError.missingDescription }
         let prompt = iconPrompt(for: trimmed, appName: appName)
-        let url = try requestURL(for: prompt, seed: seed(for: appName + "|" + trimmed))
+        let iconSeed = seedOverride ?? seed(for: appName + "|" + trimmed)
+        let url = try requestURL(for: prompt, seed: iconSeed)
 
         let activeSession: URLSession
         if let session {
@@ -125,6 +126,22 @@ enum AppIconGenerator {
             }
         }
         throw lastError
+    }
+
+    /// True only for a decodable 1024×1024 PNG without an alpha channel — the
+    /// only artwork that may be written into an iOS AppIcon.appiconset.
+    static func isUsableIconPNG(_ data: Data) -> Bool {
+        guard !data.isEmpty,
+              let source = CGImageSourceCreateWithData(data as CFData, nil),
+              let image = CGImageSourceCreateImageAtIndex(source, 0, nil),
+              image.width == outputSize,
+              image.height == outputSize else { return false }
+        switch image.alphaInfo {
+        case .none, .noneSkipLast, .noneSkipFirst:
+            return true
+        default:
+            return false
+        }
     }
 
     /// Crops/fits any input image into a 1024×1024 square, strips the alpha
