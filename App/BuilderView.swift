@@ -3,6 +3,10 @@ import AppKit
 
 @MainActor struct BuilderView: View {
     @Environment(\.colorScheme) private var appearance
+    @Environment(\.confirmBeforeBuild) private var confirmBeforeBuild
+    @Environment(\.autoOpenOutput) private var autoOpenOutput
+    @Environment(\.logFontScale) private var logFontScale
+    @Environment(\.appFontScale) private var appFontScale
     @State private var project: URL?
     @State private var projectChoices: [URL] = []
     @State private var chooseProject = false
@@ -39,6 +43,16 @@ import AppKit
 
     private var defaultOutput: URL? { project?.deletingLastPathComponent().appendingPathComponent("build") }
     private var allowsInstall: Bool { target == .simulator || export != .appStore }
+    private var exportExplanation: String {
+        switch export {
+        case .development:
+            return "Development: Apple Development certificate + development profile limited to registered devices. For testing on your own devices. Automatic signing manages the profile; Manual uses your Archive profile."
+        case .adHoc:
+            return "Ad Hoc: Apple Distribution certificate + ad hoc profile listing each device UDID. Installs only on registered devices, outside the App Store."
+        case .appStore:
+            return "App Store Connect: Apple Distribution certificate + App Store profile with no device list. Produces an .ipa for TestFlight/App Store; cannot be installed directly here."
+        }
+    }
     private var canStart: Bool {
         !busy && !checkingSetup && setupBusy == nil && setup?.requiredReady == true &&
         !loadingSchemes && project != nil && schemes.contains(scheme) &&
@@ -54,15 +68,17 @@ import AppKit
             HStack(spacing: 14) {
                 Image(nsImage: NSApp.applicationIconImage).resizable().frame(width: 50, height: 50).accessibilityHidden(true)
                 VStack(alignment: .leading, spacing: 3) {
-                    Text("Build & Install").font(.title2.bold())
+                    Text("Build & Install").appFont(.title2, weight: .bold)
                     Text("Archive an iOS or iPadOS project without opening Xcode.").foregroundStyle(.secondary)
                 }
                 Spacer()
                 Button { AppWindows.showNewProject() } label: { Label("New Project…", systemImage: "plus") }
                     .buttonStyle(.bordered)
                     .help("Create a new SwiftUI iOS project")
-                Button { AppWindows.showSettings() } label: { Label("Settings…", systemImage: "gearshape") }
-                    .help("Appearance, AI provider, model and API key")
+                Button { AppWindows.showSettings(tab: .app) } label: { Label("App Settings…", systemImage: "gearshape") }
+                    .help("Appearance and application settings")
+                Button { AppWindows.showSettings(tab: .ai) } label: { Label("AI Settings…", systemImage: "sparkles") }
+                    .help("AI provider, live coding models, free model router and API key")
                 Button { AppWindows.showHelp() } label: { Label("Help", systemImage: "questionmark.circle") }
             }.padding(.horizontal, 22).padding(.vertical, 16)
             Divider()
@@ -76,7 +92,7 @@ import AppKit
                                 Button("Scan Folder…") { scanFolder() }
                             }
                             if let project {
-                                Text(project.path).font(.caption).foregroundStyle(.secondary).textSelection(.enabled)
+                                Text(project.path).appFont(.caption).foregroundStyle(.secondary).textSelection(.enabled)
                                 if loadingSchemes {
                                     HStack { ProgressView().controlSize(.small); Text("Reading schemes…") }
                                 } else {
@@ -90,7 +106,7 @@ import AppKit
                                     }
                                 }
                             } else {
-                                Text("Choose an .xcodeproj or .xcworkspace.").font(.caption).foregroundStyle(.secondary)
+                                Text("Choose an .xcodeproj or .xcworkspace.").appFont(.caption).foregroundStyle(.secondary)
                             }
                         }
                         panel("2. Build settings", icon: "hammer") {
@@ -127,15 +143,19 @@ import AppKit
                                     profileRow("Archive", url: $profile)
                                     profileRow("Export", url: $exportProfile)
                                     Text("Choose an installed Xcode profile or a .mobileprovision file. Expired profiles are marked.")
-                                        .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                                        .appFont(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
                                 }
                                 Picker("Export method", selection: $export) { ForEach(Export.allCases) { Text($0.rawValue).tag($0) } }
+                                Text(exportExplanation)
+                                    .appFont(.caption)
+                                    .foregroundStyle(.secondary)
+                                    .fixedSize(horizontal: false, vertical: true)
                             }
                         }
                         panel(target == .simulator ? "3. Output & install" : "4. Output & install", icon: "arrow.down.to.line") {
                             HStack {
                                 Text(output?.path ?? defaultOutput?.path ?? "build/ next to your project")
-                                    .font(.caption).lineLimit(1).truncationMode(.middle).help(output?.path ?? defaultOutput?.path ?? "Default output folder")
+                                    .appFont(.caption).lineLimit(1).truncationMode(.middle).help(output?.path ?? defaultOutput?.path ?? "Default output folder")
                                 Spacer(minLength: 4)
                                 Button("Change…") { output = folderPanel(message: "Choose where to save build runs") ?? output }
                                 if output != nil { Button("Reset") { output = nil } }
@@ -153,7 +173,7 @@ import AppKit
                                     }
                                 }
                             } else {
-                                Text("App Store Connect exports cannot be installed directly.").font(.caption).foregroundStyle(.secondary)
+                                Text("App Store Connect exports cannot be installed directly.").appFont(.caption).foregroundStyle(.secondary)
                             }
                         }
                     }.padding(16)
@@ -161,7 +181,7 @@ import AppKit
                 Divider()
                 VStack(alignment: .leading, spacing: 10) {
                     HStack {
-                        Label("Build Log", systemImage: "terminal").font(.headline)
+                        Label("Build Log", systemImage: "terminal").appFont(.headline)
                         Spacer()
                         Button("Save Log…") { saveLog() }.disabled(log.isEmpty)
                     }
@@ -169,7 +189,7 @@ import AppKit
                         ContentUnavailableView("No build output yet", systemImage: "text.alignleft", description: Text("Commands, progress and errors appear here."))
                             .frame(maxWidth: .infinity, maxHeight: .infinity)
                     } else {
-                        LogView(text: log)
+                        LogView(text: log, fontScale: logFontScale)
                     }
                 }.padding(16).frame(maxWidth: .infinity, maxHeight: .infinity)
             }
@@ -180,7 +200,9 @@ import AppKit
                 Text(status).lineLimit(2).help(status)
                 Spacer()
                 if let folder = result { Button("Show Output") { NSWorkspace.shared.open(folder) } }
-                Button("Review Build…") { confirm = true }.buttonStyle(.borderedProminent).disabled(!canStart)
+                Button(confirmBeforeBuild ? "Review Build…" : "Start Build") {
+                    if confirmBeforeBuild { confirm = true } else { startBuild() }
+                }.buttonStyle(.borderedProminent).disabled(!canStart)
             }.padding(.horizontal, 17).padding(.vertical, 12)
         }.frame(minWidth: 870, minHeight: 610)
             .background(canvas)
@@ -200,7 +222,7 @@ import AppKit
             } message: { Text(reviewText) }
             .sheet(isPresented: $chooseProject) {
                 VStack(alignment: .leading, spacing: 14) {
-                    Text("Choose a project or workspace").font(.headline)
+                    Text("Choose a project or workspace").appFont(.headline)
                     ScrollView {
                         VStack(alignment: .leading, spacing: 6) {
                             ForEach(projectChoices, id: \.self) { url in
@@ -226,14 +248,14 @@ import AppKit
                 HStack(spacing: 8) {
                     if checkingSetup {
                         ProgressView().controlSize(.small)
-                        Text("Checking tools…").font(.callout).foregroundStyle(.secondary)
+                        Text("Checking tools…").appFont(.callout).foregroundStyle(.secondary)
                     } else if let setup {
                         Image(systemName: setup.requiredReady ? "checkmark.circle.fill" : "exclamationmark.triangle.fill")
                             .foregroundStyle(setup.requiredReady ? Color.green : Color.orange)
                         Text(setup.requiredReady ? "Ready to build" : "Install required tools to start")
-                            .font(.callout.weight(.semibold))
+                            .appFont(.callout, weight: .semibold)
                     } else {
-                        Text("Could not check tools.").font(.callout).foregroundStyle(.secondary)
+                        Text("Could not check tools.").appFont(.callout).foregroundStyle(.secondary)
                     }
                     Spacer(minLength: 4)
                     Button { checkSetup() } label: { Image(systemName: "arrow.clockwise") }
@@ -253,23 +275,23 @@ import AppKit
                 }
                 if let setup {
                     if setupExpanded {
-                        Text("REQUIRED TO BUILD").font(.caption2.weight(.semibold)).foregroundStyle(.tertiary)
+                        Text("REQUIRED TO BUILD").appFont(.caption2, weight: .semibold).foregroundStyle(.tertiary)
                         ForEach(setup.required) { setupRow($0) }
                         Divider().padding(.vertical, 1)
-                        Text("OPTIONAL · NOT NEEDED TO BUILD").font(.caption2.weight(.semibold)).foregroundStyle(.tertiary)
+                        Text("OPTIONAL · NOT NEEDED TO BUILD").appFont(.caption2, weight: .semibold).foregroundStyle(.tertiary)
                         ForEach(setup.optional) { setupRow($0) }
                     } else {
-                        Text(compactSetupSummary(setup)).font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                        Text(compactSetupSummary(setup)).appFont(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
                     }
                 }
                 if let setupBusy {
                     HStack(spacing: 6) {
                         ProgressView().controlSize(.small)
-                        Text(setupBusy).font(.caption).foregroundStyle(.secondary)
+                        Text(setupBusy).appFont(.caption).foregroundStyle(.secondary)
                     }
                 }
                 if let setupError {
-                    Text(setupError).font(.caption).foregroundStyle(.red).fixedSize(horizontal: false, vertical: true)
+                    Text(setupError).appFont(.caption).foregroundStyle(.red).fixedSize(horizontal: false, vertical: true)
                 }
             }
         }
@@ -279,12 +301,12 @@ import AppKit
         HStack(alignment: .top, spacing: 7) {
             Image(systemName: item.status.iconName)
                 .foregroundStyle(setupColor(item.status))
-                .font(.system(size: 12, weight: .semibold))
+                .font(.system(size: 12 * appFontScale, weight: .semibold))
                 .frame(width: 15, height: 16)
                 .accessibilityHidden(true)
             VStack(alignment: .leading, spacing: 1) {
-                Text(item.title).font(.callout.weight(.medium))
-                Text(item.detail).font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                Text(item.title).appFont(.callout, weight: .medium)
+                Text(item.detail).appFont(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
             }
             Spacer(minLength: 4)
             if let action = item.action {
@@ -416,7 +438,7 @@ import AppKit
 
     private func panel<V: View>(_ title: String, icon: String, @ViewBuilder content: () -> V) -> some View {
         VStack(alignment: .leading, spacing: 9) {
-            Label(title, systemImage: icon).font(.headline)
+            Label(title, systemImage: icon).appFont(.headline)
             content()
         }.padding(13).frame(maxWidth: .infinity, alignment: .leading)
             .background(.primary.opacity(0.042), in: RoundedRectangle(cornerRadius: 12))
@@ -458,11 +480,11 @@ import AppKit
             } else {
                 Image(systemName: xcodeTeams.isEmpty && installedProfiles.isEmpty ? "info.circle" : "checkmark.seal.fill")
                     .foregroundStyle(xcodeTeams.isEmpty && installedProfiles.isEmpty ? Color.secondary : Color.green)
-                    .font(.system(size: 11, weight: .semibold))
+                    .font(.system(size: 11 * appFontScale, weight: .semibold))
                     .frame(width: 14, height: 14)
             }
             Text(xcodeSigningText)
-                .font(.caption)
+                .appFont(.caption)
                 .foregroundStyle(.secondary)
                 .fixedSize(horizontal: false, vertical: true)
             Spacer(minLength: 4)
@@ -634,7 +656,10 @@ import AppKit
             DispatchQueue.main.async {
                 busy = false
                 switch details {
-                case .success(let folder): result = folder; status = request.installID == nil ? "Build completed" : "Build completed and installed"
+                case .success(let folder):
+                    result = folder
+                    status = request.installID == nil ? "Build completed" : "Build completed and installed"
+                    if autoOpenOutput { NSWorkspace.shared.open(folder) }
                 case .failure(let error): setError(error.localizedDescription)
                 }
             }
@@ -655,19 +680,26 @@ import AppKit
 
 private struct LogView: NSViewRepresentable {
     let text: String
+    let fontScale: CGFloat
+
     func makeNSView(context: Context) -> NSScrollView {
         let view = NSTextView.scrollableTextView()
         if let field = view.documentView as? NSTextView {
             field.isEditable = false
             field.isSelectable = true
-            field.font = .monospacedSystemFont(ofSize: 11, weight: .regular)
+            field.font = .monospacedSystemFont(ofSize: 11 * fontScale, weight: .regular)
             field.textContainerInset = NSSize(width: 8, height: 8)
             field.backgroundColor = NSColor.textBackgroundColor.withAlphaComponent(0.74)
         }
         return view
     }
     func updateNSView(_ view: NSScrollView, context: Context) {
-        guard let field = view.documentView as? NSTextView, field.string != text else { return }
+        guard let field = view.documentView as? NSTextView else { return }
+        let desired = NSFont.monospacedSystemFont(ofSize: 11 * fontScale, weight: .regular)
+        if abs((field.font?.pointSize ?? 0) - desired.pointSize) > 0.01 {
+            field.font = desired
+        }
+        guard field.string != text else { return }
         let follow = field.string.isEmpty || view.documentVisibleRect.maxY >= field.bounds.maxY - 30
         field.string = text
         if follow { field.scrollToEndOfDocument(nil) }

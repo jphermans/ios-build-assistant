@@ -2,62 +2,59 @@ import SwiftUI
 import AppKit
 
 enum AppWindows {
-    static let marketingVersion = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "0.3.4"
-    static let buildNumber = Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? "8"
-    private static var windows: [String: NSWindowController] = [:]
+    static let marketingVersion = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "0.4.1"
+    static let buildNumber = Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? "11"
 
-    @MainActor
-    static func present(_ id: String, title: String, size: NSSize, resizable: Bool = true, @ViewBuilder content: () -> some View) {
-        if let existing = windows[id] {
-            existing.window?.makeKeyAndOrderFront(nil)
-            NSApp.activate(ignoringOtherApps: true)
-            return
-        }
-        let host = NSHostingController(rootView: content())
-        let window = NSWindow(contentViewController: host)
-        window.title = title
-        window.setContentSize(size)
-        window.styleMask = resizable ? [.titled, .closable, .resizable, .miniaturizable] : [.titled, .closable]
-        window.isReleasedWhenClosed = false
-        window.center()
-        let controller = NSWindowController(window: window)
-        windows[id] = controller
-        controller.showWindow(nil)
+    @MainActor private static func focusMainWindow() {
         NSApp.activate(ignoringOtherApps: true)
-        AppearanceStore.applyCurrent()
+        if let window = NSApp.windows.first(where: { $0.title == "iOS Build Assistant" && $0.isVisible }) {
+            window.makeKeyAndOrderFront(nil)
+        }
     }
 
     @MainActor static func showHelp() {
-        present("help", title: "iOS Build Assistant Help", size: NSSize(width: 760, height: 680)) { HelpView() }
+        AppRouter.shared.showHelp()
+        focusMainWindow()
     }
 
     @MainActor static func showNewProject() {
-        present("newProject", title: "New iOS Project", size: NSSize(width: 900, height: 720)) { NewProjectView() }
+        AppRouter.shared.showNewProject()
+        focusMainWindow()
     }
 
-    @MainActor static func showSettings() {
-        present("settings", title: "Settings", size: NSSize(width: 760, height: 800)) { SettingsView() }
+    @MainActor static func showSettings(tab: SettingsTab = .app) {
+        AppRouter.shared.showSettings(tab: tab)
+        focusMainWindow()
     }
 
     @MainActor static func closeWindow(_ id: String) {
-        windows[id]?.close()
-        windows[id] = nil
+        AppRouter.shared.close(id)
+    }
+
+    @MainActor static func closeCurrentPage() {
+        if AppRouter.shared.page != nil {
+            AppRouter.shared.closeCurrentPage()
+        } else {
+            NSApp.keyWindow?.performClose(nil)
+        }
     }
 
     @MainActor static func showAbout() {
-        present("about", title: "About iOS Build Assistant", size: NSSize(width: 510, height: 402), resizable: false) { AboutView() }
+        AppRouter.shared.showAbout()
+        focusMainWindow()
     }
 }
 struct AboutView: View {
+    @Environment(\.appFontScale) private var appFontScale
     var body: some View {
         VStack(spacing: 11) {
             if let icon = NSApp.applicationIconImage {
                 Image(nsImage: icon).resizable().frame(width: 82, height: 82)
             }
-            Text("iOS Build Assistant").font(.title2.bold())
+            Text("iOS Build Assistant").appFont(.title2, weight: .bold)
             Text("Version \(AppWindows.marketingVersion) (build \(AppWindows.buildNumber))").foregroundStyle(.secondary)
             Text("Compiler + AI app builder")
-                .font(.caption.weight(.semibold))
+                .appFont(.caption, weight: .semibold)
                 .foregroundStyle(Color.accentColor)
             Text("Generate a multi-file SwiftUI app from a prompt with your own AI provider, then archive, sign, export and install iOS and iPadOS projects with Xcode’s command-line tools.")
                 .multilineTextAlignment(.center)
@@ -65,11 +62,15 @@ struct AboutView: View {
                 .fixedSize(horizontal: false, vertical: true)
             Divider()
             VStack(spacing: 4) {
-                Text("JPHsystems").font(.headline)
-                Text("Made for developers who build from the terminal.").font(.callout).foregroundStyle(.secondary)
+                Text("JPHsystems").appFont(.headline)
+                Text("Made for developers who build from the terminal.").appFont(.callout).foregroundStyle(.secondary)
             }.accessibilityElement(children: .combine)
             Spacer(minLength: 0)
-            Text("© 2026 JPHsystems").font(.caption).foregroundStyle(.secondary)
+            HStack {
+                Text("© 2026 JPHsystems").appFont(.caption).foregroundStyle(.secondary)
+                Spacer()
+                Button("Close") { AppWindows.closeWindow("about") }.keyboardShortcut(.cancelAction)
+            }
         }.padding(24).frame(width: 510, height: 402)
     }
 }

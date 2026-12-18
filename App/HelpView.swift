@@ -10,14 +10,14 @@ private struct HelpTopic: Identifiable {
 private let topics: [HelpTopic] = [
     .init(id: "quick", icon: "play.circle", title: "Quick start", sections: [
         ("Build a project", [
-            "New Project… in the header (or File › New iOS Project, ⌘N) creates a new SwiftUI iOS project in a separate window. Add an app idea to let the AI builder write a multi-file SwiftUI app, or leave the prompt empty for the plain starter.",
-            "Settings › Appearance switches the whole app between System, Light and Dark. The choice is saved and applied to every window immediately.",
+            "New Project… in the header (or File › New iOS Project, ⌘N) opens the New iOS Project page in the main window — there is still only one window. Add an app idea to let the AI builder write a multi-file SwiftUI app, or leave the prompt empty for the plain starter.",
+            "App Settings › Appearance switches the whole app between System, Light and Dark. The choice is saved and applied immediately to every page and window.",
             "Check the Environment panel at the top first. It lists what is required to build and what is optional, and enables Review Build only when Xcode and the iOS SDK are ready.",
             "Open Project… selects a .xcodeproj or .xcworkspace. Scan Folder… looks inside the folder you pick; if it finds several projects, a picker lets you choose one.",
             "Choose one of the project’s shared schemes. Configuration defaults to Release, and the minimum iOS version is passed to the build as IPHONEOS_DEPLOYMENT_TARGET.",
             "Choose iPhone, iPad or Simulator. iPhone and iPad use the generic iOS device destination; Simulator uses the simulator SDK.",
             "Set signing if you are building for a device. Simulator builds need no signing.",
-            "Review Build… shows a summary before starting. The build log and status bar report progress; Build runs one operation at a time."
+            "Review Build… shows a summary before starting (or starts immediately as Start Build when Confirm before starting a build is off in App Settings). The build log and status bar report progress; Build runs one operation at a time."
         ]),
         ("What is produced", [
             "Each run creates a timestamped and short-ID-named folder inside your selected build folder (default: build next to the project).",
@@ -27,16 +27,21 @@ private let topics: [HelpTopic] = [
     ]),
     .init(id: "newproject", icon: "plus.circle", title: "New project", sections: [
         ("Create without Xcode", [
-            "New Project… in the header (or File › New iOS Project, ⌘N) opens a separate window that asks for an app name, organization identifier, minimum iOS version, device support and a parent folder.",
+            "New Project… in the header (or File › New iOS Project, ⌘N) opens a full-window New iOS Project page over Build & Install. It asks for an app name, organization identifier, minimum iOS version, device support and a parent folder.",
             "The app name must use letters and numbers and start with a letter; the bundle ID is built as organization.appname. The project is created in a new folder named after the app; an existing folder is refused so nothing is overwritten.",
-            "Create Project writes a scaffold: App/<AppName>App.swift and App/ContentView.swift, plus Models/, Views/, Components/, Store/ and Resources/Assets.xcassets, project.yml and .gitignore. It runs xcodegen generate, creates a shared scheme, closes the window and loads the .xcodeproj into Build & Install.",
+            "Create Project writes a scaffold: App/<AppName>App.swift and App/ContentView.swift, plus Models/, Views/, Components/, Store/ and Resources/Assets.xcassets, project.yml and .gitignore. It runs xcodegen generate, creates a shared scheme, closes the page and loads the .xcodeproj into Build & Install.",
             "XcodeGen is required only to create or regenerate projects; it is not needed to build existing apps. The preview panel shows whether it is installed and can run brew install xcodegen when Homebrew is available. Full Xcode and the iOS SDK are still required to compile and install the generated app.",
             "The new project starts at marketing version 0.1.0 and build 1, with iPhone/iPad orientations and a generated Info.plist. Add your own app icon and signing team in the project afterwards if you need them."
         ])
     ]),
     .init(id: "ai", icon: "sparkles", title: "AI builder (BYOK)", sections: [
         ("Configure a provider", [
-            "Settings… in the header (or the app menu › Settings…, ⌘,) opens the settings page. At the top, Appearance lets you choose System, Light or Dark; it applies to every window immediately and is remembered. Below that, choose a provider, edit its base URL if needed, type or pick a model, paste your API key and press Save.",
+            "App Settings… in the header (or the app menu › App Settings…, ⌘,) opens the App tab with Appearance (System, Light or Dark), Font size (Small, Default, Large or Extra Large), Build log & Agent output font size, Confirm before starting a build, Reveal output folder after a successful build and Reset App Settings. Changes apply immediately. AI Settings… in the header (app menu › AI Settings…, ⇧⌘,, or the AI Settings… button in New Project) opens the AI tab: choose a provider, edit its base URL if needed, paste your API key, load its model list, choose a model, configure the free-only filter and free model router, then press Save. Every page opens in the same main window; closing AI Settings opened from New Project returns to that draft.",
+            "The model list is loaded live from the provider after a valid token is available (stored or entered). Choosing a provider loads its models; Load Models reloads them and Browse… opens a searchable picker. Only models suitable for coding are listed: provider-native coding families are trusted, while aggregators are filtered by coding families, model size and descriptions; roleplay, creative-only and tiny models are removed. Custom endpoints are not filtered. A saved model that is no longer offered is replaced from the loaded list, and Save refuses a model that is not in that list.",
+            "Providers: OpenAI, Anthropic, Google Gemini, OpenRouter, xAI, Groq, NVIDIA NIM, Mistral AI, DeepSeek, Together AI, Cerebras, SambaNova, Fireworks AI, Nebius AI Studio, Moonshot (Kimi), Alibaba Qwen and Custom (OpenAI-compatible).",
+            "Model endpoints: OpenAI-compatible providers use GET /models with Authorization: Bearer. NVIDIA uses https://integrate.api.nvidia.com/v1; Mistral https://api.mistral.ai/v1; DeepSeek https://api.deepseek.com; Together https://api.together.ai/v1; SambaNova https://api.sambanova.ai/v1; Cerebras https://api.cerebras.ai/v1; Fireworks https://api.fireworks.ai/inference/v1; Nebius https://api.studio.nebius.ai/v1; Moonshot https://api.moonshot.ai/v1; Alibaba Qwen https://dashscope-intl.aliyuncs.com/compatible-mode/v1. Anthropic uses GET /v1/models with x-api-key and anthropic-version (with an Authorization: Bearer fallback); Gemini uses GET /v1beta/models?key=… with pageSize/pageToken and keeps models that support generateContent. OpenRouter requests limit=500 and follows links.next. Embedding, speech, audio, image/video, moderation and retired models are filtered out. Custom endpoints try GET /models and allow typing a model ID manually if models cannot be listed.",
+            "Free models only: when the provider publishes per-model pricing or free flags (for example OpenRouter's $0 pricing and :free variants, or a provider returning a pricing/free field), turn on Free models only to keep just the free models. Providers that do not publish per-model pricing are shown all models with a note; a provider's general free tier or trial is not guessed.",
+            "Free model router: with a pricing-aware provider, press Add free model… or Add all loaded free models to put the free models into the router, reorder them with the arrows and remove any you do not want. The list is saved per provider. The selected model is tried first; if a request fails because the model is unavailable, rate-limited, returns a server error or produces unusable output, the agent logs the switch and retries with the next free model in the router order. Authentication, billing and credit errors do not trigger a switch. The router checks the live free list before switching and skips configured models that are no longer listed as free (falling back to the configured order if verification is unavailable).",
             "Tokens are stored per provider in a protected file (owner-only 0600) at ~/Library/Application Support/iOS Build Assistant/ai-tokens.json. They are never written to UserDefaults, project files or logs. Use Clear to remove a stored token.",
             "A Test Token button appears beside the key status as soon as a token is entered (keyless custom endpoints show Test Endpoint). It sends a tiny request to verify the provider, model and key; the result appears in the footer. Custom (OpenAI-compatible) endpoints work without a key for local servers such as Ollama or LM Studio."
         ]),
@@ -50,7 +55,7 @@ private let topics: [HelpTopic] = [
             "Leave the prompt empty to keep the plain SwiftUI starter. If the first model response is unusable, the app retries once with a correction request and shows the error if it still fails."
         ]),
         ("What is sent", [
-            "Only when you create with AI or press Test Token: your prompt, app name, bundle ID, minimum iOS version, device support and selected model are sent directly to the base URL you configured, using your token. No account or analytics service is involved.",
+            "Loading models, pressing Test Token / Test Endpoint or creating with AI contacts the base URL you configured with your token. Creating with AI sends your prompt, app name, bundle ID, minimum iOS version, device support and selected model directly to the provider. No account or analytics service is involved.",
             "The generated app is written locally and still has to be built by you in Build & Install with full Xcode and the iOS SDK."
         ])
     ]),
@@ -63,7 +68,7 @@ private let topics: [HelpTopic] = [
         ("Installing what is missing", [
             "Open App Store opens the App Store page for Xcode. After installing it, open Xcode once so it finishes its first-launch component setup, then press Recheck.",
             "If Xcode is installed but the command-line tools are selected, Use Xcode asks for administrator approval and switches the active developer directory with xcode-select. macOS handles the password prompt; the app never sees your password.",
-            "If XcodeGen is missing and Homebrew is available, Install runs brew install xcodegen in the background and writes its output to the Build Log. The New Project window has the same Install action. Get Homebrew opens brew.sh; Homebrew is never installed automatically.",
+            "If XcodeGen is missing and Homebrew is available, Install runs brew install xcodegen in the background and writes its output to the Build Log. The New Project page has the same Install action. Get Homebrew opens brew.sh; Homebrew is never installed automatically.",
             "Review Build stays disabled and the status bar shows Setup needed until Xcode and the iOS SDK are ready. Fix the required row, press Recheck, and the build controls unlock."
         ])
     ]),
@@ -81,9 +86,18 @@ private let topics: [HelpTopic] = [
     ]),
     .init(id: "signing", icon: "checkmark.seal", title: "Signing", sections: [
         ("Automatic", [
+            "Automatic signs both archive and export with Xcode-managed signing (CODE_SIGN_STYLE=Automatic and -allowProvisioningUpdates). Xcode selects or creates the certificate and provisioning profile for the chosen Team ID and export method. It is the easiest choice for development and device testing.",
             "Automatic uses the project’s signing configuration, sets CODE_SIGN_STYLE=Automatic and passes -allowProvisioningUpdates to both archive and export. When available, the Team ID is filled from the teams saved in Xcode Settings › Accounts so Xcode does not have to be open to find the team.",
             "Team ID is optional. Enter exactly 10 uppercase letters or digits; leave it blank when the project already has a valid team. Use the Xcode menu beside the field to choose a team read from Xcode Settings › Accounts or installed provisioning profiles, or click the refresh button to read them again.",
             "Xcode must be signed in to the right Apple account in Settings › Accounts. This app only reads the saved team IDs and installed provisioning profiles; it never reads or stores your Apple password."
+        ]),
+        ("Automatic vs Manual — what changes by export method", [
+            "Simulator builds need no signing at all. Device builds (iPhone or iPad) are always signed, and the signing choice applies to both the archive and the exported .ipa.",
+            "Automatic: Xcode manages the Apple Development or Apple Distribution certificate and the matching provisioning profile for your team; if the profile is missing, -allowProvisioningUpdates lets Xcode create or update it. Manual: no automatic profile management — the Archive profile is passed as PROVISIONING_PROFILE_SPECIFIER and the optional Export profile is mapped into the export options; use it for CI or existing profiles. Manual is not a different certificate type; it only changes how the certificate/profile are chosen.",
+            "Development: signs with an Apple Development certificate and a development provisioning profile that includes only devices registered in your developer account. Use it for testing on your own registered devices; that is why Development exports can be installed directly from this app.",
+            "Ad Hoc: signs with an Apple Distribution certificate and an ad hoc provisioning profile. The profile must list each device’s UDID (add devices to your developer account first); it installs only on those registered devices, outside the App Store.",
+            "App Store Connect: signs with an Apple Distribution certificate and an App Store distribution profile, which has no device list. It produces an .ipa for TestFlight or App Store Connect submission; it cannot be installed directly from this app.",
+            "In short: Development and Ad Hoc profiles are tied to registered devices (Development uses a development certificate/profile, Ad Hoc uses a distribution certificate with an ad hoc profile); App Store Connect is for distribution through Apple and needs no device UDIDs. Switch the Export method in Signing & export to see a reminder in the panel."
         ]),
         ("Manual", [
             "Manual sets CODE_SIGN_STYLE=Manual. The Archive profile is used for the archive with PROVISIONING_PROFILE_SPECIFIER; leave it blank to use the target’s existing profile.",
@@ -112,13 +126,13 @@ private let topics: [HelpTopic] = [
     ]),
     .init(id: "privacy", icon: "lock.shield", title: "Privacy & shortcuts", sections: [
         ("Local tools and files", [
-            "The app runs local Xcode command-line tools (xcodebuild, simctl, devicectl and security). It has no account or analytics. When you use the AI builder or Test Token, it contacts only the provider and base URL configured in Settings, using your token from the protected token file.",
+            "The app runs local Xcode command-line tools (xcodebuild, simctl, devicectl and security). It has no account or analytics. When you load models, use the AI builder or press Test Token, it contacts only the provider and base URL configured in AI Settings, using your token from the protected token file.",
             "Project paths, team IDs and log text stay on this Mac. Profiles are copied into your local Xcode profiles folder only when you choose manual signing.",
             "The app does not change your Xcode project, scheme definitions, source files or certificates."
         ]),
         ("Keyboard", [
-            "Command-? opens this Help page from the Help menu. Command-Q quits the app. Standard macOS text editing shortcuts work in the editable fields.",
-            "Close this window with Escape or the Close button. Opening Help or About again brings the existing window forward."
+            "Command-? opens this Help page, Shift-Command-, opens AI Settings, Command-, opens App Settings, Command-N opens New Project, Command-W closes the current page first (and the window only when no page is open) and Command-Q quits the app. Standard macOS text editing shortcuts work in the editable fields.",
+            "Close this page with Escape or the Close button. New Project, App/AI Settings, Help and About all open inside the one main window, so Command-Tab switches to a single iOS Build Assistant window; the Builder state stays alive behind the page."
         ])
     ])
 ]
@@ -137,10 +151,10 @@ struct HelpView: View {
             ScrollView {
                 let selected = topics.first { $0.id == topic } ?? topics[0]
                 VStack(alignment: .leading, spacing: 20) {
-                    Label(selected.title, systemImage: selected.icon).font(.title2.bold())
+                    Label(selected.title, systemImage: selected.icon).appFont(.title2, weight: .bold)
                     ForEach(Array(selected.sections.enumerated()), id: \.offset) { _, section in
                         VStack(alignment: .leading, spacing: 9) {
-                            Text(section.0).font(.headline)
+                            Text(section.0).appFont(.headline)
                             ForEach(section.1, id: \.self) { paragraph in
                                 HStack(alignment: .firstTextBaseline, spacing: 9) {
                                     Text("•").foregroundStyle(.secondary)
@@ -152,9 +166,9 @@ struct HelpView: View {
                     Divider()
                     HStack {
                         Text("Version \(AppWindows.marketingVersion) (\(AppWindows.buildNumber)) · © 2026 JPHsystems")
-                            .font(.caption).foregroundStyle(.secondary)
+                            .appFont(.caption).foregroundStyle(.secondary)
                         Spacer()
-                        Button("Close") { NSApp.keyWindow?.performClose(nil) }.keyboardShortcut(.cancelAction)
+                        Button("Close") { AppWindows.closeWindow("help") }.keyboardShortcut(.cancelAction)
                     }
                 }.padding(28).frame(maxWidth: .infinity, alignment: .leading)
             }

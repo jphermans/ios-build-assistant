@@ -3,14 +3,26 @@ import AppKit
 
 extension Notification.Name {
     static let aiSettingsChanged = Notification.Name("io.jphsystems.IOSBuildAssistant.aiSettingsChanged")
+    static let settingsTabRequested = Notification.Name("io.jphsystems.IOSBuildAssistant.settingsTabRequested")
+}
+
+enum SettingsTab: String, CaseIterable, Identifiable {
+    case app = "App"
+    case ai = "AI"
+
+    var id: String { rawValue }
 }
 
 @MainActor struct SettingsView: View {
     @Environment(\.colorScheme) private var appearance
+    @Environment(\.appFontScale) private var appFontScale
+    @ObservedObject private var preferences = AppPreferencesModel.shared
     @FocusState private var focusedField: Field?
+    @State private var selectedTab: SettingsTab
+    @State private var modelsLoadedOnce = false
     @State private var provider: AIProviderKind = .openAI
     @State private var baseURL = AIProviderKind.openAI.defaultBaseURL
-    @State private var model = AIProviderKind.openAI.defaultModel
+    @State private var model = ""
     @State private var apiKey = ""
     @State private var loadedKey = ""
     @State private var storedKeyFingerprint: String?
@@ -19,6 +31,23 @@ extension Notification.Name {
     @State private var testing = false
     @State private var status: SettingsStatus?
     @State private var appearanceMode = AppearanceStore.load()
+    @State private var models: [ProviderModel] = []
+    @State private var loadingModels = false
+    @State private var modelsError: String?
+    @State private var modelSelectionNote: String?
+    @State private var showingModelPicker = false
+    @State private var modelSearch = ""
+    @State private var modelLoadID = UUID()
+    @State private var keyDebounce: DispatchWorkItem?
+    @State private var freeModelsOnly = UserDefaults.standard.bool(forKey: "ai.freeModelsOnly.v1")
+    @State private var autoSwitchFreeModels = FreeModelRouterStore.isEnabled
+    @State private var routerModels: [String] = []
+
+    private static let freeModelsKey = "ai.freeModelsOnly.v1"
+
+    init(initialTab: SettingsTab = .app) {
+        _selectedTab = State(initialValue: initialTab)
+    }
 
     private enum Field: Hashable {
         case baseURL, model, key
@@ -38,6 +67,7 @@ extension Notification.Name {
     }
 
     private var trimmedKey: String { apiKey.trimmingCharacters(in: .whitespacesAndNewlines) }
+    private var trimmedModelInput: String { model.trimmingCharacters(in: .whitespacesAndNewlines) }
     private var canTest: Bool { !testing && currentSettings.validationError(token: trimmedKey) == nil }
     private var showsTestButton: Bool { !trimmedKey.isEmpty || !provider.requiresKey }
     private var testButtonTitle: String {
@@ -53,12 +83,20 @@ extension Notification.Name {
         VStack(spacing: 0) {
             header
             Divider()
+            tabBar
+            Divider()
             ScrollView {
                 VStack(alignment: .leading, spacing: 14) {
-                    appearancePanel
-                    providerPanel
-                    keyPanel
-                    agentNote
+                    if selectedTab == .app {
+                        appearancePanel
+                        textPanel
+                        behaviorPanel
+                        resetPanel
+                    } else {
+                        providerPanel
+                        keyPanel
+                        agentNote
+                    }
                 }
                 .padding(18)
                 .frame(maxWidth: 760, alignment: .leading)
@@ -70,6 +108,26 @@ extension Notification.Name {
         .frame(minWidth: 700, minHeight: 540)
         .background(canvas)
         .task { load() }
+        .onReceive(NotificationCenter.default.publisher(for: .settingsTabRequested)) { notification in
+            if let raw = notification.object as? String, let tab = SettingsTab(rawValue: raw) {
+                selectedTab = tab
+            }
+        }
+        .onChange(of: selectedTab) { _, newTab in
+            status = nil
+            guard newTab == .ai, loaded, !modelsLoadedOnce, !loadingModels else { return }
+            loadModels(settings: currentSettings, token: trimmedKey, current: model)
+        }
+        .onChange(of: trimmedKey) { _, newKey in
+            keyDebounce?.cancel()
+            guard !loadingModels, models.isEmpty, provider.requiresKey, !newKey.isEmpty else { return }
+            let work = DispatchWorkItem {
+                guard trimmedKey == newKey else { return }
+                loadModels(settings: currentSettings, token: newKey, current: model)
+            }
+            keyDebounce = work
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.8, execute: work)
+        }
     }
 
     private var header: some View {
@@ -78,25 +136,55 @@ extension Notification.Name {
                 RoundedRectangle(cornerRadius: 13, style: .continuous)
                     .fill(LinearGradient(colors: [Color(red: 143/255.0, green: 104/255.0, blue: 240/255.0), Color(red: 67/255.0, green: 126/255.0, blue: 235/255.0)], startPoint: .topLeading, endPoint: .bottomTrailing))
                 Image(systemName: "sparkles")
-                    .font(.system(size: 22, weight: .bold))
+                    .font(.system(size: 22 * appFontScale, weight: .bold))
                     .foregroundStyle(.white)
             }
             .frame(width: 48, height: 48)
             .accessibilityHidden(true)
             VStack(alignment: .leading, spacing: 3) {
-                Text("Settings").font(.title2.bold())
-                Text("Appearance, AI provider and bring-your-own-key controls.").foregroundStyle(.secondary)
+                Text(selectedTab == .app ? "App Settings" : "AI Settings").appFont(.title2, weight: .bold)
+                Text(selectedTab == .app ? "Application appearance and preferences." : "AI provider, live coding models, free model router and bring-your-own-key controls.")
+                    .foregroundStyle(.secondary)
             }
             Spacer()
-            Label("BYOK", systemImage: "key.fill")
-                .font(.caption.weight(.semibold))
-                .foregroundStyle(Color.accentColor)
-                .padding(.horizontal, 10)
-                .padding(.vertical, 6)
-                .background(Color.accentColor.opacity(0.12), in: Capsule())
+            if selectedTab == .app {
+                Label("App", systemImage: "gearshape.fill")
+                    .appFont(.caption, weight: .semibold)
+                    .foregroundStyle(Color.accentColor)
+                    .padding(.horizontal, 10)
+                    .padding(.vertical, 6)
+                    .background(Color.accentColor.opacity(0.12), in: Capsule())
+            } else {
+                Label("BYOK", systemImage: "key.fill")
+                    .appFont(.caption, weight: .semibold)
+                    .foregroundStyle(Color.accentColor)
+                    .padding(.horizontal, 10)
+                    .padding(.vertical, 6)
+                    .background(Color.accentColor.opacity(0.12), in: Capsule())
+            }
         }
         .padding(.horizontal, 22)
         .padding(.vertical, 16)
+    }
+
+    private var tabBar: some View {
+        HStack(spacing: 12) {
+            Picker("Setup", selection: $selectedTab) {
+                ForEach(SettingsTab.allCases) { tab in
+                    Text(tab.rawValue).tag(tab)
+                }
+            }
+            .pickerStyle(.segmented)
+            .labelsHidden()
+            .frame(width: 220)
+            .accessibilityLabel("Settings area")
+            Spacer(minLength: 8)
+            Text(selectedTab == .app ? "Applied immediately to every window." : "Provider, model, router and key are stored on Save.")
+                .appFont(.caption)
+                .foregroundStyle(.secondary)
+        }
+        .padding(.horizontal, 22)
+        .padding(.vertical, 10)
     }
 
     private var appearanceBinding: Binding<AppAppearance> {
@@ -105,6 +193,111 @@ extension Notification.Name {
             AppearanceStore.save(mode)
             status = SettingsStatus(message: "Appearance set to \(mode.rawValue).", isError: false)
         })
+    }
+
+    private var fontSizeBinding: Binding<AppFontSize> {
+        Binding(get: { preferences.prefs.fontSize }, set: { value in
+            preferences.update { $0.fontSize = value }
+            status = SettingsStatus(message: "Font size set to \(value.rawValue).", isError: false)
+        })
+    }
+
+    private var logFontSizeBinding: Binding<LogFontSize> {
+        Binding(get: { preferences.prefs.logFontSize }, set: { value in
+            preferences.update { $0.logFontSize = value }
+            status = SettingsStatus(message: "Log font size set to \(value.rawValue).", isError: false)
+        })
+    }
+
+    private var confirmBeforeBuildBinding: Binding<Bool> {
+        Binding(get: { preferences.prefs.confirmBeforeBuild }, set: { value in
+            preferences.update { $0.confirmBeforeBuild = value }
+            status = SettingsStatus(message: "Confirm before build turned \(value ? "on" : "off").", isError: false)
+        })
+    }
+
+    private var autoOpenOutputBinding: Binding<Bool> {
+        Binding(get: { preferences.prefs.autoOpenOutput }, set: { value in
+            preferences.update { $0.autoOpenOutput = value }
+            status = SettingsStatus(message: "Reveal output after build turned \(value ? "on" : "off").", isError: false)
+        })
+    }
+
+    private var textPanel: some View {
+        panel("Text & display", icon: "textformat.size") {
+            VStack(alignment: .leading, spacing: 12) {
+                fieldLabel("Font size")
+                Picker("Font size", selection: fontSizeBinding) {
+                    ForEach(AppFontSize.allCases) { size in
+                        Text(size.rawValue).tag(size)
+                    }
+                }
+                .pickerStyle(.segmented)
+                .labelsHidden()
+                .frame(width: 430)
+                Text("Scales the interface text across every window immediately. Default follows the system text size.")
+                    .appFont(.caption)
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+
+                fieldLabel("Build log & Agent output")
+                Picker("Build log and Agent output font size", selection: logFontSizeBinding) {
+                    ForEach(LogFontSize.allCases) { size in
+                        Text(size.rawValue).tag(size)
+                    }
+                }
+                .pickerStyle(.segmented)
+                .labelsHidden()
+                .frame(width: 330)
+                Text("Changes the monospaced text in Build Log and the New Project Agent output panel.")
+                    .appFont(.caption)
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+        }
+    }
+
+    private var behaviorPanel: some View {
+        panel("Build behavior", icon: "hammer") {
+            VStack(alignment: .leading, spacing: 10) {
+                Toggle("Confirm before starting a build", isOn: confirmBeforeBuildBinding)
+                    .toggleStyle(.switch)
+                    .controlSize(.small)
+                Text("Show the Review Build summary alert before a build starts. When off, the button becomes Start Build and starts immediately.")
+                    .appFont(.caption)
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+
+                Toggle("Reveal output folder after a successful build", isOn: autoOpenOutputBinding)
+                    .toggleStyle(.switch)
+                    .controlSize(.small)
+                Text("Open the timestamped run folder in Finder automatically when a build completes.")
+                    .appFont(.caption)
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+        }
+    }
+
+    private var resetPanel: some View {
+        panel("Reset", icon: "arrow.counterclockwise") {
+            HStack(spacing: 12) {
+                Button("Reset App Settings") { resetAppSettings() }
+                Text("Restore appearance, font sizes and build behavior to defaults. AI provider, models, router and keys are not changed.")
+                    .appFont(.caption)
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+                Spacer(minLength: 0)
+            }
+        }
+    }
+
+    private func resetAppSettings() {
+        appearanceMode = .system
+        AppearanceStore.save(.system)
+        AppearanceStore.apply(.system)
+        preferences.update { $0 = AppPreferences() }
+        status = SettingsStatus(message: "App settings reset to defaults.", isError: false)
     }
 
     private var appearancePanel: some View {
@@ -119,7 +312,7 @@ extension Notification.Name {
                 .labelsHidden()
                 .frame(width: 300)
                 Text(appearanceMode == .system ? "Follows macOS. Changes apply to every window immediately." : "\(appearanceMode.rawValue) mode applies to every window immediately.")
-                    .font(.caption)
+                    .appFont(.caption)
                     .foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
                 Spacer(minLength: 0)
@@ -144,36 +337,409 @@ extension Notification.Name {
                     .textFieldStyle(.roundedBorder)
                     .accessibilityLabel("Base URL")
                     .focused($focusedField, equals: .baseURL)
+                    .onSubmit { loadModels(settings: currentSettings, token: trimmedKey, current: model) }
                 Text(provider.baseURLHint)
-                    .font(.caption)
+                    .appFont(.caption)
                     .foregroundStyle(.secondary)
 
                 fieldLabel("Model")
                 HStack(spacing: 6) {
-                    TextField(provider == .custom ? "Model ID (e.g. llama3.2)" : "Model ID", text: $model)
+                    TextField(modelPlaceholder, text: $model)
                         .textFieldStyle(.roundedBorder)
                         .accessibilityLabel("Model")
                         .focused($focusedField, equals: .model)
-                    if !provider.suggestedModels.isEmpty {
-                        Menu {
-                            ForEach(provider.suggestedModels, id: \.self) { id in
-                                Button(id) { model = id }
-                            }
-                        } label: {
-                            Image(systemName: "chevron.down")
-                        }
-                        .menuStyle(.borderlessButton)
-                        .menuIndicator(.hidden)
-                        .fixedSize()
-                        .accessibilityLabel("Suggested models")
-                        .help("Choose a suggested model")
+                    Button { showingModelPicker = true } label: {
+                        Label("Browse…", systemImage: "list.bullet")
                     }
+                    .controlSize(.small)
+                    .disabled(visibleModels.isEmpty)
+                    .help(visibleModels.isEmpty ? "Load models from the provider first" : "Search the \(visibleModels.count) models loaded from \(provider.rawValue)")
+                    .popover(isPresented: $showingModelPicker, arrowEdge: .bottom) { modelPickerPopover }
                 }
-                Text(provider == .custom ? "Any OpenAI-compatible endpoint works. Enter the model ID your server expects." : "Pick a suggested model or type any model ID supported by your account.")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
+                modelStatusRow
+                freeFilterRow
+                freeRouterRow
             }
         }
+    }
+
+    private var modelPlaceholder: String {
+        if loadingModels && models.isEmpty { return "Loading models…" }
+        return provider == .custom ? "Model ID (e.g. llama3.2)" : "Choose or type a model ID"
+    }
+
+    private var modelStatusRow: some View {
+        HStack(alignment: .top, spacing: 6) {
+            if loadingModels {
+                ProgressView().controlSize(.small)
+            } else {
+                Image(systemName: modelStatusIcon)
+                    .foregroundStyle(modelStatusIconColor)
+                    .font(.system(size: 11 * appFontScale, weight: .semibold))
+                    .frame(width: 14, height: 14)
+            }
+            VStack(alignment: .leading, spacing: 2) {
+                Text(modelStatusText)
+                    .appFont(.caption)
+                    .foregroundStyle(modelsError != nil ? Color.orange : Color.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+                if !models.isEmpty {
+                    if visibleModels.isEmpty {
+                        Text(freeFilterActive ? "No free models are currently listed by \(provider.rawValue)." : "No models match the current filter.")
+                            .appFont(.caption)
+                            .foregroundStyle(.orange)
+                            .fixedSize(horizontal: false, vertical: true)
+                    } else if !trimmedModelInput.isEmpty, !visibleModels.contains(where: { $0.id == trimmedModelInput }) {
+                        Text("Not in the loaded list — choose a loaded model or press Load Models.")
+                            .appFont(.caption)
+                            .foregroundStyle(.orange)
+                            .fixedSize(horizontal: false, vertical: true)
+                    } else if let note = modelSelectionNote {
+                        Text(note)
+                            .appFont(.caption)
+                            .foregroundStyle(.orange)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                }
+            }
+            Spacer(minLength: 4)
+            Button { loadModels(settings: currentSettings, token: trimmedKey, current: model) } label: {
+                Label(loadingModels ? "Loading…" : "Load Models", systemImage: "arrow.clockwise")
+            }
+            .controlSize(.small)
+            .disabled(loadingModels || testing)
+            .help("Fetch the current model list from \(provider.rawValue)")
+        }
+    }
+
+    private var modelStatusIcon: String {
+        if modelsError != nil { return "exclamationmark.triangle.fill" }
+        if models.isEmpty { return "info.circle" }
+        return "checkmark.circle.fill"
+    }
+
+    private var modelStatusIconColor: Color {
+        if modelsError != nil { return .orange }
+        if models.isEmpty { return .secondary }
+        return .green
+    }
+
+    private var modelStatusText: String {
+        if loadingModels { return "Loading models from \(provider.rawValue)…" }
+        if let modelsError { return "Could not load models: \(modelsError)" }
+        if models.isEmpty {
+            if provider.requiresKey && trimmedKey.isEmpty {
+                return "Enter an API key and press Load Models to load the provider's model list."
+            }
+            return "No models loaded yet — press Load Models."
+        }
+        let isCustom = provider == .custom
+        if freeFilterActive {
+            return "Loaded \(models.count) \(isCustom ? "models" : "coding models") from \(provider.rawValue) · \(visibleModels.count) free."
+        }
+        return "Loaded \(models.count) \(isCustom ? "models" : "coding models") from \(provider.rawValue)."
+    }
+
+    private var freeFilterSupported: Bool {
+        models.contains(where: { $0.isFree != nil })
+    }
+
+    private var freeFilterActive: Bool {
+        freeModelsOnly && freeFilterSupported
+    }
+
+    private var visibleModels: [ProviderModel] {
+        freeFilterActive ? models.filter { $0.isFree == true } : models
+    }
+
+    private var freeFilterRow: some View {
+        VStack(alignment: .leading, spacing: 5) {
+            Toggle("Free models only", isOn: $freeModelsOnly)
+                .toggleStyle(.switch)
+                .controlSize(.small)
+                .disabled(!loadingModels && !models.isEmpty && !freeFilterSupported)
+                .onChange(of: freeModelsOnly) { _, _ in freeFilterChanged() }
+                .help("Show only models the provider marks as free ($0 pricing or a :free variant)")
+            Text(freeFilterCaption)
+                .appFont(.caption)
+                .foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+    }
+
+    private var freeModelsForRouter: [ProviderModel] {
+        models.filter { $0.isFree == true }
+    }
+
+    private var addableRouterModels: [ProviderModel] {
+        let existing = Set(routerModels)
+        return freeModelsForRouter.filter { !existing.contains($0.id) }
+    }
+
+    private var routerHasUnlisted: Bool {
+        routerModels.contains { id in !freeModelsForRouter.contains { $0.id == id } }
+    }
+
+    private var freeRouterRow: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Toggle("Auto-switch through free models on failure", isOn: $autoSwitchFreeModels)
+                .toggleStyle(.switch)
+                .controlSize(.small)
+                .disabled(!loadingModels && !models.isEmpty && !freeFilterSupported)
+                .onChange(of: autoSwitchFreeModels) { _, newValue in
+                    FreeModelRouterStore.setEnabled(newValue)
+                }
+                .help("When the selected model is unavailable, rate-limited, returns a server error or unusable output, retry with the next free model in the router list")
+
+            HStack(spacing: 6) {
+                Menu {
+                    if freeModelsForRouter.isEmpty {
+                        Button("No loaded free models available") {}.disabled(true)
+                    } else if addableRouterModels.isEmpty {
+                        Button("All loaded free models are in the router") {}.disabled(true)
+                    } else {
+                        ForEach(addableRouterModels) { item in
+                            Button(item.id) { addRouterModel(item.id) }
+                        }
+                    }
+                    Divider()
+                    Button("Add all loaded free models") { addAllFreeModels() }
+                        .disabled(freeModelsForRouter.isEmpty || addableRouterModels.isEmpty)
+                } label: {
+                    Label("Add free model…", systemImage: "plus")
+                }
+                .controlSize(.small)
+                .disabled(!freeFilterSupported || freeModelsForRouter.isEmpty)
+                if !routerModels.isEmpty {
+                    Button("Clear") { clearRouterModels() }.controlSize(.small)
+                }
+                Spacer(minLength: 4)
+                Text("\(routerModels.count) in router")
+                    .appFont(.caption)
+                    .foregroundStyle(.secondary)
+            }
+
+            if routerModels.isEmpty {
+                Text(routerEmptyCaption)
+                    .appFont(.caption)
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            } else {
+                ScrollView {
+                    VStack(spacing: 3) {
+                        ForEach(Array(routerModels.enumerated()), id: \.offset) { index, id in
+                            routerModelRow(index: index, id: id)
+                        }
+                    }
+                    .padding(.vertical, 1)
+                }
+                .frame(height: min(CGFloat(routerModels.count) * 27 + 4, 150))
+                Text(routerCaption)
+                    .appFont(.caption)
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+        }
+    }
+
+    private var routerEmptyCaption: String {
+        if loadingModels || models.isEmpty {
+            return "Load models to configure which free models the router may switch between."
+        }
+        if !freeFilterSupported {
+            return "\(provider.rawValue) does not publish per-model free pricing, so the free model router is unavailable."
+        }
+        return "Add free models to the router. The selected model is tried first; on failure the agent switches through these models in order."
+    }
+
+    private var routerCaption: String {
+        if !autoSwitchFreeModels {
+            return "Router is off — turn it on to switch models automatically when a request fails."
+        }
+        if routerHasUnlisted {
+            return "In order after the selected model. Orange entries are not in the current free list and are skipped when live verification succeeds."
+        }
+        return "In order after the selected model. On an unavailable, rate-limited, server or unusable-output failure the agent moves to the next free model."
+    }
+
+    private func routerModelRow(index: Int, id: String) -> some View {
+        let listed = freeModelsForRouter.contains(where: { $0.id == id })
+        return HStack(spacing: 6) {
+            Text("\(index + 1).")
+                .appFont(.caption, monospacedDigit: true)
+                .foregroundStyle(.secondary)
+                .frame(width: 20, alignment: .trailing)
+            Text(id)
+                .font(.system(size: 11 * appFontScale, design: .monospaced))
+                .lineLimit(1)
+                .truncationMode(.middle)
+                .help(id)
+            if !listed {
+                Image(systemName: "exclamationmark.triangle.fill")
+                    .appFont(.caption)
+                    .foregroundStyle(.orange)
+                    .help("Not in the provider's currently listed free models — the router will skip it unless live verification is unavailable.")
+            }
+            Spacer(minLength: 4)
+            Button { moveRouterModel(at: index, by: -1) } label: { Image(systemName: "arrow.up") }
+                .buttonStyle(.borderless)
+                .controlSize(.small)
+                .disabled(index == 0)
+                .help("Move up")
+                .accessibilityLabel("Move \(id) up")
+            Button { moveRouterModel(at: index, by: 1) } label: { Image(systemName: "arrow.down") }
+                .buttonStyle(.borderless)
+                .controlSize(.small)
+                .disabled(index == routerModels.count - 1)
+                .help("Move down")
+                .accessibilityLabel("Move \(id) down")
+            Button { removeRouterModel(at: index) } label: { Image(systemName: "xmark") }
+                .buttonStyle(.borderless)
+                .controlSize(.small)
+                .help("Remove from router")
+                .accessibilityLabel("Remove \(id) from router")
+        }
+        .padding(.vertical, 3)
+        .padding(.horizontal, 6)
+        .background(.primary.opacity(0.035), in: RoundedRectangle(cornerRadius: 6))
+    }
+
+    private func addRouterModel(_ id: String) {
+        guard !routerModels.contains(id) else { return }
+        routerModels.append(id)
+        FreeModelRouterStore.saveRoutes(routerModels, for: provider)
+    }
+
+    private func addAllFreeModels() {
+        var seen = Set(routerModels)
+        for item in freeModelsForRouter where seen.insert(item.id).inserted {
+            routerModels.append(item.id)
+        }
+        FreeModelRouterStore.saveRoutes(routerModels, for: provider)
+    }
+
+    private func clearRouterModels() {
+        routerModels = []
+        FreeModelRouterStore.saveRoutes([], for: provider)
+    }
+
+    private func moveRouterModel(at index: Int, by offset: Int) {
+        let target = index + offset
+        guard routerModels.indices.contains(index), routerModels.indices.contains(target) else { return }
+        routerModels.swapAt(index, target)
+        FreeModelRouterStore.saveRoutes(routerModels, for: provider)
+    }
+
+    private func removeRouterModel(at index: Int) {
+        guard routerModels.indices.contains(index) else { return }
+        routerModels.remove(at: index)
+        FreeModelRouterStore.saveRoutes(routerModels, for: provider)
+    }
+
+    private func freeFilterChanged() {
+        UserDefaults.standard.set(freeModelsOnly, forKey: Self.freeModelsKey)
+        modelSelectionNote = nil
+        guard !models.isEmpty, freeFilterSupported else { return }
+        let pool = visibleModels
+        guard !pool.isEmpty else {
+            modelSelectionNote = "No free models are currently listed by \(provider.rawValue). Turn off Free models only or reload later."
+            return
+        }
+        if !pool.contains(where: { $0.id == trimmedModelInput }),
+           let chosen = ModelCatalog.preferredModel(for: provider, from: pool, current: trimmedModelInput) {
+            model = chosen
+            if freeModelsOnly {
+                modelSelectionNote = "Free models only — selected \(chosen) from \(provider.rawValue)'s free models."
+            }
+        }
+    }
+
+    private var freeFilterCaption: String {
+        if loadingModels || models.isEmpty {
+            return "Show only free models when the provider publishes per-model pricing or free flags (for example OpenRouter)."
+        }
+        if !freeFilterSupported {
+            return "\(provider.rawValue) does not publish per-model free pricing; showing all \(models.count) models."
+        }
+        if freeModelsOnly {
+            if visibleModels.isEmpty { return "No free models are currently listed by \(provider.rawValue)." }
+            return "Showing \(visibleModels.count) free model\(visibleModels.count == 1 ? "" : "s") of \(models.count) from \(provider.rawValue)."
+        }
+        let freeCount = models.filter { $0.isFree == true }.count
+        return "Show only models priced at $0 by \(provider.rawValue) (\(freeCount) available)."
+    }
+
+    private var filteredModels: [ProviderModel] {
+        let query = modelSearch.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        guard !query.isEmpty else { return visibleModels }
+        return visibleModels.filter { $0.searchText.contains(query) }
+    }
+
+    private var modelPickerPopover: some View {
+        VStack(alignment: .leading, spacing: 9) {
+            HStack(spacing: 6) {
+                Image(systemName: "magnifyingglass").foregroundStyle(.secondary)
+                TextField("Search \(visibleModels.count) models", text: $modelSearch)
+                    .textFieldStyle(.roundedBorder)
+                    .accessibilityLabel("Search models")
+                if !modelSearch.isEmpty {
+                    Button("Clear") { modelSearch = "" }.controlSize(.small)
+                }
+            }
+            if filteredModels.isEmpty {
+                ContentUnavailableView("No matching models", systemImage: "magnifyingglass", description: Text("Try a different search."))
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+            } else {
+                ScrollView {
+                    LazyVStack(alignment: .leading, spacing: 1) {
+                        ForEach(filteredModels) { item in
+                            Button { chooseModel(item.id) } label: {
+                                HStack(alignment: .firstTextBaseline, spacing: 6) {
+                                    Image(systemName: trimmedModelInput == item.id ? "checkmark" : "circle")
+                                        .appFont(.caption)
+                                        .foregroundStyle(trimmedModelInput == item.id ? Color.accentColor : Color.secondary)
+                                        .frame(width: 12)
+                                    VStack(alignment: .leading, spacing: 1) {
+                                        Text(item.id).appFont(.callout, design: .monospaced)
+                                        if let name = item.name, !name.isEmpty, name.caseInsensitiveCompare(item.id) != .orderedSame {
+                                            Text(name).appFont(.caption).foregroundStyle(.secondary).lineLimit(1)
+                                        }
+                                    }
+                                    Spacer(minLength: 0)
+                                }
+                                .padding(.vertical, 4)
+                                .padding(.horizontal, 6)
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                                .contentShape(Rectangle())
+                                .background(trimmedModelInput == item.id ? Color.accentColor.opacity(0.12) : Color.clear, in: RoundedRectangle(cornerRadius: 5))
+                            }
+                            .buttonStyle(.plain)
+                        }
+                    }
+                    .padding(.vertical, 2)
+                }
+            }
+            HStack {
+                Text("\(filteredModels.count) of \(visibleModels.count) models")
+                    .appFont(.caption)
+                    .foregroundStyle(.secondary)
+                Spacer()
+                Button("Refresh") { loadModels(settings: currentSettings, token: trimmedKey, current: model) }
+                    .controlSize(.small)
+                    .disabled(loadingModels)
+                Button("Close") { showingModelPicker = false }
+                    .controlSize(.small)
+            }
+        }
+        .padding(12)
+        .frame(width: 440, height: 380)
+    }
+
+    private func chooseModel(_ id: String) {
+        model = id
+        modelSelectionNote = nil
+        showingModelPicker = false
+        status = SettingsStatus(message: "Model selected — press Save to store it.", isError: false)
     }
 
     private var keyPanel: some View {
@@ -205,7 +771,7 @@ extension Notification.Name {
                     Image(systemName: statusIconName)
                         .foregroundStyle(statusColor)
                     Text(keyStatus)
-                        .font(.caption)
+                        .appFont(.caption)
                         .foregroundStyle(.secondary)
                         .fixedSize(horizontal: false, vertical: true)
                     Spacer(minLength: 8)
@@ -227,7 +793,7 @@ extension Notification.Name {
                 }
                 Text("Stored in a protected file (owner-only 0600) in Application Support, never in project files, logs or UserDefaults. The key is sent only to your selected provider.")
                     .help(AITokenStore.fileURL.path)
-                    .font(.caption)
+                    .appFont(.caption)
                     .foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
             }
@@ -250,10 +816,12 @@ extension Notification.Name {
             Spacer(minLength: 12)
             Button("Close") { AppWindows.closeWindow("settings") }
                 .keyboardShortcut(.cancelAction)
-            Button("Save") { save() }
-                .buttonStyle(.borderedProminent)
-                .keyboardShortcut(.defaultAction)
-                .disabled(testing)
+            if selectedTab == .ai {
+                Button("Save") { save() }
+                    .buttonStyle(.borderedProminent)
+                    .keyboardShortcut(.defaultAction)
+                    .disabled(testing)
+            }
         }
         .padding(.horizontal, 18)
         .padding(.vertical, 12)
@@ -263,17 +831,17 @@ extension Notification.Name {
         HStack(spacing: 9) {
             if testing {
                 ProgressView().controlSize(.small)
-                Text("Testing \(provider.rawValue)…").font(.callout).foregroundStyle(.secondary)
+                Text("Testing \(provider.rawValue)…").appFont(.callout).foregroundStyle(.secondary)
             } else if let status {
                 Image(systemName: status.isError ? "exclamationmark.triangle.fill" : "checkmark.circle.fill")
                     .foregroundStyle(status.isError ? Color.orange : Color.green)
                 Text(status.message)
-                    .font(.callout)
+                    .appFont(.callout)
                     .lineLimit(2)
                     .help(status.message)
             } else {
-                Image(systemName: "lock.shield").foregroundStyle(.secondary)
-                Text("Tokens stay in a protected file.").font(.callout).foregroundStyle(.secondary)
+                Image(systemName: selectedTab == .app ? "checkmark.circle" : "lock.shield").foregroundStyle(.secondary)
+                Text(selectedTab == .app ? "Changes apply immediately." : "Tokens stay in a protected file.").appFont(.callout).foregroundStyle(.secondary)
             }
         }
     }
@@ -313,19 +881,82 @@ extension Notification.Name {
         apiKey = key
         loadedKey = key.trimmingCharacters(in: .whitespacesAndNewlines)
         storedKeyFingerprint = AITokenStore.fingerprint(key)
+        autoSwitchFreeModels = FreeModelRouterStore.isEnabled
+        routerModels = FreeModelRouterStore.routes(for: settings.provider)
         loaded = true
+        if selectedTab == .ai {
+            loadModels(settings: settings, token: key, current: settings.model)
+        }
     }
 
     private func selectProvider(_ newProvider: AIProviderKind) {
+        keyDebounce?.cancel()
         provider = newProvider
         baseURL = newProvider.defaultBaseURL
-        model = newProvider.defaultModel
+        model = ""
         showKey = false
         status = nil
         let key = AITokenStore.read(account: newProvider.rawValue) ?? ""
         apiKey = key
         loadedKey = key.trimmingCharacters(in: .whitespacesAndNewlines)
         storedKeyFingerprint = AITokenStore.fingerprint(key)
+        routerModels = FreeModelRouterStore.routes(for: newProvider)
+        let settings = AISettings(provider: newProvider, baseURL: newProvider.defaultBaseURL, model: "")
+        loadModels(settings: settings, token: key, current: "")
+    }
+
+    private func loadModels(settings override: AISettings? = nil, token overrideToken: String? = nil, current: String? = nil) {
+        let settings = override ?? currentSettings
+        let requestedProvider = settings.provider
+        let key = (overrideToken ?? trimmedKey).trimmingCharacters(in: .whitespacesAndNewlines)
+        let desired = (current ?? model).trimmingCharacters(in: .whitespacesAndNewlines)
+        let requestID = UUID()
+        modelLoadID = requestID
+        loadingModels = true
+        modelsError = nil
+        modelSelectionNote = nil
+        models = []
+        showingModelPicker = false
+        modelSearch = ""
+        if requestedProvider.requiresKey && key.isEmpty {
+            loadingModels = false
+            return
+        }
+        modelsLoadedOnce = true
+        Task {
+            do {
+                let fetched = try await ModelCatalog.fetchModels(settings: settings, token: key)
+                guard modelLoadID == requestID else { return }
+                models = fetched
+                loadingModels = false
+                if fetched.isEmpty {
+                    modelsError = "\(requestedProvider.rawValue) returned no models."
+                    return
+                }
+                let freeSupported = fetched.contains(where: { $0.isFree != nil })
+                let freeActive = freeModelsOnly && freeSupported
+                let pool = freeActive ? fetched.filter { $0.isFree == true } : fetched
+                if pool.isEmpty {
+                    if freeActive { modelSelectionNote = "No free models are currently listed by \(requestedProvider.rawValue). Turn off Free models only or reload later." }
+                    return
+                }
+                let chosen = ModelCatalog.preferredModel(for: requestedProvider, from: pool, current: desired)
+                if let chosen { model = chosen }
+                if !desired.isEmpty, let chosen, chosen != desired {
+                    let offered = fetched.contains(where: { $0.id == desired })
+                    if freeActive && offered {
+                        modelSelectionNote = "Saved model \(desired) is not free; selected \(chosen) from \(requestedProvider.rawValue)'s free models."
+                    } else if !offered {
+                        modelSelectionNote = "Saved model \(desired) is not offered by \(requestedProvider.rawValue); selected \(chosen) from the loaded list."
+                    }
+                }
+            } catch {
+                guard modelLoadID == requestID else { return }
+                models = []
+                loadingModels = false
+                modelsError = error.localizedDescription
+            }
+        }
     }
 
     private func save() {
@@ -334,6 +965,29 @@ extension Notification.Name {
         if let issue = settings.validationError(token: key) {
             status = SettingsStatus(message: issue, isError: true)
             return
+        }
+        if provider != .custom {
+            if models.isEmpty {
+                if loadingModels {
+                    status = SettingsStatus(message: "Loading models from \(provider.rawValue) — wait a moment, then press Save again.", isError: false)
+                } else {
+                    status = SettingsStatus(message: "Load the model list from \(provider.rawValue) before saving.", isError: true)
+                    loadModels(settings: settings, token: key, current: model)
+                }
+                return
+            }
+            if !models.isEmpty {
+                let available = visibleModels
+                if freeFilterActive && available.isEmpty {
+                    status = SettingsStatus(message: "No free models are currently listed by \(provider.rawValue). Turn off Free models only or press Load Models.", isError: true)
+                    return
+                }
+                if !available.contains(where: { $0.id == settings.trimmedModel }) {
+                    let label = freeFilterActive ? "free models" : "models"
+                    status = SettingsStatus(message: "Model \(settings.trimmedModel) is not in the \(available.count) \(label) loaded from \(provider.rawValue). Choose an available model.", isError: true)
+                    return
+                }
+            }
         }
         if key.isEmpty {
             AITokenStore.delete(account: provider.rawValue)
@@ -347,6 +1001,7 @@ extension Notification.Name {
         apiKey = key
         loadedKey = key
         storedKeyFingerprint = AITokenStore.fingerprint(key)
+        modelSelectionNote = nil
         status = SettingsStatus(message: "Saved — \(provider.rawValue) · \(settings.trimmedModel).", isError: false)
         NotificationCenter.default.post(name: .aiSettingsChanged, object: nil)
     }
@@ -398,17 +1053,17 @@ extension Notification.Name {
     private func bullet(_ text: String) -> some View {
         HStack(alignment: .firstTextBaseline, spacing: 8) {
             Text("•").foregroundStyle(.secondary)
-            Text(text).font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+            Text(text).appFont(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
         }
     }
 
     private func fieldLabel(_ title: String) -> some View {
-        Text(title).font(.caption.weight(.semibold)).foregroundStyle(.secondary)
+        Text(title).appFont(.caption, weight: .semibold).foregroundStyle(.secondary)
     }
 
     private func panel<Content: View>(_ title: String, icon: String, @ViewBuilder content: () -> Content) -> some View {
         VStack(alignment: .leading, spacing: 11) {
-            Label(title, systemImage: icon).font(.headline)
+            Label(title, systemImage: icon).appFont(.headline)
             content()
         }
         .padding(14)

@@ -100,16 +100,22 @@ struct IOSBuildAssistant: App {
     }
 
     var body: some Scene {
-        Window("iOS Build Assistant", id: "main") { BuilderView() }
+        Window("iOS Build Assistant", id: "main") { AppPreferencesHost { AppRootView() } }
             .defaultSize(width: 1060, height: 710)
             .commands {
                 CommandGroup(replacing: .newItem) {
                     Button("New iOS Project…") { AppWindows.showNewProject() }
                         .keyboardShortcut("n", modifiers: .command)
                 }
+                CommandGroup(replacing: .saveItem) {
+                    Button("Close Page") { AppWindows.closeCurrentPage() }
+                        .keyboardShortcut("w", modifiers: .command)
+                }
                 CommandGroup(replacing: .appSettings) {
-                    Button("Settings…") { AppWindows.showSettings() }
+                    Button("App Settings…") { AppWindows.showSettings(tab: .app) }
                         .keyboardShortcut(",", modifiers: .command)
+                    Button("AI Settings…") { AppWindows.showSettings(tab: .ai) }
+                        .keyboardShortcut(",", modifiers: [.command, .shift])
                 }
                 CommandGroup(replacing: .help) {
                     Button("iOS Build Assistant Help") { AppWindows.showHelp() }

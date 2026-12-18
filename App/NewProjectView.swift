@@ -7,6 +7,8 @@ extension Notification.Name {
 
 @MainActor struct NewProjectView: View {
     @Environment(\.colorScheme) private var appearance
+    @Environment(\.logFontScale) private var logFontScale
+    @Environment(\.appFontScale) private var appFontScale
     @FocusState private var focusedField: Field?
     @State private var name = ""
     @State private var organization = "com.example"
@@ -136,13 +138,13 @@ extension Notification.Name {
                 RoundedRectangle(cornerRadius: 13, style: .continuous)
                     .fill(LinearGradient(colors: [Color(red: 74/255.0, green: 150/255.0, blue: 244/255.0), Color(red: 38/255.0, green: 104/255.0, blue: 204/255.0)], startPoint: .topLeading, endPoint: .bottomTrailing))
                 Image(systemName: "plus")
-                    .font(.system(size: 23, weight: .bold))
+                    .font(.system(size: 23 * appFontScale, weight: .bold))
                     .foregroundStyle(.white)
             }
             .frame(width: 48, height: 48)
             .accessibilityHidden(true)
             VStack(alignment: .leading, spacing: 3) {
-                Text("New iOS Project").font(.title2.bold())
+                Text("New iOS Project").appFont(.title2, weight: .bold)
                 Text("Create a SwiftUI app and an Xcode project without opening Xcode.").foregroundStyle(.secondary)
             }
             Spacer()
@@ -154,7 +156,7 @@ extension Notification.Name {
                 }
                 Text(usingAI ? (busy ? "AI agent working" : "AI agent") : "SwiftUI starter")
             }
-                .font(.caption.weight(.medium))
+                .appFont(.caption, weight: .medium)
                 .foregroundStyle(Color.accentColor)
                 .padding(.horizontal, 10)
                 .padding(.vertical, 6)
@@ -174,7 +176,7 @@ extension Notification.Name {
                     .accessibilityLabel("App name")
                     .focused($focusedField, equals: .name)
                 Text("Letters and numbers, starting with a letter.")
-                    .font(.caption)
+                    .appFont(.caption)
                     .foregroundStyle(.secondary)
 
                 fieldLabel("Organization identifier")
@@ -185,12 +187,12 @@ extension Notification.Name {
 
                 HStack(spacing: 6) {
                     Image(systemName: "number")
-                        .font(.caption2.weight(.semibold))
+                        .appFont(.caption2, weight: .semibold)
                         .foregroundStyle(.tertiary)
-                    Text("Bundle ID").font(.caption).foregroundStyle(.secondary)
+                    Text("Bundle ID").appFont(.caption).foregroundStyle(.secondary)
                     Spacer(minLength: 8)
                     Text(previewBundleID)
-                        .font(.system(.caption, design: .monospaced))
+                        .appFont(.caption, design: .monospaced)
                         .foregroundStyle(.primary.opacity(0.82))
                         .lineLimit(1)
                         .minimumScaleFactor(0.72)
@@ -207,7 +209,7 @@ extension Notification.Name {
         panel("AI builder", icon: "sparkles") {
             VStack(alignment: .leading, spacing: 9) {
                 HStack(spacing: 8) {
-                    Text("Low-token demo").font(.caption).foregroundStyle(.secondary)
+                    Text("Low-token demo").appFont(.caption).foregroundStyle(.secondary)
                     Spacer(minLength: 4)
                     Button { loadTipSplitExample() } label: {
                         Label("TipSplit example", systemImage: "wand.and.stars")
@@ -219,14 +221,14 @@ extension Notification.Name {
                 ZStack(alignment: .topLeading) {
                     if prompt.isEmpty {
                         Text("Describe the app you want, e.g. a tip calculator with bill total, tip %, split and a card summary.")
-                            .font(.callout)
+                            .appFont(.callout)
                             .foregroundStyle(.tertiary)
                             .padding(.horizontal, 8)
                             .padding(.vertical, 9)
                             .allowsHitTesting(false)
                     }
                     TextEditor(text: $prompt)
-                        .font(.callout)
+                        .appFont(.callout)
                         .scrollContentBackground(.hidden)
                         .padding(4)
                         .accessibilityLabel("App idea prompt")
@@ -239,14 +241,14 @@ extension Notification.Name {
                 HStack(alignment: .top, spacing: 7) {
                     Image(systemName: aiReady ? "checkmark.circle.fill" : "exclamationmark.triangle.fill")
                         .foregroundStyle(aiReady ? Color.green : Color.orange)
-                        .font(.system(size: 12, weight: .semibold))
+                        .font(.system(size: 12 * appFontScale, weight: .semibold))
                         .frame(width: 15, height: 16)
                     VStack(alignment: .leading, spacing: 1) {
-                        Text(aiTitle).font(.caption.weight(.semibold))
-                        Text(aiDetail).font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                        Text(aiTitle).appFont(.caption, weight: .semibold)
+                        Text(aiDetail).appFont(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
                     }
                     Spacer(minLength: 4)
-                    Button("Settings…") { AppWindows.showSettings() }
+                    Button("AI Settings…") { AppWindows.showSettings(tab: .ai) }
                         .controlSize(.small)
                 }
             }
@@ -260,7 +262,7 @@ extension Notification.Name {
 
     private var aiDetail: String {
         if let issue = aiSettings.validationError(token: aiKey) {
-            return issue + " Open Settings to choose a provider, model and key."
+            return issue + " Open AI Settings to choose a provider, model and key."
         }
         if usingAI {
             return "The agent will write App/ContentView plus separate Models, Views, Components and Store files using modern iOS 18 SwiftUI."
@@ -291,7 +293,7 @@ extension Notification.Name {
                             .focused($focusedField, equals: .minimum)
                     }
                     Text("Deployment target for the generated app.")
-                        .font(.caption)
+                        .appFont(.caption)
                         .foregroundStyle(.secondary)
                         .padding(.bottom, 5)
                     Spacer(minLength: 0)
@@ -307,7 +309,7 @@ extension Notification.Name {
                     Image(systemName: "folder.fill")
                         .foregroundStyle(.secondary)
                     Text(displayPath(destination))
-                        .font(.callout)
+                        .appFont(.callout)
                         .lineLimit(1)
                         .truncationMode(.middle)
                         .help(destination.path)
@@ -320,10 +322,10 @@ extension Notification.Name {
                 .background(.primary.opacity(0.04), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
 
                 HStack(spacing: 6) {
-                    Text("Project folder").font(.caption).foregroundStyle(.secondary)
+                    Text("Project folder").appFont(.caption).foregroundStyle(.secondary)
                     Spacer(minLength: 8)
                     Text(displayPath(previewFolder))
-                        .font(.system(.caption, design: .monospaced))
+                        .appFont(.caption, design: .monospaced)
                         .foregroundStyle(folderExists ? Color.red : Color.secondary)
                         .lineLimit(1)
                         .truncationMode(.middle)
@@ -336,17 +338,17 @@ extension Notification.Name {
     private var previewPanel: some View {
         VStack(alignment: .leading, spacing: 14) {
             Label("Project preview", systemImage: "doc.text")
-                .font(.headline)
+                .appFont(.headline)
 
             HStack(alignment: .top, spacing: 18) {
                 miniPhone
                 VStack(alignment: .leading, spacing: 9) {
                     Text(previewName)
-                        .font(.title3.bold())
+                        .appFont(.title3, weight: .bold)
                         .lineLimit(1)
                         .minimumScaleFactor(0.65)
                     Text(previewBundleID)
-                        .font(.system(size: 11, design: .monospaced))
+                        .font(.system(size: 11 * appFontScale, design: .monospaced))
                         .foregroundStyle(.secondary)
                         .lineLimit(2)
                         .textSelection(.enabled)
@@ -367,9 +369,9 @@ extension Notification.Name {
             }
 
             VStack(alignment: .leading, spacing: 7) {
-                Text("Files to create").font(.caption.weight(.semibold)).foregroundStyle(.secondary)
+                Text("Files to create").appFont(.caption, weight: .semibold).foregroundStyle(.secondary)
                 Text(fileTree)
-                    .font(.system(size: 11, design: .monospaced))
+                    .font(.system(size: 11 * logFontScale, design: .monospaced))
                     .foregroundStyle(.primary.opacity(0.82))
                     .lineSpacing(3)
                     .textSelection(.enabled)
@@ -378,7 +380,7 @@ extension Notification.Name {
                     .background(.primary.opacity(0.035), in: RoundedRectangle(cornerRadius: 9, style: .continuous))
                 if usingAI {
                     Label("The agent will replace App/ContentView.swift and write more Swift files into Models/, Views/, Components/ and Store/.", systemImage: "sparkles")
-                        .font(.caption)
+                        .appFont(.caption)
                         .foregroundStyle(.secondary)
                         .fixedSize(horizontal: false, vertical: true)
                 }
@@ -387,7 +389,7 @@ extension Notification.Name {
             generatorStatus
 
             Text("The shared scheme opens in Build & Install automatically. Full Xcode is still required to compile the app.")
-                .font(.caption)
+                .appFont(.caption)
                 .foregroundStyle(.secondary)
                 .fixedSize(horizontal: false, vertical: true)
         }
@@ -402,12 +404,12 @@ extension Notification.Name {
             HStack(spacing: 6) {
                 HStack(spacing: 5) {
                     AgentIcon(active: busy, size: 12)
-                    Text("Agent output").font(.caption.weight(.semibold)).foregroundStyle(.secondary)
+                    Text("Agent output").appFont(.caption, weight: .semibold).foregroundStyle(.secondary)
                 }
                 if busy, let started = agentStartedAt {
                     TimelineView(.periodic(from: Date(), by: 1)) { context in
                         Text("· working \(Int(max(0, context.date.timeIntervalSince(started))))s")
-                            .font(.system(.caption, design: .monospaced))
+                            .appFont(.caption, design: .monospaced)
                             .foregroundStyle(.secondary)
                     }
                 }
@@ -425,7 +427,7 @@ extension Notification.Name {
                     LazyVStack(alignment: .leading, spacing: 2) {
                         ForEach(Array(agentOutput.enumerated()), id: \.offset) { index, line in
                             Text(line)
-                                .font(.system(size: 10.5, design: .monospaced))
+                                .font(.system(size: 10.5 * logFontScale, design: .monospaced))
                                 .foregroundStyle(isProblemLogLine(line) ? Color.orange : Color.primary.opacity(0.86))
                                 .textSelection(.enabled)
                                 .frame(maxWidth: .infinity, alignment: .leading)
@@ -484,15 +486,15 @@ extension Notification.Name {
                 Spacer(minLength: 0)
                 VStack(spacing: 7) {
                     Image(systemName: "swift")
-                        .font(.system(size: 32, weight: .semibold))
+                        .font(.system(size: 32 * appFontScale, weight: .semibold))
                         .foregroundStyle(.orange)
                     Text(previewName)
-                        .font(.system(size: 15, weight: .semibold))
+                        .font(.system(size: 15 * appFontScale, weight: .semibold))
                         .lineLimit(1)
                         .minimumScaleFactor(0.55)
                         .padding(.horizontal, 8)
                     Text("Built with SwiftUI")
-                        .font(.system(size: 10))
+                        .font(.system(size: 10 * appFontScale))
                         .foregroundStyle(.secondary)
                 }
                 Spacer(minLength: 0)
@@ -513,8 +515,8 @@ extension Notification.Name {
                     .foregroundStyle(xcodegenReady ? Color.green : Color.orange)
             }
             VStack(alignment: .leading, spacing: 2) {
-                Text(xcodegenTitle).font(.callout.weight(.medium))
-                Text(xcodegenDetail).font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                Text(xcodegenTitle).appFont(.callout, weight: .medium)
+                Text(xcodegenDetail).appFont(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
             }
             Spacer(minLength: 6)
             if let brewPath, !xcodegenReady, !xcodegenBusy, !checkingTools {
@@ -575,12 +577,12 @@ extension Notification.Name {
             }
             VStack(alignment: .leading, spacing: 1) {
                 Text(state.title)
-                    .font(.callout.weight(.medium))
+                    .appFont(.callout, weight: .medium)
                     .lineLimit(2)
                     .help(state.title)
                 if let detail = state.detail {
                     Text(detail)
-                        .font(.caption)
+                        .appFont(.caption)
                         .foregroundStyle(.secondary)
                         .lineLimit(2)
                         .fixedSize(horizontal: false, vertical: true)
@@ -613,7 +615,7 @@ extension Notification.Name {
             return ("circle", .secondary, "Describe the app a bit more", "Use at least a short sentence so the agent knows what to build.")
         }
         if usingAI && !aiReady {
-            return ("exclamationmark.triangle.fill", .orange, "AI provider not ready", aiSettings.validationError(token: aiKey) ?? "Open Settings to configure it.")
+            return ("exclamationmark.triangle.fill", .orange, "AI provider not ready", aiSettings.validationError(token: aiKey) ?? "Open AI Settings to configure it.")
         }
         if usingAI {
             return ("checkmark.circle.fill", .green, "Ready to create \(previewName) with AI", "\(aiSettings.provider.rawValue) · \(aiSettings.trimmedModel) writes the Swift files, then XcodeGen creates the project.")
@@ -623,7 +625,7 @@ extension Notification.Name {
 
     private func panel<Content: View>(_ title: String, icon: String, @ViewBuilder content: () -> Content) -> some View {
         VStack(alignment: .leading, spacing: 11) {
-            Label(title, systemImage: icon).font(.headline)
+            Label(title, systemImage: icon).appFont(.headline)
             content()
         }
         .padding(14)
@@ -633,16 +635,16 @@ extension Notification.Name {
     }
 
     private func fieldLabel(_ title: String) -> some View {
-        Text(title).font(.caption.weight(.semibold)).foregroundStyle(.secondary)
+        Text(title).appFont(.caption, weight: .semibold).foregroundStyle(.secondary)
     }
 
     private func previewFact(icon: String, text: String) -> some View {
         HStack(spacing: 7) {
             Image(systemName: icon)
-                .font(.system(size: 11, weight: .medium))
+                .font(.system(size: 11 * appFontScale, weight: .medium))
                 .foregroundStyle(.secondary)
                 .frame(width: 15)
-            Text(text).font(.callout).foregroundStyle(.primary.opacity(0.82)).lineLimit(1)
+            Text(text).appFont(.callout).foregroundStyle(.primary.opacity(0.82)).lineLimit(1)
         }
     }
 

@@ -13,6 +13,16 @@ enum AIProviderKind: String, CaseIterable, Identifiable, Codable {
     case openRouter = "OpenRouter"
     case xAI = "xAI"
     case groq = "Groq"
+    case nvidia = "NVIDIA NIM"
+    case mistral = "Mistral AI"
+    case deepSeek = "DeepSeek"
+    case together = "Together AI"
+    case cerebras = "Cerebras"
+    case sambaNova = "SambaNova"
+    case fireworks = "Fireworks AI"
+    case nebius = "Nebius AI Studio"
+    case moonshot = "Moonshot (Kimi)"
+    case qwen = "Alibaba Qwen"
     case custom = "Custom (OpenAI-compatible)"
 
     var id: String { rawValue }
@@ -33,6 +43,16 @@ enum AIProviderKind: String, CaseIterable, Identifiable, Codable {
         case .openRouter: return "https://openrouter.ai/api/v1"
         case .xAI: return "https://api.x.ai/v1"
         case .groq: return "https://api.groq.com/openai/v1"
+        case .nvidia: return "https://integrate.api.nvidia.com/v1"
+        case .mistral: return "https://api.mistral.ai/v1"
+        case .deepSeek: return "https://api.deepseek.com"
+        case .together: return "https://api.together.ai/v1"
+        case .cerebras: return "https://api.cerebras.ai/v1"
+        case .sambaNova: return "https://api.sambanova.ai/v1"
+        case .fireworks: return "https://api.fireworks.ai/inference/v1"
+        case .nebius: return "https://api.studio.nebius.ai/v1"
+        case .moonshot: return "https://api.moonshot.ai/v1"
+        case .qwen: return "https://dashscope-intl.aliyuncs.com/compatible-mode/v1"
         case .custom: return "http://localhost:11434/v1"
         }
     }
@@ -45,19 +65,9 @@ enum AIProviderKind: String, CaseIterable, Identifiable, Codable {
         case .openRouter: return "openai/gpt-4o-mini"
         case .xAI: return "grok-3-mini"
         case .groq: return "llama-3.3-70b-versatile"
+        case .nvidia, .mistral, .deepSeek, .together, .cerebras, .sambaNova, .fireworks, .nebius, .moonshot, .qwen:
+            return ""
         case .custom: return ""
-        }
-    }
-
-    var suggestedModels: [String] {
-        switch self {
-        case .openAI: return ["gpt-4o-mini", "gpt-4o", "gpt-4.1-mini", "gpt-4.1", "o4-mini"]
-        case .anthropic: return ["claude-sonnet-4-20250514", "claude-3-5-sonnet-latest", "claude-3-5-haiku-latest"]
-        case .google: return ["gemini-2.5-flash", "gemini-2.5-pro", "gemini-2.0-flash"]
-        case .openRouter: return ["openai/gpt-4o-mini", "openai/gpt-4o", "anthropic/claude-sonnet-4", "google/gemini-2.5-flash"]
-        case .xAI: return ["grok-3-mini", "grok-3"]
-        case .groq: return ["llama-3.3-70b-versatile", "llama-3.1-8b-instant", "qwen/qwen3-32b"]
-        case .custom: return []
         }
     }
 
@@ -67,6 +77,7 @@ enum AIProviderKind: String, CaseIterable, Identifiable, Codable {
         switch self {
         case .anthropic: return "sk-ant-…"
         case .google: return "AIza…"
+        case .nvidia: return "nvapi-…"
         case .custom: return "Optional for local servers"
         default: return "sk-…"
         }
@@ -76,6 +87,15 @@ enum AIProviderKind: String, CaseIterable, Identifiable, Codable {
         switch self {
         case .anthropic: return "Anthropic Messages API base URL."
         case .google: return "Gemini API base URL."
+        case .nvidia: return "NVIDIA NIM OpenAI-compatible API (integrate.api.nvidia.com/v1)."
+        case .deepSeek: return "DeepSeek OpenAI-compatible API; models are listed at /models."
+        case .together: return "Together AI OpenAI-compatible API."
+        case .cerebras: return "Cerebras OpenAI-compatible API."
+        case .sambaNova: return "SambaNova OpenAI-compatible API."
+        case .fireworks: return "Fireworks AI OpenAI-compatible API."
+        case .nebius: return "Nebius AI Studio OpenAI-compatible API."
+        case .moonshot: return "Moonshot (Kimi) OpenAI-compatible API."
+        case .qwen: return "Alibaba Cloud DashScope international compatible-mode base URL."
         case .custom: return "Any OpenAI-compatible /chat/completions endpoint; key is optional."
         default: return "OpenAI-compatible base URL, usually ending in /v1."
         }

@@ -49,38 +49,134 @@ enum CodingAgent {
         await onOutput?("Endpoint: \(settings.trimmedBaseURL)")
         await onOutput?("Prompt: \(trimmedPrompt.count) characters — requesting a multi-file SwiftUI app…")
         let client = AgentClient()
-        var messages: [AgentMessage] = [
-            AgentMessage(role: .system, content: systemPrompt(for: request)),
-            AgentMessage(role: .user, content: "App idea:\n\(trimmedPrompt)"),
-        ]
+        let systemMessage = AgentMessage(role: .system, content: systemPrompt(for: request))
+        let userMessage = AgentMessage(role: .user, content: "App idea:\n\(trimmedPrompt)")
+        let routing = AgentRoutingPlan.current(for: settings.provider)
+        var activeSettings = settings
+        var triedModels: [String] = []
+        var routerCandidates: [String]?
         var lastFailure = ""
-        for attempt in 0..<2 {
-            if attempt > 0 {
-                await onOutput?("Retrying with a correction prompt (attempt 2 of 2)…")
+        if routing.isActive {
+            await onOutput?("Router: \(routing.routerModels.count) free model\(routing.routerModels.count == 1 ? "" : "s") configured for automatic failover.")
+        }
+
+        func prepareRouterCandidates() async -> [String] {
+            if let routerCandidates { return routerCandidates }
+            guard routing.enabled, !routing.routerModels.isEmpty else {
+                routerCandidates = []
+                return []
             }
-            let started = Date()
-            let raw = try await client.complete(messages: messages, settings: settings, token: token)
-            let elapsed = Date().timeIntervalSince(started)
-            let sizeKB = Double(raw.utf8.count) / 1024.0
-            await onOutput?(String(format: "Model responded — %.1f KB in %.1fs. Parsing and validating files…", sizeKB, elapsed))
+            await onOutput?("Router: checking configured free models with \(settings.provider.rawValue)…")
             do {
-                let files = try parseFiles(raw, appName: request.name)
-                await onOutput?("Validated \(files.count) Swift files using the scaffold folders:")
-                for file in files {
-                    let lines = file.contents.split(separator: "\n", omittingEmptySubsequences: false).count
-                    await onOutput?("  • \(file.path) — \(lines) lines")
+                let live = try await ModelCatalog.fetchModels(settings: activeSettings, token: token)
+                let freeIDs = Set(live.filter { $0.isFree == true }.map(\.id))
+                let allowed = routing.routerModels.filter { freeIDs.contains($0) }
+                let skipped = routing.routerModels.filter { !freeIDs.contains($0) }
+                if !skipped.isEmpty {
+                    await onOutput?("Router: skipping models not currently listed as free: \(skipped.joined(separator: ", "))")
                 }
-                return files
+                routerCandidates = allowed
+                if allowed.isEmpty {
+                    await onOutput?("Router: none of the configured free models are currently available.")
+                }
+                return allowed
             } catch {
-                lastFailure = error.localizedDescription
-                await onOutput?("Response rejected: \(lastFailure)")
-                await onOutput?("Response preview: \(responsePreview(raw))")
-                guard attempt == 0 else { break }
-                messages.append(AgentMessage(role: .assistant, content: String(raw.prefix(60_000))))
-                messages.append(AgentMessage(role: .user, content: correctionPrompt(failure: lastFailure, appName: request.name)))
+                await onOutput?("Router: could not verify the live free list (\(error.localizedDescription)); using the configured order.")
+                routerCandidates = routing.routerModels
+                return routing.routerModels
             }
         }
-        throw AgentError.invalidResponse("The model did not return usable app files. \(lastFailure)")
+
+        func nextRoute(after failure: String, currentModel: String) async -> String? {
+            guard routing.isActive else { return nil }
+            await onOutput?("Router: \(currentModel) failed — \(failure)")
+            let candidates = await prepareRouterCandidates()
+            guard let next = candidates.first(where: { !triedModels.contains($0) }) else {
+                await onOutput?("Router: no other configured free models left to try.")
+                return nil
+            }
+            return next
+        }
+
+        outer: while true {
+            let currentModel = activeSettings.trimmedModel
+            if !triedModels.contains(currentModel) { triedModels.append(currentModel) }
+            var messages = [systemMessage, userMessage]
+            for turn in 0..<2 {
+                if turn > 0 {
+                    await onOutput?("Retrying with a correction prompt (attempt 2 of 2)…")
+                }
+                let started = Date()
+                let raw: String
+                do {
+                    raw = try await client.complete(messages: messages, settings: activeSettings, token: token)
+                } catch {
+                    lastFailure = error.localizedDescription
+                    await onOutput?("Request failed: \(lastFailure)")
+                    if isRoutable(error), let next = await nextRoute(after: lastFailure, currentModel: currentModel) {
+                        activeSettings.model = next
+                        await onOutput?("Router: switching from \(currentModel) to \(next)…")
+                        continue outer
+                    }
+                    if !isRoutable(error) {
+                        await onOutput?("Router: not switching models — this error needs a settings change, not another model.")
+                    }
+                    throw error
+                }
+                let elapsed = Date().timeIntervalSince(started)
+                let sizeKB = Double(raw.utf8.count) / 1024.0
+                await onOutput?(String(format: "Model responded — %.1f KB in %.1fs. Parsing and validating files…", sizeKB, elapsed))
+                do {
+                    let files = try parseFiles(raw, appName: request.name)
+                    await onOutput?("Validated \(files.count) Swift files using the scaffold folders:")
+                    for file in files {
+                        let lines = file.contents.split(separator: "\n", omittingEmptySubsequences: false).count
+                        await onOutput?("  • \(file.path) — \(lines) lines")
+                    }
+                    if activeSettings.trimmedModel != settings.trimmedModel {
+                        await onOutput?("Router: completed with \(activeSettings.trimmedModel) instead of \(settings.trimmedModel).")
+                    }
+                    return files
+                } catch {
+                    lastFailure = error.localizedDescription
+                    await onOutput?("Response rejected: \(lastFailure)")
+                    await onOutput?("Response preview: \(responsePreview(raw))")
+                    if turn == 0 {
+                        messages.append(AgentMessage(role: .assistant, content: String(raw.prefix(60_000))))
+                        messages.append(AgentMessage(role: .user, content: correctionPrompt(failure: lastFailure, appName: request.name)))
+                    } else if let next = await nextRoute(after: lastFailure, currentModel: currentModel) {
+                        activeSettings.model = next
+                        await onOutput?("Router: switching from \(currentModel) to \(next)…")
+                        continue outer
+                    } else {
+                        throw error
+                    }
+                }
+            }
+        }
+    }
+
+    private static func isRoutable(_ error: Error) -> Bool {
+        if case let AgentError.invalidResponse(message) = error {
+            let lower = message.lowercased()
+            return lower.contains("empty message") || lower.contains("unexpected response")
+        }
+        guard case let AgentError.http(message) = error else { return false }
+        let lower = message.lowercased()
+        let nonRoutable = [
+            "(401)", "(403)", "invalid api key", "unauthorized", "authentication", "insufficient", "credit",
+            "billing", "payment", "permission", "forbidden",
+        ]
+        if nonRoutable.contains(where: { lower.contains($0) }) { return false }
+        for code in ["(400)", "(404)", "(408)", "(409)", "(422)", "(429)", "(500)", "(502)", "(503)", "(504)"] where message.contains(code) {
+            return true
+        }
+        let phrases = [
+            "no provider serves", "no endpoints found", "not found", "does not exist", "unavailable", "rate limit",
+            "too many requests", "overloaded", "temporarily", "model not found", "deprecated", "no longer available",
+            "timed out", "timeout", "decommissioned",
+        ]
+        return phrases.contains(where: { lower.contains($0) })
     }
 
     static func parseFiles(_ raw: String, appName: String) throws -> [AgentFile] {
