@@ -76,6 +76,9 @@ That is macOS quarantine, not a corrupted app. After dragging **iOS Build Assist
 - **New Project…** creates a SwiftUI scaffold — `App/`, `Models/`, `Views/`, `Components/`, `Store/`, `Resources/` — and an `.xcodeproj` in a full-window page over Build & Install, then loads it for building. New Project, App Settings, AI Settings, Help and About all open in the one main window, so Command-Tab always shows a single iOS Build Assistant window.
 - **AI builder (BYOK):** add an app idea and a coding agent writes a multi-file SwiftUI app using your own provider, model and API key. Tokens live in a protected owner-only file. Model lists come live from the provider after a valid token is entered — OpenAI, Anthropic, Google Gemini, OpenRouter, xAI, Groq, NVIDIA NIM, Mistral AI, DeepSeek, Together AI, Cerebras, SambaNova, Fireworks AI, Nebius, Moonshot, Alibaba Qwen or a custom endpoint — never from a hardcoded list, and only coding-capable models are shown.
 - **Free model quota switching:** when a free model runs out of tokens (OpenRouter `:free` daily/minute pool, Retry-After/X-RateLimit-Reset, 402 credits, daily quota), the app records the reset time, shows a warning icon before exhausted model names, and automatically switches to the next free model with tokens. When the current provider has no free tokens left, it can switch to another free-tier provider with a saved API key (Google Gemini, Groq, Cerebras, Mistral, NVIDIA NIM, SambaNova, Nebius, Qwen or OpenRouter).
+- **Paid tiers with consent:** if every free model and fallback provider is out of tokens, an alert asks whether a paid tier may be used and a picker lets you choose which provider and model to continue with. Paid models are never used silently and the choice applies only to that generation.
+- **MCP servers (Context7 built in):** the **MCP** tab in Settings includes a built-in Context7 server with an optional API-key field and supports adding more remote Streamable HTTP MCP servers with their own optional tokens. Enabled servers are queried automatically during Create with AI for current framework docs and added to the agent prompt as reference context.
+- **Free iOS 26 app icon generator:** New Project has an **App icon description** field and **Generate app icon with free image generator** toggle. The free, keyless Pollinations image service creates a 1024×1024 opaque sRGB PNG — full-bleed, no text, no rounded corners, no transparency — written into `AppIcon.appiconset` with the project's app-icon build setting enabled.
 - **Appearance:** System, Light or Dark from App Settings, applied immediately to every page and remembered.
 - **Font size &amp; app preferences:** App Settings includes **Font size** (Small, Default, Large, Extra Large) for all interface text, a separate **Build log &amp; Agent output** font size, **Confirm before starting a build**, **Reveal output folder after a successful build** and **Reset App Settings** — all applied immediately and remembered.
 - **Signing from Xcode settings:** Team IDs are read from Xcode’s saved Accounts teams and installed provisioning profiles when available, and Manual signing lists installed Xcode profiles — so signing can be configured without opening Xcode.
@@ -102,7 +105,7 @@ That is macOS quarantine, not a corrupted app. After dragging **iOS Build Assist
 ### 🆕 New iOS Project
 
 <p align="center">
-  <img src="docs/screenshots/new-project.png" alt="New iOS Project page with the TipSplit example button, AI builder prompt, AI multi-file app preview, scaffold folders and XcodeGen status" width="860">
+  <img src="docs/screenshots/new-project.png" alt="New iOS Project page with the app icon description and free image generator toggle, TipSplit example button, AI builder prompt, AI multi-file app preview, scaffold folders and XcodeGen status" width="860">
 </p>
 
 <p align="center"><sub><b>Create a project without Xcode.</b> Press <b>TipSplit example</b> for a short, low-token demo prompt, or type your own. The preview shows the generated app screen, bundle ID and scaffold folders before a single file is written.</sub></p>
@@ -134,6 +137,12 @@ That is macOS quarantine, not a corrupted app. After dragging **iOS Build Assist
 
 <p align="center"><sub><b>Free quota switching &amp; cross-provider fallback.</b> The warning triangle before a model name means no free tokens are left until its reset time; exhausted models are skipped automatically and the agent can switch to another free-tier provider with a saved API key.</sub></p>
 
+<p align="center">
+  <img src="docs/screenshots/mcp.png" alt="MCP Servers settings tab showing the built-in Context7 server enabled with an API key field, Test/Save buttons, Add server panel and how MCP is used" width="760">
+</p>
+
+<p align="center"><sub><b>MCP servers.</b> The MCP tab includes Context7 with an optional API-key field stored in the protected token file, plus user-added remote Streamable HTTP servers with their own tokens. Enabled servers supply current framework docs to Create with AI.</sub></p>
+
 ### 🔐 Signing from Xcode settings
 
 <p align="center">
@@ -152,7 +161,7 @@ That is macOS quarantine, not a corrupted app. After dragging **iOS Build Assist
 ### 📖 Built-in Help & About
 
 <p align="center">
-  <img src="docs/screenshots/help.png" alt="Built-in Help page showing the Free quota switching topic in the single main window" width="620">
+  <img src="docs/screenshots/help.png" alt="Built-in Help page showing the MCP servers topic in the single main window" width="620">
   <br>
   <sub>Help → iOS Build Assistant Help (⌘?) opens in the same window and covers new projects, the tool check, destinations, signing, export methods and troubleshooting.</sub>
 </p>
@@ -188,6 +197,8 @@ All pages open in the **same single main window**: New Project, App/AI Settings,
 - **Free models only** — when the provider publishes per-model pricing or free flags (OpenRouter's `$0` pricing and `:free` variants, or providers such as SambaNova/Together that return a pricing field), turn on **Free models only** to show only the free coding models. Providers without per-model pricing are shown all models with a note explaining that the filter is unavailable; a general free tier or trial is never guessed.
 - **Free model router** — add the free models you want the router to switch between using **Add free model…** or **Add all loaded free models**, reorder them with the up/down arrows and remove any you do not want. The list is saved per provider as JSON data and reloads when Settings is reopened. The selected model is tried first; when a free model runs out of tokens, is rate-limited, unavailable, returns a server error or produces unusable output, the agent logs the switch and retries the next free model with tokens in router order. The router verifies the live free list before switching (falling back to the configured order if verification fails) and skips entries no longer listed as free. Authentication errors (401 or an invalid-key 403) still stop and ask for a settings change.
 - **Free quota switching &amp; cross-provider fallback** — quota/cooldown rules are modelled on FreeLLMAPI, OmniRoute and LiteLLM. A model- or provider-level quota mark stores the reset time and is shown as an **orange warning triangle before the model name** in Browse…, the router list, Add free model…, the Model field and the provider panel (hover for reason and time); short rate-limits use a clock icon and unavailable models a red octagon. OpenRouter’s shared `:free` pool marks all `:free` routes on a platform 429/402, while an upstream 429 marks only that model. Reset hints are parsed from `Retry-After`, `X-RateLimit-Reset` (milliseconds on OpenRouter), and body fields such as Gemini’s `retryDelay`; daily quotas fall back to next UTC midnight (Google: midnight Pacific), with all waits capped at 24 hours. **Switch to another provider when this provider has no free tokens left** is on by default: when no free model on the current provider has tokens, the agent checks other free-tier providers with a saved API key (configured routers first, then their live preferred free models, up to three per provider). An already-marked selected model is skipped before a request. **Reset quota marks** clears the marks immediately; marks also expire at their reset time or clear after a successful request.
+- **Paid tiers when free models run out** — when the last free route is exhausted during Create with AI, the app lists paid-capable models from the providers that already have saved keys. If there are any, an alert asks **Use a paid tier…** or **Cancel**; Use opens a sheet listing **Provider · Model**, shows the provider/model and a warning that paid credits may be charged, and retries once with that model. Paid models are never used silently; the decision is per generation and does not change AI Settings or clear free-pool quota marks.
+- **MCP tab** — Context7 (`https://mcp.context7.com/mcp`) is built in with a **Context7 API key (optional)** field; saving a key stores it in the protected token file under `mcp.context7` and turns Context7 on. **Add server…** adds any remote Streamable HTTP MCP endpoint with a name, URL and optional token (stored as `mcp.<id>` and sent only to that server). **Test** runs MCP `initialize` + `tools/list` and reports the tools. A master toggle controls use during Create with AI. When enabled, Context7 resolves the framework from the prompt (default SwiftUI) and calls `query-docs`/`get-library-docs`; other servers are queried through their first search/docs/query tool that accepts a prompt. MCP results go into the system prompt as untrusted reference documentation; failures are logged in Agent output and never block generation.
 - **API key** — paste your own key. It is stored per provider in a **protected token file** (`~/Library/Application Support/iOS Build Assistant/ai-tokens.json`, owner-only permissions `0600`, directory `0700`), never in UserDefaults, project files or logs. Once a token is entered, a **Test Token** button appears in the API Key panel (keyless custom endpoints show **Test Endpoint**). Use the eye button to reveal and **Clear** to remove a stored token.
 - **Save** stores the non-secret provider/model/base URL and posts a change notification so an open New Project page updates immediately.
 
@@ -200,7 +211,8 @@ Click **New Project…** in the header, or press **⌘N** (File › New iOS Proj
 - **App name** — letters and numbers, starting with a letter, such as `MyApp`.
 - **Organization identifier** — reverse-DNS, such as `com.example`; the bundle ID is derived as `com.example.MyApp`.
 - **AI builder prompt** — describe the app you want, or press **TipSplit example** to fill the name and a short, low-token tip-calculator prompt. With a configured provider the button becomes **Create with AI**; the agent returns a multi-file SwiftUI app and the app validates and writes it into the scaffold. Leave the prompt empty for the plain starter.
-- **Agent output** — while the agent works, an animated sparkle icon and a live **Agent output** panel show provider/model, endpoint, request, response size and timing, validation, the file list, writes and XcodeGen, plus a running timer.
+- **App icon description / free icon generator** — turn on **Generate app icon with free image generator** and describe the icon (symbol/colours, no text). Before anything is written the app asks the free, keyless Pollinations.ai image service for artwork, normalizes it to a 1024×1024 sRGB opaque PNG (alpha stripped, aspect-filled, no rounded corners or baked-in text) and writes `Resources/Assets.xcassets/AppIcon.appiconset/AppIcon-1024.png` + `Contents.json`; `project.yml` sets `ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon`. Works for both plain Create Project and Create with AI; a failed icon request stops before spending AI tokens.
+- **Agent output** — while the agent works, an animated sparkle icon and a live **Agent output** panel show provider/model, endpoint, request, response size and timing, MCP context retrieval, validation, the file list, writes and XcodeGen, plus a running timer. If every free model/provider runs out of tokens, an alert asks whether to use a paid tier and which provider/model to continue with.
 - **Device support** — iPhone, iPad or iPhone + iPad (`TARGETED_DEVICE_FAMILY` 1, 2 or `1,2`).
 - **Minimum iOS** — deployment target for the generated app (default `18.0`).
 - **Location** — parent folder; the project is created in `<location>/<AppName>`. Existing folders are refused so nothing is overwritten.
@@ -357,7 +369,7 @@ The built app is at `.build/Build/Products/Release/iOS Build Assistant.app`. You
 The script regenerates the project, builds a universal Release app, verifies the ad-hoc signature, stages the app with an Applications symlink and volume icon, and creates and verifies:
 
 ```text
-dist/iOS-Build-Assistant-0.5.0.dmg
+dist/iOS-Build-Assistant-0.6.0.dmg
 ```
 
 ### Regenerate artwork
@@ -395,15 +407,15 @@ python3 Tests/smoke.py '.build/Build/Products/Debug/iOS Build Assistant.app' \
   --simulator <SIMULATOR-UDID>
 ```
 
-The quota/router test is a standalone Swift executable with a mock HTTP layer; it verifies router JSON persistence and legacy migration, quota classification/reset times, same-provider free model failover, OpenRouter pool exhaustion switching to Google Gemini, and preflight skipping of an already exhausted model:
+The quota/router test is a standalone Swift executable with a mock HTTP layer; it verifies router JSON persistence and legacy migration, quota classification/reset times, same-provider free model failover, OpenRouter pool exhaustion switching to Google Gemini, preflight skipping of an already exhausted model, the paid-tier consent/cancel flow, MCP Context7 store/handshake/docs context, and free icon generation/normalization:
 
 ```bash
 swiftc -swift-version 5 -O -o "$TMPDIR/quota_tests" \
-  Tests/quota_tests.swift App/AIProvider.swift App/FreeModelRouter.swift App/FreeQuota.swift App/ModelCatalog.swift App/CodingAgent.swift
+  Tests/quota_tests.swift App/AIProvider.swift App/FreeModelRouter.swift App/FreeQuota.swift App/ModelCatalog.swift App/CodingAgent.swift App/MCPServers.swift App/PaidTier.swift App/AppIconGenerator.swift
 "$TMPDIR/quota_tests"
 ```
 
-The new-project test creates a starter through the same headless hook, checks validation, shared scheme and files, then builds the generated app:
+The new-project test creates a starter through the same headless hook, checks validation, shared scheme and files, builds the generated app, then creates a second project with a generated 1024 PNG icon and verifies `AppIcon.appiconset` and its asset-catalog compile:
 
 ```bash
 python3 Tests/new_project.py '.build/Build/Products/Debug/iOS Build Assistant.app'
@@ -414,6 +426,12 @@ You can also create a project directly from Terminal using the app's hook:
 ```bash
 APP='.build/Build/Products/Debug/iOS Build Assistant.app'
 "$APP/Contents/MacOS/iOS Build Assistant" --create-project MyApp com.example 18.0 ~/Developer 'iPhone + iPad'
+```
+
+To test the app-icon write path from Terminal, pass an opaque 1024×1024 PNG with `--create-project-icon`; it writes `AppIcon.appiconset` and sets `ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon`:
+
+```bash
+"$APP/Contents/MacOS/iOS Build Assistant" --create-project-icon MyApp com.example 18.0 ~/Developer 'iPhone + iPad' ~/icon.png
 ```
 
 After configuring a provider in Settings, use the coding agent from Terminal:
@@ -453,6 +471,10 @@ App/
   ModelCatalog.swift  live provider model lists, auth/pagination, filters/defaults
   FreeModelRouter.swift per-provider free router JSON list, cross-provider flag and routing plan
   FreeQuota.swift     free quota/cooldown store, reset-time parser/classifier and quota icons data
+  PaidTier.swift      paid-tier prompt/option types for the consent flow
+  MCPServers.swift    MCP config store, Streamable HTTP JSON-RPC/SSE client, Context7 docs context provider
+  MCPSettingsView.swift MCP Servers tab: Context7 API-key field, add/test/remove servers
+  AppIconGenerator.swift free Pollinations icon generation, iOS 26 opaque 1024 PNG normalization, AppIcon Contents.json
   CodingAgent.swift   system prompt, file-block/JSON parsing, validation, multi-file output
   SettingsView.swift  App/AI Settings page (appearance, fonts, behaviour, provider, model, BYOK key)
   Pipeline.swift      BuildTools: schemes, devices, archive, export, install
@@ -465,8 +487,8 @@ App/
   Resources/          AppIcon, AccentColor
 Tests/
   smoke.py            real-Xcode pipeline smoke test
-  quota_tests.swift   quota/router/cooldown + mock cross-provider failover test
-  new_project.py      project creation + generated starter build test
+  quota_tests.swift   quota/router/cooldown + mock cross-provider failover + MCP + paid-tier + icon tests
+  new_project.py      project creation + generated starter/icon build test
   Fixture/            minimal SwiftUI project used by the smoke test
 Tools/
   make_icon.py        reproducible app icon generator

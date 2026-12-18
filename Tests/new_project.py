@@ -3,8 +3,26 @@
 import argparse
 import pathlib
 import plistlib
+import struct
 import subprocess
 import tempfile
+import zlib
+
+
+def write_test_png(path, width=1024, height=1024):
+    """Opaque RGB gradient PNG without external image libraries."""
+    def chunk(kind, payload):
+        return struct.pack('>I', len(payload)) + kind + payload + struct.pack('>I', zlib.crc32(kind + payload) & 0xFFFFFFFF)
+    rows = bytearray()
+    for y in range(height):
+        rows.append(0)
+        red = (y * 255) // max(1, height - 1)
+        rows.extend(bytes([red, 110, 220]) * width)
+    png = b'\x89PNG\r\n\x1a\n'
+    png += chunk(b'IHDR', struct.pack('>IIBBBBB', width, height, 8, 2, 0, 0, 0))
+    png += chunk(b'IDAT', zlib.compress(bytes(rows), 6))
+    png += chunk(b'IEND', b'')
+    pathlib.Path(path).write_bytes(png)
 
 p = argparse.ArgumentParser()
 p.add_argument('app', type=pathlib.Path)
@@ -66,4 +84,28 @@ with tempfile.TemporaryDirectory(prefix='ios-builder-newproject-') as tmp:
         ).strip()
         assert pathlib.Path(installed).is_dir(), installed
         print('Simulator installation of generated app verified via installed app container.')
+
+    # App icon generator path: a supplied 1024 opaque PNG becomes AppIcon.appiconset
+    # with the build setting enabled, and the asset catalog must compile.
+    icon_png = tmp / 'generated-icon.png'
+    write_test_png(icon_png)
+    icon_root = tmp / 'icon'
+    icon_root.mkdir()
+    icon_create = subprocess.run(
+        [str(exe), '--create-project-icon', 'IconApp', 'com.example', '18.0', str(icon_root), 'iPhone', str(icon_png)],
+        check=True, capture_output=True, text=True,
+    )
+    assert 'App icon: wrote AppIcon-1024.png' in icon_create.stdout, icon_create.stdout + icon_create.stderr
+    icon_folder = icon_root / 'IconApp'
+    icon_set = icon_folder / 'IconApp' / 'Resources' / 'Assets.xcassets' / 'AppIcon.appiconset'
+    assert (icon_set / 'AppIcon-1024.png').is_file(), 'AppIcon-1024.png missing'
+    assert '1024x1024' in (icon_set / 'Contents.json').read_text()
+    icon_spec = (icon_folder / 'project.yml').read_text()
+    assert 'ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon' in icon_spec, icon_spec
+    icon_build = subprocess.run(
+        [str(exe), '--verify-simulator', str(icon_folder / 'IconApp.xcodeproj'), 'IconApp', str(icon_root / 'out')],
+        check=True, text=True, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+    )
+    assert 'ARCHIVE SUCCEEDED' in icon_build.stdout, icon_build.stdout
+    print('AppIcon.appiconset generation, project setting and asset-catalog compile verified.')
     print('New project creation, validation, shared scheme, starter build and archive verified.')

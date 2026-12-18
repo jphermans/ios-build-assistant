@@ -9,6 +9,7 @@ extension Notification.Name {
 enum SettingsTab: String, CaseIterable, Identifiable {
     case app = "App"
     case ai = "AI"
+    case mcp = "MCP"
 
     var id: String { rawValue }
 }
@@ -94,10 +95,12 @@ enum SettingsTab: String, CaseIterable, Identifiable {
                         textPanel
                         behaviorPanel
                         resetPanel
-                    } else {
+                    } else if selectedTab == .ai {
                         providerPanel
                         keyPanel
                         agentNote
+                    } else {
+                        MCPSettingsView()
                     }
                 }
                 .padding(18)
@@ -147,29 +150,60 @@ enum SettingsTab: String, CaseIterable, Identifiable {
             .frame(width: 48, height: 48)
             .accessibilityHidden(true)
             VStack(alignment: .leading, spacing: 3) {
-                Text(selectedTab == .app ? "App Settings" : "AI Settings").appFont(.title2, weight: .bold)
-                Text(selectedTab == .app ? "Application appearance and preferences." : "AI provider, live coding models, free quota switching and bring-your-own-key controls.")
+                Text(settingsTitle).appFont(.title2, weight: .bold)
+                Text(settingsSubtitle)
                     .foregroundStyle(.secondary)
             }
             Spacer()
-            if selectedTab == .app {
-                Label("App", systemImage: "gearshape.fill")
-                    .appFont(.caption, weight: .semibold)
-                    .foregroundStyle(Color.accentColor)
-                    .padding(.horizontal, 10)
-                    .padding(.vertical, 6)
-                    .background(Color.accentColor.opacity(0.12), in: Capsule())
-            } else {
-                Label("BYOK", systemImage: "key.fill")
-                    .appFont(.caption, weight: .semibold)
-                    .foregroundStyle(Color.accentColor)
-                    .padding(.horizontal, 10)
-                    .padding(.vertical, 6)
-                    .background(Color.accentColor.opacity(0.12), in: Capsule())
-            }
+            Label(settingsBadgeTitle, systemImage: settingsBadgeIcon)
+                .appFont(.caption, weight: .semibold)
+                .foregroundStyle(Color.accentColor)
+                .padding(.horizontal, 10)
+                .padding(.vertical, 6)
+                .background(Color.accentColor.opacity(0.12), in: Capsule())
         }
         .padding(.horizontal, 22)
         .padding(.vertical, 16)
+    }
+
+    private var settingsTitle: String {
+        switch selectedTab {
+        case .app: return "App Settings"
+        case .ai: return "AI Settings"
+        case .mcp: return "MCP Servers"
+        }
+    }
+
+    private var settingsSubtitle: String {
+        switch selectedTab {
+        case .app: return "Application appearance and preferences."
+        case .ai: return "AI provider, live coding models, free quota switching and bring-your-own-key controls."
+        case .mcp: return "Model Context Protocol servers that supply current docs to the coding agent."
+        }
+    }
+
+    private var settingsBadgeTitle: String {
+        switch selectedTab {
+        case .app: return "App"
+        case .ai: return "BYOK"
+        case .mcp: return "MCP"
+        }
+    }
+
+    private var settingsBadgeIcon: String {
+        switch selectedTab {
+        case .app: return "gearshape.fill"
+        case .ai: return "key.fill"
+        case .mcp: return "puzzlepiece.extension.fill"
+        }
+    }
+
+    private var tabHint: String {
+        switch selectedTab {
+        case .app: return "Applied immediately to every window."
+        case .ai: return "Provider, model, router and key are stored on Save."
+        case .mcp: return "Tokens are stored in the protected file; server switches save immediately."
+        }
     }
 
     private var tabBar: some View {
@@ -181,10 +215,10 @@ enum SettingsTab: String, CaseIterable, Identifiable {
             }
             .pickerStyle(.segmented)
             .labelsHidden()
-            .frame(width: 220)
+            .frame(width: 300)
             .accessibilityLabel("Settings area")
             Spacer(minLength: 8)
-            Text(selectedTab == .app ? "Applied immediately to every window." : "Provider, model, router and key are stored on Save.")
+            Text(tabHint)
                 .appFont(.caption)
                 .foregroundStyle(.secondary)
         }

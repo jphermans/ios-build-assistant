@@ -1,4 +1,8 @@
 import Foundation
+import AppKit
+import CoreGraphics
+import ImageIO
+import UniformTypeIdentifiers
 
 // Minimal project types so CodingAgent can be compiled into this headless test.
 enum ProjectDeviceSupport: String { case phone = "iPhone", pad = "iPad", universal = "iPhone + iPad" }
@@ -87,6 +91,25 @@ struct QuotaTests {
     static func approx(_ date: Date?, _ expected: Date, tolerance: TimeInterval = 2) -> Bool {
         guard let date else { return false }
         return abs(date.timeIntervalSince(expected)) <= tolerance
+    }
+
+    static func makeTestPNG(width: Int = 64, height: Int = 64, transparent: Bool = true) -> Data? {
+        let colorSpace = CGColorSpaceCreateDeviceRGB()
+        let alpha = transparent ? CGImageAlphaInfo.premultipliedLast.rawValue : CGImageAlphaInfo.noneSkipLast.rawValue
+        guard let context = CGContext(data: nil, width: width, height: height, bitsPerComponent: 8, bytesPerRow: 0, space: colorSpace, bitmapInfo: alpha) else { return nil }
+        let rect = CGRect(x: 0, y: 0, width: width, height: height)
+        if transparent { context.clear(rect) } else {
+            context.setFillColor(red: 0.2, green: 0.5, blue: 0.9, alpha: 1)
+            context.fill(rect)
+        }
+        context.setFillColor(red: 1, green: 0.55, blue: 0.1, alpha: 1)
+        context.fill(CGRect(x: width / 4, y: height / 4, width: width / 2, height: height / 2))
+        guard let image = context.makeImage() else { return nil }
+        let data = NSMutableData()
+        guard let destination = CGImageDestinationCreateWithData(data, UTType.png.identifier as CFString, 1, nil) else { return nil }
+        CGImageDestinationAddImage(destination, image, nil)
+        guard CGImageDestinationFinalize(destination) else { return nil }
+        return data as Data
     }
 
     static func main() async throws {
@@ -386,8 +409,9 @@ struct QuotaTests {
             prompt: "Build a tiny test app",
             settings: modelSettings,
             token: "synthetic-test-key-openrouter",
-            session: mockSession
-        ) { line in modelLog.append(line) }
+            session: mockSession,
+            onOutput: { line in modelLog.append(line) }
+        )
         check(modelFiles.count == 4, "same-provider quota failover returns the next model's files")
         check(recorder.chatRequests == ["openrouter:z-ai/free-a:free", "openrouter:google/free-b:free"], "model-level 429 tries the next free model on the same provider")
         check(modelLog.contains("Free quota: OpenRouter · z-ai/free-a:free"), "model-level quota failure is logged")
@@ -410,8 +434,9 @@ struct QuotaTests {
             prompt: "Build a tiny test app",
             settings: modelSettings,
             token: "synthetic-test-key-openrouter",
-            session: mockSession
-        ) { line in autoLog.append(line) }
+            session: mockSession,
+            onOutput: { line in autoLog.append(line) }
+        )
         check(autoFiles.count == 4, "automatic same-provider discovery returns files without a configured router")
         check(recorder.chatRequests == ["openrouter:z-ai/free-a:free", "openrouter:google/free-b:free"], "empty router auto-discovers the next free OpenRouter model")
         check(autoLog.contains("discovering free-tier models on OpenRouter"), "automatic same-provider discovery is logged")
@@ -431,8 +456,9 @@ struct QuotaTests {
             prompt: "Build a tiny test app",
             settings: modelSettings,
             token: "synthetic-test-key-openrouter",
-            session: mockSession
-        ) { line in providerLog.append(line) }
+            session: mockSession,
+            onOutput: { line in providerLog.append(line) }
+        )
         check(providerFiles.count == 4, "cross-provider free fallback returns Google Gemini files")
         check(recorder.chatRequests == ["openrouter:z-ai/free-a:free", "google:gemini-2.5-flash"], "OpenRouter pool exhaustion skips other OpenRouter free models and calls Google Gemini")
         check(providerLog.contains("cross-provider fallback ready — Google Gemini"), "cross-provider fallback provider is announced")
@@ -452,13 +478,209 @@ struct QuotaTests {
             prompt: "Build a tiny test app",
             settings: modelSettings,
             token: "synthetic-test-key-openrouter",
-            session: mockSession
-        ) { line in preflightLog.append(line) }
+            session: mockSession,
+            onOutput: { line in preflightLog.append(line) }
+        )
         check(preflightFiles.count == 4, "preflight skip still returns files from a provider with free tokens")
         check(!recorder.chatRequests.contains("openrouter:z-ai/free-a:free") && !recorder.chatRequests.contains("openrouter:google/free-b:free"), "preflight skip does not call an exhausted OpenRouter model")
         check(recorder.chatRequests == ["google:gemini-2.5-flash"], "preflight skip goes straight to the fallback provider free model")
         check(preflightLog.contains("Free quota: OpenRouter · z-ai/free-a:free"), "preflight skip reports the selected model's no-free-tokens state")
         check(preflightLog.contains("switching from OpenRouter · z-ai/free-a:free to Google Gemini · gemini-2.5-flash"), "preflight skip logs the switch to the fallback provider")
+
+        // Paid tiers: when every free tier is unavailable, ask permission and which provider/model to use.
+        FreeQuotaStore.resetAll()
+        FreeModelRouterStore.setEnabled(true)
+        FreeModelRouterStore.setCrossProviderEnabled(true)
+        FreeModelRouterStore.saveRoutes(["z-ai/free-a:free"], for: .openRouter)
+        AITokenStore.save("synthetic-test-key-openrouter", account: AIProviderKind.openRouter.rawValue)
+        AITokenStore.delete(account: AIProviderKind.google.rawValue)
+        recorder.scenario = "providerFallback"
+        recorder.chatRequests = []
+        let paidLog = TestLog()
+        var paidPrompts: [PaidTierPrompt] = []
+        let paidFiles = try await CodingAgent.generate(
+            request: NewProjectRequest(name: "QuotaTest"),
+            prompt: "Build a tiny test app",
+            settings: modelSettings,
+            token: "synthetic-test-key-openrouter",
+            session: mockSession,
+            paidTierConsent: { prompt in
+                paidPrompts.append(prompt)
+                return prompt.options.first(where: { $0.provider == .openRouter && $0.model == "openai/paid-x" })
+            },
+            onOutput: { line in paidLog.append(line) }
+        )
+        check(paidFiles.count == 4, "paid-tier continuation returns files from the chosen paid model")
+        check(paidPrompts.count == 1, "paid tier alert callback fires once when all free tiers are exhausted")
+        check(paidPrompts.first?.options.contains(where: { $0.provider == .openRouter && $0.model == "openai/paid-x" }) == true, "paid tier options include paid models for the saved provider")
+        check(paidPrompts.first?.options.contains(where: { $0.model.hasSuffix(":free") }) == false, "paid tier options exclude free models")
+        check(paidPrompts.first?.options.allSatisfy { $0.provider == .openRouter } == true, "paid tier options list providers with saved API keys")
+        check(recorder.chatRequests == ["openrouter:z-ai/free-a:free", "openrouter:openai/paid-x"], "paid-tier choice retries with the selected paid provider/model")
+        check(paidLog.contains("Paid tiers: asking permission"), "paid tier permission request is logged")
+        check(paidLog.contains("Paid tiers: user allowed paid use — continuing with OpenRouter · openai/paid-x."), "paid tier approval is logged")
+        check(paidLog.contains("(paid, user approved)"), "paid switch is logged")
+        check(FreeQuotaStore.providerExhaustion(provider: .openRouter) != nil, "paid-tier success does not clear the free-pool no-free-tokens mark")
+
+        // Paid tiers: cancel must not call a paid model and must stop with a clear error.
+        FreeQuotaStore.resetAll()
+        recorder.chatRequests = []
+        let cancelLog = TestLog()
+        var cancelPrompts = 0
+        var cancelThrew = false
+        do {
+            _ = try await CodingAgent.generate(
+                request: NewProjectRequest(name: "QuotaTest"),
+                prompt: "Build a tiny test app",
+                settings: modelSettings,
+                token: "synthetic-test-key-openrouter",
+                session: mockSession,
+                paidTierConsent: { _ in cancelPrompts += 1; return nil },
+                onOutput: { line in cancelLog.append(line) }
+            )
+        } catch {
+            cancelThrew = true
+            check(error.localizedDescription.contains("out of free tokens"), "cancelled paid-tier continuation reports free tiers out of tokens")
+        }
+        check(cancelThrew && cancelPrompts == 1, "paid tier alert is asked once and cancellation stops the run")
+        check(!recorder.chatRequests.contains("openrouter:openai/paid-x"), "cancelled paid tier does not call a paid model")
+        check(cancelLog.contains("Paid tiers: not allowed"), "paid tier cancellation is logged")
+
+        // MCP store: Context7 preset, token field storage, custom servers, enable/disable.
+        defaults.removeObject(forKey: MCPStore.storageKey)
+        defaults.removeObject(forKey: MCPStore.useKey)
+        let initialServers = MCPStore.load()
+        check(initialServers.contains(where: { $0.id == MCPStore.context7ID && $0.builtIn && $0.url == MCPStore.context7URL }), "Context7 built-in MCP server is present by default")
+        check(initialServers.first(where: { $0.isContext7 })?.enabled == false, "Context7 is opt-in until enabled or a key is saved")
+        check(MCPStore.useDuringGeneration, "MCP generation use defaults on")
+        let customServer = MCPStore.makeCustomServer(name: "Docs Server", url: "https://docs.example.com/mcp")
+        check(customServer != nil, "custom MCP server config accepts name + http(s) URL")
+        check(MCPStore.makeCustomServer(name: "Bad", url: "not a url") == nil, "custom MCP server rejects invalid URLs")
+        var savedServers = initialServers
+        if let idx = savedServers.firstIndex(where: { $0.isContext7 }) {
+            savedServers[idx].enabled = true
+            _ = MCPStore.saveToken("synthetic-mcp-token", for: savedServers[idx])
+            check(MCPStore.token(for: savedServers[idx]) == "synthetic-mcp-token", "MCP token is stored in the protected token file account")
+        }
+        if let customServer {
+            savedServers.append(customServer)
+            _ = MCPStore.saveToken("synthetic-custom-token", for: customServer)
+        }
+        MCPStore.save(savedServers)
+        let reloadedServers = MCPStore.load()
+        check(reloadedServers.contains(where: { $0.isContext7 && $0.enabled }), "MCP enabled state persists")
+        check(reloadedServers.contains(where: { !$0.builtIn && $0.name == "Docs Server" }), "custom MCP server persists")
+        check(MCPStore.enabledServers().count == 2, "enabled MCP servers include Context7 and the custom server")
+        MCPStore.setUseDuringGeneration(false)
+        check(!MCPStore.useDuringGeneration, "MCP use toggle persists")
+        MCPStore.setUseDuringGeneration(true)
+
+        // MCP Streamable HTTP client + Context7 automatic docs context via mock server.
+        var mcpRequests: [(host: String, auth: String)] = []
+        var mcpMethods: [String] = []
+        MockURLProtocol.handler = { request in
+            let url = request.url!
+            let bodyData = MockURLProtocol.body(of: request) ?? Data()
+            let json = (try? JSONSerialization.jsonObject(with: bodyData)) as? [String: Any] ?? [:]
+            let method = json["method"] as? String ?? ""
+            let id = json["id"] as? Int
+            mcpMethods.append(method)
+            mcpRequests.append((url.host ?? "", request.value(forHTTPHeaderField: "Authorization") ?? ""))
+            func reply(_ object: [String: Any], status: Int = 200, headers: [String: String] = [:]) -> (HTTPURLResponse, Data) {
+                var fields = ["Content-Type": "application/json"]
+                headers.forEach { fields[$0.key] = $0.value }
+                return (HTTPURLResponse(url: url, statusCode: status, httpVersion: nil, headerFields: fields)!, try! JSONSerialization.data(withJSONObject: object))
+            }
+            if method == "initialize" {
+                return reply(
+                    ["jsonrpc": "2.0", "id": id ?? 1, "result": ["protocolVersion": "2025-03-26", "capabilities": [String: Any](), "serverInfo": ["name": "mock-context7", "version": "1.0"]]],
+                    headers: ["Mcp-Session-Id": "mock-mcp-session"]
+                )
+            }
+            if method == "notifications/initialized" {
+                return (HTTPURLResponse(url: url, statusCode: 202, httpVersion: nil, headerFields: [:])!, Data())
+            }
+            if method == "tools/list" {
+                let tools: [[String: Any]] = [
+                    ["name": "resolve-library-id", "description": "Resolve a library name to a Context7 ID", "inputSchema": ["type": "object", "properties": ["query": ["type": "string"], "libraryName": ["type": "string"]], "required": ["query", "libraryName"]]],
+                    ["name": "query-docs", "description": "Query documentation", "inputSchema": ["type": "object", "properties": ["libraryId": ["type": "string"], "query": ["type": "string"], "language": ["type": "string"]], "required": ["libraryId", "query"]]],
+                ]
+                return reply(["jsonrpc": "2.0", "id": id ?? 2, "result": ["tools": tools]])
+            }
+            if method == "tools/call" {
+                let params = json["params"] as? [String: Any]
+                let toolName = params?["name"] as? String ?? ""
+                let text: String
+                if toolName == "resolve-library-id" {
+                    text = "Title: SwiftUI\nContext7-compatible library ID: /websites/developer_apple_swiftui\nCode snippets: yes"
+                } else {
+                    text = "SwiftUI docs snippet: use NavigationStack and @Observable for state."
+                }
+                return reply(["jsonrpc": "2.0", "id": id ?? 3, "result": ["content": [["type": "text", "text": text]]]])
+            }
+            return reply(["jsonrpc": "2.0", "id": id ?? 0, "error": ["code": -32601, "message": "Method not found"]])
+        }
+        if let context7 = MCPStore.load().first(where: { $0.isContext7 }) {
+            let testMessage = try await MCPDiagnostics.test(server: context7, token: "synthetic-mcp-token", session: mockSession)
+            check(testMessage.contains("Connected — 2 tools") && testMessage.contains("query-docs"), "MCP diagnostics connects, initializes and lists tools")
+        }
+        let mcpLog = TestLog()
+        let mcpContext = await MCPContextProvider.gather(
+            prompt: "Build a SwiftUI app with a chart",
+            requestName: "MCPDemo",
+            onOutput: { line in mcpLog.append(line) },
+            session: mockSession
+        )
+        check(mcpContext.contains("### Context7"), "MCP context includes a Context7 section")
+        check(mcpContext.contains("SwiftUI docs snippet: use NavigationStack"), "Context7 query-docs result is injected into agent context")
+        check(mcpLog.contains("MCP: Context7 resolved SwiftUI → /websites/developer_apple_swiftui"), "Context7 resolves the framework library")
+        check(mcpRequests.contains(where: { $0.host == "mcp.context7.com" && $0.auth == "Bearer synthetic-mcp-token" }), "Context7 requests carry only the Context7 token")
+        check(!mcpRequests.contains(where: { $0.host == "mcp.context7.com" && $0.auth.contains("custom") }), "custom server token is never sent to Context7")
+        check(mcpRequests.contains(where: { $0.host == "docs.example.com" && $0.auth == "Bearer synthetic-custom-token" }), "custom MCP server requests carry their own token")
+        check(mcpMethods.contains("initialize") && mcpMethods.contains("tools/list") && mcpMethods.contains("tools/call"), "MCP handshake, tools/list and tools/call are used")
+        let sseData = "event: message\ndata: {\"jsonrpc\":\"2.0\",\"id\":7,\"result\":{\"ok\":true}}\n\n".data(using: .utf8)!
+        check(MCPHTTPClient.parseBody(sseData, expectedID: 7)?["result"] != nil, "MCP client parses SSE data replies")
+
+        // App icon generator: free prompt, iOS 26 normalization, opaque 1024 PNG and asset catalog JSON.
+        let iconPrompt = AppIconGenerator.iconPrompt(for: "a bold orange rocket", appName: "RocketDemo")
+        check(iconPrompt.contains("iOS 26") && iconPrompt.contains("no text") && iconPrompt.contains("no rounded corners") && iconPrompt.contains("no watermark"), "free icon prompt follows iOS 26 icon rules")
+        let iconJSON = AppIconGenerator.appIconSetContentsJSON()
+        check(iconJSON.contains("AppIcon-1024.png") && iconJSON.contains("\"platform\" : \"ios\"") && iconJSON.contains("1024x1024"), "AppIcon.appiconset Contents.json is iOS 1024 format")
+        if let transparentInput = makeTestPNG(width: 64, height: 64, transparent: true) {
+            do {
+                let normalized = try AppIconGenerator.normalizeIcon(transparentInput)
+                let dims = AppIconGenerator.pixelDimensions(ofPNG: normalized)
+                check(dims?.width == 1024 && dims?.height == 1024, "icon normalization produces a 1024×1024 PNG")
+                check(dims?.hasAlpha == false, "icon normalization strips transparency/alpha")
+            } catch {
+                check(false, "icon normalization failed: \(error)")
+            }
+        } else {
+            check(false, "could not build test PNG")
+        }
+        let iconRecorder = MockRecorder()
+        MockURLProtocol.handler = { request in
+            iconRecorder.chatRequests.append(request.url?.absoluteString ?? "")
+            guard let png = QuotaTests.makeTestPNG(width: 64, height: 64, transparent: false) else {
+                return (HTTPURLResponse(url: request.url!, statusCode: 500, httpVersion: nil, headerFields: nil)!, Data())
+            }
+            return (HTTPURLResponse(url: request.url!, statusCode: 200, httpVersion: nil, headerFields: ["Content-Type": "image/png"])!, png)
+        }
+        do {
+            let generated = try await AppIconGenerator.generate(description: "a bold orange rocket", appName: "RocketDemo", session: mockSession)
+            let dims = AppIconGenerator.pixelDimensions(ofPNG: generated.pngData)
+            check(dims?.width == 1024 && dims?.height == 1024 && dims?.hasAlpha == false, "free icon generator returns a normalized opaque 1024 PNG")
+            check(iconRecorder.chatRequests.first?.contains("image.pollinations.ai/prompt/") == true, "free icon generator calls Pollinations image endpoint")
+            check(iconRecorder.chatRequests.first?.contains("width=1024&height=1024") == true, "free icon request asks for a square 1024 image")
+            let decodedURL = iconRecorder.chatRequests.first?.removingPercentEncoding ?? ""
+            check(decodedURL.contains("bold orange rocket") && decodedURL.contains("no text"), "free icon request carries the description and icon rules")
+        } catch {
+            check(false, "free icon generator failed: \(error)")
+        }
+
+        AITokenStore.delete(account: "mcp.context7")
+        for server in MCPStore.load() where !server.builtIn { AITokenStore.delete(account: server.tokenAccount) }
+        defaults.removeObject(forKey: MCPStore.storageKey)
+        defaults.removeObject(forKey: MCPStore.useKey)
 
         for key in ["ai.freeModelRouter.v1", "ai.autoSwitchFreeModels.v1", "ai.crossProviderFreeModels.v1", "ai.freeQuota.v1", "ai.freeModelsOnly.v1"] {
             defaults.removeObject(forKey: key)

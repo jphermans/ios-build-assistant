@@ -52,6 +52,27 @@ import SwiftUI
             print("configured=\(settings.validationError(token: key) == nil)")
             exit(0)
         }
+        if args.count == 8 && args[1] == "--create-project-icon" {
+            guard let devices = ProjectDeviceSupport(rawValue: args[6]) else {
+                print("Device support must be one of: \(ProjectDeviceSupport.allCases.map(\.rawValue).joined(separator: ", "))")
+                exit(64)
+            }
+            let iconURL = URL(fileURLWithPath: args[7])
+            guard let iconData = try? Data(contentsOf: iconURL) else {
+                print("Could not read icon PNG at \(iconURL.path)")
+                exit(1)
+            }
+            let request = NewProjectRequest(name: args[2], organization: args[3], minimum: args[4], devices: devices, destination: URL(fileURLWithPath: args[5], isDirectory: true))
+            do {
+                let created = try ProjectCreator(log: { print($0, terminator: "") }).create(request, appIconPNG: iconData)
+                print("Created: \(created.project.path)")
+                print("Folder: \(created.folder.path)")
+                exit(0)
+            } catch {
+                print(error.localizedDescription)
+                exit(1)
+            }
+        }
         if args.count == 8 && args[1] == "--agent-create" {
             guard let devices = ProjectDeviceSupport(rawValue: args[6]) else {
                 print("Device support must be one of: \(ProjectDeviceSupport.allCases.map(\.rawValue).joined(separator: ", "))")

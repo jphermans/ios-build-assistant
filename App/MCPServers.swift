@@ -1,0 +1,622 @@
+import Foundation
+
+// MARK: - Configuration store
+
+struct MCPServerConfig: Codable, Equatable, Identifiable {
+    var id: String
+    var name: String
+    var url: String
+    var enabled: Bool
+    var builtIn: Bool
+
+    var isContext7: Bool { id == MCPStore.context7ID }
+    var tokenAccount: String { "mcp.\(id)" }
+}
+
+/// MCP servers configured by the user. Only remote Streamable HTTP endpoints
+/// are needed for the built-in Context7 server and typical docs/tool servers.
+/// Non-secret settings live in UserDefaults as JSON Data; each server's API
+/// token lives in the protected AITokenStore under `mcp.<id>`.
+enum MCPStore {
+    static let storageKey = "ai.mcpServers.v1"
+    static let useKey = "ai.useMCPServers.v1"
+    static let context7ID = "context7"
+    static let context7URL = "https://mcp.context7.com/mcp"
+
+    static var defaultServers: [MCPServerConfig] {
+        [
+            MCPServerConfig(id: context7ID, name: "Context7", url: context7URL, enabled: false, builtIn: true),
+        ]
+    }
+
+    /// Master switch for using enabled MCP servers during Create with AI.
+    static var useDuringGeneration: Bool {
+        (UserDefaults.standard.object(forKey: useKey) as? Bool) ?? true
+    }
+
+    static func setUseDuringGeneration(_ enabled: Bool) {
+        UserDefaults.standard.set(enabled, forKey: useKey)
+    }
+
+    static func load() -> [MCPServerConfig] {
+        var servers: [MCPServerConfig]
+        if let data = UserDefaults.standard.data(forKey: storageKey),
+           let decoded = try? JSONDecoder().decode([MCPServerConfig].self, from: data) {
+            servers = decoded
+        } else {
+            servers = defaultServers
+        }
+        if !servers.contains(where: { $0.id == context7ID }) {
+            servers.insert(contentsOf: defaultServers, at: 0)
+        }
+        return servers
+    }
+
+    static func save(_ servers: [MCPServerConfig]) {
+        guard let data = try? JSONEncoder().encode(servers) else { return }
+        UserDefaults.standard.set(data, forKey: storageKey)
+    }
+
+    static func enabledServers() -> [MCPServerConfig] {
+        load().filter { $0.enabled && !$0.url.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
+    }
+
+    static func token(for server: MCPServerConfig) -> String? {
+        AITokenStore.read(account: server.tokenAccount)
+    }
+
+    @discardableResult
+    static func saveToken(_ token: String, for server: MCPServerConfig) -> Bool {
+        AITokenStore.save(token, account: server.tokenAccount)
+    }
+
+    static func deleteToken(for server: MCPServerConfig) {
+        AITokenStore.delete(account: server.tokenAccount)
+    }
+
+    static func makeCustomServer(name: String, url: String) -> MCPServerConfig? {
+        let trimmedName = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        let trimmedURL = url.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmedName.isEmpty, let parsed = URL(string: trimmedURL),
+              let scheme = parsed.scheme?.lowercased(), ["http", "https"].contains(scheme),
+              let host = parsed.host, !host.isEmpty else { return nil }
+        let slug = trimmedName.lowercased().unicodeScalars.map { CharacterSet.alphanumerics.contains($0) ? Character($0) : "-" }
+        let base = String(slug).trimmingCharacters(in: CharacterSet(charactersIn: "-"))
+        let suffix = UUID().uuidString.prefix(6).lowercased()
+        let id = "custom-" + (base.isEmpty ? "server" : base) + "-" + suffix
+        return MCPServerConfig(id: id, name: trimmedName, url: trimmedURL, enabled: true, builtIn: false)
+    }
+}
+
+// MARK: - Streamable HTTP MCP client
+
+struct MCPToolInfo: Equatable {
+    let name: String
+    let description: String
+    let inputSchema: [String: Any]?
+
+    static func == (lhs: MCPToolInfo, rhs: MCPToolInfo) -> Bool {
+        lhs.name == rhs.name && lhs.description == rhs.description
+    }
+
+    var properties: [String: Any] {
+        (inputSchema?["properties"] as? [String: Any]) ?? [:]
+    }
+
+    var requiredKeys: [String] {
+        (inputSchema?["required"] as? [String]) ?? []
+    }
+}
+
+struct MCPClientError: LocalizedError {
+    let message: String
+    init(_ message: String) { self.message = message }
+    var errorDescription: String? { message }
+}
+
+/// Minimal JSON-RPC 2.0 MCP client over Streamable HTTP (JSON or SSE replies).
+final class MCPHTTPClient {
+    let server: MCPServerConfig
+    let token: String?
+    private let session: URLSession
+    private var sessionID: String?
+    private var nextID = 0
+    private var endpoint: URL
+
+    init(server: MCPServerConfig, token: String? = nil, session: URLSession? = nil) throws {
+        guard let url = URL(string: server.url.trimmingCharacters(in: .whitespacesAndNewlines)),
+              let scheme = url.scheme?.lowercased(), ["http", "https"].contains(scheme) else {
+            throw MCPClientError("Enter a valid http(s) MCP endpoint URL for \(server.name).")
+        }
+        self.server = server
+        self.endpoint = url
+        let trimmed = token?.trimmingCharacters(in: .whitespacesAndNewlines)
+        self.token = (trimmed?.isEmpty ?? true) ? nil : trimmed
+        if let session {
+            self.session = session
+        } else {
+            let config = URLSessionConfiguration.ephemeral
+            config.timeoutIntervalForRequest = 30
+            config.timeoutIntervalForResource = 60
+            self.session = URLSession(configuration: config)
+        }
+    }
+
+    func connect() async throws -> [MCPToolInfo] {
+        let initParams: [String: Any] = [
+            "protocolVersion": "2025-03-26",
+            "capabilities": [String: Any](),
+            "clientInfo": ["name": "iOS Build Assistant", "version": "1.0"],
+        ]
+        _ = try await request(method: "initialize", params: initParams)
+        try await notification(method: "notifications/initialized")
+        return try await listTools()
+    }
+
+    func listTools() async throws -> [MCPToolInfo] {
+        let object = try await request(method: "tools/list", params: [:])
+        let result = object["result"] as? [String: Any]
+        let tools = result?["tools"] as? [[String: Any]] ?? []
+        return tools.compactMap { item in
+            guard let name = item["name"] as? String, !name.isEmpty else { return nil }
+            let description = (item["description"] as? String) ?? ""
+            let schema = (item["inputSchema"] as? [String: Any]) ?? (item["input_schema"] as? [String: Any])
+            return MCPToolInfo(name: name, description: description, inputSchema: schema)
+        }
+    }
+
+    func callTool(_ name: String, arguments: [String: Any]) async throws -> String {
+        let object = try await request(method: "tools/call", params: ["name": name, "arguments": arguments])
+        if let result = object["result"] as? [String: Any] {
+            if (result["isError"] as? Bool) == true {
+                let text = text(from: result)
+                throw MCPClientError("\(server.name) tool \(name) failed: \(text.isEmpty ? "unknown error" : text)")
+            }
+            return text(from: result)
+        }
+        if let error = object["error"] as? [String: Any] {
+            throw MCPClientError("\(server.name) error: \((error["message"] as? String) ?? "unknown MCP error")")
+        }
+        return text(from: object)
+    }
+
+    private func text(from object: [String: Any]) -> String {
+        if let content = object["content"] as? [[String: Any]] {
+            let parts = content.compactMap { item -> String? in
+                if (item["type"] as? String) == "text" { return item["text"] as? String }
+                if let text = item["text"] as? String { return text }
+                return nil
+            }
+            if !parts.isEmpty { return parts.joined(separator: "\n") }
+        }
+        if let structured = object["structuredContent"] as? [String: Any],
+           let data = try? JSONSerialization.data(withJSONObject: structured, options: [.sortedKeys]),
+           let string = String(data: data, encoding: .utf8) {
+            return string
+        }
+        if let text = object["text"] as? String { return text }
+        return ""
+    }
+
+    private func nextRequestID() -> Int {
+        nextID += 1
+        return nextID
+    }
+
+    private func baseRequestObject() -> [String: Any] {
+        var headers: [String: String] = [
+            "Content-Type": "application/json",
+            "Accept": "application/json, text/event-stream",
+        ]
+        if let token { headers["Authorization"] = "Bearer \(token)" }
+        if let sessionID { headers["Mcp-Session-Id"] = sessionID }
+        return ["headers": headers]
+    }
+
+    private func makeRequest(body: [String: Any]) throws -> URLRequest {
+        var request = URLRequest(url: endpoint)
+        request.httpMethod = "POST"
+        request.timeoutInterval = 35
+        let headers = baseRequestObject()["headers"] as? [String: String] ?? [:]
+        for (name, value) in headers { request.setValue(value, forHTTPHeaderField: name) }
+        request.httpBody = try JSONSerialization.data(withJSONObject: body)
+        return request
+    }
+
+    private func request(method: String, params: [String: Any]) async throws -> [String: Any] {
+        let id = nextRequestID()
+        var body: [String: Any] = ["jsonrpc": "2.0", "id": id, "method": method]
+        if !params.isEmpty { body["params"] = params }
+        let request = try makeRequest(body: body)
+        let data: Data
+        let response: URLResponse
+        do {
+            (data, response) = try await session.data(for: request)
+        } catch {
+            throw MCPClientError("Could not reach \(server.name): \(error.localizedDescription)")
+        }
+        guard let http = response as? HTTPURLResponse else {
+            throw MCPClientError("\(server.name) returned an unexpected MCP response.")
+        }
+        if let newSession = Self.headerValue("Mcp-Session-Id", in: http), !newSession.isEmpty {
+            sessionID = newSession
+        }
+        if http.statusCode == 404, let location = Self.headerValue("Location", in: http),
+           let newURL = URL(string: location, relativeTo: endpoint) {
+            // Some Streamable HTTP servers redirect to a session-specific endpoint.
+            endpoint = newURL
+        }
+        guard (200..<300).contains(http.statusCode) else {
+            let message = Self.errorMessage(from: data, status: http.statusCode)
+            throw MCPClientError("\(server.name) MCP error: \(message)")
+        }
+        guard let object = Self.parseBody(data, expectedID: id) else {
+            throw MCPClientError("\(server.name) returned an unreadable MCP response.")
+        }
+        if let error = object["error"] as? [String: Any] {
+            let message = (error["message"] as? String) ?? "MCP request failed"
+            throw MCPClientError("\(server.name): \(message)")
+        }
+        return object
+    }
+
+    private func notification(method: String) async throws {
+        let body: [String: Any] = ["jsonrpc": "2.0", "method": method]
+        let request = try makeRequest(body: body)
+        do {
+            let (data, response) = try await session.data(for: request)
+            guard let http = response as? HTTPURLResponse else { return }
+            if let newSession = Self.headerValue("Mcp-Session-Id", in: http), !newSession.isEmpty {
+                sessionID = newSession
+            }
+            // Notifications normally answer 202/204; treat 2xx as success.
+            if !(200..<300).contains(http.statusCode) {
+                throw MCPClientError("\(server.name) rejected \(method): \(Self.errorMessage(from: data, status: http.statusCode))")
+            }
+        } catch let error as MCPClientError {
+            throw error
+        } catch {
+            throw MCPClientError("Could not reach \(server.name): \(error.localizedDescription)")
+        }
+    }
+
+    private static func headerValue(_ name: String, in response: HTTPURLResponse) -> String? {
+        if let value = response.value(forHTTPHeaderField: name), !value.isEmpty { return value }
+        for (key, value) in response.allHeaderFields {
+            if let keyString = key as? String, keyString.caseInsensitiveCompare(name) == .orderedSame {
+                return String(describing: value)
+            }
+        }
+        return nil
+    }
+
+    static func parseBody(_ data: Data, expectedID: Int? = nil) -> [String: Any]? {
+        if let object = try? JSONSerialization.jsonObject(with: data) {
+            if let dictionary = object as? [String: Any] {
+                if let expectedID, let id = dictionary["id"] as? Int, id != expectedID { return dictionary }
+                return dictionary
+            }
+            if let array = object as? [[String: Any]] {
+                if let expectedID, let match = array.first(where: { ($0["id"] as? Int) == expectedID }) { return match }
+                return array.first
+            }
+        }
+        guard let text = String(data: data, encoding: .utf8) else { return nil }
+        var candidates: [String] = []
+        var current: [String] = []
+        func flush() {
+            if !current.isEmpty {
+                candidates.append(current.joined(separator: "\n"))
+                current.removeAll()
+            }
+        }
+        for line in text.components(separatedBy: .newlines) {
+            if line.hasPrefix("data:") {
+                current.append(String(line.dropFirst(5)).trimmingCharacters(in: .whitespaces))
+            } else if line.trimmingCharacters(in: .whitespaces).isEmpty {
+                flush()
+            }
+        }
+        flush()
+        var firstObject: [String: Any]?
+        for candidate in candidates {
+            guard let candidateData = candidate.data(using: .utf8),
+                  let object = try? JSONSerialization.jsonObject(with: candidateData) else { continue }
+            if let dictionary = object as? [String: Any] {
+                if let expectedID {
+                    if let id = dictionary["id"] as? Int, id == expectedID { return dictionary }
+                }
+                if firstObject == nil { firstObject = dictionary }
+            }
+        }
+        return firstObject
+    }
+
+    static func errorMessage(from data: Data, status: Int) -> String {
+        if let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any] {
+            if let message = object["message"] as? String, !message.isEmpty { return "HTTP \(status) — \(message)" }
+            if let error = object["error"] as? [String: Any], let message = error["message"] as? String, !message.isEmpty {
+                return "HTTP \(status) — \(message)"
+            }
+        }
+        let text = String(decoding: data.prefix(300), as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines)
+        return text.isEmpty ? "HTTP \(status)" : "HTTP \(status) — \(text)"
+    }
+}
+
+// MARK: - Automatic context retrieval for the coding agent
+
+enum MCPDiagnostics {
+    /// Connects to a server, initializes MCP, lists its tools and returns a
+    /// human-readable status. Used by the MCP Servers settings Test button.
+    static func test(server: MCPServerConfig, token: String?, session: URLSession? = nil) async throws -> String {
+        let client = try MCPHTTPClient(server: server, token: token, session: session)
+        let tools = try await client.connect()
+        if tools.isEmpty { return "Connected — 0 tools reported." }
+        return "Connected — \(tools.count) tool\(tools.count == 1 ? "" : "s"): \(tools.map(\.name).joined(separator: ", "))"
+    }
+}
+
+enum MCPContextProvider {
+    private struct LibraryCandidate {
+        let name: String
+        let keywords: [String]
+    }
+
+    private static let appleLibraries: [LibraryCandidate] = [
+        .init(name: "SwiftUI", keywords: ["swiftui", "swift ui"]),
+        .init(name: "SwiftData", keywords: ["swiftdata", "@model", "modelcontainer", "modelcontext"]),
+        .init(name: "Swift Charts", keywords: ["swift charts", "chart", "charts", "bar mark", "line mark"]),
+        .init(name: "MapKit", keywords: ["mapkit", "map(", "mkmap"]),
+        .init(name: "WidgetKit", keywords: ["widgetkit", "widget", "timelineprovider"]),
+        .init(name: "StoreKit", keywords: ["storekit", "subscription", "in-app purchase", "purchase"]),
+        .init(name: "AVFoundation", keywords: ["avfoundation", "avplayer", "camera", "video", "audio"]),
+        .init(name: "PhotosUI", keywords: ["photosui", "photospicker", "photo picker"]),
+        .init(name: "CoreLocation", keywords: ["corelocation", "locationmanager", "gps", "geocod"]),
+        .init(name: "CoreBluetooth", keywords: ["corebluetooth", "bluetooth", "ble"]),
+        .init(name: "CoreImage", keywords: ["coreimage", "ciimage", "image filter"]),
+        .init(name: "SpriteKit", keywords: ["spritekit", "skscene", "2d game"]),
+        .init(name: "RealityKit", keywords: ["realitykit", "visionos", "3d model"]),
+        .init(name: "HealthKit", keywords: ["healthkit", "health data", "workout"]),
+        .init(name: "UserNotifications", keywords: ["usernotifications", "push notification", "local notification"]),
+        .init(name: "Observation", keywords: ["@observable", "observation framework", "observableobject"]),
+        .init(name: "Foundation", keywords: ["urlsession", "jsondecoder", "networking", "asyncsequence"]),
+        .init(name: "UIKit", keywords: ["uikit", "uiviewcontroller", "uikit view"]),
+    ]
+
+    /// Fetches relevant docs/context from enabled MCP servers. Context7 is
+    /// handled specially (resolve library → query docs); other servers are
+    /// queried through the first search/docs tool that accepts a query string.
+    /// Failures are logged and never block app generation.
+    static func gather(
+        prompt: String,
+        requestName: String,
+        onOutput: (@MainActor (String) -> Void)? = nil,
+        session: URLSession? = nil
+    ) async -> String {
+        guard MCPStore.useDuringGeneration else { return "" }
+        let servers = MCPStore.enabledServers()
+        guard !servers.isEmpty else { return "" }
+        await onOutput?("MCP: using \(servers.count) enabled server\(servers.count == 1 ? "" : "s"): \(servers.map(\.name).joined(separator: ", ")).")
+        var sections: [String] = []
+        var totalChars = 0
+        let maxTotal = 9_000
+        for server in servers {
+            if totalChars >= maxTotal { break }
+            let token = MCPStore.token(for: server)
+            do {
+                let client = try MCPHTTPClient(server: server, token: token, session: session)
+                let tools = try await client.connect()
+                if tools.isEmpty {
+                    await onOutput?("MCP: \(server.name) connected but reported no tools.")
+                    continue
+                }
+                let toolNames = tools.map(\.name).joined(separator: ", ")
+                await onOutput?("MCP: \(server.name) connected — \(tools.count) tool\(tools.count == 1 ? "" : "s"): \(toolNames).")
+                let text: String
+                if server.isContext7 {
+                    text = try await context7Docs(client: client, tools: tools, prompt: prompt, requestName: requestName, onOutput: onOutput)
+                } else {
+                    text = try await genericContext(client: client, tools: tools, prompt: prompt, serverName: server.name, onOutput: onOutput)
+                }
+                let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+                guard !trimmed.isEmpty else {
+                    await onOutput?("MCP: \(server.name) returned no usable context.")
+                    continue
+                }
+                let remaining = max(0, maxTotal - totalChars)
+                let clipped = String(trimmed.prefix(remaining))
+                sections.append("### \(server.name)\n\(clipped)")
+                totalChars += clipped.count
+                await onOutput?("MCP: \(server.name) returned \(clipped.count) characters of context.")
+            } catch {
+                await onOutput?("MCP: \(server.name) unavailable — \(error.localizedDescription). Continuing without it.")
+            }
+        }
+        return sections.joined(separator: "\n\n")
+    }
+
+    private static func context7Docs(
+        client: MCPHTTPClient,
+        tools: [MCPToolInfo],
+        prompt: String,
+        requestName: String,
+        onOutput: (@MainActor (String) -> Void)? = nil
+    ) async throws -> String {
+        let lower = prompt.lowercased()
+        let libraryName = appleLibraries.first(where: { candidate in candidate.keywords.contains(where: { lower.contains($0) }) })?.name ?? "SwiftUI"
+        let taskQuery = "\(requestName) iOS SwiftUI app. \(prompt)"
+        let resolveTool = tools.first(where: { tool in
+            let name = tool.name.lowercased()
+            return name.contains("resolve") && (name.contains("library") || name.contains("id"))
+        })
+        let docsTool = tools.first(where: { tool in
+            let name = tool.name.lowercased()
+            return name.contains("docs") || name.contains("doc") || name.contains("query-docs") || name.contains("get-library")
+        }) ?? tools.first(where: { $0.name.lowercased().contains("query") })
+
+        var libraryID = explicitLibraryID(in: prompt) ?? knownLibraryID(for: libraryName)
+        if let resolveTool {
+            do {
+                let args = resolveArguments(for: resolveTool, libraryName: libraryName, query: taskQuery)
+                let resolution = try await client.callTool(resolveTool.name, arguments: args)
+                if let resolved = extractLibraryID(from: resolution) {
+                    libraryID = resolved
+                }
+                await onOutput?("MCP: Context7 resolved \(libraryName) → \(libraryID).")
+            } catch {
+                await onOutput?("MCP: Context7 could not resolve \(libraryName) (\(error.localizedDescription)); trying \(libraryID) directly.")
+            }
+        }
+        guard let docsTool else {
+            return "Context7 tools did not include a docs/query tool. Library: \(libraryID)."
+        }
+        let docsArgs = docsArguments(for: docsTool, libraryID: libraryID, query: taskQuery, libraryName: libraryName)
+        let docs = try await client.callTool(docsTool.name, arguments: docsArgs)
+        let cleaned = docs.trimmingCharacters(in: .whitespacesAndNewlines)
+        if cleaned.isEmpty { return "Context7 returned no documentation for \(libraryID)." }
+        await onOutput?("MCP: Context7 documentation ready for \(libraryID) (\(min(cleaned.count, 4_500)) characters).")
+        return String(cleaned.prefix(4_500))
+    }
+
+    private static func genericContext(
+        client: MCPHTTPClient,
+        tools: [MCPToolInfo],
+        prompt: String,
+        serverName: String,
+        onOutput: (@MainActor (String) -> Void)? = nil
+    ) async throws -> String {
+        let preferred = ["search", "query", "docs", "documentation", "context", "fetch", "lookup", "get"]
+        let ordered = tools.sorted { lhs, rhs in
+            let l = preferred.firstIndex(where: { lhs.name.lowercased().contains($0) }) ?? Int.max
+            let r = preferred.firstIndex(where: { rhs.name.lowercased().contains($0) }) ?? Int.max
+            return l < r
+        }
+        for tool in ordered {
+            let properties = tool.properties
+            guard !properties.isEmpty else { continue }
+            var args: [String: Any] = [:]
+            var coveredRequired = true
+            for key in properties.keys {
+                let lower = key.lowercased()
+                if ["query", "q", "prompt", "search", "term", "text", "input", "message"].contains(lower) {
+                    args[key] = String(prompt.prefix(500))
+                } else if ["libraryname", "library_name", "name", "topic", "subject"].contains(lower) {
+                    args[key] = "SwiftUI"
+                } else if tool.requiredKeys.contains(key) {
+                    coveredRequired = false
+                }
+            }
+            for key in tool.requiredKeys where args[key] == nil {
+                let lower = key.lowercased()
+                if ["query", "q", "prompt", "search", "text", "input"].contains(lower) {
+                    args[key] = String(prompt.prefix(500))
+                } else if ["libraryname", "library_name", "name", "topic"].contains(lower) {
+                    args[key] = "SwiftUI"
+                } else {
+                    coveredRequired = false
+                }
+            }
+            guard coveredRequired, !args.isEmpty else { continue }
+            let result = try await client.callTool(tool.name, arguments: args)
+            let cleaned = result.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !cleaned.isEmpty else { continue }
+            await onOutput?("MCP: \(serverName) called \(tool.name) — \(min(cleaned.count, 3_000)) characters.")
+            return "Tool \(tool.name):\n" + String(cleaned.prefix(3_000))
+        }
+        await onOutput?("MCP: \(serverName) has no tool that accepts a prompt automatically; it was initialized but not queried.")
+        return ""
+    }
+
+    private static func resolveArguments(for tool: MCPToolInfo, libraryName: String, query: String) -> [String: Any] {
+        let properties = tool.properties
+        var args: [String: Any] = [:]
+        if properties.isEmpty { return ["libraryName": libraryName, "query": query] }
+        for key in properties.keys {
+            switch key.lowercased() {
+            case "query", "q", "question", "prompt":
+                args[key] = query
+            case "libraryname", "library_name", "name", "package", "library":
+                args[key] = libraryName
+            default:
+                if tool.requiredKeys.contains(key), let type = (properties[key] as? [String: Any])?["type"] as? String {
+                    args[key] = type == "string" ? query : (type == "boolean" ? false : 0)
+                }
+            }
+        }
+        if args["libraryName"] == nil {
+            if properties.keys.contains(where: { $0.lowercased() == "libraryname" || $0.lowercased() == "library_name" || $0.lowercased() == "name" }) { args["libraryName"] = libraryName }
+        }
+        if args["query"] == nil {
+            if properties.keys.contains(where: { $0.lowercased() == "query" }) { args["query"] = query }
+        }
+        return args
+    }
+
+    private static func docsArguments(for tool: MCPToolInfo, libraryID: String, query: String, libraryName: String) -> [String: Any] {
+        let properties = tool.properties
+        var args: [String: Any] = [:]
+        if properties.isEmpty {
+            return ["libraryId": libraryID, "query": query, "language": "swift"]
+        }
+        for key in properties.keys {
+            switch key.lowercased() {
+            case "libraryid", "library_id", "context7compatiblelibraryid", "library", "id":
+                args[key] = libraryID
+            case "query", "q", "prompt", "topic", "question":
+                args[key] = query
+            case "language":
+                args[key] = "swift"
+            case "tokens", "token":
+                args[key] = 3000
+            case "type":
+                args[key] = "txt"
+            default:
+                if tool.requiredKeys.contains(key), let type = (properties[key] as? [String: Any])?["type"] as? String {
+                    args[key] = type == "string" ? query : (type == "boolean" ? false : 0)
+                }
+            }
+        }
+        if args.isEmpty {
+            args = ["libraryId": libraryID, "query": query]
+        }
+        return args
+    }
+
+    private static func explicitLibraryID(in prompt: String) -> String? {
+        guard let regex = try? NSRegularExpression(pattern: #"/[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+"#),
+              let match = regex.firstMatch(in: prompt, range: NSRange(prompt.startIndex..., in: prompt)),
+              let range = Range(match.range, in: prompt) else { return nil }
+        let candidate = String(prompt[range])
+        return candidate.count > 3 ? candidate : nil
+    }
+
+    private static func extractLibraryID(from text: String) -> String? {
+        let patterns = [
+            #"(?i)Context7-compatible library ID[:\s]+(/[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+)"#,
+            #"(?i)library ID[:\s]+(/[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+)"#,
+            #"(/[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+)"#,
+        ]
+        for pattern in patterns {
+            guard let regex = try? NSRegularExpression(pattern: pattern),
+                  let match = regex.firstMatch(in: text, range: NSRange(text.startIndex..., in: text)),
+                  match.numberOfRanges >= 2,
+                  let range = Range(match.range(at: 1), in: text) else { continue }
+            let candidate = String(text[range])
+            if candidate.count > 3 { return candidate }
+        }
+        return nil
+    }
+
+    private static func knownLibraryID(for name: String) -> String {
+        switch name {
+        case "SwiftUI": return "/websites/developer_apple_swiftui"
+        case "SwiftData": return "/websites/developer_apple_swiftdata"
+        case "Swift Charts": return "/websites/developer_apple_swiftui"
+        case "MapKit": return "/websites/developer_apple_mapkit"
+        case "Observation": return "/websites/developer_apple_swiftui"
+        default:
+            return "/websites/developer_apple_swiftui"
+        }
+    }
+}

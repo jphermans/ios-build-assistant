@@ -67,7 +67,7 @@ struct CreatedProject {
 struct ProjectCreator {
     var log: (String) -> Void = { _ in }
 
-    func create(_ request: NewProjectRequest, generatedFiles: [AgentFile]? = nil) throws -> CreatedProject {
+    func create(_ request: NewProjectRequest, generatedFiles: [AgentFile]? = nil, appIconPNG: Data? = nil) throws -> CreatedProject {
         let fm = FileManager.default
         if let issue = request.validationError(fileManager: fm) { throw BuildError(issue) }
         guard SetupChecker.xcodegenVersion() != nil else {
@@ -88,12 +88,19 @@ struct ProjectCreator {
             for scaffold in [codeFolder, modelsFolder, viewsFolder, componentsFolder, storeFolder, resourcesFolder] {
                 try fm.createDirectory(at: scaffold, withIntermediateDirectories: true)
             }
-            try write(templateSpec(request), to: folder.appendingPathComponent("project.yml"))
+            try write(templateSpec(request, hasIcon: appIconPNG != nil), to: folder.appendingPathComponent("project.yml"))
             try write(gitignore, to: folder.appendingPathComponent(".gitignore"))
             try write(starterApp(request), to: codeFolder.appendingPathComponent("\(request.name)App.swift"))
             try write(contentView(request), to: codeFolder.appendingPathComponent("ContentView.swift"))
             try write(assetsContents, to: assets.appendingPathComponent("Contents.json"))
             try write(accentContents, to: accent.appendingPathComponent("Contents.json"))
+            if let appIconPNG {
+                let iconSet = assets.appendingPathComponent("AppIcon.appiconset", isDirectory: true)
+                try fm.createDirectory(at: iconSet, withIntermediateDirectories: true)
+                try appIconPNG.write(to: iconSet.appendingPathComponent(AppIconGenerator.iconFileName), options: .atomic)
+                try write(AppIconGenerator.appIconSetContentsJSON(), to: iconSet.appendingPathComponent("Contents.json"))
+                log("App icon: wrote AppIcon-1024.png (1024×1024 opaque PNG, iOS 26 rules).\n")
+            }
             if let generatedFiles {
                 let root = appFolder.standardizedFileURL.path + "/"
                 for file in generatedFiles {
@@ -128,7 +135,7 @@ struct ProjectCreator {
         try text.write(to: url, atomically: true, encoding: .utf8)
     }
 
-    private func templateSpec(_ request: NewProjectRequest) -> String {
+    private func templateSpec(_ request: NewProjectRequest, hasIcon: Bool = false) -> String {
         var lines = ["name: \(request.name)", "options:"]
         if let xcodeVersion = selectedXcodeVersion() {
             lines.append("  xcodeVersion: \"\(xcodeVersion)\"")
@@ -157,7 +164,7 @@ struct ProjectCreator {
             "        TARGETED_DEVICE_FAMILY: \"\(request.devices.family)\"",
             "        SWIFT_VERSION: 5.0",
             "        ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME: AccentColor",
-            "        ASSETCATALOG_COMPILER_APPICON_NAME: \"\"",
+            "        ASSETCATALOG_COMPILER_APPICON_NAME: \(hasIcon ? "AppIcon" : "\"\"")",
             "        ENABLE_APP_INTENTS_METADATA: NO",
             "    scheme: {}",
         ]

@@ -27,11 +27,19 @@ extension Notification.Name {
     @State private var activity: String?
     @State private var agentOutput: [String] = []
     @State private var agentStartedAt: Date?
+    @State private var iconDescription = ""
+    @State private var generateIcon = false
+    @State private var paidTierPrompt: PaidTierPrompt?
+    @State private var paidTierSelection = ""
+    @State private var showingPaidTierAlert = false
+    @State private var showingPaidTierPicker = false
+    @State private var paidTierApproved = false
+    @State private var paidTierContinuation: CheckedContinuation<PaidTierOption?, Never>?
 
     private static let examplePrompt = "A modern tip calculator with bill amount, tip percentage chips, number of people and a summary card."
 
     private enum Field: Hashable {
-        case name, organization, minimum, prompt
+        case name, organization, minimum, prompt, iconDescription
     }
 
     private var request: NewProjectRequest {
@@ -39,9 +47,15 @@ extension Notification.Name {
     }
 
     private var trimmedPrompt: String { prompt.trimmingCharacters(in: .whitespacesAndNewlines) }
+    private var trimmedIconDescription: String { iconDescription.trimmingCharacters(in: .whitespacesAndNewlines) }
     private var usingAI: Bool { !trimmedPrompt.isEmpty }
     private var aiReady: Bool { aiSettings.validationError(token: aiKey) == nil }
-    private var issue: String? { request.validationError() }
+    private var iconIssue: String? {
+        guard generateIcon else { return nil }
+        if trimmedIconDescription.count < 3 { return "Describe the app icon or turn off the free icon generator." }
+        return nil
+    }
+    private var issue: String? { request.validationError() ?? iconIssue }
     private var xcodegenReady: Bool { xcodegenVersion != nil }
     private var canCreate: Bool {
         !busy && !xcodegenBusy && !checkingTools && xcodegenReady && issue == nil &&
@@ -130,6 +144,34 @@ extension Notification.Name {
         .onChange(of: devices) { errorMessage = nil }
         .onChange(of: destination) { errorMessage = nil }
         .onChange(of: prompt) { errorMessage = nil }
+        .onChange(of: iconDescription) { errorMessage = nil }
+        .onChange(of: generateIcon) { errorMessage = nil }
+        .alert("Free tiers are out of tokens", isPresented: $showingPaidTierAlert) {
+            Button("Use a paid tier…") {
+                paidTierApproved = true
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.25) {
+                    if paidTierContinuation != nil { showingPaidTierPicker = true }
+                }
+            }
+            Button("Cancel", role: .cancel) {
+                resolvePaidTier(nil)
+            }
+        } message: {
+            Text(paidTierPrompt?.reason ?? "No free model or provider with free tokens is left.")
+        }
+        .sheet(isPresented: $showingPaidTierPicker) {
+            paidTierPickerSheet
+        }
+        .onChange(of: showingPaidTierAlert) { _, showing in
+            if !showing, !paidTierApproved, paidTierContinuation != nil {
+                resolvePaidTier(nil)
+            }
+        }
+        .onChange(of: showingPaidTierPicker) { _, showing in
+            if !showing, paidTierContinuation != nil {
+                resolvePaidTier(nil)
+            }
+        }
     }
 
     private var header: some View {
@@ -201,6 +243,23 @@ extension Notification.Name {
                 .padding(.horizontal, 9)
                 .padding(.vertical, 6)
                 .background(.primary.opacity(0.04), in: RoundedRectangle(cornerRadius: 7, style: .continuous))
+
+                Divider().opacity(0.6).padding(.vertical, 1)
+                Toggle("Generate app icon with free image generator", isOn: $generateIcon)
+                    .toggleStyle(.switch)
+                    .controlSize(.small)
+                    .help("Use the free, keyless Pollinations image generator to create an iOS 26+ app icon from your description")
+                if generateIcon {
+                    fieldLabel("App icon description")
+                    TextField("e.g. a warm orange calculator with a white percent sign, minimal, no text", text: $iconDescription)
+                        .textFieldStyle(.roundedBorder)
+                        .accessibilityLabel("App icon description")
+                        .focused($focusedField, equals: .iconDescription)
+                    Text("Free image generator (Pollinations.ai, no account). Produces a 1024×1024 square, full-bleed, sRGB, opaque PNG: no text, no rounded corners, no transparency — iOS applies the squircle mask and Liquid Glass treatment.")
+                        .appFont(.caption)
+                        .foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
             }
         }
     }
@@ -713,14 +772,30 @@ extension Notification.Name {
             errorMessage = issue
             return
         }
+        if let iconIssue {
+            errorMessage = iconIssue
+            return
+        }
         let idea = trimmedPrompt
         if idea.isEmpty {
             busy = true
-            activity = "Creating project…"
+            activity = generateIcon ? "Generating app icon…" : "Creating project…"
             focusedField = nil
-            DispatchQueue.global(qos: .userInitiated).async {
-                let outcome = Result { try ProjectCreator().create(request) }
-                DispatchQueue.main.async { finish(outcome) }
+            agentOutput = []
+            agentStartedAt = Date()
+            Task {
+                do {
+                    let iconPNG = try await generateIconIfNeeded()
+                    activity = "Writing files and generating \(previewName).xcodeproj…"
+                    let created = try await Task.detached(priority: .userInitiated) {
+                        try ProjectCreator(log: { message in Task { @MainActor in appendAgentOutput(message) } })
+                            .create(request, appIconPNG: iconPNG)
+                    }.value
+                    finish(.success(created))
+                } catch {
+                    appendAgentOutput("Stopped: \(error.localizedDescription)")
+                    finish(.failure(error))
+                }
             }
             return
         }
@@ -739,17 +814,28 @@ extension Notification.Name {
         agentStartedAt = Date()
         appendAgentOutput("Starting coding agent for \(previewName)…")
         appendAgentOutput("Target folder: \(request.folder.path)")
-        activity = "Asking \(settings.provider.rawValue) to design your app…"
+        activity = "Preparing \(previewName)…"
         focusedField = nil
         Task {
             do {
-                let files = try await CodingAgent.generate(request: request, prompt: idea, settings: settings, token: key) { line in
-                    appendAgentOutput(line)
-                }
+                let iconPNG = try await generateIconIfNeeded()
+                activity = "Asking \(settings.provider.rawValue) to design your app…"
+                let files = try await CodingAgent.generate(
+                    request: request,
+                    prompt: idea,
+                    settings: settings,
+                    token: key,
+                    paidTierConsent: { prompt in
+                        await requestPaidTierConsent(prompt)
+                    },
+                    onOutput: { line in
+                        appendAgentOutput(line)
+                    }
+                )
                 appendAgentOutput("Writing \(files.count) Swift files into the scaffold folders…")
                 activity = "Writing \(files.count) Swift files and generating \(previewName).xcodeproj…"
                 let created = try await Task.detached(priority: .userInitiated) {
-                    try ProjectCreator().create(request, generatedFiles: files)
+                    try ProjectCreator().create(request, generatedFiles: files, appIconPNG: iconPNG)
                 }.value
                 appendAgentOutput("XcodeGen created \(created.project.lastPathComponent) · scheme \(created.scheme).")
                 finish(.success(created))
@@ -757,6 +843,97 @@ extension Notification.Name {
                 appendAgentOutput("Stopped: \(error.localizedDescription)")
                 finish(.failure(error))
             }
+        }
+    }
+
+    private func generateIconIfNeeded() async throws -> Data? {
+        guard generateIcon else { return nil }
+        appendAgentOutput("Generating app icon with free image generator…")
+        activity = "Generating app icon…"
+        let icon = try await AppIconGenerator.generate(description: trimmedIconDescription, appName: previewName)
+        appendAgentOutput("App icon generated — 1024×1024 opaque PNG.")
+        return icon.pngData
+    }
+
+    private func requestPaidTierConsent(_ prompt: PaidTierPrompt) async -> PaidTierOption? {
+        await withCheckedContinuation { continuation in
+            paidTierContinuation = continuation
+            paidTierSelection = prompt.options.first?.id ?? ""
+            paidTierApproved = false
+            paidTierPrompt = prompt
+            showingPaidTierAlert = true
+        }
+    }
+
+    private func resolvePaidTier(_ option: PaidTierOption?) {
+        guard let continuation = paidTierContinuation else { return }
+        paidTierContinuation = nil
+        paidTierPrompt = nil
+        paidTierApproved = false
+        paidTierSelection = ""
+        showingPaidTierAlert = false
+        showingPaidTierPicker = false
+        continuation.resume(returning: option)
+    }
+
+    @ViewBuilder private var paidTierPickerSheet: some View {
+        if let prompt = paidTierPrompt {
+            let selected = prompt.options.first(where: { $0.id == paidTierSelection })
+            VStack(alignment: .leading, spacing: 12) {
+                HStack(spacing: 8) {
+                    Image(systemName: "exclamationmark.triangle.fill")
+                        .foregroundStyle(.orange)
+                    Text("Continue with a paid tier?").appFont(.title3, weight: .bold)
+                }
+                Text("All free models and fallback providers are out of tokens. Choose which provider and model to continue with.")
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+                if !prompt.reason.isEmpty {
+                    Text(prompt.reason)
+                        .appFont(.caption)
+                        .foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .padding(8)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .background(.primary.opacity(0.04), in: RoundedRectangle(cornerRadius: 7))
+                }
+                fieldLabel("Provider and model")
+                Picker("Provider and model", selection: $paidTierSelection) {
+                    ForEach(prompt.options) { option in
+                        Text("\(option.provider.rawValue) · \(option.model)").tag(option.id)
+                    }
+                }
+                .labelsHidden()
+                .accessibilityLabel("Paid provider and model")
+                if let selected {
+                    VStack(alignment: .leading, spacing: 3) {
+                        Text("Provider: \(selected.provider.rawValue)").appFont(.callout, weight: .semibold)
+                        Text("Model: \(selected.model)").font(.system(size: 11 * appFontScale, design: .monospaced))
+                        Text("\(selected.note). This may charge your provider account or use paid credits.")
+                            .appFont(.caption)
+                            .foregroundStyle(.orange)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                    .padding(9)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .background(Color.orange.opacity(0.09), in: RoundedRectangle(cornerRadius: 7))
+                }
+                Text("This choice applies only to this generation; AI Settings and the selected default model stay unchanged.")
+                    .appFont(.caption)
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+                HStack(spacing: 10) {
+                    Spacer()
+                    Button("Cancel") { resolvePaidTier(nil) }
+                        .keyboardShortcut(.cancelAction)
+                    Button("Continue with paid model") { resolvePaidTier(selected) }
+                        .buttonStyle(.borderedProminent)
+                        .keyboardShortcut(.defaultAction)
+                        .disabled(selected == nil)
+                }
+            }
+            .padding(20)
+            .frame(width: 480)
         }
     }
 
