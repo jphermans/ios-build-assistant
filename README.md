@@ -360,6 +360,17 @@ python3 Tools/make_icon.py      # app icon (tool icon + macOS iconset)
 python3 Tools/make_banner.py    # docs/banner.png
 ```
 
+### Release preflight (run before every push)
+
+The README banner, **About** screenshot and **Help** footer all display the app version. Whenever `MARKETING_VERSION` / `CURRENT_PROJECT_VERSION` changes, regenerate the banner, recapture **About** and **Help** from the new build, update the README DMG path, and then run the check before committing or pushing:
+
+```bash
+python3 Tools/make_banner.py
+swift scripts/check_readme_versions.swift
+```
+
+The script OCR-verifies that `docs/banner.png`, `docs/screenshots/about.png` and `docs/screenshots/help.png` show the version and build from `project.yml`, that the `AppWindows.swift` fallbacks match, and that the README references the matching DMG filename.
+
 ---
 
 ## 🧪 Tests & headless checks
@@ -445,6 +456,7 @@ Tools/
   make_banner.py      reproducible README banner generator
 scripts/
   make_dmg.sh         Release build + DMG packaging
+  check_readme_versions.swift  pre-push OCR check of version-bearing README images/docs
 docs/
   banner.png
   screenshots/
