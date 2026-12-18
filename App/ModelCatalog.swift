@@ -90,7 +90,7 @@ enum ModelCatalog {
         case .cerebras:
             return ["llama-3.3-70b", "gpt-oss-120b", "qwen-3-32b"]
         case .sambaNova:
-            return ["GLM-5.3", "gpt-4.1", "MiniMax-M3.1-Flash", "gemma-4-31B-it"]
+            return ["GLM-5.3", "gpt-oss-120b", "MiniMax-M3.1-Flash", "gemma-4-31B-it"]
         case .fireworks:
             return ["accounts/fireworks/models/deepseek-v3", "accounts/fireworks/models/llama-v3p3-70b-instruct"]
         case .nebius:
