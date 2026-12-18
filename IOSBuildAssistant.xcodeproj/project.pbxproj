@@ -30,6 +30,7 @@
 		ABFE27A0CAA741BF73E2140C /* AppRouter.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7C57F26DD1D456807E8F8747 /* AppRouter.swift */; };
 		B4B83D7290D919F90329C0D0 /* AgentIcon.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7EDBFD7856F595DE54F0164F /* AgentIcon.swift */; };
 		BA2C8CDBDA5AD82332212036 /* BuilderView.swift in Sources */ = {isa = PBXBuildFile; fileRef = DDF43522C50B21EF9A81663C /* BuilderView.swift */; };
+		C2110C76C9DAB3DE74F731D1 /* AboutHero.png in Resources */ = {isa = PBXBuildFile; fileRef = E97D447D13AA8DC7E5F75DEE /* AboutHero.png */; };
 		D27EF5FFFD3774A9B878131A /* ProjectDraft.swift in Sources */ = {isa = PBXBuildFile; fileRef = BB1876D39F5159B8C76EB7DF /* ProjectDraft.swift */; };
 		D4195F62E2678010A0A15E24 /* Appearance.swift in Sources */ = {isa = PBXBuildFile; fileRef = A798E7EB02DC1196BCB05EEC /* Appearance.swift */; };
 		D43BF2E7D2D857135A99B221 /* Pipeline.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1ABB0EF219330222F29B9DF3 /* Pipeline.swift */; };
@@ -75,12 +76,14 @@
 		D86692E525134FE531815473 /* ProjectFileLoader.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ProjectFileLoader.swift; sourceTree = "<group>"; };
 		DD9B7B9D230C43111E7EF201 /* AppFont.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppFont.swift; sourceTree = "<group>"; };
 		DDF43522C50B21EF9A81663C /* BuilderView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BuilderView.swift; sourceTree = "<group>"; };
+		E97D447D13AA8DC7E5F75DEE /* AboutHero.png */ = {isa = PBXFileReference; lastKnownFileType = image.png; path = AboutHero.png; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXGroup section */
 		1B4162866DA28A94275B8589 /* Resources */ = {
 			isa = PBXGroup;
 			children = (
+				E97D447D13AA8DC7E5F75DEE /* AboutHero.png */,
 				6E4579C0A9A020295DB693B3 /* Assets.xcassets */,
 				CFAC82557BC6EFED120AC2F9 /* DefaultAppIcon.png */,
 			);
@@ -197,6 +200,7 @@
 			isa = PBXResourcesBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
+				C2110C76C9DAB3DE74F731D1 /* AboutHero.png in Resources */,
 				74B8CEB053880EB3C786471D /* Assets.xcassets in Resources */,
 				2475AEA5BB40BBE87099F7A0 /* DefaultAppIcon.png in Resources */,
 			);
@@ -251,7 +255,7 @@
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
 				ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME = AccentColor;
 				COMBINE_HIDPI_IMAGES = YES;
-				CURRENT_PROJECT_VERSION = 22;
+				CURRENT_PROJECT_VERSION = 23;
 				ENABLE_APP_INTENTS_METADATA = NO;
 				ENABLE_APP_SANDBOX = NO;
 				GENERATE_INFOPLIST_FILE = YES;
@@ -263,7 +267,7 @@
 					"$(inherited)",
 					"@executable_path/../Frameworks",
 				);
-				MARKETING_VERSION = 0.12.0;
+				MARKETING_VERSION = 0.13.0;
 				PRODUCT_BUNDLE_IDENTIFIER = io.jphsystems.IOSBuildAssistant;
 				PRODUCT_NAME = "iOS Build Assistant";
 				SDKROOT = macosx;
@@ -340,7 +344,7 @@
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
 				ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME = AccentColor;
 				COMBINE_HIDPI_IMAGES = YES;
-				CURRENT_PROJECT_VERSION = 22;
+				CURRENT_PROJECT_VERSION = 23;
 				ENABLE_APP_INTENTS_METADATA = NO;
 				ENABLE_APP_SANDBOX = NO;
 				GENERATE_INFOPLIST_FILE = YES;
@@ -352,7 +356,7 @@
 					"$(inherited)",
 					"@executable_path/../Frameworks",
 				);
-				MARKETING_VERSION = 0.12.0;
+				MARKETING_VERSION = 0.13.0;
 				PRODUCT_BUNDLE_IDENTIFIER = io.jphsystems.IOSBuildAssistant;
 				PRODUCT_NAME = "iOS Build Assistant";
 				SDKROOT = macosx;

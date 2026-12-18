@@ -10,8 +10,8 @@ enum AppWindowMetrics {
 }
 
 enum AppWindows {
-    static let marketingVersion = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "0.12.0"
-    static let buildNumber = Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? "22"
+    static let marketingVersion = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "0.13.0"
+    static let buildNumber = Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? "23"
 
     @MainActor private static func focusMainWindow() {
         NSApp.activate(ignoringOtherApps: true)
@@ -73,7 +73,22 @@ struct AboutView: View {
                 Text("JPHsystems").appFont(.headline)
                 Text("Made for developers who build from the terminal.").appFont(.callout).foregroundStyle(.secondary)
             }.accessibilityElement(children: .combine)
-            Spacer(minLength: 0)
+            if let hero = aboutHeroImage {
+                Image(nsImage: hero)
+                    .resizable()
+                    .scaledToFit()
+                    .clipShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 18, style: .continuous)
+                            .strokeBorder(.primary.opacity(0.12), lineWidth: 1)
+                    )
+                    .shadow(color: .black.opacity(0.28), radius: 18, x: 0, y: 8)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    .padding(.vertical, 4)
+                    .accessibilityLabel("Futuristic iOS Build Assistant artwork")
+            } else {
+                Spacer(minLength: 0)
+            }
             HStack {
                 Text("© 2026 JPHsystems").appFont(.caption).foregroundStyle(.secondary)
                 Spacer()
@@ -82,5 +97,10 @@ struct AboutView: View {
         }
         .padding(24)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
+    }
+
+    private var aboutHeroImage: NSImage? {
+        guard let url = Bundle.main.url(forResource: "AboutHero", withExtension: "png") else { return nil }
+        return NSImage(contentsOf: url)
     }
 }

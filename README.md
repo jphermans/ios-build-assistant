@@ -91,7 +91,7 @@ That is macOS quarantine, not a corrupted app. After dragging **iOS Build Assist
 - **Signing from Xcode settings:** Team IDs are read from Xcode’s saved Accounts teams and installed provisioning profiles when available, and Manual signing lists installed Xcode profiles — so signing can be configured without opening Xcode.
 - **One-click HelloWorld example:** **HelloWorld example** fills the app name `HelloWorld`, a short Hello World prompt, the app icon description and turns on the free icon generator — a standard low-token demo ready for the AI builder.
 - **Live agent output:** while the agent works, an animated sparkle icon and an **Agent output** log show each step — provider/model, request, response size and time, validation results, file list, writes and XcodeGen — with a running timer.
-- **Compiler + AI in About:** the About page states that the app is both a compiler workbench and an AI app builder.
+- **Compiler + AI in About:** the About page states that the app is both a compiler workbench and an AI app builder, with the futuristic robot-and-Xcode artwork (`App/Resources/AboutHero.png`) fitted under the credits text.
 - Opens `.xcodeproj` or `.xcworkspace`, or loads an `.iosproject` project file — creating the scaffold and Xcode project (or regenerating only a missing `.xcodeproj` from `project.yml`) when no Xcode project exists — or scans a folder for projects and `.iosproject` files.
 - Lists shared schemes with `xcodebuild -list -json`.
 - Supports **iPhone**, **iPad** and **Simulator** destinations.
@@ -210,9 +210,9 @@ The demo app uses five SwiftUI files — `App/ContentView.swift`, `Models/Greeti
 </p>
 
 <p align="center">
-  <img src="docs/screenshots/about.png" alt="About iOS Build Assistant showing Compiler + AI app builder and version" width="360">
+  <img src="docs/screenshots/about.png" alt="About iOS Build Assistant showing Compiler + AI app builder, version and futuristic robot artwork" width="360">
   <br>
-  <sub>About makes it clear this is a compiler workbench <b>and</b> an AI app builder.</sub>
+  <sub>About makes it clear this is a compiler workbench <b>and</b> an AI app builder, with the robot-at-Xcode artwork under the credits.</sub>
 </p>
 
 ---
@@ -421,7 +421,7 @@ The built app is at `.build/Build/Products/Release/iOS Build Assistant.app`. You
 The script regenerates the project, builds a universal Release app, verifies the ad-hoc signature, stages the app with an Applications symlink and volume icon, and creates and verifies:
 
 ```text
-dist/iOS-Build-Assistant-0.12.0.dmg
+dist/iOS-Build-Assistant-0.13.0.dmg
 ```
 
 ### Regenerate artwork
@@ -540,6 +540,7 @@ App/
   AppFont.swift       scalable app font styles used across every view
   ProjectCreator.swift scaffold template, validation and XcodeGen run
   Resources/DefaultAppIcon.png bundled fallback 1024×1024 app icon used when no custom icon is supplied
+  Resources/AboutHero.png futuristic About page artwork shown under the credits text
   ProjectDraft.swift  .iosproject save/load model (fields, icon preview, skills/MCP/AI snapshots, schema validation) and continuous autosave store
   ProjectFileLoader.swift opens .xcodeproj/.xcworkspace or materializes a missing Xcode project from an .iosproject file
   AIProvider.swift    provider catalog, AI settings store, token file, HTTP client
