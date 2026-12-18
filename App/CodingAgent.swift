@@ -30,10 +30,6 @@ struct AgentFile: Codable, Equatable {
     }
 }
 
-private struct AgentDraft: Codable {
-    let files: [AgentFile]
-}
-
 enum CodingAgent {
     private static let maxFiles = 16
     private static let maxTotalBytes = 200_000
@@ -78,42 +74,394 @@ enum CodingAgent {
             } catch {
                 lastFailure = error.localizedDescription
                 await onOutput?("Response rejected: \(lastFailure)")
+                await onOutput?("Response preview: \(responsePreview(raw))")
                 guard attempt == 0 else { break }
                 messages.append(AgentMessage(role: .assistant, content: String(raw.prefix(60_000))))
-                messages.append(AgentMessage(role: .user, content: "That response could not be used: \(lastFailure)\nReturn only a valid JSON object with a \"files\" array of {\"path\":\"...\",\"contents\":\"...\"} objects. Fix the issue and do not include Markdown fences or commentary."))
+                messages.append(AgentMessage(role: .user, content: correctionPrompt(failure: lastFailure, appName: request.name)))
             }
         }
         throw AgentError.invalidResponse("The model did not return usable app files. \(lastFailure)")
     }
 
     static func parseFiles(_ raw: String, appName: String) throws -> [AgentFile] {
+        if let files = parseFileBlocks(raw), !files.isEmpty {
+            return try validate(files, appName: appName)
+        }
+        if let files = parseMarkdownFiles(raw), !files.isEmpty {
+            return try validate(files, appName: appName)
+        }
+        let files = try parseJSONFiles(raw)
+        return try validate(files, appName: appName)
+    }
+
+    // MARK: - Delimited file blocks
+
+    private static func parseFileBlocks(_ raw: String) -> [AgentFile]? {
+        let lines = raw.components(separatedBy: .newlines)
+        var files: [AgentFile] = []
+        var currentPath: String?
+        var buffer: [String] = []
+        var foundMarker = false
+
+        func flush() {
+            guard let path = currentPath else { return }
+            files.append(AgentFile(path: normalizedPath(path), contents: cleanBlock(buffer)))
+            currentPath = nil
+            buffer = []
+        }
+
+        for line in lines {
+            let trimmed = line.trimmingCharacters(in: .whitespaces)
+            if let path = blockStartPath(trimmed) {
+                foundMarker = true
+                if currentPath != nil { flush() }
+                currentPath = path
+                buffer = []
+                continue
+            }
+            if isBlockEnd(trimmed) {
+                if currentPath != nil { flush() }
+                continue
+            }
+            if currentPath != nil { buffer.append(line) }
+        }
+        if currentPath != nil { flush() }
+        return foundMarker && !files.isEmpty ? files : nil
+    }
+
+    private static func blockStartPath(_ line: String) -> String? {
+        let upper = line.uppercased()
+        if upper.hasPrefix("===FILE:") || upper.hasPrefix("=== FILE:") {
+            var rest = line
+            if let colon = rest.firstIndex(of: ":") { rest = String(rest[rest.index(after: colon)...]) }
+            rest = rest.trimmingCharacters(in: .whitespaces)
+            if rest.hasSuffix("===") { rest = String(rest.dropLast(3)) }
+            return rest.trimmingCharacters(in: CharacterSet(charactersIn: " `\"'"))
+        }
+        if upper.hasPrefix("<FILE ") && line.hasSuffix(">") {
+            if let range = line.range(of: #"path\s*=\s*"([^"]+)""#, options: [.regularExpression, .caseInsensitive]) {
+                let match = String(line[range])
+                if let open = match.firstIndex(of: "\""), let close = match.lastIndex(of: "\""), open < close {
+                    return String(match[match.index(after: open)..<close]).trimmingCharacters(in: .whitespaces)
+                }
+            }
+        }
+        return nil
+    }
+
+    private static func isBlockEnd(_ line: String) -> Bool {
+        let upper = line.uppercased().replacingOccurrences(of: " ", with: "")
+        return upper == "===ENDFILE===" || upper == "===END===" || upper == "</FILE>"
+    }
+
+    private static func cleanBlock(_ lines: [String]) -> String {
+        var body = lines
+        while let first = body.first, first.trimmingCharacters(in: .whitespaces).isEmpty { body.removeFirst() }
+        while let last = body.last, last.trimmingCharacters(in: .whitespaces).isEmpty { body.removeLast() }
+        if let first = body.first?.trimmingCharacters(in: .whitespaces),
+           let last = body.last?.trimmingCharacters(in: .whitespaces),
+           first.hasPrefix("```"), last.hasPrefix("```"), body.count >= 2 {
+            body.removeFirst()
+            body.removeLast()
+            while let first = body.first, first.trimmingCharacters(in: .whitespaces).isEmpty { body.removeFirst() }
+            while let last = body.last, last.trimmingCharacters(in: .whitespaces).isEmpty { body.removeLast() }
+        }
+        return body.joined(separator: "\n")
+    }
+
+    // MARK: - Markdown code fences fallback
+
+    private static func parseMarkdownFiles(_ raw: String) -> [AgentFile]? {
+        let lines = raw.components(separatedBy: .newlines)
+        var files: [AgentFile] = []
+        var currentPath: String?
+        var inFence = false
+        var buffer: [String] = []
+
+        func finishFence() {
+            var body = buffer
+            if currentPath == nil {
+                if let firstIndex = body.firstIndex(where: { !$0.trimmingCharacters(in: .whitespaces).isEmpty }),
+                   let path = swiftCommentPath(body[firstIndex]) {
+                    currentPath = path
+                    body.remove(at: firstIndex)
+                }
+            }
+            if let path = currentPath {
+                let cleaned = cleanBlock(body)
+                if !cleaned.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                    files.append(AgentFile(path: normalizedPath(path), contents: cleaned))
+                }
+            }
+            currentPath = nil
+            buffer = []
+            inFence = false
+        }
+
+        for line in lines {
+            let trimmed = line.trimmingCharacters(in: .whitespaces)
+            if trimmed.hasPrefix("```") {
+                if inFence {
+                    finishFence()
+                } else {
+                    inFence = true
+                    buffer = []
+                    let info = String(trimmed.dropFirst(3)).trimmingCharacters(in: .whitespaces)
+                    if let path = pathFromFenceInfo(info) { currentPath = path }
+                }
+                continue
+            }
+            if inFence {
+                buffer.append(line)
+                continue
+            }
+            if let path = markdownPathHeader(trimmed) {
+                currentPath = path
+            }
+        }
+        if inFence { finishFence() }
+        return files.isEmpty ? nil : files
+    }
+
+    private static func pathFromFenceInfo(_ info: String) -> String? {
+        for token in info.split(whereSeparator: { $0.isWhitespace || $0 == "\"" || $0 == "'" || $0 == "`" || $0 == "," }) {
+            let candidate = String(token).trimmingCharacters(in: CharacterSet(charactersIn: "`\"'"))
+            if candidate.hasSuffix(".swift"), candidate.contains("/") {
+                return normalizedPath(candidate)
+            }
+        }
+        return nil
+    }
+
+    private static func swiftCommentPath(_ line: String) -> String? {
+        let trimmed = line.trimmingCharacters(in: .whitespaces)
+        guard trimmed.hasPrefix("//") || trimmed.hasPrefix("/*") else { return nil }
+        let body = trimmed.drop(while: { $0 == "/" || $0 == "*" || $0 == " " })
+        let candidate = body.trimmingCharacters(in: CharacterSet(charactersIn: " */\t"))
+        return candidate.hasSuffix(".swift") && candidate.contains("/") ? normalizedPath(candidate) : nil
+    }
+
+    private static func markdownPathHeader(_ line: String) -> String? {
+        guard !line.isEmpty, line.contains(".swift") else { return nil }
+        let patterns = [
+            #"^\s*(?:#{1,6}\s*)?(?:[-*]\s+)?(?:file(?:name)?|path)\s*:\s*[`"'*_]*((?:[A-Za-z0-9_.+\-]+/)+[A-Za-z0-9_.+\-]+\.swift)[`"'*_]*"#,
+            #"^\s*(?:#{1,6}\s*)?(?:[-*]\s+)?[`"'*_]*((?:[A-Za-z0-9_.+\-]+/)+[A-Za-z0-9_.+\-]+\.swift)[`"'*_]*(?:\s*(?:—|–|-|:).*)?$"#,
+        ]
+        for pattern in patterns {
+            guard let regex = try? NSRegularExpression(pattern: pattern, options: [.caseInsensitive]) else { continue }
+            let range = NSRange(line.startIndex..<line.endIndex, in: line)
+            if let match = regex.firstMatch(in: line, range: range),
+               match.numberOfRanges > 1,
+               let pathRange = Range(match.range(at: 1), in: line) {
+                return normalizedPath(String(line[pathRange]))
+            }
+        }
+        return nil
+    }
+
+    // MARK: - JSON fallback
+
+    private static func parseJSONFiles(_ raw: String) throws -> [AgentFile] {
+        let candidates = jsonCandidates(from: raw)
+        guard !candidates.isEmpty else {
+            throw AgentError.invalidResponse("The response contained neither file blocks nor a JSON object.")
+        }
+        var lastDetail = ""
+        for text in candidates {
+            guard let data = text.data(using: .utf8) else { continue }
+            do {
+                let object = try JSONSerialization.jsonObject(with: data, options: [.fragmentsAllowed])
+                return try filesFromJSON(object)
+            } catch let error as AgentError {
+                lastDetail = error.localizedDescription
+            } catch {
+                let ns = error as NSError
+                let debug = (ns.userInfo["NSDebugDescription"] as? String) ?? ns.localizedDescription
+                lastDetail = debug
+            }
+        }
+        var message = "The response was not valid JSON in the expected shape. \(lastDetail)"
+        if lastDetail.localizedCaseInsensitiveContains("unexpected end of file") {
+            message += " The response looks cut off — the model may have run out of output tokens."
+        }
+        throw AgentError.invalidResponse(message)
+    }
+
+    private static func jsonCandidates(from raw: String) -> [String] {
         let cleaned = stripFences(raw)
-        guard let start = cleaned.firstIndex(of: "{"), let end = cleaned.lastIndex(of: "}"), start < end else {
-            throw AgentError.invalidResponse("The response did not contain a JSON object.")
+        var bases: [String] = []
+        if let balanced = balancedJSON(from: cleaned) { bases.append(balanced) }
+        if let start = cleaned.firstIndex(where: { $0 == "{" || $0 == "[" }),
+           let end = cleaned.lastIndex(where: { $0 == "}" || $0 == "]" }), start < end {
+            let naive = String(cleaned[start...end])
+            if !bases.contains(naive) { bases.append(naive) }
         }
-        let data = Data(cleaned[start...end].utf8)
-        let draft: AgentDraft
-        do {
-            draft = try JSONDecoder().decode(AgentDraft.self, from: data)
-        } catch {
-            throw AgentError.invalidResponse("The response was not valid JSON in the expected shape.")
+        // If prose contains braces before the real object, anchor on a "files" key.
+        if let regex = try? NSRegularExpression(pattern: #""[Ff]iles"\s*:"#),
+           let filesKey = regex.firstMatch(in: cleaned, range: NSRange(cleaned.startIndex..<cleaned.endIndex, in: cleaned)),
+           let keyRange = Range(filesKey.range, in: cleaned) {
+            let prefix = cleaned[..<keyRange.lowerBound]
+            if let brace = prefix.lastIndex(of: "{") {
+                let tail = String(cleaned[brace...])
+                if let balanced = balancedJSON(from: tail), !bases.contains(balanced) { bases.append(balanced) }
+            }
         }
-        guard !draft.files.isEmpty else {
+        var results: [String] = []
+        for base in bases {
+            let sanitized = sanitizeJSONStrings(base)
+            let trimmedCommas = removeTrailingCommas(sanitized)
+            for variant in [base, sanitized, trimmedCommas] where !results.contains(variant) {
+                results.append(variant)
+            }
+        }
+        return results
+    }
+
+    private static func balancedJSON(from text: String) -> String? {
+        guard let start = text.firstIndex(where: { $0 == "{" || $0 == "[" }) else { return nil }
+        var stack: [Character] = []
+        var inString = false
+        var escaped = false
+        var index = start
+        while index < text.endIndex {
+            let ch = text[index]
+            if inString {
+                if escaped { escaped = false }
+                else if ch == "\\" { escaped = true }
+                else if ch == "\"" { inString = false }
+            } else if ch == "\"" {
+                inString = true
+            } else if ch == "{" {
+                stack.append("}")
+            } else if ch == "[" {
+                stack.append("]")
+            } else if ch == "}" || ch == "]" {
+                if stack.last == ch {
+                    stack.removeLast()
+                    if stack.isEmpty { return String(text[start...index]) }
+                } else {
+                    return nil
+                }
+            }
+            index = text.index(after: index)
+        }
+        return nil
+    }
+
+    private static func sanitizeJSONStrings(_ text: String) -> String {
+        var out = ""
+        var inString = false
+        var escaped = false
+        for scalar in text.unicodeScalars {
+            if inString {
+                if escaped {
+                    out.unicodeScalars.append(scalar)
+                    escaped = false
+                } else if scalar == "\\" {
+                    out.unicodeScalars.append(scalar)
+                    escaped = true
+                } else if scalar == "\"" {
+                    out.unicodeScalars.append(scalar)
+                    inString = false
+                } else if scalar == "\n" {
+                    out += "\\n"
+                } else if scalar == "\r" {
+                    out += "\\r"
+                } else if scalar == "\t" {
+                    out += "\\t"
+                } else if scalar.value < 0x20 {
+                    out += String(format: "\\u%04x", scalar.value)
+                } else {
+                    out.unicodeScalars.append(scalar)
+                }
+            } else {
+                out.unicodeScalars.append(scalar)
+                if scalar == "\"" { inString = true }
+            }
+        }
+        return out
+    }
+
+    private static func removeTrailingCommas(_ text: String) -> String {
+        guard let regex = try? NSRegularExpression(pattern: #",(\s*[}\]])"#) else { return text }
+        let range = NSRange(text.startIndex..<text.endIndex, in: text)
+        return regex.stringByReplacingMatches(in: text, range: range, withTemplate: "$1")
+    }
+
+    private static func filesFromJSON(_ object: Any) throws -> [AgentFile] {
+        if let dict = object as? [String: Any] {
+            if let value = dict["files"] ?? dict["Files"] {
+                if let array = value as? [Any] { return try parseJSONArray(array) }
+                if let map = value as? [String: Any] { return try parseJSONMap(map) }
+                throw AgentError.invalidResponse("The \"files\" value was not an array or object.")
+            }
+            let mapped = try parseJSONMap(dict)
+            if !mapped.isEmpty { return mapped }
+            let keys = dict.keys.sorted().prefix(6).joined(separator: ", ")
+            throw AgentError.invalidResponse("The JSON did not contain a \"files\" array (found keys: \(keys)).")
+        }
+        if let array = object as? [Any] {
+            return try parseJSONArray(array)
+        }
+        throw AgentError.invalidResponse("The JSON was not an object with a \"files\" array.")
+    }
+
+    private static func parseJSONArray(_ array: [Any]) throws -> [AgentFile] {
+        guard !array.isEmpty else { return [] }
+        var files: [AgentFile] = []
+        for item in array {
+            guard let object = item as? [String: Any] else {
+                throw AgentError.invalidResponse("A JSON file entry was not an object.")
+            }
+            let path = (object["path"] ?? object["file"] ?? object["filename"] ?? object["filePath"] ?? object["name"]) as? String
+            let contents = (object["contents"] ?? object["content"] ?? object["code"] ?? object["source"] ?? object["text"]) as? String
+            guard let path, let contents else {
+                let keys = object.keys.sorted().joined(separator: ", ")
+                throw AgentError.invalidResponse("A JSON file entry needs \"path\" and \"contents\" (found keys: \(keys)).")
+            }
+            files.append(AgentFile(path: normalizedPath(path), contents: contents))
+        }
+        return files
+    }
+
+    private static func parseJSONMap(_ dict: [String: Any]) throws -> [AgentFile] {
+        var files: [AgentFile] = []
+        for key in dict.keys.sorted() {
+            let path = normalizedPath(key)
+            guard path.hasSuffix(".swift") || path.contains("/") else { continue }
+            guard let value = dict[key] else { continue }
+            if let contents = value as? String {
+                files.append(AgentFile(path: path, contents: contents))
+            } else if let object = value as? [String: Any],
+                      let contents = (object["contents"] ?? object["content"] ?? object["code"] ?? object["source"] ?? object["text"]) as? String {
+                files.append(AgentFile(path: path, contents: contents))
+            }
+        }
+        return files
+    }
+
+    // MARK: - Validation
+
+    private static func validate(_ rawFiles: [AgentFile], appName: String) throws -> [AgentFile] {
+        guard !rawFiles.isEmpty else {
             throw AgentError.invalidResponse("The model returned no files.")
         }
-        guard draft.files.count <= maxFiles else {
+        guard rawFiles.count <= maxFiles else {
             throw AgentError.invalidResponse("The model returned more than \(maxFiles) files.")
         }
-        guard draft.files.count >= 4 else {
-            throw AgentError.invalidResponse("The model returned only \(draft.files.count) file(s); a real app needs App/ContentView plus separate model, view, component and/or store files.")
+        guard rawFiles.count >= 4 else {
+            throw AgentError.invalidResponse("The model returned only \(rawFiles.count) file(s); a real app needs App/ContentView plus separate model, view, component and/or store files.")
         }
         let folderPrefixes = ["Models/", "Views/", "Components/", "Store/"]
         var seen = Set<String>()
         var files: [AgentFile] = []
         var totalBytes = 0
-        for file in draft.files {
-            let path = file.path.trimmingCharacters(in: .whitespacesAndNewlines)
-            guard !path.isEmpty, !path.hasPrefix("/"), !path.hasPrefix("~"), !path.contains("\\") else {
+        for file in rawFiles {
+            let path = normalizedPath(file.path)
+            guard !path.isEmpty else {
+                throw AgentError.invalidResponse("The model returned a file with an empty path.")
+            }
+            guard !path.hasPrefix("/"), !path.hasPrefix("~"), !path.contains("\\") else {
                 throw AgentError.invalidResponse("The model returned an unsafe file path: \(path).")
             }
             let components = path.split(separator: "/", omittingEmptySubsequences: false).map(String.init)
@@ -154,6 +502,13 @@ enum CodingAgent {
         return files
     }
 
+    private static func normalizedPath(_ raw: String) -> String {
+        var path = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        path = path.trimmingCharacters(in: CharacterSet(charactersIn: "`\"'"))
+        if path.hasPrefix("./") { path = String(path.dropFirst(2)) }
+        return path
+    }
+
     private static func stripFences(_ raw: String) -> String {
         let lines = raw.components(separatedBy: .newlines)
         if let open = lines.firstIndex(where: { $0.trimmingCharacters(in: .whitespaces).hasPrefix("```") }),
@@ -162,6 +517,27 @@ enum CodingAgent {
             if block.contains("{") { return block }
         }
         return raw
+    }
+
+    private static func responsePreview(_ raw: String) -> String {
+        let collapsed = raw.split(whereSeparator: { $0.isWhitespace }).joined(separator: " ")
+        let preview = String(collapsed.prefix(180))
+        return preview.isEmpty ? "(empty response)" : preview + (collapsed.count > 180 ? "…" : "")
+    }
+
+    private static func correctionPrompt(failure: String, appName: String) -> String {
+        """
+        That response could not be used: \(failure)
+        Reply again with ONLY the complete app files in this exact plain-text format. Do not use JSON, do not wrap anything in Markdown fences, and do not add commentary outside the blocks:
+        ===FILE: App/ContentView.swift===
+        import SwiftUI
+        ...raw Swift source...
+        ===END FILE===
+        ===FILE: Models/Example.swift===
+        ...raw Swift source...
+        ===END FILE===
+        Each file must start with a line exactly `===FILE: <relative path>===` and end with `===END FILE===`. Write raw Swift source inside each block without escaping quotes or newlines. Include App/ContentView.swift, at least 4 files in total using Models/, Views/, Components/ or Store/, and never include App/\(appName)App.swift or any @main entry point.
+        """
     }
 
     private static func systemPrompt(for request: NewProjectRequest) -> String {
@@ -174,8 +550,19 @@ enum CodingAgent {
         - Minimum iOS: \(request.minimum)
         - Device support: \(request.devices.rawValue)
 
-        Return ONLY one valid JSON object, with no Markdown fences and no commentary, in this exact shape:
-        {"files":[{"path":"App/ContentView.swift","contents":"import SwiftUI\\n..."}]}
+        Return ONLY plain-text file blocks, with no JSON, no Markdown fences and no commentary outside the blocks, in this exact format:
+        ===FILE: App/ContentView.swift===
+        import SwiftUI
+        ...raw Swift source...
+        ===END FILE===
+        ===FILE: Models/<Domain>.swift===
+        ...raw Swift source...
+        ===END FILE===
+
+        Format rules:
+        - Every file starts with a line exactly `===FILE: <relative path>===` and ends with `===END FILE===`.
+        - Write raw Swift source inside each block exactly as it should be saved. Do not escape quotes or newlines and do not wrap the source in Markdown fences.
+        - Use paths relative to the app source root (the folder containing App/, Models/, Views/, Components/, Store/), no `..`, and only `.swift` files.
 
         The generated project already has this exact scaffold:
         <AppName>/
@@ -189,11 +576,10 @@ enum CodingAgent {
 
         Structure — make this a real multi-file app that uses the scaffold folders, NOT one big ContentView:
         - App/ContentView.swift is required and must define `struct ContentView: View` with a `var body: some View`. Keep it as the root/navigation coordinator and compose the other files.
-        - Return at least 5 Swift files (up to 12), using the scaffold folders as appropriate. For a typical app: App/ContentView.swift, Models/<Domain>.swift, Store/<Domain>Store.swift, Views/<Feature>View.swift, Components/<Thing>Row.swift — split into more files when the feature set is larger.
+        - Return 5 to 8 Swift files (up to 8), using the scaffold folders as appropriate. Keep the app compact and focused so it stays reliable and low-token. For a typical app: App/ContentView.swift, Models/<Domain>.swift, Store/<Domain>Store.swift, Views/<Feature>View.swift, Components/<Thing>Row.swift — split into more files when the feature set is larger.
         - Put model types in Models/, screens in Views/, reusable subviews in Components/, and @Observable state holders in Store/. You may add a clearly named subfolder inside Views/ or Components/ for larger features (e.g. Views/Settings/PreferencesView.swift).
         - Split large views into small subviews in separate files so no single file holds the whole app.
         - Do NOT include `App/\(request.name)App.swift` and do NOT include any `@main` entry point; the app supplies the entry point.
-        - Use paths relative to the app source root (the folder containing App/, Models/, Views/, Components/, Store/), no `..`, and only `.swift` files.
 
         Use the latest, clean code for iOS 18 and Swift 5 language mode:
         - Prefer modern SwiftUI: `@Observable` (with `import Observation`) for shared state, `@State` to own it and `@Bindable` for bindings, `NavigationStack` / `NavigationDestination` / `.sheet(item:)`, `.task`, `ContentUnavailableView`, `LazyVStack` / `LazyVGrid`, `Form` / `Section`, `LabeledContent`, `Chart` only if it clearly improves the app. Avoid deprecated `ObservableObject` / `@Published` (use `@Observable`), `NavigationView`, and legacy APIs where a modern equivalent exists.
@@ -202,7 +588,6 @@ enum CodingAgent {
         - Keep the app local and offline. Do not use permissions or services such as camera, photos, location, notifications, contacts, microphone, health, or Bluetooth.
         - Avoid unavailable APIs, placeholder TODOs, force unwraps and runtime crashes. Handle empty states and user input carefully.
         - Make the UI polished and genuinely useful: clear hierarchy, generous spacing, system colours/materials, rounded cards, accessible labels and sensible state.
-        - Properly escape newlines and quotes so the entire response is valid JSON.
         """
     }
 }

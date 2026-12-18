@@ -196,7 +196,7 @@ MyApp/
         └── Assets.xcassets/     # AccentColor
 ```
 
-With **Create with AI**, the agent returns a root `App/ContentView.swift` plus separate files in `Models/`, `Views/`, `Components/` and `Store/` using modern iOS 18 SwiftUI (`@Observable`, `@State`/`@Bindable`, `NavigationStack`, `ContentUnavailableView`, etc.). The app validates every path (Swift files only, no traversal, no second `@main`, at least four files and uses the scaffold folders), writes the files, runs `xcodegen generate` and loads the new project. If the model’s first response is unusable, it retries once with a correction message. AI-generated code is model output — review it and build it in Build & Install.
+With **Create with AI**, the agent returns a root `App/ContentView.swift` plus separate files in `Models/`, `Views/`, `Components/` and `Store/` using modern iOS 18 SwiftUI (`@Observable`, `@State`/`@Bindable`, `NavigationStack`, `ContentUnavailableView`, etc.). The model is asked for plain-text `===FILE: path===` / `===END FILE===` blocks rather than JSON, so Swift quotes and newlines need no escaping. The parser also accepts fenced Markdown file sections and JSON (with control-character, trailing-comma, alternate-key and fenced/prose repairs) as fallbacks. The app validates every path (Swift files only, no traversal, no second `@main`, at least four files and uses the scaffold folders), writes the files, runs `xcodegen generate` and loads the new project. If a response is still unusable, the Agent output records the detailed reason and a short preview, then retries once with a correction prompt requesting the file-block format. AI-generated code is model output — review it and build it in Build & Install.
 
 The plain starter begins at version `0.1.0` (build 1). **Create Project** writes the scaffold, `project.yml` and `.gitignore`, runs `xcodegen generate`, creates a shared scheme, closes the window and loads the new `.xcodeproj` into Build & Install.
 
@@ -322,7 +322,7 @@ The built app is at `.build/Build/Products/Release/iOS Build Assistant.app`. You
 The script regenerates the project, builds a universal Release app, verifies the ad-hoc signature, stages the app with an Applications symlink and volume icon, and creates and verifies:
 
 ```text
-dist/iOS-Build-Assistant-0.3.3.dmg
+dist/iOS-Build-Assistant-0.3.4.dmg
 ```
 
 ### Regenerate artwork
@@ -393,7 +393,7 @@ App/
   NewProjectView.swift separate New iOS Project window, prompt, live preview
   ProjectCreator.swift scaffold template, validation and XcodeGen run
   AIProvider.swift    provider catalog, AI settings store, token file, HTTP client
-  CodingAgent.swift   system prompt, JSON parsing/validation, multi-file output
+  CodingAgent.swift   system prompt, file-block/JSON parsing, validation, multi-file output
   SettingsView.swift  Settings window (appearance, provider, model, base URL, BYOK key)
   Pipeline.swift      BuildTools: schemes, devices, archive, export, install
   Setup.swift         required/optional tool checks and install actions
