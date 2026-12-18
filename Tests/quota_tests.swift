@@ -93,6 +93,15 @@ struct QuotaTests {
         return abs(date.timeIntervalSince(expected)) <= tolerance
     }
 
+    static func pixelRGB(_ png: Data, x: Int, y: Int) -> (r: UInt8, g: UInt8, b: UInt8)? {
+        guard let source = CGImageSourceCreateWithData(png as CFData, nil),
+              let image = CGImageSourceCreateImageAtIndex(source, 0, nil),
+              let cropped = image.cropping(to: CGRect(x: x, y: y, width: 1, height: 1)),
+              let provider = cropped.dataProvider?.data,
+              let bytes = CFDataGetBytePtr(provider) else { return nil }
+        return (bytes[0], bytes[1], bytes[2])
+    }
+
     static func makeTestPNG(width: Int = 64, height: Int = 64, transparent: Bool = true) -> Data? {
         let colorSpace = CGColorSpaceCreateDeviceRGB()
         let alpha = transparent ? CGImageAlphaInfo.premultipliedLast.rawValue : CGImageAlphaInfo.noneSkipLast.rawValue
@@ -104,6 +113,9 @@ struct QuotaTests {
         }
         context.setFillColor(red: 1, green: 0.55, blue: 0.1, alpha: 1)
         context.fill(CGRect(x: width / 4, y: height / 4, width: width / 2, height: height / 2))
+        // Magenta marker in the bottom-right corner simulates the free service wordmark.
+        context.setFillColor(red: 1, green: 0, blue: 1, alpha: 1)
+        context.fill(CGRect(x: width * 3 / 4, y: 0, width: width / 4, height: max(2, height / 10)))
         guard let image = context.makeImage() else { return nil }
         let data = NSMutableData()
         guard let destination = CGImageDestinationCreateWithData(data, UTType.png.identifier as CFString, 1, nil) else { return nil }
@@ -651,6 +663,11 @@ struct QuotaTests {
                 let dims = AppIconGenerator.pixelDimensions(ofPNG: normalized)
                 check(dims?.width == 1024 && dims?.height == 1024, "icon normalization produces a 1024×1024 PNG")
                 check(dims?.hasAlpha == false, "icon normalization strips transparency/alpha")
+                if let corner = pixelRGB(normalized, x: 990, y: 990) {
+                    check(!(corner.r > 220 && corner.g < 60 && corner.b > 220), "icon normalization removes the free-service corner wordmark")
+                } else {
+                    check(false, "could not sample the normalized icon corner")
+                }
             } catch {
                 check(false, "icon normalization failed: \(error)")
             }

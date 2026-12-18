@@ -54,7 +54,7 @@ enum AppIconGenerator {
     static func requestURL(for prompt: String, seed: UInt64, model: String = "flux") throws -> URL {
         let allowed = CharacterSet.urlPathAllowed.subtracting(CharacterSet(charactersIn: "/?#&=%+"))
         guard let encoded = prompt.addingPercentEncoding(withAllowedCharacters: allowed),
-              let url = URL(string: "\(endpoint)\(encoded)?width=1024&height=1024&seed=\(seed)&model=\(model)&nologo=true") else {
+              let url = URL(string: "\(endpoint)\(encoded)?width=1024&height=1024&seed=\(seed)&model=\(model)") else {
             throw AppIconGeneratorError.invalidPromptURL
         }
         return url
@@ -130,7 +130,7 @@ enum AppIconGenerator {
     /// Crops/fits any input image into a 1024×1024 square, strips the alpha
     /// channel (transparent pixels become white), renders in sRGB and encodes
     /// an opaque PNG suitable for an iOS AppIcon.appiconset.
-    static func normalizeIcon(_ data: Data) throws -> Data {
+    static func normalizeIcon(_ data: Data, cleanFreeServiceCorner: Bool = true) throws -> Data {
         guard let source = CGImageSourceCreateWithData(data as CFData, nil) else {
             throw AppIconGeneratorError.invalidImage("unsupported image data")
         }
@@ -162,6 +162,9 @@ enum AppIconGenerator {
         let drawH = srcH * scale
         let rect = CGRect(x: (CGFloat(width) - drawW) / 2, y: (CGFloat(height) - drawH) / 2, width: drawW, height: drawH)
         context.draw(sourceImage, in: rect)
+        if cleanFreeServiceCorner {
+            cleanPollinationsCorner(in: context, width: width, height: height)
+        }
         guard let outputImage = context.makeImage() else {
             throw AppIconGeneratorError.processingFailed("could not render the normalized icon")
         }
@@ -174,6 +177,88 @@ enum AppIconGenerator {
             throw AppIconGeneratorError.processingFailed("could not encode the icon PNG")
         }
         return mutable as Data
+    }
+
+    /// The free Pollinations Classic endpoint burns a small wordmark into the
+    /// bottom-right corner of every image (`nologo` was removed from that
+    /// service in 2026). iOS app icons must not contain watermarks, so during
+    /// normalization that corner is replaced with a feathered, mirrored patch
+    /// of the artwork immediately above it and lightly blurred. Prompts ask
+    /// for a centered symbol with a safe margin, so the corner is background.
+    private static func cleanPollinationsCorner(in context: CGContext, width: Int, height: Int) {
+        guard let data = context.data else { return }
+        let bytesPerRow = context.bytesPerRow
+        let bytesPerPixel = 4
+        let rectX = Int((Double(width) * 0.738).rounded(.down))
+        let rectW = width - rectX
+        let rectY = Int((Double(height) * 0.894).rounded(.down))
+        let rectH = height - rectY
+        guard rectW > 0, rectH > 0, rectY - rectH >= 0 else { return }
+        let feather = max(6, Int((Double(height) * 0.012).rounded()))
+        let ptr = data.bindMemory(to: UInt8.self, capacity: bytesPerRow * height)
+        let srcStartY = rectY - rectH
+        var blended = [Double](repeating: 0, count: rectW * rectH * 3)
+
+        // 1. Mirror the artwork just above the corner rectangle into it, with a
+        // soft top/left feather so there is no hard seam.
+        for yy in 0..<rectH {
+            let dstRow = (rectY + yy) * bytesPerRow
+            let srcRow = (srcStartY + (rectH - 1 - yy)) * bytesPerRow
+            let topFade = yy < feather ? Double(yy) / Double(feather) : 1
+            for xx in 0..<rectW {
+                let leftFade = xx < feather ? Double(xx) / Double(feather) : 1
+                let alpha = topFade * leftFade
+                let dstX = rectX + xx
+                let dOff = dstRow + dstX * bytesPerPixel
+                let sOff = srcRow + dstX * bytesPerPixel
+                let index = (yy * rectW + xx) * 3
+                for c in 0..<3 {
+                    let original = Double(ptr[dOff + c])
+                    let mirrored = Double(ptr[sOff + c])
+                    blended[index + c] = original * (1 - alpha) + mirrored * alpha
+                }
+            }
+        }
+
+        // 2. Light 3×3 box blur inside the reconstructed corner.
+        var blurred = blended
+        for yy in 0..<rectH {
+            for xx in 0..<rectW {
+                let index = (yy * rectW + xx) * 3
+                for c in 0..<3 {
+                    var total = 0.0
+                    for dy in -1...1 {
+                        let sy = max(0, min(rectH - 1, yy + dy))
+                        for dx in -1...1 {
+                            let sx = max(0, min(rectW - 1, xx + dx))
+                            total += blended[(sy * rectW + sx) * 3 + c]
+                        }
+                    }
+                    blurred[index + c] = total / 9.0
+                }
+            }
+        }
+
+        // 3. Write back through the feather mask so the untouched edge matches
+        // the surrounding artwork.
+        for yy in 0..<rectH {
+            let dstRow = (rectY + yy) * bytesPerRow
+            let topFade = yy < feather ? Double(yy) / Double(feather) : 1
+            for xx in 0..<rectW {
+                let leftFade = xx < feather ? Double(xx) / Double(feather) : 1
+                let alpha = topFade * leftFade
+                guard alpha > 0 else { continue }
+                let dstX = rectX + xx
+                let dOff = dstRow + dstX * bytesPerPixel
+                let index = (yy * rectW + xx) * 3
+                for c in 0..<3 {
+                    let original = Double(ptr[dOff + c])
+                    let rebuilt = blurred[index + c]
+                    let value = original * (1 - alpha) + rebuilt * alpha
+                    ptr[dOff + c] = UInt8(max(0, min(255, Int(value.rounded()))))
+                }
+            }
+        }
     }
 
     /// Asset-catalog Contents.json for an iOS 18+/26 single-size 1024 app icon.
