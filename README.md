@@ -92,7 +92,7 @@ That is macOS quarantine, not a corrupted app. After dragging **iOS Build Assist
 - **One-click HelloWorld example:** **HelloWorld example** fills the app name `HelloWorld`, a short Hello World prompt, the app icon description and turns on the free icon generator — a standard low-token demo ready for the AI builder.
 - **Live agent output:** while the agent works, an animated sparkle icon and an **Agent output** log show each step — provider/model, request, response size and time, validation results, file list, writes and XcodeGen — with a running timer.
 - **Compiler + AI in About:** the About page states that the app is both a compiler workbench and an AI app builder.
-- Opens `.xcodeproj` or `.xcworkspace`, or scans a folder for projects.
+- Opens `.xcodeproj` or `.xcworkspace`, or loads an `.iosproject` project file — creating the scaffold and Xcode project (or regenerating only a missing `.xcodeproj` from `project.yml`) when no Xcode project exists — or scans a folder for projects and `.iosproject` files.
 - Lists shared schemes with `xcodebuild -list -json`.
 - Supports **iPhone**, **iPad** and **Simulator** destinations.
 - Shows every command and line of tool output in a live build log; **Save Log…** writes it to disk.
@@ -300,8 +300,12 @@ When everything required is ready, the panel collapses to a short summary. Click
 
 ### 4. Open a project
 
-- **Open Project…** — choose a `.xcodeproj` or `.xcworkspace`.
-- **Scan Folder…** — choose a folder; if it contains several projects, pick one from the sheet.
+- **Open Project…** — choose an `.iosproject` project file, a `.xcodeproj` or a `.xcworkspace`.
+- **Loading an `.iosproject`** — if the destination already has an Xcode project, it opens that project. If no Xcode project exists:
+  - a new folder (or one holding only the `.iosproject` file) gets the scaffold, approved icon (when the draft has one) and an Xcode project from XcodeGen — the saved AI prompt stays in the project file and is not run automatically;
+  - a folder with `project.yml` and sources gets only the missing `.xcodeproj` regenerated, leaving existing source files untouched;
+  - an existing folder with unrelated files and no `project.yml` is refused with a message and left untouched.
+- **Scan Folder…** — choose a folder; if it contains several projects or `.iosproject` files, pick one from the sheet.
 - Pick a shared scheme once the scheme list loads.
 
 ### 5. Set up the build
@@ -417,7 +421,7 @@ The built app is at `.build/Build/Products/Release/iOS Build Assistant.app`. You
 The script regenerates the project, builds a universal Release app, verifies the ad-hoc signature, stages the app with an Applications symlink and volume icon, and creates and verifies:
 
 ```text
-dist/iOS-Build-Assistant-0.10.0.dmg
+dist/iOS-Build-Assistant-0.11.0.dmg
 ```
 
 ### Regenerate artwork
@@ -463,7 +467,7 @@ swiftc -swift-version 5 -O -o "$TMPDIR/quota_tests" \
 "$TMPDIR/quota_tests"
 ```
 
-The new-project test creates a starter through the same headless hook, checks validation, shared scheme and files, verifies the clean no-icon asset-catalog fallback and builds the generated app, then creates a second project with a generated 1024 PNG icon and verifies `AppIcon.appiconset` and its asset-catalog compile. It also creates a project with a custom `--version` and verifies `MARKETING_VERSION` in `project.yml` while rejecting invalid versions:
+The new-project test creates a starter through the same headless hook, checks validation, shared scheme and files, verifies the clean no-icon asset-catalog fallback and builds the generated app, then creates a second project with a generated 1024 PNG icon and verifies `AppIcon.appiconset` and its asset-catalog compile. It also creates a project with a custom `--version`, and verifies project-file loading: an `.iosproject` with no Xcode project creates the scaffold/icon/project, a project file inside an existing folder is kept, a `project.yml` folder with a deleted `.xcodeproj` is regenerated without overwriting sources, an unrelated existing folder is refused, and direct `.xcodeproj` loading works:
 
 ```bash
 python3 Tests/new_project.py '.build/Build/Products/Debug/iOS Build Assistant.app'
@@ -480,6 +484,12 @@ Add an optional initial version after the existing arguments (existing calls are
 
 ```bash
 "$APP/Contents/MacOS/iOS Build Assistant" --create-project MyApp com.example 18.0 ~/Developer 'iPhone + iPad' --version 1.2.3
+```
+
+Open or materialize a saved `.iosproject` file headlessly too (creates the scaffold and Xcode project, or regenerates a missing `.xcodeproj` from `project.yml`):
+
+```bash
+"$APP/Contents/MacOS/iOS Build Assistant" --materialize-draft ~/Developer/MyApp.iosproject
 ```
 
 To test the app-icon write path from Terminal, pass an opaque 1024×1024 PNG with `--create-project-icon`; it writes `AppIcon.appiconset` and sets `ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon` (without a valid 1024 opaque PNG, the clean asset-catalog fallback is kept):
@@ -530,6 +540,7 @@ App/
   AppFont.swift       scalable app font styles used across every view
   ProjectCreator.swift scaffold template, validation and XcodeGen run
   ProjectDraft.swift  .iosproject save/load model (fields, icon preview, skills/MCP/AI snapshots, schema validation) and continuous autosave store
+  ProjectFileLoader.swift opens .xcodeproj/.xcworkspace or materializes a missing Xcode project from an .iosproject file
   AIProvider.swift    provider catalog, AI settings store, token file, HTTP client
   ModelCatalog.swift  live provider model lists, auth/pagination, filters/defaults
   FreeModelRouter.swift per-provider free router JSON list, cross-provider flag and routing plan

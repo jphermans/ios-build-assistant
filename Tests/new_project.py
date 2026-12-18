@@ -1,8 +1,11 @@
 #!/usr/bin/env python3
 """Create a project through the app's headless hook, then build the generated starter."""
 import argparse
+import base64
+import json
 import pathlib
 import plistlib
+import shutil
 import struct
 import subprocess
 import tempfile
@@ -136,4 +139,107 @@ with tempfile.TemporaryDirectory(prefix='ios-builder-newproject-') as tmp:
     assert bad_version.returncode == 1 and 'initial app version' in bad_version.stdout, bad_version.stdout + bad_version.stderr
     assert not (version_root / 'BadVersionApp').exists()
     print('Configurable initial version (--version) verified and invalid versions rejected.')
+
+    # Build & Install project-file loading: --materialize-draft creates the
+    # scaffold + Xcode project when loading an .iosproject without .xcodeproj.
+    def write_draft(path, **overrides):
+        draft = {
+            'schemaVersion': 1,
+            'name': 'DraftApp',
+            'organization': 'com.example',
+            'minimum': '18.0',
+            'version': '1.2.3',
+            'devices': 'iPhone + iPad',
+            'destinationPath': str(mat_root),
+            'prompt': 'Build a saved draft app',
+            'iconDescription': '',
+            'generateIcon': False,
+            'iconChoice': 'accepted',
+            'iconPreviewPNG': base64.b64encode(icon_png.read_bytes()).decode('ascii'),
+        }
+        draft.update(overrides)
+        path.write_text(json.dumps(draft))
+
+    def materialize(draft_path, expect=0):
+        return subprocess.run(
+            [str(exe), '--materialize-draft', str(draft_path)],
+            capture_output=True, text=True, check=expect == 0,
+        )
+
+    mat_root = tmp / 'materialize'
+    mat_root.mkdir()
+    draft_path = mat_root / 'DraftApp.iosproject'
+    write_draft(draft_path)
+    created = materialize(draft_path)
+    draft_folder = mat_root / 'DraftApp'
+    draft_project = draft_folder / 'DraftApp.xcodeproj'
+    assert draft_project.is_dir(), created.stdout + created.stderr
+    assert 'Created: true' in created.stdout and 'Generated: true' in created.stdout, created.stdout
+    assert 'Applied the approved app icon' in created.stdout, created.stdout
+    assert 'not run automatically' in created.stdout, created.stdout
+    assert (draft_project / 'xcshareddata/xcschemes/DraftApp.xcscheme').is_file()
+    draft_spec = (draft_folder / 'project.yml').read_text()
+    assert 'PRODUCT_BUNDLE_IDENTIFIER: com.example.DraftApp' in draft_spec, draft_spec
+    assert 'MARKETING_VERSION: 1.2.3' in draft_spec, draft_spec
+    assert 'TARGETED_DEVICE_FAMILY: "1,2"' in draft_spec, draft_spec
+    assert 'ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon' in draft_spec, draft_spec
+    assert (draft_folder / 'DraftApp/Resources/Assets.xcassets/AppIcon.appiconset/AppIcon-1024.png').is_file()
+    print('Project file with missing Xcode project creates scaffold, icon and project.')
+
+    # Loading the same project file again reuses the existing Xcode project.
+    reopened = materialize(draft_path)
+    assert 'Created: false' in reopened.stdout and 'Generated: false' in reopened.stdout, reopened.stdout
+    assert 'Opened existing Xcode project DraftApp.xcodeproj' in reopened.stdout, reopened.stdout
+    print('Project file with an existing Xcode project opens that project.')
+
+    # A folder containing only the .iosproject file (draft saved inside the
+    # planned project folder) is reused without overwriting the project file.
+    inplace_root = tmp / 'inplace'
+    inplace_folder = inplace_root / 'InPlaceApp'
+    inplace_folder.mkdir(parents=True)
+    inplace_draft = inplace_folder / 'InPlaceApp.iosproject'
+    write_draft(inplace_draft, name='InPlaceApp', destinationPath=str(inplace_root), iconChoice='keepCurrent', iconPreviewPNG=None)
+    inplace = materialize(inplace_draft)
+    assert (inplace_folder / 'InPlaceApp.xcodeproj').is_dir(), inplace.stdout + inplace.stderr
+    assert inplace_draft.is_file(), 'the .iosproject file must be preserved'
+    assert 'Created: true' in inplace.stdout, inplace.stdout
+    print('Project file inside existing folder creates project in place and keeps the file.')
+
+    # A project.yml + sources but missing .xcodeproj: XcodeGen regenerates the
+    # Xcode project without touching existing source files.
+    shutil.rmtree(draft_project)
+    marker = '// keep-existing-source-marker'
+    content = draft_folder / 'DraftApp/App/ContentView.swift'
+    content.write_text(content.read_text() + '\n' + marker + '\n')
+    draft_in_folder = draft_folder / 'DraftApp.iosproject'
+    write_draft(draft_in_folder)
+    regenerated = materialize(draft_in_folder)
+    assert draft_project.is_dir(), regenerated.stdout + regenerated.stderr
+    assert 'Created: false' in regenerated.stdout and 'Generated: true' in regenerated.stdout, regenerated.stdout
+    assert 'existing Xcode project' not in regenerated.stdout.lower(), regenerated.stdout
+    assert marker in content.read_text(), 'existing source must not be overwritten'
+    print('Project file with project.yml and missing .xcodeproj regenerates the project.')
+
+    # Existing unrelated files without project.yml are protected.
+    unsafe_root = tmp / 'unsafe'
+    unsafe_folder = unsafe_root / 'UnsafeApp'
+    unsafe_folder.mkdir(parents=True)
+    keep = unsafe_folder / 'keep.txt'
+    keep.write_text('do not overwrite')
+    unsafe_draft = unsafe_root / 'UnsafeApp.iosproject'
+    write_draft(unsafe_draft, name='UnsafeApp', destinationPath=str(unsafe_root), iconChoice='pending', iconPreviewPNG=None)
+    refused = materialize(unsafe_draft, expect=1)
+    assert 'no project.yml or Xcode project' in refused.stdout, refused.stdout + refused.stderr
+    assert keep.read_text() == 'do not overwrite' and not (unsafe_folder / 'UnsafeApp.xcodeproj').exists()
+    print('Existing unrelated folder without project.yml is left untouched.')
+
+    # Direct Xcode project file pass-through and unsupported file rejection.
+    direct = materialize(draft_project)
+    assert 'Created: false' in direct.stdout and 'Generated: false' in direct.stdout, direct.stdout
+    bad_ext = tmp / 'notes.txt'
+    bad_ext.write_text('not a project')
+    rejected = materialize(bad_ext, expect=1)
+    assert 'Choose an .iosproject project file' in rejected.stdout, rejected.stdout + rejected.stderr
+    print('Direct Xcode project loading and unsupported file rejection verified.')
+
     print('New project creation, validation, shared scheme, starter build and archive verified.')

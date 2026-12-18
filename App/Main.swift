@@ -17,6 +17,20 @@ import SwiftUI
                 exit(1)
             }
         }
+        if args.count == 3 && args[1] == "--materialize-draft" {
+            do {
+                let opened = try ProjectFileLoader(log: { print($0, terminator: "") }).open(URL(fileURLWithPath: args[2]))
+                for message in opened.messages { print(message) }
+                print("Project: \(opened.project.path)")
+                print("Folder: \(opened.folder.path)")
+                print("Created: \(opened.createdScaffold)")
+                print("Generated: \(opened.generatedXcodeProject)")
+                exit(0)
+            } catch {
+                print(error.localizedDescription)
+                exit(1)
+            }
+        }
         if args.count >= 6 && args[1] == "--create-project" {
             var rest = args.count > 6 ? Array(args[6...]) : []
             var devices: ProjectDeviceSupport = .universal

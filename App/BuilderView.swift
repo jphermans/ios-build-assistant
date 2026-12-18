@@ -38,6 +38,7 @@ import AppKit
     @State private var busy = false
     @State private var loadingSchemes = false
     @State private var loadingDevices = false
+    @State private var materializingProjectFile = false
     @State private var log = ""
     @State private var confirm = false
 
@@ -54,7 +55,7 @@ import AppKit
         }
     }
     private var canStart: Bool {
-        !busy && !checkingSetup && setupBusy == nil && setup?.requiredReady == true &&
+        !busy && !materializingProjectFile && !checkingSetup && setupBusy == nil && setup?.requiredReady == true &&
         !loadingSchemes && project != nil && schemes.contains(scheme) &&
         !configuration.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty &&
         (!allowsInstall || !install || (!loadingDevices && !device.isEmpty))
@@ -89,7 +90,13 @@ import AppKit
                         panel("1. Project", icon: "folder") {
                             HStack {
                                 Button("Open Project…") { openProject() }
+                                    .help("Open an .iosproject project file, an .xcodeproj or an .xcworkspace. A project file without an Xcode project creates one so you can continue building.")
+                                    .disabled(materializingProjectFile)
                                 Button("Scan Folder…") { scanFolder() }
+                                    .disabled(materializingProjectFile)
+                            }
+                            if materializingProjectFile {
+                                HStack(spacing: 8) { ProgressView().controlSize(.small); Text("Opening project file…") }
                             }
                             if let project {
                                 Text(project.path).appFont(.caption).foregroundStyle(.secondary).textSelection(.enabled)
@@ -106,7 +113,9 @@ import AppKit
                                     }
                                 }
                             } else {
-                                Text("Choose an .xcodeproj or .xcworkspace.").appFont(.caption).foregroundStyle(.secondary)
+                                Text("Choose an .iosproject, .xcodeproj or .xcworkspace. Loading an .iosproject creates the Xcode project when it is missing.")
+                                    .appFont(.caption).foregroundStyle(.secondary)
+                                    .fixedSize(horizontal: false, vertical: true)
                             }
                         }
                         panel("2. Build settings", icon: "hammer") {
@@ -177,7 +186,7 @@ import AppKit
                             }
                         }
                     }.padding(16)
-                }.frame(width: 416).disabled(busy)
+                }.frame(width: 416).disabled(busy || materializingProjectFile)
                 Divider()
                 VStack(alignment: .leading, spacing: 10) {
                     HStack {
@@ -222,11 +231,16 @@ import AppKit
             } message: { Text(reviewText) }
             .sheet(isPresented: $chooseProject) {
                 VStack(alignment: .leading, spacing: 14) {
-                    Text("Choose a project or workspace").appFont(.headline)
+                    Text("Choose a project or project file").appFont(.headline)
                     ScrollView {
                         VStack(alignment: .leading, spacing: 6) {
                             ForEach(projectChoices, id: \.self) { url in
-                                Button(url.lastPathComponent) { chooseProject = false; loadSchemes(url) }
+                                Button {
+                                    chooseProject = false
+                                    openProjectURL(url)
+                                } label: {
+                                    Label(url.lastPathComponent, systemImage: url.pathExtension.lowercased() == ProjectDraft.fileExtension ? "doc.text" : "hammer")
+                                }
                             }
                         }.frame(maxWidth: .infinity, alignment: .leading)
                     }.frame(maxHeight: 260)
@@ -583,9 +597,51 @@ import AppKit
 
     private func openProject() {
         let panel = NSOpenPanel()
-        panel.message = "Select an Xcode project or workspace"
-        panel.allowedContentTypes = ["xcodeproj", "xcworkspace"].compactMap { .init(filenameExtension: $0) }
-        if panel.runModal() == .OK, let url = panel.url { loadSchemes(url) }
+        panel.message = "Select an .iosproject project file, an .xcodeproj or an .xcworkspace"
+        panel.prompt = "Open"
+        panel.allowedContentTypes = ["iosproject", "xcodeproj", "xcworkspace"].compactMap { .init(filenameExtension: $0) }
+        panel.canChooseFiles = true
+        panel.canChooseDirectories = false
+        panel.allowsMultipleSelection = false
+        panel.treatsFilePackagesAsDirectories = false
+        if panel.runModal() == .OK, let url = panel.url { openProjectURL(url) }
+    }
+
+    /// Opens an Xcode project immediately, or materializes a saved
+    /// `.iosproject` file (creating the scaffold and Xcode project if needed)
+    /// and then loads its schemes so building can continue.
+    private func openProjectURL(_ url: URL) {
+        let ext = url.pathExtension.lowercased()
+        if ext == "xcodeproj" || ext == "xcworkspace" {
+            loadSchemes(url)
+            return
+        }
+        guard ext == ProjectDraft.fileExtension else {
+            setError("Choose an .iosproject project file, an .xcodeproj or an .xcworkspace.")
+            return
+        }
+        materializingProjectFile = true
+        failure = false
+        status = "Opening \(url.lastPathComponent)…"
+        let fileName = url.lastPathComponent
+        DispatchQueue.global(qos: .userInitiated).async {
+            let opened = Result {
+                try ProjectFileLoader(log: { text in DispatchQueue.main.async { log += text } }).open(url)
+            }
+            DispatchQueue.main.async {
+                materializingProjectFile = false
+                switch opened {
+                case .success(let details):
+                    let note = details.messages.joined(separator: "\n")
+                    if !log.isEmpty, !log.hasSuffix("\n") { log += "\n" }
+                    log += note + "\n"
+                    status = details.createdScaffold ? "Created project from \(fileName) — reading schemes…" : (details.generatedXcodeProject ? "Generated missing Xcode project — reading schemes…" : "Opened \(fileName) — reading schemes…")
+                    loadSchemes(details.project)
+                case .failure(let error):
+                    setError(error.localizedDescription)
+                }
+            }
+        }
     }
 
     private func folderPanel(message: String) -> URL? {
@@ -598,11 +654,15 @@ import AppKit
     }
 
     private func scanFolder() {
-        guard let directory = folderPanel(message: "Scan a folder for Xcode workspaces and projects") else { return }
+        guard let directory = folderPanel(message: "Scan a folder for Xcode projects and .iosproject files") else { return }
         do {
-            let items = try BuildTools().discoverProjects(in: directory)
-            if items.isEmpty { setError("No .xcworkspace or .xcodeproj found in that folder.") }
-            else if items.count == 1 { loadSchemes(items[0]) }
+            var items = try BuildTools().discoverProjects(in: directory)
+            let drafts = ((try? FileManager.default.contentsOfDirectory(at: directory, includingPropertiesForKeys: nil, options: [.skipsHiddenFiles])) ?? [])
+                .filter { $0.pathExtension.lowercased() == ProjectDraft.fileExtension }
+                .sorted { $0.lastPathComponent.localizedStandardCompare($1.lastPathComponent) == .orderedAscending }
+            items += drafts
+            if items.isEmpty { setError("No .xcworkspace, .xcodeproj or .iosproject found in that folder.") }
+            else if items.count == 1 { openProjectURL(items[0]) }
             else { projectChoices = items; chooseProject = true }
         } catch { setError(error.localizedDescription) }
     }

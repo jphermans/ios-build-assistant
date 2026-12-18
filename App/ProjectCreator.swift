@@ -38,7 +38,7 @@ struct NewProjectRequest {
     var project: URL { folder.appendingPathComponent("\(name).xcodeproj", isDirectory: true) }
     var bundleID: String { "\(organization).\(name)" }
 
-    func validationError(fileManager: FileManager = .default) -> String? {
+    func validationError(fileManager: FileManager = .default, allowExistingFolder: Bool = false) -> String? {
         if name.isEmpty { return "Enter an app name to continue." }
         guard name.range(of: #"^[A-Za-z][A-Za-z0-9]*$"#, options: .regularExpression) != nil else {
             return "Use letters and numbers only, starting with a letter (for example, MyApp)."
@@ -57,7 +57,7 @@ struct NewProjectRequest {
         if fileManager.fileExists(atPath: destination.path, isDirectory: &isDirectory), !isDirectory.boolValue {
             return "The selected location is not a folder."
         }
-        if fileManager.fileExists(atPath: folder.path) {
+        if !allowExistingFolder, fileManager.fileExists(atPath: folder.path) {
             return "A folder named \(name) already exists there. Choose another name or location."
         }
         return nil
@@ -73,9 +73,10 @@ struct CreatedProject {
 struct ProjectCreator {
     var log: (String) -> Void = { _ in }
 
-    func create(_ request: NewProjectRequest, generatedFiles: [AgentFile]? = nil, appIconPNG: Data? = nil) throws -> CreatedProject {
+    func create(_ request: NewProjectRequest, generatedFiles: [AgentFile]? = nil, appIconPNG: Data? = nil, allowExistingFolder: Bool = false) throws -> CreatedProject {
         let fm = FileManager.default
-        if let issue = request.validationError(fileManager: fm) { throw BuildError(issue) }
+        if let issue = request.validationError(fileManager: fm, allowExistingFolder: allowExistingFolder) { throw BuildError(issue) }
+        let folderExisted = fm.fileExists(atPath: request.folder.path)
         guard SetupChecker.xcodegenVersion() != nil else {
             throw BuildError("XcodeGen is required to generate the new project. Install it from the Environment panel (or run brew install xcodegen), then try again.")
         }
@@ -136,12 +137,12 @@ struct ProjectCreator {
         let generated = SetupChecker.runCommand("/usr/bin/env", ["xcodegen", "generate"], currentDirectory: folder)
         if !generated.output.isEmpty { log(generated.output + "\n") }
         guard generated.succeeded else {
-            try? fm.removeItem(at: folder)
+            if !folderExisted { try? fm.removeItem(at: folder) }
             let reason = generated.output.split(whereSeparator: \.isNewline).last.map(String.init) ?? "XcodeGen failed."
-            throw BuildError("XcodeGen could not generate the project: \(reason)")
+            throw BuildError("XcodeGen could not generate the project: \(reason)." + (folderExisted ? " The existing folder was kept." : ""))
         }
         guard fm.fileExists(atPath: request.project.path) else {
-            try? fm.removeItem(at: folder)
+            if !folderExisted { try? fm.removeItem(at: folder) }
             throw BuildError("XcodeGen finished but \(request.project.lastPathComponent) was not created.")
         }
         return CreatedProject(folder: folder, project: request.project, scheme: request.name)
