@@ -52,11 +52,11 @@ with tempfile.TemporaryDirectory(prefix='ios-builder-newproject-') as tmp:
     assert 'TARGETED_DEVICE_FAMILY: "1,2"' in spec
     assert 'MARKETING_VERSION: 0.1.0' in spec
     assert 'CURRENT_PROJECT_VERSION: 1' in spec
-    # Standard app icon fallback: no custom icon means a clean asset catalog with
-    # no AppIcon.appiconset and no AppIcon build setting.
-    assert 'ASSETCATALOG_COMPILER_APPICON_NAME: ""' in spec, spec
-    assert not (folder / 'StarterApp/Resources/Assets.xcassets/AppIcon.appiconset').exists()
-    assert 'App icon: none selected' in create.stdout, create.stdout
+    assert 'ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon' in spec, spec
+    default_icon_set = folder / 'StarterApp/Resources/Assets.xcassets/AppIcon.appiconset'
+    assert (default_icon_set / 'AppIcon-1024.png').is_file()
+    assert '1024x1024' in (default_icon_set / 'Contents.json').read_text()
+    assert 'using the bundled default app icon' in create.stdout, create.stdout
     for relative in [
         'StarterApp/App/StarterAppApp.swift',
         'StarterApp/App/ContentView.swift',
@@ -78,7 +78,7 @@ with tempfile.TemporaryDirectory(prefix='ios-builder-newproject-') as tmp:
         check=True, text=True, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
     )
     assert 'ARCHIVE SUCCEEDED' in build.stdout, build.stdout
-    assert 'AppIcon.appiconset' not in build.stdout and 'None of the input catalogs contained a matching app icon set' not in build.stdout, build.stdout
+    assert 'None of the input catalogs contained a matching app icon set' not in build.stdout, build.stdout
     archives = list((tmp / 'out').glob('*/App.xcarchive'))
     assert len(archives) == 1, archives
     (built,) = (archives[0] / 'Products/Applications').glob('*.app')
@@ -203,6 +203,7 @@ with tempfile.TemporaryDirectory(prefix='ios-builder-newproject-') as tmp:
     assert (inplace_folder / 'InPlaceApp.xcodeproj').is_dir(), inplace.stdout + inplace.stderr
     assert inplace_draft.is_file(), 'the .iosproject file must be preserved'
     assert 'Created: true' in inplace.stdout, inplace.stdout
+    assert (inplace_folder / 'InPlaceApp/Resources/Assets.xcassets/AppIcon.appiconset/AppIcon-1024.png').is_file(), 'default icon expected for keepCurrent draft'
     print('Project file inside existing folder creates project in place and keeps the file.')
 
     # A project.yml + sources but missing .xcodeproj: XcodeGen regenerates the

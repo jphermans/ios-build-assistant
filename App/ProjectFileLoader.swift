@@ -165,6 +165,8 @@ struct ProjectFileLoader {
         var messages = ["Created project scaffold from \(draftURL.lastPathComponent) at \(created.folder.path)."]
         if acceptedIcon != nil {
             messages.append("Applied the approved app icon from the project file (AppIcon-1024.png).")
+        } else {
+            messages.append("No approved custom icon in the project file — using the bundled default app icon (AppIcon-1024.png).")
         }
         messages.append("XcodeGen created \(created.project.lastPathComponent) · scheme \(created.scheme).")
         if !draft.prompt.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {

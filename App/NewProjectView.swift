@@ -364,7 +364,7 @@ extension Notification.Name {
                         .textFieldStyle(.roundedBorder)
                         .accessibilityLabel("App icon description")
                         .focused($focusedField, equals: .iconDescription)
-                    Text("Free image generator (Pollinations.ai, no account). Produces a 1024×1024 square, full-bleed, sRGB, opaque PNG: no text, no rounded corners, no transparency — iOS applies the squircle mask and Liquid Glass treatment. Preview first; nothing is saved until you choose Use icon.")
+                    Text("Free image generator (Pollinations.ai, no account). Produces a 1024×1024 square, full-bleed, sRGB, opaque PNG: no text, no rounded corners, no transparency — iOS applies the squircle mask and Liquid Glass treatment. Preview first; nothing is saved until you choose Use icon. Without a custom icon the bundled default app icon is used.")
                         .appFont(.caption)
                         .foregroundStyle(.secondary)
                         .fixedSize(horizontal: false, vertical: true)
@@ -767,7 +767,7 @@ extension Notification.Name {
                     Button("Keep current") { keepCurrentIcon() }
                         .controlSize(.small)
                         .disabled(busy || iconGenerating || iconChoice == .keepCurrent)
-                        .help("Do not use a custom icon; Assets.xcassets stays clean and the app uses the default system placeholder icon")
+                        .help("Do not use a custom icon; the bundled default app icon is written as AppIcon-1024.png")
                     Spacer(minLength: 0)
                 }
                 if let iconPreviewError {
@@ -842,11 +842,11 @@ extension Notification.Name {
     private var iconPreviewStatusDetail: String {
         switch iconChoice {
         case .pending:
-            return "Choose Use icon to apply this squircle-masked 1024×1024 opaque icon and save it to your icon library, Regenerate for a new variation, or Keep current to create the project with a clean asset catalog and the default system placeholder icon."
+            return "Choose Use icon to apply this squircle-masked 1024×1024 opaque icon and save it to your icon library, Regenerate for a new variation, or Keep current to use the bundled default app icon."
         case .accepted:
             return "This icon is saved in your icon library. Change the app name, icon description or other settings freely — it stays selected. Use Saved icons to reuse it later or Regenerate for a new variation. When the project is created, the icon is written to Resources/Assets.xcassets/AppIcon.appiconset and ASSETCATALOG_COMPILER_APPICON_NAME is set to AppIcon."
         case .keepCurrent:
-            return "Nothing will be written to Assets.xcassets and no AppIcon set will be referenced, so the app builds without missing-icon warnings and uses the standard placeholder icon. Preview or regenerate any time to change your mind."
+            return "No custom icon will be used: the bundled default app icon (DefaultAppIcon.png) is written to AppIcon.appiconset when the project is created. Preview or regenerate any time to change your mind."
         }
     }
 
@@ -1418,7 +1418,7 @@ extension Notification.Name {
         iconChoice = .keepCurrent
         iconPreviewInvalidated = false
         errorMessage = nil
-        appendAgentOutput("App icon: kept current (no custom icon) — Assets.xcassets stays clean and no AppIcon set is referenced.")
+        appendAgentOutput("App icon: kept current (no custom icon) — the bundled default app icon will be used (AppIcon-1024.png).")
     }
 
     private var projectFileType: UTType {
@@ -1618,8 +1618,8 @@ extension Notification.Name {
                 do {
                     if iconPNG != nil {
                         appendAgentOutput("Using the accepted app icon preview (AppIcon-1024.png).")
-                    } else if generateIcon {
-                        appendAgentOutput("No custom app icon selected — Assets.xcassets will stay clean with no AppIcon set.")
+                    } else {
+                        appendAgentOutput("No custom app icon selected — the bundled default app icon will be used.")
                     }
                     let created = try await Task.detached(priority: .userInitiated) {
                         try ProjectCreator(log: { message in Task { @MainActor in appendAgentOutput(message) } })
@@ -1648,8 +1648,10 @@ extension Notification.Name {
         agentStartedAt = Date()
         appendAgentOutput("Starting coding agent for \(previewName)…")
         appendAgentOutput("Target folder: \(request.folder.path)")
-        if iconPNG != nil {
+        if let iconPNG = iconPNG {
             appendAgentOutput("Using the accepted app icon preview (AppIcon-1024.png).")
+        } else {
+            appendAgentOutput("No custom app icon selected — the bundled default app icon will be used.")
         }
         activity = "Preparing \(previewName)…"
         focusedField = nil

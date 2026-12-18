@@ -96,14 +96,19 @@ struct ProjectCreator {
                 try fm.createDirectory(at: scaffold, withIntermediateDirectories: true)
             }
             // Only a valid, approved 1024×1024 opaque PNG becomes AppIcon.appiconset.
-            // Without one the asset catalog stays clean (no empty/placeholder icon set),
-            // and ASSETCATALOG_COMPILER_APPICON_NAME is cleared so the app falls back to
-            // the standard system placeholder icon without missing-asset warnings.
-            let usableIcon: Data? = appIconPNG.flatMap { AppIconGenerator.isUsableIconPNG($0) ? $0 : nil }
-            if appIconPNG != nil, usableIcon == nil {
-                log("App icon: supplied icon was not a valid 1024×1024 opaque PNG — keeping the clean default asset catalog.\n")
+            // When no custom icon is supplied (none selected/generated or an invalid
+            // file), the bundled DefaultAppIcon.png is used instead. Only if that
+            // resource is unavailable does the asset catalog stay clean with
+            // ASSETCATALOG_COMPILER_APPICON_NAME cleared to avoid missing-asset warnings.
+            let suppliedIcon: Data? = appIconPNG.flatMap { AppIconGenerator.isUsableIconPNG($0) ? $0 : nil }
+            let defaultIcon: Data? = AppIconGenerator.defaultAppIconPNG()
+            let usableIcon: Data? = suppliedIcon ?? defaultIcon
+            if appIconPNG != nil, suppliedIcon == nil {
+                log("App icon: supplied icon was not a valid 1024×1024 opaque PNG — " + (defaultIcon != nil ? "using the bundled default app icon instead.\n" : "keeping the clean asset catalog.\n"))
+            } else if suppliedIcon == nil, defaultIcon != nil {
+                log("App icon: no icon selected or generated — using the bundled default app icon (DefaultAppIcon.png).\n")
             } else if usableIcon == nil {
-                log("App icon: none selected — Assets.xcassets left clean with no AppIcon set or icon build setting.\n")
+                log("App icon: none selected and no bundled default app icon is available — Assets.xcassets left clean with no AppIcon set or icon build setting.\n")
             }
             try write(templateSpec(request, hasIcon: usableIcon != nil), to: folder.appendingPathComponent("project.yml"))
             try write(gitignore, to: folder.appendingPathComponent(".gitignore"))

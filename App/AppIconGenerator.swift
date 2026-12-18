@@ -41,12 +41,23 @@ enum AppIconGeneratorError: LocalizedError {
 enum AppIconGenerator {
     static let outputSize = 1024
     static let iconFileName = "AppIcon-1024.png"
+    static let defaultAppIconResourceName = "DefaultAppIcon"
+
+    /// Bundled fallback icon used when no custom icon is selected, generated or
+    /// supplied. Returns nil only if the resource is missing or not a valid
+    /// 1024×1024 opaque PNG.
+    static func defaultAppIconPNG(bundle: Bundle = .main) -> Data? {
+        guard let url = bundle.url(forResource: defaultAppIconResourceName, withExtension: "png"),
+              let data = try? Data(contentsOf: url),
+              isUsableIconPNG(data) else { return nil }
+        return data
+    }
     static let endpoint = "https://image.pollinations.ai/prompt/"
     static let pollinationsProviderName = "Pollinations (free, keyless)"
     static let aiHordeProviderName = "AI Horde (free fallback)"
     static let aiHordeSubmitURL = URL(string: "https://aihorde.net/api/v2/generate/async")!
     static let aiHordeAnonymousKey = "0000000000"
-    static let aiHordeClientAgent = "iOSBuildAssistant:0.11.0:https://github.com/jphermans/ios-build-assistant"
+    static let aiHordeClientAgent = "iOSBuildAssistant:0.12.0:https://github.com/jphermans/ios-build-assistant"
 
     /// Builds a prompt that follows Apple's Icon Composer / iOS 26 guidance:
     /// a bold, centered, full-bleed symbol without baked-in text, borders or
