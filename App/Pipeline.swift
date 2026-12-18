@@ -153,6 +153,51 @@ struct BuildTools {
         }.sorted { $0.label.localizedStandardCompare($1.label) == .orderedAscending }
     }
 
+    private func bundleIdentifier(of app: URL) -> String? {
+        guard let data = try? Data(contentsOf: app.appendingPathComponent("Info.plist")),
+              let plist = try? PropertyListSerialization.propertyList(from: data, format: nil) as? [String: Any] else { return nil }
+        return plist["CFBundleIdentifier"] as? String
+    }
+
+    /// Opens the GUI for the selected simulator on the exact UDID. Xcode 26 and
+    /// earlier ship Simulator.app under Developer/Applications; Xcode 27 removed
+    /// that app and replaced it with Device Hub (Contents/Applications/DeviceHub.app),
+    /// which focuses a booted simulator through its `devices://device/open?id=` URL.
+    private func openSimulatorGUI(_ id: String) {
+        let developerDir = ((try? run("/usr/bin/xcode-select", ["-p"], stage: "Locate Xcode", capture: true, logCommand: false))
+            .map { String(decoding: $0, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines) }) ?? ""
+        let contents: URL? = developerDir.isEmpty ? nil : URL(fileURLWithPath: developerDir).deletingLastPathComponent()
+        let simulatorApp = contents?.appendingPathComponent("Developer/Applications/Simulator.app").path ?? ""
+        if !simulatorApp.isEmpty, fm.fileExists(atPath: simulatorApp) {
+            do {
+                try run("/usr/bin/open", [simulatorApp, "--args", "-CurrentDeviceUDID", id], stage: "Open Simulator")
+                return
+            } catch {
+                log("Simulator.app could not be opened on the selected device (\(error.localizedDescription)).\n")
+            }
+        }
+        let deviceHub = contents?.appendingPathComponent("Applications/DeviceHub.app").path ?? ""
+        if !deviceHub.isEmpty, fm.fileExists(atPath: deviceHub) {
+            do {
+                try run("/usr/bin/open", ["devices://device/open?id=\(id)"], stage: "Open Device Hub")
+                return
+            } catch {
+                log("Device Hub deep link failed (\(error.localizedDescription)); trying Device Hub directly.\n")
+            }
+            do {
+                try run("/usr/bin/open", [deviceHub, "--args", "-CurrentDeviceUDID", id], stage: "Open Device Hub")
+                return
+            } catch {
+                log("Device Hub could not be opened on the selected simulator (\(error.localizedDescription)).\n")
+            }
+        }
+        do {
+            try run("/usr/bin/open", ["-a", "Simulator", "--args", "-CurrentDeviceUDID", id], stage: "Open Simulator")
+        } catch {
+            log("Simulator GUI could not be opened (\(error.localizedDescription)); continuing with headless boot, install and launch.\n")
+        }
+    }
+
     private func temporaryFolder() throws -> URL {
         let url = fm.temporaryDirectory.appendingPathComponent("IOSBuildAssistant-\(UUID().uuidString)", isDirectory: true)
         try fm.createDirectory(at: url, withIntermediateDirectories: false, attributes: [.posixPermissions: 0o700])
@@ -249,16 +294,23 @@ struct BuildTools {
         let app = try onlyArtifact(in: archive.appendingPathComponent("Products/Applications"), extension: "app")
         if request.target == .simulator {
             if let id = request.installID {
-                stage("Installing in Simulator…")
+                stage("Booting simulator…")
+                // Boot the chosen simulator first and wait until it is ready; only then
+                // open its GUI (Simulator on Xcode 26, Device Hub on Xcode 27) focused on
+                // this exact UDID, install the archived app and launch it.
+                try run("/usr/bin/xcrun", ["simctl", "bootstatus", id, "-b"], stage: "Boot simulator")
                 if request.openSimulator {
+                    openSimulatorGUI(id)
+                }
+                try run("/usr/bin/xcrun", ["simctl", "install", id, app.path], stage: "Simulator install")
+                if let bundle = bundleIdentifier(of: app) {
+                    stage("Launching app in simulator…")
                     do {
-                        try run("/usr/bin/open", ["-a", "Simulator"], stage: "Open Simulator")
+                        try run("/usr/bin/xcrun", ["simctl", "launch", id, bundle], stage: "Launch app in Simulator")
                     } catch {
-                        log("Simulator GUI could not be opened (\(error.localizedDescription)); continuing with headless boot and install.\n")
+                        log("App was installed in the simulator but could not be launched automatically (\(error.localizedDescription)).\n")
                     }
                 }
-                try run("/usr/bin/xcrun", ["simctl", "bootstatus", id, "-b"], stage: "Boot simulator")
-                try run("/usr/bin/xcrun", ["simctl", "install", id, app.path], stage: "Simulator install")
             }
             return output
         }

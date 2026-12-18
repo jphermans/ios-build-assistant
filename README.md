@@ -204,7 +204,7 @@ The demo app uses five SwiftUI files — `App/ContentView.swift`, `Models/Greeti
 ### 📖 Built-in Help & About
 
 <p align="center">
-  <img src="docs/screenshots/help.png" alt="Built-in Help page showing the Agent Skills topic in the single main window" width="620">
+  <img src="docs/screenshots/help.png" alt="Built-in Help page showing the Environment & tools topic in the single main window" width="620">
   <br>
   <sub>Help → iOS Build Assistant Help (⌘?) opens in the same window and covers new projects, the tool check, destinations, signing, export methods and troubleshooting.</sub>
 </p>
@@ -332,7 +332,7 @@ When everything required is ready, the panel collapses to a short summary. Click
 
 ### 7. Optionally install after build
 
-- **Simulator:** pick an available simulator; the app boots it, opens Simulator and installs with `simctl`.
+- **Simulator:** pick an available simulator; the app boots the chosen simulator first, opens Simulator (Xcode 26 and earlier) or Device Hub focused on that device via `devices://device/open?id=<udid>` (Xcode 27+), installs with `simctl` and launches the app on the simulator.
 - **iPhone / iPad:** pick a paired device detected by `devicectl`; after exporting the `.ipa`, the app installs its app bundle with `devicectl`.
 - **App Store Connect** exports do not offer direct installation.
 
@@ -365,7 +365,7 @@ flowchart TD
     B --> C[Scheme and settings]
     C --> D[xcodebuild archive]
     D --> E{Destination?}
-    E -->|Simulator| F[simctl install]
+    E -->|Simulator| F[simctl boot · open Simulator / Device Hub · install · launch]
     E -->|iPhone or iPad| G[xcodebuild -exportArchive]
     G --> H[devicectl install]
     G --> I[Export IPA]
@@ -421,7 +421,7 @@ The built app is at `.build/Build/Products/Release/iOS Build Assistant.app`. You
 The script regenerates the project, builds a universal Release app, verifies the ad-hoc signature, stages the app with an Applications symlink and volume icon, and creates and verifies:
 
 ```text
-dist/iOS-Build-Assistant-0.13.0.dmg
+dist/iOS-Build-Assistant-0.14.0.dmg
 ```
 
 ### Regenerate artwork

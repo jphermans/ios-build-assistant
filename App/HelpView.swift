@@ -133,7 +133,7 @@ private let topics: [HelpTopic] = [
         ]),
         ("Simulator", [
             "The simulator list includes available iOS runtimes, with the runtime version and a Booted marker.",
-            "Install after build boots the chosen simulator, waits until it is ready, opens Simulator and installs the archived .app with simctl.",
+            "Install after build boots the chosen simulator first and waits until it is ready, then opens its GUI focused on that exact device (Simulator on Xcode 26 and earlier, or Device Hub via its devices:// deep link on Xcode 27+), installs the archived .app with simctl and launches the app on the simulator.",
             "Installation is optional: leave Install after build off to archive without launching Simulator.",
         ])
     ]),

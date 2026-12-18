@@ -88,12 +88,14 @@ with tempfile.TemporaryDirectory(prefix='ios-builder-newproject-') as tmp:
     assert info['CFBundleVersion'] == '1'
     assert info['CFBundleSupportedPlatforms'] == ['iPhoneSimulator']
     if a.simulator:
+        assert 'Launching app in simulator' in build.stdout, build.stdout
+        assert "'launch'" in build.stdout, build.stdout
         installed = subprocess.check_output(
             ['/usr/bin/xcrun', 'simctl', 'get_app_container', a.simulator, info['CFBundleIdentifier'], 'app'],
             text=True,
         ).strip()
         assert pathlib.Path(installed).is_dir(), installed
-        print('Simulator installation of generated app verified via installed app container.')
+        print('Simulator installation and launch of generated app verified.')
 
     # App icon generator path: a supplied 1024 opaque PNG becomes AppIcon.appiconset
     # with the build setting enabled, and the asset catalog must compile.
