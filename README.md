@@ -399,7 +399,7 @@ The built app is at `.build/Build/Products/Release/iOS Build Assistant.app`. You
 The script regenerates the project, builds a universal Release app, verifies the ad-hoc signature, stages the app with an Applications symlink and volume icon, and creates and verifies:
 
 ```text
-dist/iOS-Build-Assistant-0.7.0.dmg
+dist/iOS-Build-Assistant-0.7.1.dmg
 ```
 
 ### Regenerate artwork
