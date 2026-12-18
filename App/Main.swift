@@ -102,8 +102,9 @@ import SwiftUI
             let key = AISettingsStore.apiKey(for: settings)
             Task { @MainActor in
                 do {
-                    let files = try await CodingAgent.generate(request: request, prompt: idea, settings: settings, token: key, skills: activeSkills, onOutput: { line in print(line) })
+                    let files = try await CodingAgent.generate(request: request, prompt: idea, settings: settings, token: key, skills: activeSkills, memoryNotes: AgentMemoryStore.notes, projectMemory: AgentMemoryStore().load(), onOutput: { line in print(line) })
                     let created = try ProjectCreator(log: { print($0, terminator: "") }).create(request, generatedFiles: files)
+                    AgentMemoryStore().add(appName: request.name, prompt: idea, files: files, provider: settings.provider.rawValue, model: settings.trimmedModel)
                     print("Created: \(created.project.path)")
                     print("Folder: \(created.folder.path)")
                     print("Files: \(files.map(\.path).joined(separator: ", "))")
@@ -208,7 +209,8 @@ struct IOSBuildAssistant: App {
 
     var body: some Scene {
         Window("iOS Build Assistant", id: "main") { AppPreferencesHost { AppRootView() } }
-            .defaultSize(width: 1060, height: 710)
+            .defaultSize(width: AppWindowMetrics.width, height: AppWindowMetrics.height)
+            .windowResizability(.contentSize)
             .commands {
                 CommandGroup(replacing: .newItem) {
                     Button("New iOS Project…") { AppWindows.showNewProject() }

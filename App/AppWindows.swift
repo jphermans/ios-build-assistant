@@ -1,9 +1,17 @@
 import SwiftUI
 import AppKit
 
+/// One fixed window size shared by every page: Builder, New Project, Settings
+/// (App/AI/MCP/Skills), Help and About. Keeping a single content size prevents
+/// the main window from jumping between different sizes when switching functions.
+enum AppWindowMetrics {
+    static let width: CGFloat = 1100
+    static let height: CGFloat = 880
+}
+
 enum AppWindows {
-    static let marketingVersion = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "0.9.0"
-    static let buildNumber = Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? "19"
+    static let marketingVersion = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "0.10.0"
+    static let buildNumber = Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? "20"
 
     @MainActor private static func focusMainWindow() {
         NSApp.activate(ignoringOtherApps: true)
@@ -71,6 +79,8 @@ struct AboutView: View {
                 Spacer()
                 Button("Close") { AppWindows.closeWindow("about") }.keyboardShortcut(.cancelAction)
             }
-        }.padding(24).frame(width: 510, height: 402)
+        }
+        .padding(24)
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 }

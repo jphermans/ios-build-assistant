@@ -75,7 +75,8 @@ extension Notification.Name {
     private var usingAI: Bool { !trimmedPrompt.isEmpty }
     private var aiReady: Bool { aiSettings.validationError(token: aiKey) == nil }
     private var effectivePrompt: String {
-        SkillsStore().promptByStrippingInvocations(from: trimmedPrompt, skills: allSkills)
+        let withoutSkills = SkillsStore().promptByStrippingInvocations(from: trimmedPrompt, skills: allSkills)
+        return MCPStore.strippingMentions(from: withoutSkills)
     }
     private var activeSkills: [AgentSkill] {
         SkillsStore().activeSkills(forPrompt: trimmedPrompt, from: allSkills)
@@ -223,7 +224,7 @@ extension Notification.Name {
             Divider()
             footer
         }
-        .frame(minWidth: 860, minHeight: 620)
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background(canvas)
         .task {
             refreshTools()
@@ -387,6 +388,40 @@ extension Notification.Name {
                 HStack(spacing: 8) {
                     Text("Low-token demo").appFont(.caption).foregroundStyle(.secondary)
                     Spacer(minLength: 4)
+                    Menu {
+                        Section("Skills for this run") {
+                            if allSkills.isEmpty {
+                                Button("No skills available") {}.disabled(true)
+                            } else {
+                                ForEach(allSkills) { skill in
+                                    Button {
+                                        insertMention("/\(skill.id)")
+                                    } label: {
+                                        Label("\(skill.name) (/\(skill.id))", systemImage: skill.enabled ? "checkmark.circle" : "circle")
+                                    }
+                                }
+                            }
+                        }
+                        Section("MCP servers for this run") {
+                            let servers = MCPStore.load()
+                            if servers.isEmpty {
+                                Button("No MCP servers configured") {}.disabled(true)
+                            } else {
+                                ForEach(servers) { server in
+                                    Button {
+                                        insertMention("@mcp:\(server.id)")
+                                    } label: {
+                                        Label("\(server.name) (@mcp:\(server.id))", systemImage: server.enabled ? "network" : "network.slash")
+                                    }
+                                }
+                            }
+                        }
+                    } label: {
+                        Label("Mention…", systemImage: "at")
+                    }
+                    .controlSize(.small)
+                    .disabled(busy)
+                    .help("Insert a skill mention (/skill-id or @skill-id) or an MCP server mention (@mcp:server-id) into your prompt")
                     Button { loadHelloWorldExample() } label: {
                         Label("HelloWorld example", systemImage: "wand.and.stars")
                     }
@@ -396,7 +431,7 @@ extension Notification.Name {
                 }
                 ZStack(alignment: .topLeading) {
                     if prompt.isEmpty {
-                        Text("Describe the app you want, e.g. a Hello World app with a waving hand greeting (optional /skill-name applies a skill).")
+                        Text("Describe the app you want, e.g. a Hello World app with a waving hand greeting. Mention /skill-id (or @skill-id) to apply a skill, or @mcp:server-id to use an MCP server.")
                             .appFont(.callout)
                             .foregroundStyle(.tertiary)
                             .padding(.horizontal, 8)
@@ -442,14 +477,64 @@ extension Notification.Name {
                     Button("Manage Skills…") { AppWindows.showSettings(tab: .skills) }
                         .controlSize(.small)
                 }
+                HStack(alignment: .top, spacing: 6) {
+                    Image(systemName: "network")
+                        .appFont(.caption2, weight: .semibold)
+                        .foregroundStyle(.secondary)
+                    Text(activeMCPSummary)
+                        .appFont(.caption)
+                        .foregroundStyle(.secondary)
+                        .lineLimit(2)
+                        .fixedSize(horizontal: false, vertical: true)
+                    Spacer(minLength: 4)
+                    Button("Manage MCP…") { AppWindows.showSettings(tab: .mcp) }
+                        .controlSize(.small)
+                }
             }
         }
+    }
+
+    private func insertMention(_ token: String) {
+        let trimmed = prompt.trimmingCharacters(in: .whitespacesAndNewlines)
+        prompt = trimmed.isEmpty ? token + " " : trimmed + " " + token + " "
+        errorMessage = nil
+        focusedField = .prompt
+    }
+
+    private var draftMCPServers: [ProjectDraft.MCPServerSnapshot] {
+        var servers = MCPStore.enabledServers()
+        for mentioned in MCPStore.mentionedServers(in: trimmedPrompt).servers where !servers.contains(where: { $0.id == mentioned.id }) {
+            servers.append(mentioned)
+        }
+        return servers.map { ProjectDraft.MCPServerSnapshot(id: $0.id, name: $0.name, url: $0.url, enabled: $0.enabled, builtIn: $0.builtIn) }
+    }
+
+    private var activeMCPSummary: String {
+        let mentioned = MCPStore.mentionedServers(in: trimmedPrompt)
+        var parts: [String] = []
+        if !mentioned.servers.isEmpty {
+            parts.append("mentioned: " + mentioned.servers.map(\.name).joined(separator: ", "))
+        }
+        if !mentioned.unknown.isEmpty {
+            parts.append("unknown mention: " + mentioned.unknown.map { "@mcp:\($0)" }.joined(separator: ", "))
+        }
+        if !parts.isEmpty {
+            return "MCP servers used: " + parts.joined(separator: " · ") + "."
+        }
+        if !MCPStore.useDuringGeneration {
+            return "MCP use is off — mention @mcp:server-id to use a server for this run."
+        }
+        let enabled = MCPStore.enabledServers()
+        if enabled.isEmpty {
+            return "No MCP servers enabled — mention @mcp:server-id to use one for this run."
+        }
+        return "MCP servers: " + enabled.map(\.name).joined(separator: ", ") + " (mention @mcp:server-id to choose)."
     }
 
     private var activeSkillSummary: String {
         let active = activeSkills
         if active.isEmpty {
-            return "No skills active — type /skill-id or enable skills in Settings."
+            return "No skills active — type /skill-id (or @skill-id) or enable skills in Settings."
         }
         let invokedTokens = SkillsStore.invocationTokens(in: trimmedPrompt)
         let names = active.map { skill -> String in
@@ -1368,7 +1453,7 @@ extension Notification.Name {
             iconPreviewVariation: hasPreview ? iconPreviewVariation : nil,
             iconChoice: choice,
             usedSkills: activeSkills.map { ProjectDraft.SkillSnapshot(id: $0.id, name: $0.name, description: $0.description, instructions: $0.instructions, enabled: $0.enabled, builtIn: $0.builtIn) },
-            usedMCPServers: MCPStore.enabledServers().map { ProjectDraft.MCPServerSnapshot(id: $0.id, name: $0.name, url: $0.url, enabled: $0.enabled, builtIn: $0.builtIn) },
+            usedMCPServers: draftMCPServers,
             useMCPServers: MCPStore.useDuringGeneration,
             aiProvider: aiSettings.provider.rawValue,
             aiBaseURL: aiSettings.baseURL,
@@ -1577,6 +1662,8 @@ extension Notification.Name {
                     settings: settings,
                     token: key,
                     skills: active,
+                    memoryNotes: AgentMemoryStore.notes,
+                    projectMemory: AgentMemoryStore().load(),
                     paidTierConsent: { prompt in
                         await requestPaidTierConsent(prompt)
                     },
@@ -1589,6 +1676,7 @@ extension Notification.Name {
                 let created = try await Task.detached(priority: .userInitiated) {
                     try ProjectCreator().create(request, generatedFiles: files, appIconPNG: iconPNG)
                 }.value
+                AgentMemoryStore().add(appName: request.name, prompt: idea, files: files, provider: settings.provider.rawValue, model: settings.trimmedModel)
                 appendAgentOutput("XcodeGen created \(created.project.lastPathComponent) · scheme \(created.scheme).")
                 finish(.success(created))
             } catch {

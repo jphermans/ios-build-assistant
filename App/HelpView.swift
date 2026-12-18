@@ -39,7 +39,7 @@ private let topics: [HelpTopic] = [
     ]),
     .init(id: "ai", icon: "sparkles", title: "AI builder (BYOK)", sections: [
         ("Configure a provider", [
-            "App Settings… in the header (or the app menu › App Settings…, ⌘,) opens the App tab with Appearance (System, Light or Dark), Font size (Small, Default, Large or Extra Large), Build log & Agent output font size, Confirm before starting a build, Reveal output folder after a successful build and Reset App Settings. Changes apply immediately. AI Settings… in the header (app menu › AI Settings…, ⇧⌘,, or the AI Settings… button in New Project) opens the AI tab: choose a provider, edit its base URL if needed, paste your API key, load its model list, choose a model, configure the free-only filter and free model router, add one or more Paid tiers to offer when free tiers run out, then press Save. The MCP tab configures Context7 and other MCP servers; the Skills tab manages reusable Agent Skills. Every page opens in the same main window; closing AI Settings opened from New Project returns to that draft.",
+            "App Settings… in the header (or the app menu › App Settings…, ⌘,) opens the App tab with Appearance (System, Light or Dark), Font size (Small, Default, Large or Extra Large), Build log & Agent output font size, Confirm before starting a build, Reveal output folder after a successful build and Reset App Settings. Changes apply immediately. AI Settings… in the header (app menu › AI Settings…, ⇧⌘,, or the AI Settings… button in New Project) opens the AI tab: choose a provider, edit its base URL if needed, paste your API key, load its model list, choose a model, configure the free-only filter and free model router, add one or more Paid tiers to offer when free tiers run out, write Agent memory notes, then press Save. The MCP tab configures Context7 and other MCP servers; the Skills tab manages reusable Agent Skills. Every page opens in the same fixed-size main window; closing AI Settings opened from New Project returns to that draft.",
             "The model list is loaded live from the provider after a valid token is available (stored or entered). Choosing a provider loads its models; Load Models reloads them and Browse… opens a searchable picker. Only models suitable for coding are listed: provider-native coding families are trusted, while aggregators are filtered by coding families, model size and descriptions; roleplay, creative-only and tiny models are removed. Custom endpoints are not filtered. A saved model that is no longer offered is replaced from the loaded list, and Save refuses a model that is not in that list.",
             "Providers: OpenAI, Anthropic, Google Gemini, OpenRouter, xAI, Groq, NVIDIA NIM, Mistral AI, DeepSeek, Together AI, Cerebras, SambaNova, Fireworks AI, Nebius AI Studio, Moonshot (Kimi), Alibaba Qwen and Custom (OpenAI-compatible).",
             "Model endpoints: OpenAI-compatible providers use GET /models with Authorization: Bearer. NVIDIA uses https://integrate.api.nvidia.com/v1; Mistral https://api.mistral.ai/v1; DeepSeek https://api.deepseek.com; Together https://api.together.ai/v1; SambaNova https://api.sambanova.ai/v1; Cerebras https://api.cerebras.ai/v1; Fireworks https://api.fireworks.ai/inference/v1; Nebius https://api.studio.nebius.ai/v1; Moonshot https://api.moonshot.ai/v1; Alibaba Qwen https://dashscope-intl.aliyuncs.com/compatible-mode/v1. Anthropic uses GET /v1/models with x-api-key and anthropic-version (with an Authorization: Bearer fallback); Gemini uses GET /v1beta/models?key=… with pageSize/pageToken and keeps models that support generateContent. OpenRouter requests limit=500 and follows links.next. Embedding, speech, audio, image/video, moderation and retired models are filtered out. Custom endpoints try GET /models and allow typing a model ID manually if models cannot be listed.",
@@ -50,10 +50,13 @@ private let topics: [HelpTopic] = [
         ]),
         ("Generate an app", [
             "Open New Project…, enter the app name and organization, then add an app idea in the AI builder panel. Create with AI asks the selected model for a complete multi-file SwiftUI app.",
+            "Mention skills and MCP servers in the prompt: type /skill-id or @skill-id to apply a skill for that run (works even if the skill is toggled off), and type @mcp:server-id or /mcp:server-id to select one or more MCP servers for that run (matched by id or server name slug; explicit mentions work even when the server is disabled or MCP use is off). Mentions are removed from the app idea before it is sent. The Mention… menu beside HelloWorld example inserts a skill or MCP mention, and the active-skills and MCP rows under the prompt show what will be used.",
             "HelloWorld example fills the app name HelloWorld, a short Hello World prompt, an app icon description and turns on the free icon generator — a small standard demo that keeps token use low and works well with inexpensive models.",
-            "While the agent works, the sparkle icon animates and the Agent output panel on the right logs each step (provider/model, endpoint, request, response size and time, validation, file list, writes and XcodeGen) with a running timer.",
+            "While the agent works, the sparkle icon animates and the Agent output panel on the right logs each step (provider/model, endpoint, request, response size and time, the agent's <plan> checklist, Swift syntax check, validation, file list, writes and XcodeGen) with a running timer.",
             "The agent returns its files as plain-text `===FILE: path===` blocks rather than JSON, and the app also understands fenced Markdown sections and repaired JSON. If a response is incomplete or malformed, Agent output shows the detailed reason and a short preview, and the app retries once with a correction prompt.",
+            "Before the files, the agent is asked for a short <plan> block (3-6 bullet lines covering screens, models, state and files), inspired by plan-then-act coding agents; it is shown in Agent output and never saved as a file. After parsing, the generated Swift files are checked with `swiftc -parse`; a syntax error is sent back to the model as a repair turn, and a passing check is logged before XcodeGen runs.",
             "The agent returns a root ContentView plus separate Models, Views, Components and Store files using modern iOS 18 SwiftUI patterns such as @Observable, @State and @Bindable, NavigationStack, ContentUnavailableView and LazyVStack. It never writes the @main entry point; the app supplies that. Every generated app is designed to be adaptive for iPhone Duo (Apple's foldable) and all sizes: flexible SwiftUI layouts driven by size classes and geometry, state preserved across folding/unfolding and rotation, and safe-area/hinge-safe controls. Those core rules are always in the system prompt.",
+            "Agent memory: in AI Settings › Agent memory you can write free-form project notes and preferences (for example preferred component style or file sizes) that are injected into every Create with AI prompt. Each successful Create with AI also records a short summary (app name, prompt, file list, provider/model — never source files or API tokens); the newest summaries are included in later prompts so the agent reuses useful architecture and conventions. Clear memory from the same panel at any time.",
             "Returned files are validated (Swift files only, safe relative paths, at least four files, App/ContentView.swift required and at least one file in Models/, Views/, Components/ or Store/), written into the scaffold, then XcodeGen generates the .xcodeproj and shared scheme.",
             "Leave the prompt empty to keep the plain SwiftUI starter. If the first model response is unusable, the app retries once with a correction request and shows the error if it still fails."
         ]),
@@ -182,7 +185,7 @@ private let topics: [HelpTopic] = [
         ]),
         ("Keyboard", [
             "Command-? opens this Help page, Shift-Command-, opens AI Settings, Command-, opens App Settings, Command-N opens New Project, Command-W closes the current page first (and the window only when no page is open) and Command-Q quits the app. Standard macOS text editing shortcuts work in the editable fields.",
-            "Close this page with Escape or the Close button. New Project, App/AI Settings, Help and About all open inside the one main window, so Command-Tab switches to a single iOS Build Assistant window; the Builder state stays alive behind the page."
+            "Close this page with Escape or the Close button. New Project, App/AI Settings, Help and About all open inside the one fixed-size main window (1100 × 880), so every function keeps the same window size and Command-Tab switches to a single iOS Build Assistant window; the Builder state stays alive behind the page."
         ])
     ])
 ]
@@ -192,12 +195,16 @@ struct HelpView: View {
     @Environment(\.colorScheme) private var appearance
 
     var body: some View {
-        NavigationSplitView {
+        // A plain sidebar + detail layout (instead of NavigationSplitView) keeps
+        // the fixed main window size identical on Help: NavigationSplitView adds
+        // a resizable window toolbar that would make this page 20 pt taller.
+        HStack(spacing: 0) {
             List(topics, selection: $topic) { item in
                 Label(item.title, systemImage: item.icon).tag(item.id)
             }
-            .navigationSplitViewColumnWidth(min: 225, ideal: 240)
-        } detail: {
+            .listStyle(.sidebar)
+            .frame(width: 238)
+            Divider()
             ScrollView {
                 let selected = topics.first { $0.id == topic } ?? topics[0]
                 VStack(alignment: .leading, spacing: 20) {
@@ -222,8 +229,9 @@ struct HelpView: View {
                     }
                 }.padding(28).frame(maxWidth: .infinity, alignment: .leading)
             }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
-        .frame(minWidth: 660, minHeight: 500)
-        .background(appearance == .dark ? Color(red: 17/255, green: 23/255, blue: 31/255) : Color(red: 235/255, green: 240/255, blue: 247/255))
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .background(appearance == .dark ? Color(red: 17/255.0, green: 23/255.0, blue: 31/255.0) : Color(red: 235/255.0, green: 240/255.0, blue: 247/255.0))
     }
 }

@@ -345,7 +345,7 @@ struct QuotaTests {
         let oracleModels = #"{"data":[{"id":"z-ai/free-a:free","name":"Free A","pricing":{"prompt":"0","completion":"0"}},{"id":"google/free-b:free","name":"Free B","pricing":{"prompt":"0","completion":"0"}},{"id":"openai/paid-x","name":"Paid X","pricing":{"prompt":"0.0001","completion":"0.0001"}}]}"#
         let googleModelsJSON = #"{"models":[{"name":"models/gemini-2.5-flash","displayName":"Gemini 2.5 Flash","supportedGenerationMethods":["generateContent"]},{"name":"models/gemini-2.5-pro","displayName":"Gemini 2.5 Pro","supportedGenerationMethods":["generateContent"]}]}"#
         let successOpenAI = String(decoding: try JSONSerialization.data(withJSONObject: [
-            "choices": [["message": ["role": "assistant", "content": sampleFiles]]],
+            "choices": [["message": ["role": "assistant", "content": "<plan>\n- Build a polished test app\n- Use ContentView plus Models, Views, Components and Store files\n</plan>\n" + sampleFiles]]],
         ]), as: UTF8.self)
         let successGoogle = String(decoding: try JSONSerialization.data(withJSONObject: [
             "candidates": [["content": ["parts": [["text": sampleFiles]]]]],
@@ -432,6 +432,9 @@ struct QuotaTests {
         check(recorder.chatRequests == ["openrouter:z-ai/free-a:free", "openrouter:google/free-b:free"], "model-level 429 tries the next free model on the same provider")
         check(modelLog.contains("Free quota: OpenRouter · z-ai/free-a:free"), "model-level quota failure is logged")
         check(modelLog.contains("switching from OpenRouter · z-ai/free-a:free to OpenRouter · google/free-b:free"), "switch from failed free model to next free model is logged")
+        check(modelLog.contains("Agent plan:") && modelLog.contains("Build a polished test app"), "agent plan block is parsed and logged in Agent output")
+        check(modelLog.contains("Swift syntax check passed for 4 files."), "generated Swift files pass the swiftc -parse syntax check")
+        check(CodingAgent.extractPlan(from: "<plan>\n- Screens\n* Model\n</plan>body") == ["Screens", "Model"], "plan extraction strips bullets and returns plan items")
         check(modelLog.contains("completed with OpenRouter · google/free-b:free"), "successful fallback model is reported")
         check(FreeQuotaStore.exhaustion(provider: .openRouter, model: "z-ai/free-a:free", isFree: true) != nil, "failed free model stays marked with no free tokens icon")
         check(FreeQuotaStore.exhaustion(provider: .openRouter, model: "google/free-b:free", isFree: true) == nil, "working free model is not marked")
@@ -678,6 +681,14 @@ struct QuotaTests {
         MCPStore.setUseDuringGeneration(false)
         check(!MCPStore.useDuringGeneration, "MCP use toggle persists")
         MCPStore.setUseDuringGeneration(true)
+        check(MCPStore.mentionTokens(in: "Build app @mcp:context7 and /mcp:docs-server") == ["context7", "docs-server"], "MCP mention tokens parse @mcp: and /mcp: ids")
+        check(MCPStore.strippingMentions(from: "Build app @mcp:context7 for charts") == "Build app for charts", "MCP mention tokens are stripped from the app idea")
+        let mention = MCPStore.mentionedServers(in: "Build app @mcp:docs-server")
+        check(mention.servers.map(\.name) == ["Docs Server"] && mention.strippedPrompt == "Build app", "MCP mention matches a server by name slug")
+        let unknownMention = MCPStore.mentionedServers(in: "Build app @mcp:nope")
+        check(unknownMention.servers.isEmpty && unknownMention.unknown == ["nope"], "unknown MCP mentions are reported")
+        check(SkillsStore.invocationTokens(in: "Build app @swiftdata-persistence") == ["swiftdata-persistence"], "@skill-id mention is recognized as a skill invocation")
+        check(SkillsStore.invocationTokens(in: "Build app @mcp:context7") == [], "@mcp mention is not treated as a skill invocation")
 
         // MCP Streamable HTTP client + Context7 automatic docs context via mock server.
         var mcpRequests: [(host: String, auth: String)] = []
@@ -737,6 +748,16 @@ struct QuotaTests {
         )
         check(mcpContext.contains("### Context7"), "MCP context includes a Context7 section")
         check(mcpContext.contains("SwiftUI docs snippet: use NavigationStack"), "Context7 query-docs result is injected into agent context")
+        MCPStore.setUseDuringGeneration(false)
+        let mentionedMCPLog = TestLog()
+        let mentionedMCPContext = await MCPContextProvider.gather(
+            prompt: "Build a SwiftUI app with a chart @mcp:context7",
+            requestName: "MCPDemo",
+            onOutput: { line in mentionedMCPLog.append(line) },
+            session: mockSession
+        )
+        check(mentionedMCPContext.contains("### Context7") && mentionedMCPLog.contains("MCP: using mentioned server: Context7"), "MCP mention selects a server even when the MCP use master switch is off")
+        MCPStore.setUseDuringGeneration(true)
         check(mcpLog.contains("MCP: Context7 resolved SwiftUI → /websites/developer_apple_swiftui"), "Context7 resolves the framework library")
         check(mcpRequests.contains(where: { $0.host == "mcp.context7.com" && $0.auth == "Bearer synthetic-mcp-token" }), "Context7 requests carry only the Context7 token")
         check(!mcpRequests.contains(where: { $0.host == "mcp.context7.com" && $0.auth.contains("custom") }), "custom server token is never sent to Context7")
@@ -892,6 +913,31 @@ struct QuotaTests {
             check(false, "SkillsStore test failed: \(error)")
         }
 
+        // Agent memory: user notes and recent successful app summaries are injected into later prompts.
+        let memoryRoot = FileManager.default.temporaryDirectory.appendingPathComponent("ios-builder-memory-\(UUID().uuidString)/agent-memory.json")
+        defer { try? FileManager.default.removeItem(at: memoryRoot.deletingLastPathComponent()) }
+        let memoryStore = AgentMemoryStore(fileURL: memoryRoot)
+        check(memoryStore.load().isEmpty, "agent memory starts empty")
+        let mockFilesForMemory = [AgentFile(path: "App/ContentView.swift", contents: "import SwiftUI"), AgentFile(path: "Models/Item.swift", contents: "struct Item {}"), AgentFile(path: "Views/ItemView.swift", contents: "import SwiftUI"), AgentFile(path: "Store/ItemStore.swift", contents: "import Observation")]
+        let addedMemory = memoryStore.add(appName: "MemoryDemo", prompt: "A tiny memory demo\nwith multiline prompt", files: mockFilesForMemory, provider: "OpenRouter", model: "free-model")
+        check(addedMemory != nil && memoryStore.load().count == 1, "agent memory records a successful run")
+        check(memoryStore.load().first?.promptSummary == "A tiny memory demo with multiline prompt", "agent memory stores a compact one-line prompt summary")
+        _ = memoryStore.add(appName: "MemoryDemo", prompt: "Updated prompt", files: mockFilesForMemory, provider: "OpenRouter", model: "free-model")
+        check(memoryStore.load().count == 1 && memoryStore.load().first?.promptSummary == "Updated prompt", "agent memory replaces an earlier entry for the same app")
+        for index in 0..<(AgentMemoryStore.maxEntries + 4) {
+            _ = memoryStore.add(appName: "App\(index)", prompt: "Prompt \(index)", files: mockFilesForMemory, provider: "OpenRouter", model: "free-model")
+        }
+        check(memoryStore.load().count == AgentMemoryStore.maxEntries, "agent memory is capped to the newest entries")
+        let memorySection = AgentMemoryStore.promptSection(notes: "Prefer compact cards with system materials.", entries: memoryStore.load())
+        check(memorySection.contains("User preferences and project notes") && memorySection.contains("Prefer compact cards") && memorySection.contains("Recent successful apps built in this app") && memorySection.contains("App/ContentView.swift"), "agent memory prompt section includes notes and recent app summaries")
+        memoryStore.clear()
+        check(memoryStore.load().isEmpty, "agent memory can be cleared")
+
+        let syntaxGood = await CodingAgent.swiftSyntaxIssue(for: [AgentFile(path: "App/ContentView.swift", contents: "import SwiftUI\nstruct ContentView: View { var body: some View { Text(\"Hi\") } }")])
+        let syntaxBad = await CodingAgent.swiftSyntaxIssue(for: [AgentFile(path: "App/ContentView.swift", contents: "import SwiftUI\nstruct ContentView: View { var body: some View { Text(\"Hi\") }")])
+        check(syntaxGood == nil, "swift syntax checker accepts valid Swift")
+        check(syntaxBad?.contains("error:") == true, "swift syntax checker reports broken Swift for repair")
+
         let injectionRecorder = MockRecorder()
         MockURLProtocol.handler = { request in
             injectionRecorder.chatRequests.append(request.url?.absoluteString ?? "")
@@ -913,11 +959,15 @@ struct QuotaTests {
                 token: "",
                 skills: [injectedSkill],
                 session: mockSession,
+                memoryNotes: "Prefer compact cards with system materials.",
+                projectMemory: [AgentMemoryEntry(id: "m1", createdAt: Date(), appName: "EarlierApp", promptSummary: "A budget tracker", files: ["App/ContentView.swift", "Models/Budget.swift"], provider: "OpenRouter", model: "free-model")],
                 onOutput: { line in skillLog.append(line) }
             )
             check(skillFiles.count == 4, "CodingAgent succeeds with an injected skill")
             let requestBody = injectionRecorder.chatBodies.first(where: { $0.contains("\"messages\"") }) ?? ""
             check(requestBody.contains("Agent Skills") && requestBody.contains("Always add accessibilityLabel to charts."), "CodingAgent injects enabled skill instructions into the system prompt")
+            check(requestBody.contains("Workflow (plan, then build)") && requestBody.contains("<plan>"), "CodingAgent system prompt asks for a plan block before the files")
+            check(requestBody.contains("User preferences and project notes") && requestBody.contains("Prefer compact cards with system materials.") && requestBody.contains("EarlierApp: A budget tracker"), "CodingAgent injects agent memory notes and recent app summaries into the system prompt")
             check(requestBody.contains("App idea:\\nBuild a health dashboard") && !requestBody.contains("Build a health dashboard /chart-styling"), "slash skill invocation is stripped from the user prompt")
             check(requestBody.contains("iPhone Duo") && requestBody.contains("Adaptive layout for every iPhone"), "CodingAgent system prompt includes iPhone Duo adaptive-layout rules")
             check(skillLog.lines.contains(where: { $0.contains("Skills: Chart Styling (/chart-styling)") }), "active skills are logged in Agent output")

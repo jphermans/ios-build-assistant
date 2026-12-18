@@ -53,6 +53,8 @@ enum SettingsTab: String, CaseIterable, Identifiable {
     @State private var paidTierLoadingModels = false
     @State private var paidTierModelsError: String?
     @State private var paidTierModelLoadID = UUID()
+    @State private var agentMemoryNotes = ""
+    @State private var agentMemoryRuns: [AgentMemoryEntry] = []
 
     private static let freeModelsKey = "ai.freeModelsOnly.v1"
 
@@ -107,6 +109,7 @@ enum SettingsTab: String, CaseIterable, Identifiable {
                         providerPanel
                         keyPanel
                         paidTiersPanel
+                        agentMemoryPanel
                         agentNote
                     } else if selectedTab == .mcp {
                         MCPSettingsView()
@@ -121,7 +124,7 @@ enum SettingsTab: String, CaseIterable, Identifiable {
             Divider()
             footer
         }
-        .frame(minWidth: 700, minHeight: 540)
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background(canvas)
         .task { load() }
         .onReceive(NotificationCenter.default.publisher(for: .freeQuotaChanged)) { _ in
@@ -1143,6 +1146,78 @@ enum SettingsTab: String, CaseIterable, Identifiable {
         paidTiers = PaidTierStore.load()
     }
 
+    private var agentMemoryPanel: some View {
+        panel("Agent memory", icon: "brain.head.profile") {
+            VStack(alignment: .leading, spacing: 9) {
+                Text("Notes and project preferences are injected into every Create with AI prompt. Recent successful apps are remembered as short summaries so later runs can reuse architecture and convention hints — full source files are not stored here. Memory never contains API tokens.")
+                    .appFont(.caption)
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+                fieldLabel("Preferences & project notes")
+                TextEditor(text: $agentMemoryNotes)
+                    .font(.system(size: 12 * appFontScale))
+                    .frame(minHeight: 78)
+                    .padding(5)
+                    .background(.primary.opacity(0.035), in: RoundedRectangle(cornerRadius: 7, style: .continuous))
+                    .overlay(RoundedRectangle(cornerRadius: 7, style: .continuous).strokeBorder(.primary.opacity(0.09)))
+                    .onChange(of: agentMemoryNotes) { _, newValue in
+                        AgentMemoryStore.notes = newValue
+                    }
+                Text("For example: “Prefer compact cards with system materials. Use @Observable stores and NavigationStack. Keep files under ~150 lines.”")
+                    .appFont(.caption)
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+                Divider()
+                HStack(spacing: 8) {
+                    Text("Recent remembered apps").appFont(.caption, weight: .semibold).foregroundStyle(.secondary)
+                    Spacer(minLength: 4)
+                    Text("\(agentMemoryRuns.count) remembered").appFont(.caption).foregroundStyle(.secondary)
+                    Button("Refresh") {
+                        agentMemoryRuns = AgentMemoryStore().load()
+                    }
+                    .controlSize(.small)
+                    Button("Clear memory") {
+                        AgentMemoryStore().clear()
+                        agentMemoryRuns = []
+                        status = SettingsStatus(message: "Agent memory of recent apps cleared.", isError: false)
+                    }
+                    .controlSize(.small)
+                    .disabled(agentMemoryRuns.isEmpty)
+                }
+                if agentMemoryRuns.isEmpty {
+                    Text("No remembered apps yet. A summary is added after a successful Create with AI.")
+                        .appFont(.caption)
+                        .foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                } else {
+                    VStack(alignment: .leading, spacing: 4) {
+                        ForEach(agentMemoryRuns.prefix(5)) { entry in
+                            VStack(alignment: .leading, spacing: 1) {
+                                Text("\(entry.appName) · \(entry.provider) · \(entry.model)")
+                                    .appFont(.caption, weight: .semibold)
+                                    .lineLimit(1)
+                                    .truncationMode(.middle)
+                                Text(entry.promptSummary)
+                                    .appFont(.caption2)
+                                    .foregroundStyle(.secondary)
+                                    .lineLimit(2)
+                                    .fixedSize(horizontal: false, vertical: true)
+                                Text(entry.files.joined(separator: ", "))
+                                    .font(.system(size: 10 * appFontScale, design: .monospaced))
+                                    .foregroundStyle(.tertiary)
+                                    .lineLimit(1)
+                                    .truncationMode(.middle)
+                            }
+                            .padding(7)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .background(.primary.opacity(0.035), in: RoundedRectangle(cornerRadius: 6))
+                        }
+                    }
+                }
+            }
+        }
+    }
+
     private var keyPanel: some View {
         panel("API Key", icon: "key") {
             VStack(alignment: .leading, spacing: 10) {
@@ -1296,6 +1371,8 @@ enum SettingsTab: String, CaseIterable, Identifiable {
         routerModels = FreeModelRouterStore.routes(for: settings.provider)
         paidTiers = PaidTierStore.load()
         newPaidProvider = settings.provider == .custom ? .openAI : settings.provider
+        agentMemoryNotes = AgentMemoryStore.notes
+        agentMemoryRuns = AgentMemoryStore().load()
         quotaRevision += 1
         loaded = true
         if selectedTab == .ai {

@@ -204,7 +204,7 @@ import AppKit
                     if confirmBeforeBuild { confirm = true } else { startBuild() }
                 }.buttonStyle(.borderedProminent).disabled(!canStart)
             }.padding(.horizontal, 17).padding(.vertical, 12)
-        }.frame(minWidth: 870, minHeight: 610)
+        }.frame(maxWidth: .infinity, maxHeight: .infinity)
             .background(canvas)
             .task {
                 checkSetup()

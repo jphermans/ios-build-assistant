@@ -61,6 +61,77 @@ enum MCPStore {
         load().filter { $0.enabled && !$0.url.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
     }
 
+    /// Mention tokens such as `@mcp:context7` or `/mcp:docs-server` in a prompt.
+    /// Tokens are matched case-insensitively against the server id or a slug of
+    /// the server name.
+    static func mentionTokens(in prompt: String) -> [String] {
+        var tokens: [String] = []
+        for raw in prompt.split(whereSeparator: { $0.isWhitespace }) {
+            let cleaned = raw.trimmingCharacters(in: CharacterSet(charactersIn: ",.;:!?()[]{}\"'"))
+            let lowered = cleaned.lowercased()
+            guard lowered.hasPrefix("@mcp:") || lowered.hasPrefix("/mcp:") else { continue }
+            let token = String(lowered.dropFirst(5))
+            guard token.range(of: #"^[a-z0-9][a-z0-9-]*$"#, options: .regularExpression) != nil,
+                  !tokens.contains(token) else { continue }
+            tokens.append(token)
+        }
+        return tokens
+    }
+
+    /// Removes valid `@mcp:<id>` / `/mcp:<id>` mention tokens from the prompt.
+    static func strippingMentions(from prompt: String) -> String {
+        var parts: [String] = []
+        for raw in prompt.split(whereSeparator: { $0.isWhitespace }) {
+            let cleaned = raw.trimmingCharacters(in: CharacterSet(charactersIn: ",.;:!?()[]{}\"'"))
+            let lowered = cleaned.lowercased()
+            if lowered.hasPrefix("@mcp:") || lowered.hasPrefix("/mcp:") {
+                let token = String(lowered.dropFirst(5))
+                if token.range(of: #"^[a-z0-9][a-z0-9-]*$"#, options: .regularExpression) != nil { continue }
+            }
+            parts.append(String(raw))
+        }
+        return parts.joined(separator: " ").trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    /// Resolves mentions from a prompt to configured servers (including disabled
+    /// servers: an explicit mention selects a server for this run even if its
+    /// toggle is off). Returns unknown mention ids and the prompt without them.
+    static func mentionedServers(in prompt: String) -> (servers: [MCPServerConfig], unknown: [String], strippedPrompt: String) {
+        let tokens = mentionTokens(in: prompt)
+        guard !tokens.isEmpty else { return ([], [], prompt) }
+        let all = load()
+        var servers: [MCPServerConfig] = []
+        var unknown: [String] = []
+        var seen = Set<String>()
+        for token in tokens {
+            let match = all.first { server in
+                server.id.lowercased() == token || slug(for: server.name) == token
+            }
+            if let match {
+                if seen.insert(match.id).inserted { servers.append(match) }
+            } else {
+                unknown.append(token)
+            }
+        }
+        return (servers, unknown, strippingMentions(from: prompt))
+    }
+
+    private static func slug(for value: String) -> String {
+        let lowered = value.lowercased()
+        var result = ""
+        var lastWasHyphen = false
+        for scalar in lowered.unicodeScalars {
+            if CharacterSet.alphanumerics.contains(scalar), scalar.isASCII {
+                result.unicodeScalars.append(scalar)
+                lastWasHyphen = false
+            } else if !lastWasHyphen {
+                result.append("-")
+                lastWasHyphen = true
+            }
+        }
+        return result.trimmingCharacters(in: CharacterSet(charactersIn: "-"))
+    }
+
     static func token(for server: MCPServerConfig) -> String? {
         AITokenStore.read(account: server.tokenAccount)
     }
@@ -394,10 +465,30 @@ enum MCPContextProvider {
         onOutput: (@MainActor (String) -> Void)? = nil,
         session: URLSession? = nil
     ) async -> String {
-        guard MCPStore.useDuringGeneration else { return "" }
-        let servers = MCPStore.enabledServers()
+        // Explicit @mcp:<server-id> mentions select servers for this run (even
+        // if disabled); otherwise use enabled servers when the master switch is on.
+        let mentioned = MCPStore.mentionedServers(in: prompt)
+        let queryPrompt = mentioned.strippedPrompt.isEmpty ? prompt : mentioned.strippedPrompt
+        let servers: [MCPServerConfig]
+        if !mentioned.servers.isEmpty || !mentioned.unknown.isEmpty {
+            let usable = mentioned.servers.filter { !$0.url.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
+            for unknownID in mentioned.unknown {
+                await onOutput?("MCP: unknown server mention @mcp:\(unknownID) — skipped.")
+            }
+            if usable.isEmpty {
+                if !mentioned.unknown.isEmpty { return "" }
+            }
+            servers = usable
+            if !servers.isEmpty {
+                await onOutput?("MCP: using mentioned server\(servers.count == 1 ? "" : "s"): \(servers.map(\.name).joined(separator: ", ")).")
+            }
+        } else {
+            guard MCPStore.useDuringGeneration else { return "" }
+            servers = MCPStore.enabledServers()
+            guard !servers.isEmpty else { return "" }
+            await onOutput?("MCP: using \(servers.count) enabled server\(servers.count == 1 ? "" : "s"): \(servers.map(\.name).joined(separator: ", ")).")
+        }
         guard !servers.isEmpty else { return "" }
-        await onOutput?("MCP: using \(servers.count) enabled server\(servers.count == 1 ? "" : "s"): \(servers.map(\.name).joined(separator: ", ")).")
         var sections: [String] = []
         var totalChars = 0
         let maxTotal = 9_000
@@ -415,9 +506,9 @@ enum MCPContextProvider {
                 await onOutput?("MCP: \(server.name) connected — \(tools.count) tool\(tools.count == 1 ? "" : "s"): \(toolNames).")
                 let text: String
                 if server.isContext7 {
-                    text = try await context7Docs(client: client, tools: tools, prompt: prompt, requestName: requestName, onOutput: onOutput)
+                    text = try await context7Docs(client: client, tools: tools, prompt: queryPrompt, requestName: requestName, onOutput: onOutput)
                 } else {
-                    text = try await genericContext(client: client, tools: tools, prompt: prompt, serverName: server.name, onOutput: onOutput)
+                    text = try await genericContext(client: client, tools: tools, prompt: queryPrompt, serverName: server.name, onOutput: onOutput)
                 }
                 let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
                 guard !trimmed.isEmpty else {

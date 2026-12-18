@@ -124,7 +124,51 @@ enum AppPage: Equatable {
                 .background(canvas)
             }
         }
-        .frame(minWidth: 870, minHeight: 610)
+        .frame(width: AppWindowMetrics.width, height: AppWindowMetrics.height)
         .background(canvas)
+        .background(WindowSizeLock())
+    }
+}
+
+/// Keeps the single main window at exactly one content size for every page.
+/// The SwiftUI window scene also uses `.windowResizability(.contentSize)`;
+/// this AppKit guard removes any resizing toolbar (for example Help's split
+/// view toolbar) and re-applies the fixed content size after page switches.
+private struct WindowSizeLock: NSViewRepresentable {
+    private static let delays: [Double] = [0.0, 0.08, 0.2, 0.45, 0.9]
+
+    func makeNSView(context: Context) -> NSView {
+        let view = NSView(frame: .zero)
+        schedule(view)
+        return view
+    }
+
+    func updateNSView(_ nsView: NSView, context: Context) {
+        schedule(nsView)
+    }
+
+    private func schedule(_ view: NSView) {
+        for delay in Self.delays {
+            DispatchQueue.main.asyncAfter(deadline: .now() + delay) {
+                apply(to: view.window)
+            }
+        }
+    }
+
+    private func apply(to window: NSWindow?) {
+        guard let window else { return }
+        let size = NSSize(width: AppWindowMetrics.width, height: AppWindowMetrics.height)
+        if window.styleMask.contains(.resizable) {
+            window.styleMask.remove(.resizable)
+        }
+        if window.toolbar != nil {
+            window.toolbar = nil
+        }
+        window.contentMinSize = size
+        window.contentMaxSize = size
+        let current = window.contentRect(forFrameRect: window.frame).size
+        if abs(current.width - size.width) > 0.5 || abs(current.height - size.height) > 0.5 {
+            window.setContentSize(size)
+        }
     }
 }

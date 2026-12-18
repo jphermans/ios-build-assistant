@@ -53,6 +53,8 @@ enum CodingAgent {
         token: String,
         skills: [AgentSkill]? = nil,
         session: URLSession? = nil,
+        memoryNotes: String = "",
+        projectMemory: [AgentMemoryEntry] = [],
         paidTierConsent: (@MainActor (PaidTierPrompt) async -> PaidTierOption?)? = nil,
         onOutput: (@MainActor (String) -> Void)? = nil
     ) async throws -> [AgentFile] {
@@ -60,9 +62,10 @@ enum CodingAgent {
         let skillsStore = SkillsStore()
         let allSkills = skillsStore.load()
         let activeSkills = skills ?? skillsStore.activeSkills(forPrompt: trimmedPrompt, from: allSkills)
-        let effectivePrompt = skillsStore.promptByStrippingInvocations(from: trimmedPrompt, skills: skills ?? allSkills)
+        let skillStrippedPrompt = skillsStore.promptByStrippingInvocations(from: trimmedPrompt, skills: skills ?? allSkills)
+        let effectivePrompt = MCPStore.strippingMentions(from: skillStrippedPrompt)
         guard effectivePrompt.count >= 6 else {
-            throw AgentError.invalidPrompt("Describe the app you want in a sentence or two (or add a description after any /skill-name).")
+            throw AgentError.invalidPrompt("Describe the app you want in a sentence or two (or add a description after any /skill-name or @mcp:server-id).")
         }
         await onOutput?("Provider: \(settings.provider.rawValue) · model: \(settings.trimmedModel)")
         await onOutput?("Endpoint: \(settings.trimmedBaseURL)")
@@ -70,9 +73,9 @@ enum CodingAgent {
         if !activeSkills.isEmpty {
             await onOutput?("Skills: \(activeSkills.map { "\($0.name) (/\($0.id))" }.joined(separator: ", "))")
         }
-        let mcpContext = await MCPContextProvider.gather(prompt: effectivePrompt, requestName: request.name, onOutput: onOutput, session: session)
+        let mcpContext = await MCPContextProvider.gather(prompt: skillStrippedPrompt, requestName: request.name, onOutput: onOutput, session: session)
         let client = AgentClient(session: session)
-        let systemMessage = AgentMessage(role: .system, content: systemPrompt(for: request, mcpContext: mcpContext, skills: activeSkills))
+        let systemMessage = AgentMessage(role: .system, content: systemPrompt(for: request, mcpContext: mcpContext, skills: activeSkills, memoryNotes: memoryNotes, projectMemory: projectMemory))
         let userMessage = AgentMessage(role: .user, content: "App idea:\n\(effectivePrompt)")
         let routing = AgentRoutingPlan.current(for: settings.provider)
         let savedFallbackProviders = routing.enabled && routing.crossProviderEnabled ? fallbackProviders(excluding: settings.provider) : []
@@ -342,8 +345,21 @@ enum CodingAgent {
                 let elapsed = Date().timeIntervalSince(started)
                 let sizeKB = Double(raw.utf8.count) / 1024.0
                 await onOutput?(String(format: "Model responded — %.1f KB in %.1fs. Parsing and validating files…", sizeKB, elapsed))
+                if let plan = extractPlan(from: raw) {
+                    await onOutput?("Agent plan:")
+                    for item in plan.prefix(10) {
+                        await onOutput?("  • \(item)")
+                    }
+                } else {
+                    await onOutput?("Agent plan: no <plan> block returned — using the generated files directly.")
+                }
                 do {
                     let files = try parseFiles(raw, appName: request.name)
+                    if let syntaxIssue = await swiftSyntaxIssue(for: files) {
+                        await onOutput?("Swift syntax check failed — sending the error back to the model for repair.")
+                        throw AgentError.invalidResponse("Swift syntax check failed: \(syntaxIssue)")
+                    }
+                    await onOutput?("Swift syntax check passed for \(files.count) files.")
                     await onOutput?("Validated \(files.count) Swift files using the scaffold folders:")
                     for file in files {
                         let lines = file.contents.split(separator: "\n", omittingEmptySubsequences: false).count
@@ -558,6 +574,75 @@ enum CodingAgent {
         }
         let files = try parseJSONFiles(raw)
         return try validate(files, appName: appName)
+    }
+
+    /// Extracts the optional `<plan>...</plan>` section the model writes before
+    /// its file blocks, so Agent output can show the plan first (Hermes/agent-zero
+    /// style plan-then-act workflow).
+    static func extractPlan(from raw: String) -> [String]? {
+        guard let open = raw.range(of: "<plan>", options: [.caseInsensitive]),
+              let close = raw.range(of: "</plan>", options: [.caseInsensitive], range: open.upperBound..<raw.endIndex) else {
+            return nil
+        }
+        let body = String(raw[open.upperBound..<close.lowerBound])
+        let items = body.split(whereSeparator: { $0.isNewline }).compactMap { line -> String? in
+            var cleaned = line.trimmingCharacters(in: .whitespaces)
+            while let first = cleaned.first, "-*•".contains(first) {
+                cleaned.removeFirst()
+                cleaned = cleaned.trimmingCharacters(in: .whitespaces)
+            }
+            return cleaned.isEmpty ? nil : cleaned
+        }
+        return items.isEmpty ? nil : items
+    }
+
+    /// Runs the Swift parser over the generated files so syntax errors are
+    /// caught before XcodeGen and Xcode see the project. It is a parse-only
+    /// check (no type checking / SDK linking), so it works without a simulator
+    /// build. Returns nil when swiftc is unavailable or when the files parse.
+    static func swiftSyntaxIssue(for files: [AgentFile]) async -> String? {
+        guard FileManager.default.isExecutableFile(atPath: "/usr/bin/swiftc") else { return nil }
+        return await Task.detached(priority: .utility) {
+            runSwiftParse(files)
+        }.value
+    }
+
+    private static func runSwiftParse(_ files: [AgentFile]) -> String? {
+        let fm = FileManager.default
+        let folder = fm.temporaryDirectory.appendingPathComponent("ios-builder-parse-\(UUID().uuidString)", isDirectory: true)
+        defer { try? fm.removeItem(at: folder) }
+        do {
+            try fm.createDirectory(at: folder, withIntermediateDirectories: true)
+            for file in files {
+                let destination = folder.appendingPathComponent(file.path)
+                try fm.createDirectory(at: destination.deletingLastPathComponent(), withIntermediateDirectories: true)
+                try file.contents.write(to: destination, atomically: true, encoding: .utf8)
+            }
+        } catch {
+            return nil
+        }
+        let process = Process()
+        process.executableURL = URL(fileURLWithPath: "/usr/bin/swiftc")
+        process.arguments = ["-parse"] + files.map(\.path)
+        process.currentDirectoryURL = folder
+        let stderr = Pipe()
+        process.standardError = stderr
+        process.standardOutput = FileHandle.nullDevice
+        do {
+            try process.run()
+        } catch {
+            return nil
+        }
+        process.waitUntilExit()
+        let data = stderr.fileHandleForReading.readDataToEndOfFile()
+        let text = String(decoding: data, as: UTF8.self)
+        let errors = text.split(whereSeparator: { $0.isNewline }).map(String.init).filter { $0.contains("error:") }
+        if process.terminationStatus == 0 && errors.isEmpty { return nil }
+        if !errors.isEmpty {
+            return errors.prefix(6).joined(separator: " | ")
+        }
+        let collapsed = text.split(whereSeparator: { $0.isWhitespace }).joined(separator: " ")
+        return collapsed.isEmpty ? "swiftc -parse exited with status \(process.terminationStatus)" : String(collapsed.prefix(300))
     }
 
     // MARK: - Delimited file blocks
@@ -1006,7 +1091,7 @@ enum CodingAgent {
         """
     }
 
-    private static func systemPrompt(for request: NewProjectRequest, mcpContext: String = "", skills: [AgentSkill] = []) -> String {
+    private static func systemPrompt(for request: NewProjectRequest, mcpContext: String = "", skills: [AgentSkill] = [], memoryNotes: String = "", projectMemory: [AgentMemoryEntry] = []) -> String {
         let base = """
         You are an expert SwiftUI engineer building a complete, modern iOS 18 app. Return only source files for the app; the app shell and Xcode project are supplied separately.
 
@@ -1016,7 +1101,12 @@ enum CodingAgent {
         - Minimum iOS: \(request.minimum)
         - Device support: \(request.devices.rawValue)
 
-        Return ONLY plain-text file blocks, with no JSON, no Markdown fences and no commentary outside the blocks, in this exact format:
+        Workflow (plan, then build):
+        - Start with a short <plan>...</plan> block containing 3-6 concise bullet lines: the screens, the model types, the state/store, and the files you will write. It is shown in Agent output and is never saved as a file.
+        - Then write every complete app file in the exact block format below. Do not add commentary after the files.
+        - The generated files are checked with swiftc -parse before XcodeGen; if a syntax error comes back, repair it in the next reply.
+
+        Return only plain-text file blocks after the plan, with no JSON, no Markdown fences and no commentary outside the blocks, in this exact format:
         ===FILE: App/ContentView.swift===
         import SwiftUI
         ...raw Swift source...
@@ -1060,6 +1150,10 @@ enum CodingAgent {
         var combined = base
         if !skillSection.isEmpty {
             combined += "\n\n" + skillSection
+        }
+        let memorySection = AgentMemoryStore.promptSection(notes: memoryNotes, entries: projectMemory)
+        if !memorySection.isEmpty {
+            combined += "\n\n" + memorySection
         }
         let trimmedContext = mcpContext.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmedContext.isEmpty else { return combined }

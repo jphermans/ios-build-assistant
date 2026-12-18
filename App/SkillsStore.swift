@@ -340,10 +340,13 @@ struct SkillsStore {
         var tokens: [String] = []
         for raw in prompt.split(whereSeparator: { $0.isWhitespace }) {
             let cleaned = raw.trimmingCharacters(in: CharacterSet(charactersIn: ",.;:!?()[]{}\"'"))
-            guard cleaned.hasPrefix("/"), cleaned.count > 1 else { continue }
-            let token = cleaned.dropFirst().lowercased()
-            if token.range(of: #"^[a-z0-9][a-z0-9-]*$"#, options: .regularExpression) != nil, isValidID(String(token)) {
-                tokens.append(String(token))
+            guard let first = cleaned.first, first == "/" || first == "@" else { continue }
+            let lowered = cleaned.dropFirst().lowercased()
+            // `@mcp:<server-id>` mentions are handled separately by MCPStore.
+            guard !lowered.hasPrefix("mcp:"), lowered.count > 1 else { continue }
+            let token = String(lowered)
+            if token.range(of: #"^[a-z0-9][a-z0-9-]*$"#, options: .regularExpression) != nil, isValidID(token) {
+                tokens.append(token)
             }
         }
         return tokens
@@ -353,8 +356,8 @@ struct SkillsStore {
         token == skill.id || token == slug(for: skill.name)
     }
 
-    /// Enabled skills plus any skill explicitly invoked with `/skill-id` in the
-    /// prompt (invocation works even if the skill's toggle is off).
+    /// Enabled skills plus any skill explicitly invoked with `/skill-id` or
+    /// `@skill-id` in the prompt (invocation works even if the skill's toggle is off).
     func activeSkills(forPrompt prompt: String, from all: [AgentSkill]? = nil) -> [AgentSkill] {
         let skills = all ?? load()
         let tokens = Self.invocationTokens(in: prompt)
@@ -376,7 +379,12 @@ struct SkillsStore {
         var parts: [String] = []
         for raw in prompt.split(whereSeparator: { $0.isWhitespace }) {
             let cleaned = raw.trimmingCharacters(in: CharacterSet(charactersIn: ",.;:!?()[]{}\"'"))
-            if cleaned.hasPrefix("/"), matched.contains(String(cleaned.dropFirst().lowercased())) {
+            guard let first = cleaned.first, first == "/" || first == "@" else {
+                parts.append(String(raw))
+                continue
+            }
+            let lowered = cleaned.dropFirst().lowercased()
+            if !lowered.hasPrefix("mcp:"), matched.contains(String(lowered)) {
                 continue
             }
             parts.append(String(raw))
