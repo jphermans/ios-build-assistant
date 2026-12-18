@@ -8,6 +8,7 @@ struct GeneratedAppIcon {
     let pngData: Data
     let prompt: String
     let generatorURL: URL
+    let provider: String
 }
 
 enum AppIconGeneratorError: LocalizedError {
@@ -41,6 +42,11 @@ enum AppIconGenerator {
     static let outputSize = 1024
     static let iconFileName = "AppIcon-1024.png"
     static let endpoint = "https://image.pollinations.ai/prompt/"
+    static let pollinationsProviderName = "Pollinations (free, keyless)"
+    static let aiHordeProviderName = "AI Horde (free fallback)"
+    static let aiHordeSubmitURL = URL(string: "https://aihorde.net/api/v2/generate/async")!
+    static let aiHordeAnonymousKey = "0000000000"
+    static let aiHordeClientAgent = "iOSBuildAssistant:0.8.1:https://github.com/jphermans/ios-build-assistant"
 
     /// Builds a prompt that follows Apple's Icon Composer / iOS 26 guidance:
     /// a bold, centered, full-bleed symbol without baked-in text, borders or
@@ -70,25 +76,37 @@ enum AppIconGenerator {
     }
 
     /// Downloads a free generated icon and normalizes it to an opaque 1024×1024
-    /// PNG. Retries once on a transient service/network failure.
+    /// PNG. Pollinations is tried first (free and keyless, no AI tokens); when it
+    /// fails or is rate-limited, the anonymous AI Horde free image service is
+    /// used as a fallback so no configured provider token is ever needed.
     static func generate(description: String, appName: String, seedOverride: UInt64? = nil, session: URLSession? = nil) async throws -> GeneratedAppIcon {
         let trimmed = description.trimmingCharacters(in: .whitespacesAndNewlines)
         guard trimmed.count >= 3 else { throw AppIconGeneratorError.missingDescription }
         let prompt = iconPrompt(for: trimmed, appName: appName)
         let iconSeed = seedOverride ?? seed(for: appName + "|" + trimmed)
-        let url = try requestURL(for: prompt, seed: iconSeed)
-
-        let activeSession: URLSession
-        if let session {
-            activeSession = session
-        } else {
-            let configuration = URLSessionConfiguration.ephemeral
-            configuration.timeoutIntervalForRequest = 120
-            configuration.timeoutIntervalForResource = 180
-            configuration.requestCachePolicy = .reloadIgnoringLocalAndRemoteCacheData
-            activeSession = URLSession(configuration: configuration)
+        let activeSession = try makeSession(session)
+        do {
+            return try await generateWithPollinations(prompt: prompt, seed: iconSeed, session: activeSession)
+        } catch let primaryError {
+            do {
+                return try await generateWithAIHorde(prompt: prompt, session: activeSession)
+            } catch let fallbackError {
+                throw AppIconGeneratorError.serviceError("Pollinations failed (\(primaryError.localizedDescription)) and the free AI Horde fallback also failed (\(fallbackError.localizedDescription)).")
+            }
         }
+    }
 
+    private static func makeSession(_ session: URLSession?) throws -> URLSession {
+        if let session { return session }
+        let configuration = URLSessionConfiguration.ephemeral
+        configuration.timeoutIntervalForRequest = 120
+        configuration.timeoutIntervalForResource = 240
+        configuration.requestCachePolicy = .reloadIgnoringLocalAndRemoteCacheData
+        return URLSession(configuration: configuration)
+    }
+
+    private static func generateWithPollinations(prompt: String, seed iconSeed: UInt64, session: URLSession) async throws -> GeneratedAppIcon {
+        let url = try requestURL(for: prompt, seed: iconSeed)
         var lastError: Error = AppIconGeneratorError.serviceError("no response")
         for attempt in 0..<2 {
             var request = URLRequest(url: url)
@@ -96,7 +114,7 @@ enum AppIconGenerator {
             request.timeoutInterval = 120
             request.setValue("image/png,image/jpeg,image/*;q=0.8", forHTTPHeaderField: "Accept")
             do {
-                let (data, response) = try await activeSession.data(for: request)
+                let (data, response) = try await session.data(for: request)
                 guard let http = response as? HTTPURLResponse else {
                     lastError = AppIconGeneratorError.invalidImage("the service returned a non-HTTP response")
                     continue
@@ -116,7 +134,7 @@ enum AppIconGenerator {
                     break
                 }
                 let png = try normalizeIcon(data)
-                return GeneratedAppIcon(pngData: png, prompt: prompt, generatorURL: url)
+                return GeneratedAppIcon(pngData: png, prompt: prompt, generatorURL: url, provider: pollinationsProviderName)
             } catch let error as AppIconGeneratorError {
                 lastError = error
                 break
@@ -126,6 +144,126 @@ enum AppIconGenerator {
             }
         }
         throw lastError
+    }
+
+    /// Anonymous, keyless fallback using AI Horde's free community workers.
+    /// Submits an image job, polls until it finishes and downloads the result.
+    private static func generateWithAIHorde(prompt: String, session: URLSession) async throws -> GeneratedAppIcon {
+        struct SubmitResponse: Decodable { let id: String }
+        struct CheckResponse: Decodable {
+            let done: Bool?
+            let faulted: Bool?
+            let isPossible: Bool?
+            enum CodingKeys: String, CodingKey {
+                case done, faulted
+                case isPossible = "is_possible"
+            }
+        }
+        struct Generation: Decodable { let img: String }
+        struct StatusResponse: Decodable { let generations: [Generation]? }
+
+        var submitRequest = URLRequest(url: aiHordeSubmitURL)
+        submitRequest.httpMethod = "POST"
+        submitRequest.timeoutInterval = 60
+        submitRequest.setValue(aiHordeAnonymousKey, forHTTPHeaderField: "apikey")
+        submitRequest.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        submitRequest.setValue(aiHordeClientAgent, forHTTPHeaderField: "Client-Agent")
+        let body: [String: Any] = [
+            "prompt": prompt + " ### text, letters, words, watermark, signature, border, frame, rounded corners, blurry, low quality, deformed",
+            "negative_prompt": "text, letters, words, watermark, signature, border, frame, rounded corners, blurry, low quality, deformed",
+            "params": [
+                "width": outputSize,
+                "height": outputSize,
+                "steps": 25,
+                "cfg_scale": 7,
+                "sampler_name": "k_euler",
+                "karras": true
+            ],
+            "models": [
+                "Flux.1-Schnell fp8 (Compact)",
+                "AlbedoBase XL (SDXL)",
+                "Dreamshaper",
+                "stable_diffusion"
+            ],
+            "nsfw": false,
+            "r2": true,
+            "shared": false,
+            "replacement_filter": true
+        ]
+        submitRequest.httpBody = try JSONSerialization.data(withJSONObject: body)
+
+        let submitData: Data
+        let submitResponse: URLResponse
+        do {
+            (submitData, submitResponse) = try await session.data(for: submitRequest)
+        } catch {
+            throw AppIconGeneratorError.serviceError("AI Horde request failed: \(error.localizedDescription)")
+        }
+        guard let submitHTTP = submitResponse as? HTTPURLResponse, (200..<300).contains(submitHTTP.statusCode) else {
+            let status = (submitResponse as? HTTPURLResponse)?.statusCode ?? 0
+            let message = String(decoding: submitData.prefix(240), as: UTF8.self)
+            throw AppIconGeneratorError.serviceError("AI Horde submit returned HTTP \(status)\(message.isEmpty ? "" : " — \(message)")")
+        }
+        guard let job = try? JSONDecoder().decode(SubmitResponse.self, from: submitData), !job.id.isEmpty else {
+            throw AppIconGeneratorError.serviceError("AI Horde did not return a job id")
+        }
+
+        let checkURL = URL(string: "https://aihorde.net/api/v2/generate/check/\(job.id)")!
+        let statusURL = URL(string: "https://aihorde.net/api/v2/generate/status/\(job.id)")!
+        let deadline = Date().addingTimeInterval(180)
+        while Date() < deadline {
+            try? await Task.sleep(nanoseconds: 3_000_000_000)
+            var checkRequest = URLRequest(url: checkURL)
+            checkRequest.httpMethod = "GET"
+            checkRequest.timeoutInterval = 30
+            checkRequest.setValue(aiHordeAnonymousKey, forHTTPHeaderField: "apikey")
+            checkRequest.setValue(aiHordeClientAgent, forHTTPHeaderField: "Client-Agent")
+            guard let (checkData, checkResponse) = try? await session.data(for: checkRequest),
+                  let http = checkResponse as? HTTPURLResponse, (200..<300).contains(http.statusCode),
+                  let check = try? JSONDecoder().decode(CheckResponse.self, from: checkData) else { continue }
+            if check.faulted == true || check.isPossible == false {
+                throw AppIconGeneratorError.serviceError("AI Horde could not generate the image (job faulted or no workers available)")
+            }
+            if check.done == true { break }
+        }
+
+        var statusRequest = URLRequest(url: statusURL)
+        statusRequest.httpMethod = "GET"
+        statusRequest.timeoutInterval = 30
+        statusRequest.setValue(aiHordeAnonymousKey, forHTTPHeaderField: "apikey")
+        statusRequest.setValue(aiHordeClientAgent, forHTTPHeaderField: "Client-Agent")
+        let statusData: Data
+        do {
+            let (data, response) = try await session.data(for: statusRequest)
+            guard let http = response as? HTTPURLResponse, (200..<300).contains(http.statusCode) else {
+                let code = (response as? HTTPURLResponse)?.statusCode ?? 0
+                throw AppIconGeneratorError.serviceError("AI Horde status returned HTTP \(code)")
+            }
+            statusData = data
+        } catch let error as AppIconGeneratorError {
+            throw error
+        } catch {
+            throw AppIconGeneratorError.serviceError("AI Horde status request failed: \(error.localizedDescription)")
+        }
+        guard let status = try? JSONDecoder().decode(StatusResponse.self, from: statusData),
+              let imageURLString = status.generations?.first?.img,
+              let imageURL = URL(string: imageURLString), !imageURLString.isEmpty else {
+            throw AppIconGeneratorError.serviceError("AI Horde did not return an image in time")
+        }
+        var imageRequest = URLRequest(url: imageURL)
+        imageRequest.httpMethod = "GET"
+        imageRequest.timeoutInterval = 120
+        let imageData: Data
+        do {
+            (imageData, _) = try await session.data(for: imageRequest)
+        } catch {
+            throw AppIconGeneratorError.serviceError("AI Horde image download failed: \(error.localizedDescription)")
+        }
+        guard imageData.count > 100 else {
+            throw AppIconGeneratorError.invalidImage("the AI Horde image response was too small")
+        }
+        let png = try normalizeIcon(imageData)
+        return GeneratedAppIcon(pngData: png, prompt: prompt, generatorURL: imageURL, provider: aiHordeProviderName)
     }
 
     /// True only for a decodable 1024×1024 PNG without an alpha channel — the

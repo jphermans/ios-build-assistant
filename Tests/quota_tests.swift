@@ -696,6 +696,7 @@ struct QuotaTests {
             let generated = try await AppIconGenerator.generate(description: "a bold orange rocket", appName: "RocketDemo", session: mockSession)
             let dims = AppIconGenerator.pixelDimensions(ofPNG: generated.pngData)
             check(dims?.width == 1024 && dims?.height == 1024 && dims?.hasAlpha == false, "free icon generator returns a normalized opaque 1024 PNG")
+            check(generated.provider == AppIconGenerator.pollinationsProviderName, "icon generation uses Pollinations first")
             check(AppIconGenerator.isUsableIconPNG(generated.pngData), "normalized icon passes AppIcon validation")
             check(iconRecorder.chatRequests.first?.contains("image.pollinations.ai/prompt/") == true, "free icon generator calls Pollinations image endpoint")
             check(iconRecorder.chatRequests.first?.contains("width=1024&height=1024") == true, "free icon request asks for a square 1024 image")
@@ -705,6 +706,45 @@ struct QuotaTests {
             check(iconRecorder.chatRequests.last?.contains("seed=12345") == true, "icon preview variations use a different seed")
         } catch {
             check(false, "free icon generator failed: \(error)")
+        }
+
+        // Free icon fallback: Pollinations rate-limited → anonymous AI Horde (no user tokens).
+        let fallbackRecorder = MockRecorder()
+        MockURLProtocol.handler = { request in
+            let url = request.url!
+            let host = url.host ?? ""
+            if host.contains("pollinations") {
+                fallbackRecorder.chatRequests.append("pollinations")
+                return (HTTPURLResponse(url: url, statusCode: 429, httpVersion: nil, headerFields: ["Content-Type": "text/plain"])!, Data("rate limited".utf8))
+            }
+            if host == "aihorde.net" && url.path.hasSuffix("/generate/async") {
+                fallbackRecorder.chatRequests.append("horde-submit")
+                fallbackRecorder.chatBodies.append("apikey=" + (request.value(forHTTPHeaderField: "apikey") ?? ""))
+                if let body = MockURLProtocol.body(of: request) {
+                    fallbackRecorder.chatBodies.append(String(decoding: body, as: UTF8.self))
+                }
+                return (HTTPURLResponse(url: url, statusCode: 202, httpVersion: nil, headerFields: ["Content-Type": "application/json"])!, Data("{\"id\":\"mock-job-1\"}".utf8))
+            }
+            if host == "aihorde.net" && url.path.contains("/generate/check/mock-job-1") {
+                return (HTTPURLResponse(url: url, statusCode: 200, httpVersion: nil, headerFields: ["Content-Type": "application/json"])!, Data("{\"done\":true}".utf8))
+            }
+            if host == "aihorde.net" && url.path.contains("/generate/status/mock-job-1") {
+                return (HTTPURLResponse(url: url, statusCode: 200, httpVersion: nil, headerFields: ["Content-Type": "application/json"])!, Data("{\"generations\":[{\"img\":\"https://images.aihorde.net/mock-icon.png\"}]}".utf8))
+            }
+            if host == "images.aihorde.net" {
+                let png = QuotaTests.makeTestPNG(width: 64, height: 64, transparent: false)!
+                return (HTTPURLResponse(url: url, statusCode: 200, httpVersion: nil, headerFields: ["Content-Type": "image/png"])!, png)
+            }
+            return (HTTPURLResponse(url: url, statusCode: 404, httpVersion: nil, headerFields: nil)!, Data())
+        }
+        do {
+            let fallbackIcon = try await AppIconGenerator.generate(description: "a bold orange rocket", appName: "RocketDemo", session: mockSession)
+            check(fallbackIcon.provider == AppIconGenerator.aiHordeProviderName && AppIconGenerator.isUsableIconPNG(fallbackIcon.pngData), "icon generator falls back to AI Horde when Pollinations is rate-limited")
+            check(fallbackRecorder.chatRequests.contains("pollinations") && fallbackRecorder.chatRequests.contains("horde-submit"), "Pollinations is tried first, then the AI Horde fallback")
+            let fallbackBodies = fallbackRecorder.chatBodies.joined(separator: "\n")
+            check(fallbackBodies.contains("apikey=0000000000") && fallbackBodies.contains("\"width\":1024") && fallbackBodies.contains("\"height\":1024"), "AI Horde fallback uses the anonymous key, a 1024 square and no configured provider token")
+        } catch {
+            check(false, "free icon fallback failed: \(error)")
         }
 
         // Agent Skills: SKILL.md parsing, built-in starter skills, storage, invocation and CodingAgent injection.
@@ -814,7 +854,13 @@ struct QuotaTests {
             iconPreviewAppName: "Game2048",
             iconPreviewDescription: "A glossy blue 2x2 grid icon",
             iconPreviewVariation: 2,
-            iconChoice: .accepted
+            iconChoice: .accepted,
+            usedSkills: [ProjectDraft.SkillSnapshot(id: "iphone-duo-adaptive-layout", name: "iPhone Duo & Adaptive Layout", description: "Adaptive layouts", instructions: "Use adaptive SwiftUI layout.", enabled: true, builtIn: true)],
+            usedMCPServers: [ProjectDraft.MCPServerSnapshot(id: "context7", name: "Context7", url: "https://mcp.context7.com/mcp", enabled: true, builtIn: true)],
+            useMCPServers: true,
+            aiProvider: "OpenRouter",
+            aiBaseURL: "https://openrouter.ai/api/v1",
+            aiModel: "z-ai/glm-5.3:free"
         )
         do {
             let encodedDraft = try draft.encoded()
@@ -827,6 +873,8 @@ struct QuotaTests {
             check(loadedDraft.name == "Game2048" && loadedDraft.version == "1.2.3" && loadedDraft.devices == .universal && loadedDraft.iconChoice == .accepted && loadedDraft.iconPreviewPNG == draft.iconPreviewPNG, "saved .iosproject file reloads from disk")
             let encodedText = String(decoding: encodedDraft, as: UTF8.self)
             check(encodedText.contains("\"schemaVersion\" : 1") && encodedText.contains("\"iconChoice\" : \"accepted\"") && encodedText.contains("\"devices\" : \"iPhone + iPad\""), "project draft JSON is readable and versioned")
+            check(decodedDraft.usedSkills?.first?.id == "iphone-duo-adaptive-layout" && decodedDraft.usedMCPServers?.first?.id == "context7" && decodedDraft.useMCPServers == true && decodedDraft.aiProvider == "OpenRouter" && decodedDraft.aiModel == "z-ai/glm-5.3:free", "project draft saves used skills, MCP servers and AI provider/model selection")
+            check(!encodedText.contains("api-key") && !encodedText.contains("sk-or-") && !encodedText.lowercased().contains("token"), "project draft does not store AI tokens or MCP tokens")
             let minimalDraft = ProjectDraft(name: "", organization: "com.example", minimum: "18.0", devices: .phone, destinationPath: "/tmp")
             let minimalData = try minimalDraft.encoded()
             let minimalDecoded = try ProjectDraft.decode(minimalData)
@@ -862,6 +910,51 @@ struct QuotaTests {
             }
         } catch {
             check(false, "project draft test failed: \(error)")
+        }
+
+        // Saved app icon library: Use icon stores the PNG + metadata for later reuse without regenerating.
+        let savedIconsRoot = FileManager.default.temporaryDirectory.appendingPathComponent("ios-builder-saved-icons-\(UUID().uuidString)", isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: savedIconsRoot) }
+        let savedIconStore = SavedIconStore(directory: savedIconsRoot)
+        check(savedIconStore.load().isEmpty, "saved icon library starts empty")
+        if let usablePNG = makeTestPNG(width: 1024, height: 1024, transparent: false) {
+            do {
+                let firstSaved = try savedIconStore.save(pngData: usablePNG, appName: "Game2048", description: "A glossy blue 2x2 grid icon", variation: 2)
+                let secondSaved = try savedIconStore.save(pngData: usablePNG, appName: "HelloWorld", description: "A joyful sky-blue sun", variation: 0)
+                let loadedIcons = savedIconStore.load()
+                check(loadedIcons.count == 2 && loadedIcons.contains(where: { $0.id == firstSaved.id && $0.appName == "Game2048" && $0.description == "A glossy blue 2x2 grid icon" && $0.variation == 2 }), "accepted icons are saved with app name, description and variation")
+                check(savedIconStore.iconData(for: firstSaved.id) == usablePNG, "saved icon PNG is stored and readable for later use")
+                check(SavedIconStore(directory: savedIconsRoot).load().contains(where: { $0.id == secondSaved.id }), "saved icons persist across store instances")
+                check(SavedIconStore.isSafeID(firstSaved.id) && !SavedIconStore.isSafeID("../escape"), "saved icon ids are path-safe")
+                try savedIconStore.delete(id: firstSaved.id)
+                check(savedIconStore.load().map { $0.id } == [secondSaved.id], "deleting a saved icon removes only that icon")
+                check(savedIconStore.iconData(for: firstSaved.id) == nil, "deleted saved icon data is gone")
+                do {
+                    try savedIconStore.save(pngData: Data([0x01, 0x02, 0x03]), appName: "Broken", description: "Not a PNG", variation: 0)
+                    check(false, "saved icon library should reject unusable PNG data")
+                } catch {
+                    check(error.localizedDescription.contains("1024×1024"), "saved icon library rejects unusable PNGs with a clear message")
+                }
+            } catch {
+                check(false, "saved icon library test failed: \(error)")
+            }
+        } else {
+            check(false, "could not build a usable 1024 PNG for the saved icon test")
+        }
+
+        // Autosaved draft: continuous save so New Project work can be resumed later.
+        let autosaveURL = FileManager.default.temporaryDirectory.appendingPathComponent("ios-builder-autosave-\(UUID().uuidString)/Autosave.iosproject")
+        defer { try? FileManager.default.removeItem(at: autosaveURL.deletingLastPathComponent()) }
+        let autosaveStore = DraftAutosaveStore(fileURL: autosaveURL)
+        check(autosaveStore.load() == nil, "autosave store starts empty")
+        do {
+            try autosaveStore.write(draft)
+            check(autosaveStore.load() == draft, "autosaved draft restores every field and icon preview")
+            check(FileManager.default.fileExists(atPath: autosaveURL.path), "autosave writes the draft file for later continuation")
+            autosaveStore.clear()
+            check(autosaveStore.load() == nil && !FileManager.default.fileExists(atPath: autosaveURL.path), "autosave can be cleared after a project is created")
+        } catch {
+            check(false, "autosave store test failed: \(error)")
         }
 
         AITokenStore.delete(account: "mcp.context7")

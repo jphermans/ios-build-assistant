@@ -36,6 +36,23 @@ struct ProjectDraft: Codable, Equatable {
         case keepCurrent
     }
 
+    struct SkillSnapshot: Codable, Equatable {
+        var id: String
+        var name: String
+        var description: String
+        var instructions: String
+        var enabled: Bool
+        var builtIn: Bool
+    }
+
+    struct MCPServerSnapshot: Codable, Equatable {
+        var id: String
+        var name: String
+        var url: String
+        var enabled: Bool
+        var builtIn: Bool
+    }
+
     var schemaVersion: Int
     var name: String
     var organization: String
@@ -51,6 +68,12 @@ struct ProjectDraft: Codable, Equatable {
     var iconPreviewDescription: String?
     var iconPreviewVariation: Int?
     var iconChoice: IconChoice?
+    var usedSkills: [SkillSnapshot]?
+    var usedMCPServers: [MCPServerSnapshot]?
+    var useMCPServers: Bool?
+    var aiProvider: String?
+    var aiBaseURL: String?
+    var aiModel: String?
 
     init(
         name: String,
@@ -66,7 +89,13 @@ struct ProjectDraft: Codable, Equatable {
         iconPreviewAppName: String? = nil,
         iconPreviewDescription: String? = nil,
         iconPreviewVariation: Int? = nil,
-        iconChoice: IconChoice? = nil
+        iconChoice: IconChoice? = nil,
+        usedSkills: [SkillSnapshot]? = nil,
+        usedMCPServers: [MCPServerSnapshot]? = nil,
+        useMCPServers: Bool? = nil,
+        aiProvider: String? = nil,
+        aiBaseURL: String? = nil,
+        aiModel: String? = nil
     ) {
         self.schemaVersion = Self.currentSchemaVersion
         self.name = name
@@ -83,6 +112,12 @@ struct ProjectDraft: Codable, Equatable {
         self.iconPreviewDescription = iconPreviewDescription
         self.iconPreviewVariation = iconPreviewVariation
         self.iconChoice = iconChoice
+        self.usedSkills = usedSkills
+        self.usedMCPServers = usedMCPServers
+        self.useMCPServers = useMCPServers
+        self.aiProvider = aiProvider
+        self.aiBaseURL = aiBaseURL
+        self.aiModel = aiModel
     }
 
     private enum CodingKeys: String, CodingKey {
@@ -101,6 +136,12 @@ struct ProjectDraft: Codable, Equatable {
         case iconPreviewDescription
         case iconPreviewVariation
         case iconChoice
+        case usedSkills
+        case usedMCPServers
+        case useMCPServers
+        case aiProvider
+        case aiBaseURL
+        case aiModel
     }
 
     func encode(to encoder: Encoder) throws {
@@ -120,6 +161,12 @@ struct ProjectDraft: Codable, Equatable {
         try container.encodeIfPresent(iconPreviewDescription, forKey: .iconPreviewDescription)
         try container.encodeIfPresent(iconPreviewVariation, forKey: .iconPreviewVariation)
         try container.encodeIfPresent(iconChoice?.rawValue, forKey: .iconChoice)
+        try container.encodeIfPresent(usedSkills, forKey: .usedSkills)
+        try container.encodeIfPresent(usedMCPServers, forKey: .usedMCPServers)
+        try container.encodeIfPresent(useMCPServers, forKey: .useMCPServers)
+        try container.encodeIfPresent(aiProvider, forKey: .aiProvider)
+        try container.encodeIfPresent(aiBaseURL, forKey: .aiBaseURL)
+        try container.encodeIfPresent(aiModel, forKey: .aiModel)
     }
 
     func encoded() throws -> Data {
@@ -181,6 +228,43 @@ struct ProjectDraft: Codable, Equatable {
     }
 }
 
+/// Continuous autosave of the New Project page in
+/// `~/Library/Application Support/iOS Build Assistant/Autosave.iosproject`.
+/// Uses the same versioned `ProjectDraft` format as manual Save/Load so the
+/// autosaved work can be restored now and migrated by later app versions.
+struct DraftAutosaveStore {
+    static let outputDirectoryName = "iOS Build Assistant"
+    static let fileName = "Autosave.iosproject"
+
+    let fileURL: URL
+
+    init(fileURL: URL = DraftAutosaveStore.defaultFileURL) {
+        self.fileURL = fileURL.standardizedFileURL
+    }
+
+    static var defaultFileURL: URL {
+        let base = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first
+            ?? URL(fileURLWithPath: NSHomeDirectory()).appendingPathComponent("Library/Application Support", isDirectory: true)
+        return base.appendingPathComponent(outputDirectoryName, isDirectory: true)
+            .appendingPathComponent(fileName)
+    }
+
+    func load() -> ProjectDraft? {
+        guard FileManager.default.fileExists(atPath: fileURL.path) else { return nil }
+        return try? ProjectDraft.decode(contentsOf: fileURL)
+    }
+
+    func write(_ draft: ProjectDraft) throws {
+        let folder = fileURL.deletingLastPathComponent()
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        try draft.encoded().write(to: fileURL, options: .atomic)
+    }
+
+    func clear() {
+        try? FileManager.default.removeItem(at: fileURL)
+    }
+}
+
 extension ProjectDraft {
     init(from decoder: Decoder) throws {
         let container = try decoder.container(keyedBy: CodingKeys.self)
@@ -216,5 +300,11 @@ extension ProjectDraft {
         } else {
             iconChoice = nil
         }
+        usedSkills = try container.decodeIfPresent([SkillSnapshot].self, forKey: .usedSkills)
+        usedMCPServers = try container.decodeIfPresent([MCPServerSnapshot].self, forKey: .usedMCPServers)
+        useMCPServers = try container.decodeIfPresent(Bool.self, forKey: .useMCPServers)
+        aiProvider = try container.decodeIfPresent(String.self, forKey: .aiProvider)
+        aiBaseURL = try container.decodeIfPresent(String.self, forKey: .aiBaseURL)
+        aiModel = try container.decodeIfPresent(String.self, forKey: .aiModel)
     }
 }

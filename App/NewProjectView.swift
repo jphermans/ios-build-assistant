@@ -40,6 +40,11 @@ extension Notification.Name {
     @State private var iconPreviewInvalidated = false
     @State private var iconGenerating = false
     @State private var iconPreviewError: String?
+    @State private var savedIcons: [SavedIcon] = []
+    @State private var showingSavedIcons = false
+    @State private var autosaveReady = false
+    @State private var autosaveStatus = "Auto-save on"
+    @State private var autosaveTask: Task<Void, Never>?
     @State private var allSkills: [AgentSkill] = []
     @State private var paidTierPrompt: PaidTierPrompt?
     @State private var paidTierSelection = ""
@@ -157,7 +162,9 @@ extension Notification.Name {
         pageContent
             .onChange(of: iconDescription) {
                 errorMessage = nil
-                invalidateIconPreviewIfChanged()
+                // Accepted icons are saved for later use and stay selected when
+                // the description or app name changes; press Preview icon or
+                // Regenerate only when a fresh icon is actually wanted.
             }
             .onChange(of: generateIcon) { _, isOn in
                 errorMessage = nil
@@ -178,6 +185,9 @@ extension Notification.Name {
             }
             .sheet(isPresented: $showingPaidTierPicker) {
                 paidTierPickerSheet
+            }
+            .sheet(isPresented: $showingSavedIcons) {
+                savedIconsSheet
             }
             .onChange(of: showingPaidTierAlert) { _, showing in
                 if !showing, !paidTierApproved, paidTierContinuation != nil {
@@ -219,7 +229,15 @@ extension Notification.Name {
             refreshTools()
             refreshAI()
             refreshSkills()
+            refreshSavedIcons()
+            restoreAutosavedDraftIfAny()
             focusedField = .name
+        }
+        .onReceive(NotificationCenter.default.publisher(for: NSApplication.willTerminateNotification)) { _ in
+            if autosaveReady { saveAutosaveNow() }
+        }
+        .onDisappear {
+            if autosaveReady { saveAutosaveNow() }
         }
         .onReceive(NotificationCenter.default.publisher(for: .aiSettingsChanged)) { _ in
             refreshAI()
@@ -230,7 +248,9 @@ extension Notification.Name {
         }
         .onChange(of: name) {
             errorMessage = nil
-            invalidateIconPreviewIfChanged()
+            // An accepted icon is saved for later use and is intentionally kept
+            // when the app name changes. Regenerate or Preview icon generates a
+            // fresh icon with the new name.
         }
         .onChange(of: organization) { errorMessage = nil }
         .onChange(of: minimum) { errorMessage = nil }
@@ -238,6 +258,9 @@ extension Notification.Name {
         .onChange(of: devices) { errorMessage = nil }
         .onChange(of: destination) { errorMessage = nil }
         .onChange(of: prompt) { errorMessage = nil }
+        .onChange(of: currentDraft) { _, draft in
+            scheduleAutosave(draft)
+        }
     }
 
     private var header: some View {
@@ -256,6 +279,11 @@ extension Notification.Name {
                 Text("Create a SwiftUI app and an Xcode project without opening Xcode.").foregroundStyle(.secondary)
             }
             Spacer()
+            Text(autosaveStatus)
+                .appFont(.caption2)
+                .foregroundStyle(.secondary)
+                .lineLimit(1)
+                .help("Your New Project fields and icon preview are saved automatically to Application Support/iOS Build Assistant/Autosave.iosproject so you can continue later.")
             HStack(spacing: 8) {
                 Button { saveProjectDraft() } label: {
                     Label("Save", systemImage: "square.and.arrow.down")
@@ -619,6 +647,12 @@ extension Notification.Name {
                         .padding(.vertical, 3)
                         .background((iconChoice == .accepted ? Color.green : (iconChoice == .keepCurrent ? Color.secondary : Color.orange)).opacity(0.12), in: Capsule())
                 }
+                Button { showingSavedIcons = true } label: {
+                    Label("Saved icons", systemImage: "photo.stack")
+                }
+                .controlSize(.small)
+                .disabled(busy || iconGenerating)
+                .help("Choose an app icon you saved earlier with Use icon — no need to regenerate it")
             }
             if let image = iconPreviewImage {
                 HStack(alignment: .center, spacing: 12) {
@@ -707,7 +741,7 @@ extension Notification.Name {
     private var iconPreviewBadge: String {
         switch iconChoice {
         case .pending: return "Not saved yet"
-        case .accepted: return "Accepted"
+        case .accepted: return "Accepted · saved"
         case .keepCurrent: return "No custom icon"
         }
     }
@@ -715,7 +749,7 @@ extension Notification.Name {
     private var iconPreviewStatusTitle: String {
         switch iconChoice {
         case .pending: return "Preview — not saved yet"
-        case .accepted: return "Accepted — will be written as AppIcon-1024.png"
+        case .accepted: return "Accepted & saved for later use"
         case .keepCurrent: return "Keeping current — no custom icon will be saved"
         }
     }
@@ -723,12 +757,115 @@ extension Notification.Name {
     private var iconPreviewStatusDetail: String {
         switch iconChoice {
         case .pending:
-            return "Choose Use icon to apply this squircle-masked 1024×1024 opaque icon, Regenerate for a new variation, or Keep current to create the project with a clean asset catalog and the default system placeholder icon."
+            return "Choose Use icon to apply this squircle-masked 1024×1024 opaque icon and save it to your icon library, Regenerate for a new variation, or Keep current to create the project with a clean asset catalog and the default system placeholder icon."
         case .accepted:
-            return "When the project is created, the icon is written to Resources/Assets.xcassets/AppIcon.appiconset and ASSETCATALOG_COMPILER_APPICON_NAME is set to AppIcon."
+            return "This icon is saved in your icon library. Change the app name, icon description or other settings freely — it stays selected. Use Saved icons to reuse it later or Regenerate for a new variation. When the project is created, the icon is written to Resources/Assets.xcassets/AppIcon.appiconset and ASSETCATALOG_COMPILER_APPICON_NAME is set to AppIcon."
         case .keepCurrent:
             return "Nothing will be written to Assets.xcassets and no AppIcon set will be referenced, so the app builds without missing-icon warnings and uses the standard placeholder icon. Preview or regenerate any time to change your mind."
         }
+    }
+
+    private var savedIconsSheet: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            HStack(spacing: 8) {
+                Label("Saved app icons", systemImage: "photo.stack")
+                    .appFont(.title3, weight: .bold)
+                Spacer()
+                Button("Close") { showingSavedIcons = false }
+                    .controlSize(.small)
+            }
+            Text("Every icon you confirm with Use icon is stored here for later use. Pick one to apply it without regenerating; it is written as AppIcon-1024.png when the project is created.")
+                .appFont(.caption)
+                .foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+            if savedIcons.isEmpty {
+                VStack(spacing: 8) {
+                    Image(systemName: "photo.stack")
+                        .font(.system(size: 34))
+                        .foregroundStyle(.secondary)
+                    Text("No saved icons yet").appFont(.callout, weight: .semibold)
+                    Text("Generate an icon, press Preview icon and choose Use icon. It will appear here so you can reuse it later without creating a new one.")
+                        .appFont(.caption)
+                        .foregroundStyle(.secondary)
+                        .multilineTextAlignment(.center)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+            } else {
+                ScrollView {
+                    LazyVGrid(columns: [GridItem(.adaptive(minimum: 162), spacing: 12, alignment: .top)], alignment: .leading, spacing: 12) {
+                        ForEach(savedIcons) { saved in
+                            savedIconCard(saved)
+                        }
+                    }
+                    .padding(2)
+                }
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+            }
+        }
+        .padding(18)
+        .frame(width: 580, height: 430)
+        .background(canvas)
+    }
+
+    private func savedIconCard(_ saved: SavedIcon) -> some View {
+        VStack(alignment: .leading, spacing: 6) {
+            if let image = savedIconImage(for: saved) {
+                HStack {
+                    Spacer(minLength: 0)
+                    Image(nsImage: image)
+                        .resizable()
+                        .interpolation(.high)
+                        .frame(width: 86, height: 86)
+                        .clipShape(RoundedRectangle(cornerRadius: 20, style: .continuous))
+                    Spacer(minLength: 0)
+                }
+            } else {
+                HStack {
+                    Spacer(minLength: 0)
+                    Image(systemName: "exclamationmark.triangle")
+                        .font(.system(size: 26))
+                        .foregroundStyle(.orange)
+                        .frame(width: 86, height: 86)
+                    Spacer(minLength: 0)
+                }
+            }
+            Text(saved.appName).appFont(.callout, weight: .semibold).lineLimit(1)
+            Text(saved.description)
+                .appFont(.caption2)
+                .foregroundStyle(.secondary)
+                .lineLimit(2)
+                .fixedSize(horizontal: false, vertical: true)
+            Text(saved.savedAt.formatted(date: .abbreviated, time: .shortened))
+                .appFont(.caption2)
+                .foregroundStyle(.tertiary)
+            Spacer(minLength: 0)
+            HStack(spacing: 6) {
+                Button("Use") { useSavedIcon(saved) }
+                    .buttonStyle(.borderedProminent)
+                    .controlSize(.small)
+                    .disabled(busy || iconGenerating)
+                    .help("Apply this saved icon — no regeneration needed")
+                Spacer(minLength: 0)
+                Button { deleteSavedIcon(saved) } label: {
+                    Image(systemName: "trash")
+                }
+                .buttonStyle(.borderless)
+                .controlSize(.small)
+                .disabled(busy || iconGenerating)
+                .help("Delete this saved icon")
+                .accessibilityLabel("Delete saved icon for \(saved.appName)")
+            }
+        }
+        .padding(10)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(.primary.opacity(0.045), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).strokeBorder(.primary.opacity(0.09)))
+    }
+
+    private func savedIconImage(for saved: SavedIcon) -> NSImage? {
+        guard let data = SavedIconStore().iconData(for: saved.id) else { return nil }
+        return NSImage(data: data)
     }
 
     private var agentOutputPanel: some View {
@@ -1049,14 +1186,46 @@ extension Notification.Name {
         allSkills = SkillsStore().load()
     }
 
-    private func invalidateIconPreviewIfChanged() {
-        guard iconPreviewImage != nil || iconPreviewPNG != nil || iconChoice != .pending else { return }
-        if iconPreviewAppName != previewName || iconPreviewDescription != trimmedIconDescription {
-            let hadPreview = iconPreviewImage != nil || iconPreviewPNG != nil
-            clearIconPreview(invalidated: true)
-            appendAgentOutput(hadPreview
-                ? "App icon preview cleared — the app name or icon description changed after it was generated. Press Preview icon and choose Use icon or Keep current."
-                : "App icon choice reset — the app name or icon description changed. Press Preview icon and choose Use icon or Keep current.")
+    private func refreshSavedIcons() {
+        savedIcons = SavedIconStore().load()
+    }
+
+    private func restoreAutosavedDraftIfAny() {
+        guard let draft = DraftAutosaveStore().load() else {
+            autosaveReady = true
+            return
+        }
+        applyDraft(draft)
+        autosaveReady = true
+        autosaveStatus = "Draft restored · auto-save on"
+        let loadedName = draft.name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? "Untitled" : draft.name
+        appendAgentOutput("Restored your autosaved New Project draft — \(loadedName) · version \(draft.version) · \(draft.devices.rawValue). Work is saved continuously so you can continue later.")
+    }
+
+    private func scheduleAutosave(_ draft: ProjectDraft) {
+        guard autosaveReady else { return }
+        autosaveTask?.cancel()
+        autosaveTask = Task { @MainActor in
+            do { try await Task.sleep(nanoseconds: 700_000_000) } catch { return }
+            guard !Task.isCancelled else { return }
+            writeAutosave(draft)
+        }
+    }
+
+    private func saveAutosaveNow() {
+        autosaveTask?.cancel()
+        writeAutosave(currentDraft)
+    }
+
+    private func writeAutosave(_ draft: ProjectDraft) {
+        do {
+            try DraftAutosaveStore().write(draft)
+            let formatter = DateFormatter()
+            formatter.locale = Locale(identifier: "en_US_POSIX")
+            formatter.dateFormat = "HH:mm"
+            autosaveStatus = "Auto-saved \(formatter.string(from: Date()))"
+        } catch {
+            autosaveStatus = "Auto-save failed"
         }
     }
 
@@ -1096,7 +1265,10 @@ extension Notification.Name {
                 iconPreviewVariation = nextVariation
                 iconChoice = .pending
                 iconPreviewInvalidated = false
-                appendAgentOutput("App icon preview generated — 1024×1024 opaque PNG (variation \(nextVariation + 1), not saved until you choose Use icon).")
+                appendAgentOutput("App icon preview generated via \(generated.provider) — 1024×1024 opaque PNG (variation \(nextVariation + 1), not saved until you choose Use icon).")
+                if generated.provider != AppIconGenerator.pollinationsProviderName {
+                    appendAgentOutput("Free icon fallback: Pollinations was unavailable or rate-limited, so \(generated.provider) created the preview — still no AI tokens or provider keys used.")
+                }
             } catch {
                 iconPreviewPNG = nil
                 iconPreviewImage = nil
@@ -1109,11 +1281,52 @@ extension Notification.Name {
     }
 
     private func acceptIconPreview() {
-        guard iconPreviewPNG != nil else { return }
+        guard let png = iconPreviewPNG else { return }
         iconChoice = .accepted
         iconPreviewInvalidated = false
+        iconPreviewError = nil
         errorMessage = nil
-        appendAgentOutput("App icon: preview accepted — AppIcon-1024.png will be written to AppIcon.appiconset when the project is created.")
+        do {
+            let saved = try SavedIconStore().save(
+                pngData: png,
+                appName: iconPreviewAppName.isEmpty ? previewName : iconPreviewAppName,
+                description: iconPreviewDescription.isEmpty ? trimmedIconDescription : iconPreviewDescription,
+                variation: iconPreviewVariation
+            )
+            refreshSavedIcons()
+            appendAgentOutput("App icon: accepted and saved for later use (icon \(saved.id.prefix(8))) — it stays selected when settings change; use Saved icons to reuse it, and AppIcon-1024.png will be written to AppIcon.appiconset when the project is created.")
+        } catch {
+            iconPreviewError = "This icon is accepted, but it could not be saved for later use: \(error.localizedDescription)"
+            appendAgentOutput("App icon: accepted, but it could not be saved for later use: \(error.localizedDescription)")
+        }
+    }
+
+    private func useSavedIcon(_ saved: SavedIcon) {
+        guard let data = SavedIconStore().iconData(for: saved.id), let image = NSImage(data: data) else {
+            errorMessage = "Could not read the saved app icon “\(saved.appName)” — it may have been deleted or damaged."
+            return
+        }
+        iconPreviewPNG = data
+        iconPreviewImage = image
+        iconPreviewAppName = saved.appName
+        iconPreviewDescription = saved.description
+        iconPreviewVariation = max(0, saved.variation)
+        iconChoice = .accepted
+        iconPreviewInvalidated = false
+        iconPreviewError = nil
+        errorMessage = nil
+        showingSavedIcons = false
+        appendAgentOutput("App icon: reused saved icon for \(saved.appName) — no regeneration needed; it will be written as AppIcon-1024.png when the project is created.")
+    }
+
+    private func deleteSavedIcon(_ saved: SavedIcon) {
+        do {
+            try SavedIconStore().delete(id: saved.id)
+            refreshSavedIcons()
+            appendAgentOutput("Saved app icon for \(saved.appName) deleted.")
+        } catch {
+            errorMessage = "Could not delete the saved app icon: \(error.localizedDescription)"
+        }
     }
 
     private func keepCurrentIcon() {
@@ -1153,7 +1366,13 @@ extension Notification.Name {
             iconPreviewAppName: hasPreview ? iconPreviewAppName : nil,
             iconPreviewDescription: hasPreview ? iconPreviewDescription : nil,
             iconPreviewVariation: hasPreview ? iconPreviewVariation : nil,
-            iconChoice: choice
+            iconChoice: choice,
+            usedSkills: activeSkills.map { ProjectDraft.SkillSnapshot(id: $0.id, name: $0.name, description: $0.description, instructions: $0.instructions, enabled: $0.enabled, builtIn: $0.builtIn) },
+            usedMCPServers: MCPStore.enabledServers().map { ProjectDraft.MCPServerSnapshot(id: $0.id, name: $0.name, url: $0.url, enabled: $0.enabled, builtIn: $0.builtIn) },
+            useMCPServers: MCPStore.useDuringGeneration,
+            aiProvider: aiSettings.provider.rawValue,
+            aiBaseURL: aiSettings.baseURL,
+            aiModel: aiSettings.model
         )
     }
 
@@ -1210,6 +1429,7 @@ extension Notification.Name {
         prompt = draft.prompt
         iconDescription = draft.iconDescription
         generateIcon = draft.generateIcon
+        restoreDraftEnvironment(draft)
         clearIconPreview()
         errorMessage = nil
         guard generateIcon else { return }
@@ -1233,6 +1453,55 @@ extension Notification.Name {
         } else if draft.iconChoice == .accepted || draft.iconChoice == .keepCurrent {
             iconPreviewInvalidated = true
             appendAgentOutput("Saved project file did not include a usable app icon preview — press Preview icon and choose Use icon or Keep current.")
+        }
+    }
+
+    private func restoreDraftEnvironment(_ draft: ProjectDraft) {
+        // Used Agent Skills: restore their definitions and enabled state so the
+        // draft can be continued later even if the skill was edited or removed.
+        if let skillSnapshots = draft.usedSkills {
+            let store = SkillsStore()
+            var changed = false
+            for snapshot in skillSnapshots where SkillsStore.isValidID(snapshot.id) {
+                let skill = AgentSkill(id: snapshot.id, name: snapshot.name, description: snapshot.description, instructions: snapshot.instructions, enabled: snapshot.enabled, builtIn: snapshot.builtIn)
+                if (try? store.save(skill)) != nil { changed = true }
+            }
+            refreshSkills()
+            if changed {
+                NotificationCenter.default.post(name: .skillsChanged, object: nil)
+                appendAgentOutput("Restored \(skillSnapshots.count) used Agent Skill\(skillSnapshots.count == 1 ? "" : "s") from the draft.")
+            }
+        }
+        // Used MCP servers: restore the master switch and upsert the saved
+        // server configuration (tokens stay in the protected token file).
+        if let useMCP = draft.useMCPServers {
+            MCPStore.setUseDuringGeneration(useMCP)
+        }
+        if let mcpSnapshots = draft.usedMCPServers {
+            var servers = MCPStore.load()
+            for snapshot in mcpSnapshots {
+                let config = MCPServerConfig(id: snapshot.id, name: snapshot.name, url: snapshot.url, enabled: snapshot.enabled, builtIn: snapshot.builtIn)
+                if let index = servers.firstIndex(where: { $0.id == snapshot.id }) {
+                    servers[index] = config
+                } else {
+                    servers.append(config)
+                }
+            }
+            MCPStore.save(servers)
+            if !mcpSnapshots.isEmpty {
+                appendAgentOutput("Restored MCP server selection: \(mcpSnapshots.map(\.name).joined(separator: ", ")).")
+            }
+        }
+        // AI provider/model selection (never the API token).
+        if let providerRaw = draft.aiProvider, let provider = AIProviderKind(rawValue: providerRaw) {
+            let restored = AISettings(
+                provider: provider,
+                baseURL: draft.aiBaseURL ?? provider.defaultBaseURL,
+                model: draft.aiModel ?? provider.defaultModel
+            )
+            AISettingsStore.save(restored)
+            refreshAI()
+            NotificationCenter.default.post(name: .aiSettingsChanged, object: nil)
         }
     }
 
@@ -1417,6 +1686,9 @@ extension Notification.Name {
         agentStartedAt = nil
         switch outcome {
         case .success(let created):
+            autosaveTask?.cancel()
+            autosaveReady = false
+            DraftAutosaveStore().clear()
             NotificationCenter.default.post(name: .openCreatedProject, object: created.project)
             AppWindows.closeWindow("newProject")
         case .failure(let error):
