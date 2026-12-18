@@ -75,7 +75,7 @@ That is macOS quarantine, not a corrupted app. After dragging **iOS Build Assist
 
 - **New Project…** creates a SwiftUI scaffold — `App/`, `Models/`, `Views/`, `Components/`, `Store/`, `Resources/` — and an `.xcodeproj` in a full-window page over Build & Install, then loads it for building. New Project, App Settings, AI Settings, Help and About all open in the one main window, so Command-Tab always shows a single iOS Build Assistant window.
 - **AI builder (BYOK):** add an app idea and a coding agent writes a multi-file SwiftUI app using your own provider, model and API key. Tokens live in a protected owner-only file. Model lists come live from the provider after a valid token is entered — OpenAI, Anthropic, Google Gemini, OpenRouter, xAI, Groq, NVIDIA NIM, Mistral AI, DeepSeek, Together AI, Cerebras, SambaNova, Fireworks AI, Nebius, Moonshot, Alibaba Qwen or a custom endpoint — never from a hardcoded list, and only coding-capable models are shown.
-- **Free model router:** restrict to `$0` models where the provider publishes pricing, put the free models you want into the router in your own order, and automatically retry with the next free model when one is unavailable, rate-limited or returns unusable output.
+- **Free model quota switching:** when a free model runs out of tokens (OpenRouter `:free` daily/minute pool, Retry-After/X-RateLimit-Reset, 402 credits, daily quota), the app records the reset time, shows a warning icon before exhausted model names, and automatically switches to the next free model with tokens. When the current provider has no free tokens left, it can switch to another free-tier provider with a saved API key (Google Gemini, Groq, Cerebras, Mistral, NVIDIA NIM, SambaNova, Nebius, Qwen or OpenRouter).
 - **Appearance:** System, Light or Dark from App Settings, applied immediately to every page and remembered.
 - **Font size &amp; app preferences:** App Settings includes **Font size** (Small, Default, Large, Extra Large) for all interface text, a separate **Build log &amp; Agent output** font size, **Confirm before starting a build**, **Reveal output folder after a successful build** and **Reset App Settings** — all applied immediately and remembered.
 - **Signing from Xcode settings:** Team IDs are read from Xcode’s saved Accounts teams and installed provisioning profiles when available, and Manual signing lists installed Xcode profiles — so signing can be configured without opening Xcode.
@@ -128,6 +128,12 @@ That is macOS quarantine, not a corrupted app. After dragging **iOS Build Assist
 
 <p align="center"><sub><b>AI Settings: live coding models, free-only filter and free model router.</b> Choose a provider; load its real coding-capable model list with your token; filter to <code>$0</code> models where the provider publishes pricing; and put the free models you want into the router in your own order for automatic failover. App Settings and AI Settings are separate tabs in the same single window.</sub></p>
 
+<p align="center">
+  <img src="docs/screenshots/free-quota.png" alt="AI Settings showing a warning icon before a free model with no free tokens left, the cross-provider fallback toggle and a router list with a warning icon before the exhausted model" width="760">
+</p>
+
+<p align="center"><sub><b>Free quota switching &amp; cross-provider fallback.</b> The warning triangle before a model name means no free tokens are left until its reset time; exhausted models are skipped automatically and the agent can switch to another free-tier provider with a saved API key.</sub></p>
+
 ### 🔐 Signing from Xcode settings
 
 <p align="center">
@@ -146,7 +152,7 @@ That is macOS quarantine, not a corrupted app. After dragging **iOS Build Assist
 ### 📖 Built-in Help & About
 
 <p align="center">
-  <img src="docs/screenshots/help.png" alt="Built-in Help page showing the Quick start topic in the single main window" width="620">
+  <img src="docs/screenshots/help.png" alt="Built-in Help page showing the Free quota switching topic in the single main window" width="620">
   <br>
   <sub>Help → iOS Build Assistant Help (⌘?) opens in the same window and covers new projects, the tool check, destinations, signing, export methods and troubleshooting.</sub>
 </p>
@@ -180,7 +186,8 @@ All pages open in the **same single main window**: New Project, App/AI Settings,
 - **Model** — loaded live from the provider, not guessed from a hardcoded list. Selecting a provider fetches its current models as soon as a valid token is available (stored or typed); **Load Models** reloads them and **Browse…** opens a searchable list. Only coding-capable models are listed: provider-native coding families are trusted, aggregators are filtered by known coding families, model size and catalogue descriptions, and roleplay/creative-only, tiny and non-chat models are removed (custom endpoints are not filtered). A saved model that is no longer offered is replaced from the live list with a note, and **Save** refuses a model that is not in the loaded list for built-in providers.
 - **Where models come from** — OpenAI, xAI, Groq, NVIDIA NIM, Mistral AI, DeepSeek, Together AI, Cerebras, SambaNova, Fireworks AI, Nebius AI Studio, Moonshot and Alibaba Qwen use their OpenAI-compatible `GET /models` with `Authorization: Bearer` (base URLs are pre-filled for each provider). OpenRouter uses `GET /api/v1/models?limit=500` with Bearer and follows `links.next`; Anthropic uses `GET /v1/models` with `limit=1000`, `after_id` pagination and `x-api-key` (falling back to `Authorization: Bearer` per the current Models API reference); Google Gemini uses `GET /v1beta/models?key=…&pageSize=1000` with `pageToken` pagination and keeps only `generateContent` models. Embedding, speech, audio, image/video, moderation, `:batch` and retired models are filtered out.
 - **Free models only** — when the provider publishes per-model pricing or free flags (OpenRouter's `$0` pricing and `:free` variants, or providers such as SambaNova/Together that return a pricing field), turn on **Free models only** to show only the free coding models. Providers without per-model pricing are shown all models with a note explaining that the filter is unavailable; a general free tier or trial is never guessed.
-- **Free model router** — add the free models you want the router to switch between using **Add free model…** or **Add all loaded free models**, reorder them with the up/down arrows and remove any you do not want. The list is saved per provider. The selected model is tried first; when a request fails because the model is unavailable, rate-limited, returns a server error or produces unusable output, the agent logs the switch and retries with the next free model in router order. The router verifies the live free list before switching (falling back to the configured order if verification fails) and skips entries no longer listed as free. Authentication, billing and credit errors do not trigger a switch.
+- **Free model router** — add the free models you want the router to switch between using **Add free model…** or **Add all loaded free models**, reorder them with the up/down arrows and remove any you do not want. The list is saved per provider as JSON data and reloads when Settings is reopened. The selected model is tried first; when a free model runs out of tokens, is rate-limited, unavailable, returns a server error or produces unusable output, the agent logs the switch and retries the next free model with tokens in router order. The router verifies the live free list before switching (falling back to the configured order if verification fails) and skips entries no longer listed as free. Authentication errors (401 or an invalid-key 403) still stop and ask for a settings change.
+- **Free quota switching &amp; cross-provider fallback** — quota/cooldown rules are modelled on FreeLLMAPI, OmniRoute and LiteLLM. A model- or provider-level quota mark stores the reset time and is shown as an **orange warning triangle before the model name** in Browse…, the router list, Add free model…, the Model field and the provider panel (hover for reason and time); short rate-limits use a clock icon and unavailable models a red octagon. OpenRouter’s shared `:free` pool marks all `:free` routes on a platform 429/402, while an upstream 429 marks only that model. Reset hints are parsed from `Retry-After`, `X-RateLimit-Reset` (milliseconds on OpenRouter), and body fields such as Gemini’s `retryDelay`; daily quotas fall back to next UTC midnight (Google: midnight Pacific), with all waits capped at 24 hours. **Switch to another provider when this provider has no free tokens left** is on by default: when no free model on the current provider has tokens, the agent checks other free-tier providers with a saved API key (configured routers first, then their live preferred free models, up to three per provider). An already-marked selected model is skipped before a request. **Reset quota marks** clears the marks immediately; marks also expire at their reset time or clear after a successful request.
 - **API key** — paste your own key. It is stored per provider in a **protected token file** (`~/Library/Application Support/iOS Build Assistant/ai-tokens.json`, owner-only permissions `0600`, directory `0700`), never in UserDefaults, project files or logs. Once a token is entered, a **Test Token** button appears in the API Key panel (keyless custom endpoints show **Test Endpoint**). Use the eye button to reveal and **Clear** to remove a stored token.
 - **Save** stores the non-secret provider/model/base URL and posts a change notification so an open New Project page updates immediately.
 
@@ -216,7 +223,7 @@ MyApp/
         └── Assets.xcassets/     # AccentColor
 ```
 
-With **Create with AI**, the agent returns a root `App/ContentView.swift` plus separate files in `Models/`, `Views/`, `Components/` and `Store/` using modern iOS 18 SwiftUI (`@Observable`, `@State`/`@Bindable`, `NavigationStack`, `ContentUnavailableView`, etc.). Model lists are live from the provider and limited to coding-capable models; the agent is asked for plain-text `===FILE: path===` / `===END FILE===` blocks rather than JSON, so Swift quotes and newlines need no escaping. The parser also accepts fenced Markdown file sections and JSON (with control-character, trailing-comma, alternate-key and fenced/prose repairs) as fallbacks. The app validates every path (Swift files only, no traversal, no second `@main`, at least four files and uses the scaffold folders), writes the files, runs `xcodegen generate` and loads the new project. If the selected model is unavailable, rate-limited, returns a server error or keeps producing unusable output, the **free model router** logs the failure and automatically retries with the next free model you placed in its list; if a response is still unusable, the Agent output records the detailed reason and a short preview and the app retries once with a correction prompt requesting the file-block format. AI-generated code is model output — review it and build it in Build & Install.
+With **Create with AI**, the agent returns a root `App/ContentView.swift` plus separate files in `Models/`, `Views/`, `Components/` and `Store/` using modern iOS 18 SwiftUI (`@Observable`, `@State`/`@Bindable`, `NavigationStack`, `ContentUnavailableView`, etc.). Model lists are live from the provider and limited to coding-capable models; the agent is asked for plain-text `===FILE: path===` / `===END FILE===` blocks rather than JSON, so Swift quotes and newlines need no escaping. The parser also accepts fenced Markdown file sections and JSON (with control-character, trailing-comma, alternate-key and fenced/prose repairs) as fallbacks. The app validates every path (Swift files only, no traversal, no second `@main`, at least four files and uses the scaffold folders), writes the files, runs `xcodegen generate` and loads the new project. If the selected model runs out of free tokens, is unavailable, rate-limited, returns a server error or keeps producing unusable output, the **free quota router** logs the failure, marks the exhausted model/provider with a reset time, and automatically retries the next free model with tokens — then free models on another free-tier provider with a saved key when the current provider has no free tokens left. If a response is still unusable, the Agent output records the detailed reason and a short preview and the app retries once with a correction prompt requesting the file-block format. AI-generated code is model output — review it and build it in Build & Install.
 
 The plain starter begins at version `0.1.0` (build 1). **Create Project** writes the scaffold, `project.yml` and `.gitignore`, runs `xcodegen generate`, creates a shared scheme, closes the page and loads the new `.xcodeproj` into Build & Install.
 
@@ -350,7 +357,7 @@ The built app is at `.build/Build/Products/Release/iOS Build Assistant.app`. You
 The script regenerates the project, builds a universal Release app, verifies the ad-hoc signature, stages the app with an Applications symlink and volume icon, and creates and verifies:
 
 ```text
-dist/iOS-Build-Assistant-0.4.1.dmg
+dist/iOS-Build-Assistant-0.5.0.dmg
 ```
 
 ### Regenerate artwork
@@ -386,6 +393,14 @@ It verifies scheme discovery, rejection of an invalid scheme, simulator archivin
 ```bash
 python3 Tests/smoke.py '.build/Build/Products/Debug/iOS Build Assistant.app' \
   --simulator <SIMULATOR-UDID>
+```
+
+The quota/router test is a standalone Swift executable with a mock HTTP layer; it verifies router JSON persistence and legacy migration, quota classification/reset times, same-provider free model failover, OpenRouter pool exhaustion switching to Google Gemini, and preflight skipping of an already exhausted model:
+
+```bash
+swiftc -swift-version 5 -O -o "$TMPDIR/quota_tests" \
+  Tests/quota_tests.swift App/AIProvider.swift App/FreeModelRouter.swift App/FreeQuota.swift App/ModelCatalog.swift App/CodingAgent.swift
+"$TMPDIR/quota_tests"
 ```
 
 The new-project test creates a starter through the same headless hook, checks validation, shared scheme and files, then builds the generated app:
@@ -436,7 +451,8 @@ App/
   ProjectCreator.swift scaffold template, validation and XcodeGen run
   AIProvider.swift    provider catalog, AI settings store, token file, HTTP client
   ModelCatalog.swift  live provider model lists, auth/pagination, filters/defaults
-  FreeModelRouter.swift per-provider free router list, enable flag and routing plan
+  FreeModelRouter.swift per-provider free router JSON list, cross-provider flag and routing plan
+  FreeQuota.swift     free quota/cooldown store, reset-time parser/classifier and quota icons data
   CodingAgent.swift   system prompt, file-block/JSON parsing, validation, multi-file output
   SettingsView.swift  App/AI Settings page (appearance, fonts, behaviour, provider, model, BYOK key)
   Pipeline.swift      BuildTools: schemes, devices, archive, export, install
@@ -449,6 +465,7 @@ App/
   Resources/          AppIcon, AccentColor
 Tests/
   smoke.py            real-Xcode pipeline smoke test
+  quota_tests.swift   quota/router/cooldown + mock cross-provider failover test
   new_project.py      project creation + generated starter build test
   Fixture/            minimal SwiftUI project used by the smoke test
 Tools/

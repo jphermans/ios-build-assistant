@@ -228,9 +228,25 @@ struct AgentMessage {
     let content: String
 }
 
+struct ProviderHTTPError: Error, LocalizedError, Equatable {
+    let status: Int
+    let message: String
+    /// Parsed Retry-After header or delay stated in the error body.
+    let retryAfter: Date?
+    /// Parsed X-RateLimit-Reset header (OpenRouter sends milliseconds since epoch).
+    let rateLimitReset: Date?
+    let hasRateLimitHeaders: Bool
+    let errorType: String?
+    let providerCode: String?
+    let bodyText: String
+
+    var errorDescription: String? { message }
+}
+
 enum AgentError: LocalizedError {
     case configuration(String)
     case http(String)
+    case providerHTTP(ProviderHTTPError)
     case invalidPrompt(String)
     case invalidResponse(String)
 
@@ -238,7 +254,14 @@ enum AgentError: LocalizedError {
         switch self {
         case .configuration(let message), .http(let message), .invalidPrompt(let message), .invalidResponse(let message):
             return message
+        case .providerHTTP(let failure):
+            return failure.message
         }
+    }
+
+    var providerHTTPFailure: ProviderHTTPError? {
+        if case .providerHTTP(let failure) = self { return failure }
+        return nil
     }
 }
 
@@ -287,7 +310,7 @@ struct AgentClient {
                 throw AgentError.http("The provider returned an unexpected response.")
             }
             guard (200..<300).contains(http.statusCode) else {
-                throw AgentError.http(Self.errorMessage(from: data, status: http.statusCode))
+                throw AgentError.providerHTTP(Self.providerHTTPError(from: data, response: http))
             }
             return data
         } catch let error as AgentError {
@@ -295,6 +318,93 @@ struct AgentClient {
         } catch {
             throw AgentError.http("Could not reach the provider: \(error.localizedDescription)")
         }
+    }
+
+    private static func providerHTTPError(from data: Data, response: HTTPURLResponse) -> ProviderHTTPError {
+        let status = response.statusCode
+        let message = errorMessage(from: data, status: status)
+        let bodyText = String(decoding: data.prefix(4000), as: UTF8.self).lowercased()
+        let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any]
+        let errorObject = json?["error"] as? [String: Any]
+        let metadata = errorObject?["metadata"] as? [String: Any]
+        let errorType = (metadata?["error_type"] as? String) ?? (errorObject?["type"] as? String) ?? (errorObject?["status"] as? String)
+        let providerCode: String?
+        if let code = metadata?["provider_code"] as? String {
+            providerCode = code
+        } else if let code = metadata?["provider_code"] as? Int {
+            providerCode = String(code)
+        } else {
+            providerCode = nil
+        }
+
+        let retryAfter = parseRetryAfter(response.value(forHTTPHeaderField: "Retry-After"))
+            ?? parseRetryDelayFromBody(data)
+        let rateLimitReset = parseRateLimitReset(response.value(forHTTPHeaderField: "X-RateLimit-Reset"))
+        let hasRateLimitHeaders = response.value(forHTTPHeaderField: "X-RateLimit-Limit") != nil
+            || response.value(forHTTPHeaderField: "X-RateLimit-Remaining") != nil
+            || response.value(forHTTPHeaderField: "X-RateLimit-Reset") != nil
+
+        return ProviderHTTPError(
+            status: status,
+            message: message,
+            retryAfter: retryAfter,
+            rateLimitReset: rateLimitReset,
+            hasRateLimitHeaders: hasRateLimitHeaders,
+            errorType: errorType,
+            providerCode: providerCode,
+            bodyText: bodyText
+        )
+    }
+
+    private static func parseRetryAfter(_ raw: String?) -> Date? {
+        guard let raw = raw?.trimmingCharacters(in: .whitespacesAndNewlines), !raw.isEmpty else { return nil }
+        if let seconds = Double(raw) {
+            return Date().addingTimeInterval(min(max(seconds, 0), 86_400))
+        }
+        let formatter = DateFormatter()
+        formatter.locale = Locale(identifier: "en_US_POSIX")
+        formatter.timeZone = TimeZone(secondsFromGMT: 0)
+        formatter.dateFormat = "EEE',' dd MMM yyyy HH':'mm':'ss z"
+        if let date = formatter.date(from: raw) { return date }
+        return nil
+    }
+
+    /// OpenRouter documents X-RateLimit-Reset as milliseconds since the Unix
+    /// epoch; other providers use seconds or a delta in seconds.
+    private static func parseRateLimitReset(_ raw: String?) -> Date? {
+        guard let raw = raw?.trimmingCharacters(in: .whitespacesAndNewlines), !raw.isEmpty else { return nil }
+        if let value = Double(raw) {
+            if value > 1_000_000_000_000 { return Date(timeIntervalSince1970: value / 1000) }
+            if value > 1_000_000_000 { return Date(timeIntervalSince1970: value) }
+            return Date().addingTimeInterval(min(max(value, 0), 86_400))
+        }
+        let lower = raw.lowercased()
+        if lower.hasSuffix("ms"), let ms = Double(lower.dropLast(2)) { return Date().addingTimeInterval(min(max(ms / 1000, 0), 86_400)) }
+        if lower.hasSuffix("s"), let s = Double(lower.dropLast()) { return Date().addingTimeInterval(min(max(s, 0), 86_400)) }
+        return nil
+    }
+
+    /// Gemini includes `"retryDelay": "17s"` in google.rpc.RetryInfo details.
+    private static func parseRetryDelayFromBody(_ data: Data) -> Date? {
+        guard let text = String(data: data, encoding: .utf8) else { return nil }
+        let patterns = [
+            #""retryDelay"\s*:\s*"(\d+(?:\.\d+)?)s""#,
+            #"(?i)try again in\s+(\d+(?:\.\d+)?)\s*(seconds?|secs?|s|minutes?|mins?|m)\b"#,
+        ]
+        for (index, pattern) in patterns.enumerated() {
+            guard let regex = try? NSRegularExpression(pattern: pattern),
+                  let match = regex.firstMatch(in: text, range: NSRange(text.startIndex..., in: text)),
+                  match.numberOfRanges >= 2,
+                  let valueRange = Range(match.range(at: 1), in: text),
+                  let value = Double(text[valueRange]) else { continue }
+            var seconds = value
+            if index == 1, match.numberOfRanges >= 3, let unitRange = Range(match.range(at: 2), in: text) {
+                let unit = text[unitRange].lowercased()
+                if unit.hasPrefix("m") { seconds *= 60 }
+            }
+            return Date().addingTimeInterval(min(max(seconds, 0), 86_400))
+        }
+        return nil
     }
 
     private func makeRequest(url: URL, headers: [String: String], body: [String: Any]) throws -> URLRequest {

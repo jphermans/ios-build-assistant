@@ -33,12 +33,25 @@ struct AgentFile: Codable, Equatable {
 enum CodingAgent {
     private static let maxFiles = 16
     private static let maxTotalBytes = 200_000
+    private static let maxModelsPerFallbackProvider = 3
+
+    private struct AgentRoute {
+        let provider: AIProviderKind
+        let model: String
+        let baseURL: String
+        let token: String
+        let isFree: Bool
+
+        var key: String { "\(provider.rawValue)|\(model.lowercased())" }
+        var label: String { "\(provider.rawValue) · \(model)" }
+    }
 
     static func generate(
         request: NewProjectRequest,
         prompt: String,
         settings: AISettings,
         token: String,
+        session: URLSession? = nil,
         onOutput: (@MainActor (String) -> Void)? = nil
     ) async throws -> [AgentFile] {
         let trimmedPrompt = prompt.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -48,59 +61,159 @@ enum CodingAgent {
         await onOutput?("Provider: \(settings.provider.rawValue) · model: \(settings.trimmedModel)")
         await onOutput?("Endpoint: \(settings.trimmedBaseURL)")
         await onOutput?("Prompt: \(trimmedPrompt.count) characters — requesting a multi-file SwiftUI app…")
-        let client = AgentClient()
+        let client = AgentClient(session: session)
         let systemMessage = AgentMessage(role: .system, content: systemPrompt(for: request))
         let userMessage = AgentMessage(role: .user, content: "App idea:\n\(trimmedPrompt)")
         let routing = AgentRoutingPlan.current(for: settings.provider)
+        let savedFallbackProviders = routing.enabled && routing.crossProviderEnabled ? fallbackProviders(excluding: settings.provider) : []
         var activeSettings = settings
-        var triedModels: [String] = []
-        var routerCandidates: [String]?
+        var activeToken = token
+        var activeIsFree = selectedModelIsFree(provider: settings.provider, model: settings.trimmedModel, routing: routing)
+        var visited: Set<String> = [routeKey(provider: settings.provider, model: settings.trimmedModel)]
+        var skipped: Set<String> = []
+        var routeCandidates: [AgentRoute]?
         var lastFailure = ""
         if routing.isActive {
-            await onOutput?("Router: \(routing.routerModels.count) free model\(routing.routerModels.count == 1 ? "" : "s") configured for automatic failover.")
-        }
-
-        func prepareRouterCandidates() async -> [String] {
-            if let routerCandidates { return routerCandidates }
-            guard routing.enabled, !routing.routerModels.isEmpty else {
-                routerCandidates = []
-                return []
+            if !routing.routerModels.isEmpty {
+                await onOutput?("Router: \(routing.routerModels.count) free model\(routing.routerModels.count == 1 ? "" : "s") configured for automatic failover.")
             }
-            await onOutput?("Router: checking configured free models with \(settings.provider.rawValue)…")
-            do {
-                let live = try await ModelCatalog.fetchModels(settings: activeSettings, token: token)
-                let freeIDs = Set(live.filter { $0.isFree == true }.map(\.id))
-                let allowed = routing.routerModels.filter { freeIDs.contains($0) }
-                let skipped = routing.routerModels.filter { !freeIDs.contains($0) }
-                if !skipped.isEmpty {
-                    await onOutput?("Router: skipping models not currently listed as free: \(skipped.joined(separator: ", "))")
+            if routing.crossProviderEnabled {
+                if savedFallbackProviders.isEmpty {
+                    await onOutput?("Router: no other free-tier provider has a saved key yet — add one to enable cross-provider fallback.")
+                } else {
+                    await onOutput?("Router: cross-provider fallback ready — \(savedFallbackProviders.map(\.rawValue).joined(separator: ", ")).")
                 }
-                routerCandidates = allowed
-                if allowed.isEmpty {
-                    await onOutput?("Router: none of the configured free models are currently available.")
-                }
-                return allowed
-            } catch {
-                await onOutput?("Router: could not verify the live free list (\(error.localizedDescription)); using the configured order.")
-                routerCandidates = routing.routerModels
-                return routing.routerModels
             }
         }
+        func prepareCandidates() async -> [AgentRoute] {
+            if let routeCandidates { return routeCandidates }
+            var result: [AgentRoute] = []
 
-        func nextRoute(after failure: String, currentModel: String) async -> String? {
+            // 1. Same-provider free models from the configured router.
+            if !routing.routerModels.isEmpty {
+                await onOutput?("Router: checking \(routing.routerModels.count) configured free model\(routing.routerModels.count == 1 ? "" : "s") with \(settings.provider.rawValue)…")
+                do {
+                    let live = try await ModelCatalog.fetchModels(settings: settings, token: token, session: session)
+                    let publishesFree = live.contains { $0.isFree != nil }
+                    let allowed: [String]
+                    if publishesFree {
+                        let freeIDs = Set(live.filter { $0.isFree == true }.map(\.id))
+                        allowed = routing.routerModels.filter { freeIDs.contains($0) }
+                        let skippedModels = routing.routerModels.filter { !freeIDs.contains($0) }
+                        if !skippedModels.isEmpty {
+                            await onOutput?("Router: skipping models not currently listed as free: \(skippedModels.joined(separator: ", "))")
+                        }
+                    } else {
+                        allowed = routing.routerModels
+                    }
+                    if allowed.isEmpty {
+                        await onOutput?("Router: none of the configured free models are currently available.")
+                    }
+                    for model in allowed {
+                        result.append(AgentRoute(provider: settings.provider, model: model, baseURL: settings.trimmedBaseURL, token: token, isFree: true))
+                    }
+                } catch {
+                    await onOutput?("Router: could not verify the live free list (\(error.localizedDescription)); using the configured order.")
+                    for model in routing.routerModels {
+                        result.append(AgentRoute(provider: settings.provider, model: model, baseURL: settings.trimmedBaseURL, token: token, isFree: true))
+                    }
+                }
+            }
+
+            // 1b. Free-tier providers without per-model pricing: discover the
+            // provider's next preferred models from its live list automatically.
+            if routing.routerModels.isEmpty, settings.provider.supportsFreeTierFallback {
+                await onOutput?("Router: discovering free-tier models on \(settings.provider.rawValue)…")
+                do {
+                    let live = try await ModelCatalog.fetchModels(settings: settings, token: token, session: session)
+                    let pool: [ProviderModel] = live.contains { $0.isFree != nil } ? live.filter { $0.isFree == true } : live
+                    let ids = ModelCatalog.rankedModelIDs(for: settings.provider, from: pool, current: settings.trimmedModel, limit: 4)
+                    let candidatesIDs = ids.filter { $0 != settings.trimmedModel }
+                    if candidatesIDs.isEmpty {
+                        await onOutput?("Router: \(settings.provider.rawValue) offered no other free-tier models.")
+                    } else {
+                        await onOutput?("Router: \(settings.provider.rawValue) free-tier candidates: \(candidatesIDs.joined(separator: ", ")).")
+                        for model in candidatesIDs {
+                            result.append(AgentRoute(provider: settings.provider, model: model, baseURL: settings.trimmedBaseURL, token: token, isFree: true))
+                        }
+                    }
+                } catch {
+                    await onOutput?("Router: could not load free-tier models from \(settings.provider.rawValue) (\(error.localizedDescription)) — skipping same-provider discovery.")
+                }
+            }
+
+            // 2. Other providers with a saved key and free-tier capacity left.
+            if routing.crossProviderEnabled {
+                let providers = fallbackProviders(excluding: settings.provider)
+                if !providers.isEmpty {
+                    await onOutput?("Router: checking free models on other providers: \(providers.map(\.rawValue).joined(separator: ", "))…")
+                    for provider in providers {
+                        if let block = FreeQuotaStore.providerExhaustion(provider: provider) {
+                            await onOutput?("Router: skipping \(provider.rawValue) — \(block.statusText()).")
+                            continue
+                        }
+                        guard let key = AITokenStore.read(account: provider.rawValue),
+                              !key.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { continue }
+                        let probe = AISettings(provider: provider, baseURL: provider.defaultBaseURL, model: "")
+                        do {
+                            let live = try await ModelCatalog.fetchModels(settings: probe, token: key, session: session)
+                            let configured = FreeModelRouterStore.routes(for: provider)
+                            let models = crossProviderModelIDs(for: provider, models: live, configured: configured)
+                            if models.isEmpty {
+                                await onOutput?("Router: \(provider.rawValue) offers no currently listed free models with tokens; skipping.")
+                                continue
+                            }
+                            await onOutput?("Router: \(provider.rawValue) free candidates: \(models.joined(separator: ", ")).")
+                            for model in models {
+                                result.append(AgentRoute(provider: provider, model: model, baseURL: provider.defaultBaseURL, token: key, isFree: true))
+                            }
+                        } catch {
+                            await onOutput?("Router: could not load free models from \(provider.rawValue) (\(error.localizedDescription)) — skipping.")
+                        }
+                    }
+                }
+            }
+            routeCandidates = result
+            return result
+        }
+
+        func nextRoute(after failure: String, currentLabel: String) async -> AgentRoute? {
             guard routing.isActive else { return nil }
-            await onOutput?("Router: \(currentModel) failed — \(failure)")
-            let candidates = await prepareRouterCandidates()
-            guard let next = candidates.first(where: { !triedModels.contains($0) }) else {
-                await onOutput?("Router: no other configured free models left to try.")
-                return nil
+            await onOutput?("Router: \(currentLabel) failed — \(failure)")
+            let candidates = await prepareCandidates()
+            for candidate in candidates {
+                if visited.contains(candidate.key) || skipped.contains(candidate.key) { continue }
+                if let block = FreeQuotaStore.exhaustion(provider: candidate.provider, model: candidate.model, isFree: candidate.isFree) {
+                    skipped.insert(candidate.key)
+                    await onOutput?("Router: skipping \(candidate.label) — \(block.statusText()).")
+                    continue
+                }
+                return candidate
             }
-            return next
+            await onOutput?("Router: no other free model or provider with free tokens is left to try.")
+            return nil
+        }
+
+        if routing.isActive {
+            let initialLabel = "\(settings.provider.rawValue) · \(settings.trimmedModel)"
+            if let block = FreeQuotaStore.exhaustion(provider: settings.provider, model: settings.trimmedModel, isFree: activeIsFree) {
+                await onOutput?("Free quota: \(initialLabel) — \(block.detailText()).")
+                if let next = await nextRoute(after: "selected model has no free tokens left", currentLabel: initialLabel) {
+                    activeSettings = AISettings(provider: next.provider, baseURL: next.baseURL, model: next.model)
+                    activeToken = next.token
+                    activeIsFree = next.isFree
+                    await onOutput?("Router: switching from \(initialLabel) to \(next.label)…")
+                } else {
+                    await onOutput?("Router: all free models and fallback providers are out of free tokens.")
+                    throw AgentError.http("All free models and fallback providers are out of free tokens. \(initialLabel) has no free tokens until \(block.statusText()).")
+                }
+            }
         }
 
         outer: while true {
             let currentModel = activeSettings.trimmedModel
-            if !triedModels.contains(currentModel) { triedModels.append(currentModel) }
+            let currentLabel = "\(activeSettings.provider.rawValue) · \(currentModel)"
+            visited.insert(routeKey(provider: activeSettings.provider, model: currentModel))
             var messages = [systemMessage, userMessage]
             for turn in 0..<2 {
                 if turn > 0 {
@@ -109,17 +222,27 @@ enum CodingAgent {
                 let started = Date()
                 let raw: String
                 do {
-                    raw = try await client.complete(messages: messages, settings: activeSettings, token: token)
+                    raw = try await client.complete(messages: messages, settings: activeSettings, token: activeToken)
                 } catch {
                     lastFailure = error.localizedDescription
                     await onOutput?("Request failed: \(lastFailure)")
-                    if isRoutable(error), let next = await nextRoute(after: lastFailure, currentModel: currentModel) {
-                        activeSettings.model = next
-                        await onOutput?("Router: switching from \(currentModel) to \(next)…")
+                    let exhausted = FreeQuotaStore.recordFailure(error, provider: activeSettings.provider, model: currentModel, isFreeModel: activeIsFree)
+                    if let exhausted {
+                        await onOutput?("Free quota: \(exhausted.scope == .provider ? activeSettings.provider.rawValue + " free pool" : currentLabel) — \(exhausted.detailText()).")
+                    }
+                    if isRoutable(error), let next = await nextRoute(after: lastFailure, currentLabel: currentLabel) {
+                        activeSettings = AISettings(provider: next.provider, baseURL: next.baseURL, model: next.model)
+                        activeToken = next.token
+                        activeIsFree = next.isFree
+                        await onOutput?("Router: switching from \(currentLabel) to \(next.label)…")
                         continue outer
                     }
                     if !isRoutable(error) {
-                        await onOutput?("Router: not switching models — this error needs a settings change, not another model.")
+                        await onOutput?("Router: not switching — this error needs a settings change, not another model.")
+                    }
+                    if exhausted != nil {
+                        await onOutput?("Router: all free models and fallback providers are out of free tokens.")
+                        throw AgentError.http("All free models and fallback providers are out of free tokens. Last error: \(lastFailure)")
                     }
                     throw error
                 }
@@ -133,8 +256,9 @@ enum CodingAgent {
                         let lines = file.contents.split(separator: "\n", omittingEmptySubsequences: false).count
                         await onOutput?("  • \(file.path) — \(lines) lines")
                     }
-                    if activeSettings.trimmedModel != settings.trimmedModel {
-                        await onOutput?("Router: completed with \(activeSettings.trimmedModel) instead of \(settings.trimmedModel).")
+                    FreeQuotaStore.recordSuccess(provider: activeSettings.provider, model: activeSettings.trimmedModel, isFreeModel: activeIsFree)
+                    if activeSettings.provider != settings.provider || activeSettings.trimmedModel != settings.trimmedModel {
+                        await onOutput?("Router: completed with \(activeSettings.provider.rawValue) · \(activeSettings.trimmedModel) instead of \(settings.provider.rawValue) · \(settings.trimmedModel).")
                     }
                     return files
                 } catch {
@@ -144,9 +268,11 @@ enum CodingAgent {
                     if turn == 0 {
                         messages.append(AgentMessage(role: .assistant, content: String(raw.prefix(60_000))))
                         messages.append(AgentMessage(role: .user, content: correctionPrompt(failure: lastFailure, appName: request.name)))
-                    } else if let next = await nextRoute(after: lastFailure, currentModel: currentModel) {
-                        activeSettings.model = next
-                        await onOutput?("Router: switching from \(currentModel) to \(next)…")
+                    } else if let next = await nextRoute(after: lastFailure, currentLabel: currentLabel) {
+                        activeSettings = AISettings(provider: next.provider, baseURL: next.baseURL, model: next.model)
+                        activeToken = next.token
+                        activeIsFree = next.isFree
+                        await onOutput?("Router: switching from \(currentLabel) to \(next.label)…")
                         continue outer
                     } else {
                         throw error
@@ -156,7 +282,66 @@ enum CodingAgent {
         }
     }
 
+    private static func routeKey(provider: AIProviderKind, model: String) -> String {
+        "\(provider.rawValue)|\(model.lowercased())"
+    }
+
+    /// Providers that can serve as automatic cross-provider free fallbacks:
+    /// known free-tier providers that already have a saved API key. Providers
+    /// with configured router lists are tried first.
+    private static func fallbackProviders(excluding current: AIProviderKind) -> [AIProviderKind] {
+        let candidates = AIProviderKind.allCases.filter { kind in
+            guard kind != current, kind != .custom, kind.supportsFreeTierFallback else { return false }
+            let key = (AITokenStore.read(account: kind.rawValue) ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+            return !key.isEmpty
+        }
+        return candidates.enumerated().sorted { lhs, rhs in
+            let lConfigured = !FreeModelRouterStore.routes(for: lhs.element).isEmpty
+            let rConfigured = !FreeModelRouterStore.routes(for: rhs.element).isEmpty
+            if lConfigured != rConfigured { return lConfigured && !rConfigured }
+            return lhs.offset < rhs.offset
+        }.map(\.element)
+    }
+
+    private static func crossProviderModelIDs(for provider: AIProviderKind, models: [ProviderModel], configured: [String]) -> [String] {
+        let publishesFree = models.contains { $0.isFree != nil }
+        let pool: [ProviderModel]
+        if publishesFree {
+            pool = models.filter { $0.isFree == true }
+        } else if provider.supportsFreeTierFallback {
+            // These providers do not publish per-model pricing; their catalog
+            // is the free-tier pool and quota errors/reset times are tracked.
+            pool = models
+        } else {
+            return []
+        }
+        guard !pool.isEmpty else { return [] }
+        let ids = Set(pool.map(\.id))
+        var ordered: [String] = []
+        for id in configured where ids.contains(id) && !ordered.contains(id) {
+            ordered.append(id)
+        }
+        let remaining = pool.filter { !ordered.contains($0.id) }
+        let slots = max(0, maxModelsPerFallbackProvider - ordered.count)
+        for id in ModelCatalog.rankedModelIDs(for: provider, from: remaining, limit: slots) where !ordered.contains(id) {
+            ordered.append(id)
+        }
+        return Array(ordered.prefix(maxModelsPerFallbackProvider))
+    }
+
+    private static func selectedModelIsFree(provider: AIProviderKind, model: String, routing: AgentRoutingPlan) -> Bool {
+        let lower = model.lowercased()
+        if provider == .openRouter { return lower.hasSuffix(":free") || lower.contains(":free:") }
+        guard provider.supportsFreeTierFallback else { return lower.contains(":free") }
+        if routing.routerModels.contains(model) { return true }
+        if UserDefaults.standard.bool(forKey: "ai.freeModelsOnly.v1") { return true }
+        return !model.isEmpty && model == provider.defaultModel
+    }
+
     private static func isRoutable(_ error: Error) -> Bool {
+        if case let AgentError.providerHTTP(failure) = error {
+            return failure.isRoutable
+        }
         if case let AgentError.invalidResponse(message) = error {
             let lower = message.lowercased()
             return lower.contains("empty message") || lower.contains("unexpected response")
@@ -164,8 +349,7 @@ enum CodingAgent {
         guard case let AgentError.http(message) = error else { return false }
         let lower = message.lowercased()
         let nonRoutable = [
-            "(401)", "(403)", "invalid api key", "unauthorized", "authentication", "insufficient", "credit",
-            "billing", "payment", "permission", "forbidden",
+            "invalid api key", "unauthorized", "authentication", "permission", "forbidden",
         ]
         if nonRoutable.contains(where: { lower.contains($0) }) { return false }
         for code in ["(400)", "(404)", "(408)", "(409)", "(422)", "(429)", "(500)", "(502)", "(503)", "(504)"] where message.contains(code) {
@@ -174,7 +358,8 @@ enum CodingAgent {
         let phrases = [
             "no provider serves", "no endpoints found", "not found", "does not exist", "unavailable", "rate limit",
             "too many requests", "overloaded", "temporarily", "model not found", "deprecated", "no longer available",
-            "timed out", "timeout", "decommissioned",
+            "timed out", "timeout", "decommissioned", "could not reach the provider", "network connection",
+            "internet connection appears to be offline",
         ]
         return phrases.contains(where: { lower.contains($0) })
     }

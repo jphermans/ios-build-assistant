@@ -1,0 +1,479 @@
+import Foundation
+
+// Minimal project types so CodingAgent can be compiled into this headless test.
+enum ProjectDeviceSupport: String { case phone = "iPhone", pad = "iPad", universal = "iPhone + iPad" }
+
+struct NewProjectRequest {
+    let name: String
+    let organization: String
+    let minimum: String
+    let devices: ProjectDeviceSupport
+    let destination: URL
+
+    init(name: String, organization: String = "com.example", minimum: String = "18.0", devices: ProjectDeviceSupport = .phone, destination: URL = URL(fileURLWithPath: "/tmp")) {
+        self.name = name
+        self.organization = organization
+        self.minimum = minimum
+        self.devices = devices
+        self.destination = destination
+    }
+
+    var bundleID: String { "\(organization).\(name)" }
+}
+
+final class TestLog {
+    private(set) var lines: [String] = []
+    func append(_ line: String) { lines.append(line) }
+    func contains(_ needle: String) -> Bool { lines.contains { $0.contains(needle) } }
+}
+
+final class MockRecorder {
+    var chatRequests: [String] = []
+    var scenario = "modelLevel"
+}
+
+final class MockURLProtocol: URLProtocol {
+    static var handler: ((URLRequest) throws -> (HTTPURLResponse, Data))?
+
+    static func body(of request: URLRequest) -> Data? {
+        if let body = request.httpBody { return body }
+        guard let stream = request.httpBodyStream else { return nil }
+        stream.open()
+        defer { stream.close() }
+        var data = Data()
+        var buffer = [UInt8](repeating: 0, count: 4096)
+        while stream.hasBytesAvailable {
+            let count = stream.read(&buffer, maxLength: buffer.count)
+            if count <= 0 { break }
+            data.append(buffer, count: count)
+        }
+        return data
+    }
+
+    override class func canInit(with request: URLRequest) -> Bool { true }
+    override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
+
+    override func startLoading() {
+        guard let handler = Self.handler else {
+            client?.urlProtocol(self, didFailWithError: NSError(domain: "Mock", code: 1))
+            return
+        }
+        do {
+            let (response, data) = try handler(request)
+            client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
+            client?.urlProtocol(self, didLoad: data)
+            client?.urlProtocolDidFinishLoading(self)
+        } catch {
+            client?.urlProtocol(self, didFailWithError: error)
+        }
+    }
+
+    override func stopLoading() {}
+}
+
+@main
+struct QuotaTests {
+    static var failures = 0
+
+    static func check(_ condition: Bool, _ message: String) {
+        if condition {
+            print("✓ \(message)")
+        } else {
+            failures += 1
+            print("✗ \(message)")
+        }
+    }
+
+    static func approx(_ date: Date?, _ expected: Date, tolerance: TimeInterval = 2) -> Bool {
+        guard let date else { return false }
+        return abs(date.timeIntervalSince(expected)) <= tolerance
+    }
+
+    static func main() async throws {
+        let defaults = UserDefaults.standard
+        for key in ["ai.freeModelRouter.v1", "ai.autoSwitchFreeModels.v1", "ai.crossProviderFreeModels.v1", "ai.freeQuota.v1"] {
+            defaults.removeObject(forKey: key)
+        }
+
+        // Router persistence: current JSON Data format and legacy dictionary migration.
+        FreeModelRouterStore.saveRoutes(["z-ai/glm-5.3:free", "google/gemma-4-31b-it:free", "z-ai/glm-5.3:free"], for: .openRouter)
+        check(FreeModelRouterStore.routes(for: .openRouter) == ["z-ai/glm-5.3:free", "google/gemma-4-31b-it:free"], "routes round-trip, deduplicated and persisted as JSON Data")
+        check(defaults.data(forKey: "ai.freeModelRouter.v1") != nil, "router storage is Data, matching the loader")
+
+        defaults.set(["OpenRouter": ["legacy/model:free"]], forKey: "ai.freeModelRouter.v1")
+        check(FreeModelRouterStore.routes(for: .openRouter) == ["legacy/model:free"], "legacy dictionary router saves are migrated")
+        check(defaults.data(forKey: "ai.freeModelRouter.v1") != nil, "migrated router storage is JSON Data")
+
+        FreeModelRouterStore.saveRoutes(["z-ai/glm-5.3:free"], for: .openRouter)
+        let plan = AgentRoutingPlan.current(for: .openRouter)
+        check(plan.routerModels == ["z-ai/glm-5.3:free"], "AgentRoutingPlan reads saved routes")
+        check(plan.crossProviderEnabled, "cross-provider fallback defaults on")
+        FreeModelRouterStore.setCrossProviderEnabled(false)
+        check(!FreeModelRouterStore.crossProviderEnabled, "cross-provider fallback can be disabled")
+        FreeModelRouterStore.setCrossProviderEnabled(true)
+        FreeModelRouterStore.setEnabled(false)
+        check(!AgentRoutingPlan.current(for: .openRouter).isActive, "router plan is inactive when auto-switch is off")
+        FreeModelRouterStore.setEnabled(true)
+
+        // Model ranking used for cross-provider candidates.
+        let googleModels = [
+            ProviderModel(id: "gemini-2.5-pro", name: nil, isFree: nil),
+            ProviderModel(id: "gemini-2.5-flash", name: nil, isFree: nil),
+            ProviderModel(id: "gemini-2.5-flash-lite", name: nil, isFree: nil),
+        ]
+        let ranked = ModelCatalog.rankedModelIDs(for: .google, from: googleModels, limit: 2)
+        check(ranked == ["gemini-2.5-flash", "gemini-2.5-flash-lite"], "cross-provider ranking prefers free-tier flash models")
+        check(AIProviderKind.google.supportsFreeTierFallback && AIProviderKind.groq.supportsFreeTierFallback && !AIProviderKind.openAI.supportsFreeTierFallback, "free-tier fallback provider policy")
+
+        // OpenRouter platform 429: whole free pool is marked, paid models and other providers are unaffected.
+        FreeQuotaStore.resetAll()
+        let now = Date(timeIntervalSince1970: 1_800_000_000) // fixed instant
+        let reset = now.addingTimeInterval(6 * 3600)
+        let platform429 = ProviderHTTPError(
+            status: 429,
+            message: "Provider error (429): Rate limit exceeded",
+            retryAfter: nil,
+            rateLimitReset: reset,
+            hasRateLimitHeaders: true,
+            errorType: "rate_limit_exceeded",
+            providerCode: nil,
+            bodyText: #"{"error":{"code":429,"message":"Rate limit exceeded","metadata":{"error_type":"rate_limit_exceeded"}}}"#
+        )
+        let platformEntry = FreeQuotaStore.recordFailure(AgentError.providerHTTP(platform429), provider: .openRouter, model: "z-ai/glm-5.3:free", isFreeModel: true, now: now)
+        check(platformEntry?.scope == .provider, "OpenRouter platform 429 marks the provider free pool")
+        check(platformEntry?.kind == .tokensExhausted, "multi-hour OpenRouter free cap is tokensExhausted")
+        check(platformEntry?.symbolName == "exclamationmark.triangle.fill", "no-free-tokens entry has warning icon")
+        check(approx(platformEntry?.until, reset), "OpenRouter reset timestamp is honoured")
+        check(FreeQuotaStore.isBlocked(provider: .openRouter, model: "google/gemma-4-31b-it:free", isFree: true, now: now), "provider pool blocks another OpenRouter free model")
+        check(!FreeQuotaStore.isBlocked(provider: .openRouter, model: "openai/gpt-4o-mini", isFree: false, now: now), "provider pool does not mark an OpenRouter paid model")
+        check(!FreeQuotaStore.isBlocked(provider: .google, model: "gemini-2.5-flash", isFree: true, now: now), "OpenRouter pool does not affect another provider")
+        check(FreeQuotaStore.exhaustion(provider: .openRouter, model: "google/gemma-4-31b-it:free", isFree: true, now: now.addingTimeInterval(7 * 3600)) == nil, "quota mark expires after reset time")
+        check(platform429.isRoutable, "OpenRouter platform 429 is routable")
+
+        // OpenRouter upstream 429: only that model is cooled down.
+        FreeQuotaStore.resetAll()
+        let upstream429 = ProviderHTTPError(
+            status: 429,
+            message: "Provider error (429): Rate limit exceeded",
+            retryAfter: now.addingTimeInterval(90),
+            rateLimitReset: nil,
+            hasRateLimitHeaders: false,
+            errorType: "rate_limit_exceeded",
+            providerCode: "openai",
+            bodyText: "upstream provider is rate limiting requests"
+        )
+        let upstreamEntry = FreeQuotaStore.recordFailure(AgentError.providerHTTP(upstream429), provider: .openRouter, model: "google/gemma-4-31b-it:free", isFreeModel: true, now: now)
+        check(upstreamEntry?.scope == .model, "OpenRouter upstream 429 marks only the model")
+        check(upstreamEntry?.kind == .rateLimited, "short upstream cooldown is rateLimited")
+        check(approx(upstreamEntry?.until, now.addingTimeInterval(90)), "Retry-After is honoured")
+        check(FreeQuotaStore.isBlocked(provider: .openRouter, model: "google/gemma-4-31b-it:free", isFree: true, now: now), "upstream-failed model is blocked")
+        check(!FreeQuotaStore.isBlocked(provider: .openRouter, model: "z-ai/glm-5.3:free", isFree: true, now: now), "another free model remains available after an upstream 429")
+
+        // Paid OpenRouter 429 is not tracked as free quota; 402 is provider-wide.
+        FreeQuotaStore.resetAll()
+        let paid429 = ProviderHTTPError(status: 429, message: "Provider error (429): Rate limit exceeded", retryAfter: now.addingTimeInterval(30), rateLimitReset: nil, hasRateLimitHeaders: false, errorType: nil, providerCode: nil, bodyText: "rate limit")
+        check(FreeQuotaStore.recordFailure(AgentError.providerHTTP(paid429), provider: .openRouter, model: "openai/gpt-4o-mini", isFreeModel: false, now: now) == nil, "paid model 429 is not marked as free quota")
+        let p402 = ProviderHTTPError(status: 402, message: "Provider error (402): Insufficient credits", retryAfter: nil, rateLimitReset: nil, hasRateLimitHeaders: false, errorType: nil, providerCode: nil, bodyText: "insufficient credits")
+        let e402 = FreeQuotaStore.recordFailure(AgentError.providerHTTP(p402), provider: .google, model: "gemini-2.5-flash", isFreeModel: true, now: now)
+        check(e402?.scope == .provider && e402?.kind == .tokensExhausted, "402 out-of-credits marks the provider free tier")
+        check(approx(e402?.until, now.addingTimeInterval(86_400)), "402 lasts 24 hours")
+        check(p402.isRoutable, "402 is routable to another free model/provider")
+
+        // Google daily 429 without Retry-After resets at next midnight Pacific.
+        FreeQuotaStore.resetAll()
+        let googleNow = Date(timeIntervalSince1970: 1_800_000_000)
+        let googleDaily = ProviderHTTPError(status: 429, message: "Provider error (429): Quota exceeded", retryAfter: nil, rateLimitReset: nil, hasRateLimitHeaders: false, errorType: "RESOURCE_EXHAUSTED", providerCode: nil, bodyText: "quota exceeded for per day requests")
+        let googleEntry = FreeQuotaStore.recordFailure(AgentError.providerHTTP(googleDaily), provider: .google, model: "gemini-2.5-flash", isFreeModel: true, now: googleNow)
+        if let until = googleEntry?.until {
+            var cal = Calendar(identifier: .gregorian)
+            cal.timeZone = TimeZone(identifier: "America/Los_Angeles")!
+            let comps = cal.dateComponents([.hour, .minute], from: until)
+            check(comps.hour == 0 && comps.minute == 0, "Google daily quota resets at midnight Pacific")
+            check(until > googleNow && until.timeIntervalSince(googleNow) <= 86_400, "Google reset is the next midnight within a day")
+        } else {
+            check(false, "Google daily 429 creates a quota entry")
+        }
+        check(googleEntry?.scope == .model && googleEntry?.kind == .tokensExhausted, "Google daily 429 marks that model as tokensExhausted")
+
+        // Auth failures are not quota switches; model/tier failures are model unavailable.
+        FreeQuotaStore.resetAll()
+        let auth401 = ProviderHTTPError(status: 401, message: "Provider error (401): Invalid API key", retryAfter: nil, rateLimitReset: nil, hasRateLimitHeaders: false, errorType: "invalid_api_key", providerCode: nil, bodyText: "invalid api key")
+        check(!auth401.isRoutable, "401 invalid API key stops for a settings change")
+        check(FreeQuotaStore.recordFailure(AgentError.providerHTTP(p402.with(status: 401)), provider: .google, model: "gemini-2.5-flash", isFreeModel: true, now: now) == nil, "401 is not recorded as quota exhaustion")
+        let tier403 = ProviderHTTPError(status: 403, message: "Provider error (403): Model not available on this tier", retryAfter: nil, rateLimitReset: nil, hasRateLimitHeaders: false, errorType: nil, providerCode: nil, bodyText: "model not available on this tier")
+        let e403 = FreeQuotaStore.recordFailure(AgentError.providerHTTP(tier403), provider: .google, model: "gemini-2.5-pro", isFreeModel: true, now: now)
+        check(e403?.scope == .model && e403?.kind == .modelUnavailable, "403 model/tier error marks that model unavailable")
+        check(tier403.isRoutable, "403 model tier failure is routable")
+        let auth403 = ProviderHTTPError(status: 403, message: "Provider error (403): Forbidden: invalid API key", retryAfter: nil, rateLimitReset: nil, hasRateLimitHeaders: false, errorType: nil, providerCode: nil, bodyText: "forbidden invalid api key")
+        check(!auth403.isRoutable, "403 authentication error stops for a settings fix")
+
+        // Persistence and success clearing.
+        FreeQuotaStore.resetAll()
+        _ = FreeQuotaStore.recordFailure(AgentError.providerHTTP(platform429), provider: .openRouter, model: "z-ai/glm-5.3:free", isFreeModel: true, now: Date())
+        check(FreeQuotaStore.hasActiveEntries(), "quota entries are persisted in UserDefaults")
+        FreeQuotaStore.recordSuccess(provider: .openRouter, model: "z-ai/glm-5.3:free")
+        check(!FreeQuotaStore.hasActiveEntries(), "a successful request clears the provider/model quota mark")
+
+        // AgentClient HTTP parsing: headers and metadata become ProviderHTTPError.
+        let fixedNow = Date()
+        let resetMS = Int((fixedNow.addingTimeInterval(7200).timeIntervalSince1970 * 1000).rounded())
+        MockURLProtocol.handler = { request in
+            let response = HTTPURLResponse(
+                url: request.url!,
+                statusCode: 429,
+                httpVersion: nil,
+                headerFields: [
+                    "Content-Type": "application/json",
+                    "X-RateLimit-Limit": "50",
+                    "X-RateLimit-Remaining": "0",
+                    "X-RateLimit-Reset": "\(resetMS)",
+                ]
+            )!
+            let body = #"{"error":{"code":429,"message":"Rate limit exceeded","metadata":{"error_type":"rate_limit_exceeded"}}}"#
+            return (response, body.data(using: .utf8)!)
+        }
+        let config = URLSessionConfiguration.ephemeral
+        config.protocolClasses = [MockURLProtocol.self]
+        let client = AgentClient(session: URLSession(configuration: config))
+        let settings = AISettings(provider: .openRouter, baseURL: "https://openrouter.ai/api/v1", model: "z-ai/glm-5.3:free")
+        do {
+            _ = try await client.complete(messages: [AgentMessage(role: .user, content: "hi")], settings: settings, token: "test-only-not-a-real-token")
+            check(false, "mock 429 throws")
+        } catch let error as AgentError {
+            if case .providerHTTP(let failure) = error {
+                check(failure.status == 429, "AgentClient preserves HTTP status")
+                check(failure.hasRateLimitHeaders, "AgentClient detects rate-limit headers")
+                check(failure.errorType == "rate_limit_exceeded", "AgentClient parses metadata.error_type")
+                check(failure.providerCode == nil, "AgentClient keeps missing provider_code nil")
+                check(failure.rateLimitReset.map { abs($0.timeIntervalSince(fixedNow.addingTimeInterval(7200))) < 2 } ?? false, "AgentClient parses OpenRouter millisecond reset")
+                check(failure.message.contains("Rate limit exceeded"), "AgentClient preserves readable error message")
+            } else {
+                check(false, "mock 429 throws AgentError.providerHTTP")
+            }
+        } catch {
+            check(false, "mock 429 threw unexpected error: \(error)")
+        }
+
+        // Gemini retryDelay parsing from error body.
+        MockURLProtocol.handler = { request in
+            let response = HTTPURLResponse(url: request.url!, statusCode: 429, httpVersion: nil, headerFields: ["Content-Type": "application/json"])!
+            let body = #"{"error":{"code":429,"message":"Quota exceeded","details":[{"@type":"type.googleapis.com/google.rpc.RetryInfo","retryDelay":"17s"}]}}"#
+            return (response, body.data(using: .utf8)!)
+        }
+        let googleSettings = AISettings(provider: .google, baseURL: "https://generativelanguage.googleapis.com/v1beta", model: "gemini-2.5-flash")
+        do {
+            _ = try await client.complete(messages: [AgentMessage(role: .user, content: "hi")], settings: googleSettings, token: "test-only-not-a-real-token")
+            check(false, "mock Gemini 429 throws")
+        } catch let error as AgentError {
+            if case .providerHTTP(let failure) = error {
+                check(failure.retryAfter.map { abs($0.timeIntervalSinceNow - 17) < 3 } ?? false, "AgentClient parses Gemini retryDelay from body")
+            } else {
+                check(false, "mock Gemini 429 throws AgentError.providerHTTP")
+            }
+        } catch {
+            check(false, "mock Gemini 429 threw unexpected error: \(error)")
+        }
+
+        // End-to-end routing with a mock HTTP layer: same-provider quota failover,
+        // cross-provider failover, and preflight skip of an already exhausted model.
+        let sampleFiles = """
+        ===FILE: App/ContentView.swift===
+        import SwiftUI
+
+        struct ContentView: View {
+            var body: some View { Text("Quota test") }
+        }
+        ===END FILE===
+        ===FILE: Models/Item.swift===
+        import Foundation
+
+        struct Item { let id: Int }
+        ===END FILE===
+        ===FILE: Views/ItemView.swift===
+        import SwiftUI
+
+        struct ItemView: View {
+            var body: some View { Text("Item") }
+        }
+        ===END FILE===
+        ===FILE: Store/ItemStore.swift===
+        import Foundation
+        import Observation
+
+        @Observable final class ItemStore {
+            var items: [Item] = []
+        }
+        ===END FILE===
+        """
+        let oracleModels = #"{"data":[{"id":"z-ai/free-a:free","name":"Free A","pricing":{"prompt":"0","completion":"0"}},{"id":"google/free-b:free","name":"Free B","pricing":{"prompt":"0","completion":"0"}},{"id":"openai/paid-x","name":"Paid X","pricing":{"prompt":"0.0001","completion":"0.0001"}}]}"#
+        let googleModelsJSON = #"{"models":[{"name":"models/gemini-2.5-flash","displayName":"Gemini 2.5 Flash","supportedGenerationMethods":["generateContent"]},{"name":"models/gemini-2.5-pro","displayName":"Gemini 2.5 Pro","supportedGenerationMethods":["generateContent"]}]}"#
+        let successOpenAI = String(decoding: try JSONSerialization.data(withJSONObject: [
+            "choices": [["message": ["role": "assistant", "content": sampleFiles]]],
+        ]), as: UTF8.self)
+        let successGoogle = String(decoding: try JSONSerialization.data(withJSONObject: [
+            "candidates": [["content": ["parts": [["text": sampleFiles]]]]],
+        ]), as: UTF8.self)
+        let recorder = MockRecorder()
+        let mockSession: URLSession = {
+            let config = URLSessionConfiguration.ephemeral
+            config.protocolClasses = [MockURLProtocol.self]
+            return URLSession(configuration: config)
+        }()
+        MockURLProtocol.handler = { request in
+            let url = request.url!
+            let method = request.httpMethod ?? "GET"
+            func response(_ status: Int, _ headers: [String: String] = [:], _ body: String) -> (HTTPURLResponse, Data) {
+                var fields = ["Content-Type": "application/json"]
+                headers.forEach { fields[$0.key] = $0.value }
+                return (HTTPURLResponse(url: url, statusCode: status, httpVersion: nil, headerFields: fields)!, body.data(using: .utf8)!)
+            }
+            if url.host == "openrouter.ai" {
+                if method == "GET", url.path.hasSuffix("/models") {
+                    return response(200, [:], oracleModels)
+                }
+                if method == "POST", url.path.hasSuffix("/chat/completions") {
+                    let json = (try? JSONSerialization.jsonObject(with: MockURLProtocol.body(of: request) ?? Data())) as? [String: Any]
+                    let model = json?["model"] as? String ?? ""
+                    recorder.chatRequests.append("openrouter:\(model)")
+                    if recorder.scenario == "providerFallback", model.contains(":free") {
+                        let resetMS = Int((Date().addingTimeInterval(6 * 3600).timeIntervalSince1970 * 1000).rounded())
+                        return response(429, [
+                            "X-RateLimit-Limit": "50",
+                            "X-RateLimit-Remaining": "0",
+                            "X-RateLimit-Reset": "\(resetMS)",
+                        ], #"{"error":{"code":429,"message":"Rate limit exceeded","metadata":{"error_type":"rate_limit_exceeded"}}}"#)
+                    }
+                    if recorder.scenario == "modelLevel", model == "z-ai/free-a:free" {
+                        return response(429, ["Retry-After": "90"], #"{"error":{"code":429,"message":"Rate limit exceeded","metadata":{"error_type":"rate_limit_exceeded","provider_code":"openai"}}}"#)
+                    }
+                    return response(200, [:], successOpenAI)
+                }
+            }
+            if url.host == "generativelanguage.googleapis.com" {
+                if method == "GET", url.path.hasSuffix("/models") {
+                    return response(200, [:], googleModelsJSON)
+                }
+                if method == "POST", url.path.contains(":generateContent") {
+                    let model = url.path.replacingOccurrences(of: "/v1beta/models/", with: "").replacingOccurrences(of: ":generateContent", with: "")
+                    recorder.chatRequests.append("google:\(model)")
+                    return response(200, [:], successGoogle)
+                }
+            }
+            return response(404, [:], #"{"error":{"message":"unexpected mock request"}}"#)
+        }
+
+        defer {
+            AITokenStore.delete(account: AIProviderKind.openRouter.rawValue)
+            AITokenStore.delete(account: AIProviderKind.google.rawValue)
+            FreeQuotaStore.resetAll()
+            for key in ["ai.freeModelRouter.v1", "ai.autoSwitchFreeModels.v1", "ai.crossProviderFreeModels.v1", "ai.freeModelsOnly.v1"] {
+                defaults.removeObject(forKey: key)
+            }
+        }
+
+        // A) Model-level upstream 429 switches to the next free model on the same provider.
+        FreeQuotaStore.resetAll()
+        FreeModelRouterStore.setEnabled(true)
+        FreeModelRouterStore.setCrossProviderEnabled(false)
+        FreeModelRouterStore.saveRoutes(["z-ai/free-a:free", "google/free-b:free"], for: .openRouter)
+        AITokenStore.save("synthetic-test-key-openrouter", account: AIProviderKind.openRouter.rawValue)
+        recorder.scenario = "modelLevel"
+        recorder.chatRequests = []
+        let modelLog = TestLog()
+        let modelSettings = AISettings(provider: .openRouter, baseURL: AIProviderKind.openRouter.defaultBaseURL, model: "z-ai/free-a:free")
+        let modelFiles = try await CodingAgent.generate(
+            request: NewProjectRequest(name: "QuotaTest"),
+            prompt: "Build a tiny test app",
+            settings: modelSettings,
+            token: "synthetic-test-key-openrouter",
+            session: mockSession
+        ) { line in modelLog.append(line) }
+        check(modelFiles.count == 4, "same-provider quota failover returns the next model's files")
+        check(recorder.chatRequests == ["openrouter:z-ai/free-a:free", "openrouter:google/free-b:free"], "model-level 429 tries the next free model on the same provider")
+        check(modelLog.contains("Free quota: OpenRouter · z-ai/free-a:free"), "model-level quota failure is logged")
+        check(modelLog.contains("switching from OpenRouter · z-ai/free-a:free to OpenRouter · google/free-b:free"), "switch from failed free model to next free model is logged")
+        check(modelLog.contains("completed with OpenRouter · google/free-b:free"), "successful fallback model is reported")
+        check(FreeQuotaStore.exhaustion(provider: .openRouter, model: "z-ai/free-a:free", isFree: true) != nil, "failed free model stays marked with no free tokens icon")
+        check(FreeQuotaStore.exhaustion(provider: .openRouter, model: "google/free-b:free", isFree: true) == nil, "working free model is not marked")
+
+        // D) With no router configured, a free model failure discovers the next free model automatically.
+        FreeQuotaStore.resetAll()
+        FreeModelRouterStore.setEnabled(true)
+        FreeModelRouterStore.setCrossProviderEnabled(false)
+        FreeModelRouterStore.saveRoutes([], for: .openRouter)
+        AITokenStore.save("synthetic-test-key-openrouter", account: AIProviderKind.openRouter.rawValue)
+        recorder.scenario = "modelLevel"
+        recorder.chatRequests = []
+        let autoLog = TestLog()
+        let autoFiles = try await CodingAgent.generate(
+            request: NewProjectRequest(name: "QuotaTest"),
+            prompt: "Build a tiny test app",
+            settings: modelSettings,
+            token: "synthetic-test-key-openrouter",
+            session: mockSession
+        ) { line in autoLog.append(line) }
+        check(autoFiles.count == 4, "automatic same-provider discovery returns files without a configured router")
+        check(recorder.chatRequests == ["openrouter:z-ai/free-a:free", "openrouter:google/free-b:free"], "empty router auto-discovers the next free OpenRouter model")
+        check(autoLog.contains("discovering free-tier models on OpenRouter"), "automatic same-provider discovery is logged")
+
+        // B) OpenRouter's shared free pool is exhausted: switch to Google Gemini.
+        FreeQuotaStore.resetAll()
+        FreeModelRouterStore.setEnabled(true)
+        FreeModelRouterStore.setCrossProviderEnabled(true)
+        FreeModelRouterStore.saveRoutes(["z-ai/free-a:free", "google/free-b:free"], for: .openRouter)
+        AITokenStore.save("synthetic-test-key-openrouter", account: AIProviderKind.openRouter.rawValue)
+        AITokenStore.save("synthetic-test-key-google", account: AIProviderKind.google.rawValue)
+        recorder.scenario = "providerFallback"
+        recorder.chatRequests = []
+        let providerLog = TestLog()
+        let providerFiles = try await CodingAgent.generate(
+            request: NewProjectRequest(name: "QuotaTest"),
+            prompt: "Build a tiny test app",
+            settings: modelSettings,
+            token: "synthetic-test-key-openrouter",
+            session: mockSession
+        ) { line in providerLog.append(line) }
+        check(providerFiles.count == 4, "cross-provider free fallback returns Google Gemini files")
+        check(recorder.chatRequests == ["openrouter:z-ai/free-a:free", "google:gemini-2.5-flash"], "OpenRouter pool exhaustion skips other OpenRouter free models and calls Google Gemini")
+        check(providerLog.contains("cross-provider fallback ready — Google Gemini"), "cross-provider fallback provider is announced")
+        check(providerLog.contains("Free quota: OpenRouter free pool"), "OpenRouter shared pool exhaustion is logged")
+        check(providerLog.contains("skipping OpenRouter · google/free-b:free"), "other OpenRouter free models are skipped after pool exhaustion")
+        check(providerLog.contains("Google Gemini free candidates: gemini-2.5-flash"), "cross-provider free candidate discovery is logged")
+        check(providerLog.contains("switching from OpenRouter · z-ai/free-a:free to Google Gemini · gemini-2.5-flash"), "switch to another provider is logged")
+        check(providerLog.contains("completed with Google Gemini · gemini-2.5-flash"), "completion on another provider is reported")
+        check(FreeQuotaStore.providerExhaustion(provider: .openRouter) != nil, "OpenRouter provider pool is marked as no free tokens")
+        check(FreeQuotaStore.exhaustion(provider: .openRouter, model: "z-ai/free-a:free", isFree: true)?.scope == .provider, "warning icon state applies to OpenRouter free models")
+
+        // C) A later run skips the already-exhausted selected model before making a request.
+        recorder.chatRequests = []
+        let preflightLog = TestLog()
+        let preflightFiles = try await CodingAgent.generate(
+            request: NewProjectRequest(name: "QuotaTest"),
+            prompt: "Build a tiny test app",
+            settings: modelSettings,
+            token: "synthetic-test-key-openrouter",
+            session: mockSession
+        ) { line in preflightLog.append(line) }
+        check(preflightFiles.count == 4, "preflight skip still returns files from a provider with free tokens")
+        check(!recorder.chatRequests.contains("openrouter:z-ai/free-a:free") && !recorder.chatRequests.contains("openrouter:google/free-b:free"), "preflight skip does not call an exhausted OpenRouter model")
+        check(recorder.chatRequests == ["google:gemini-2.5-flash"], "preflight skip goes straight to the fallback provider free model")
+        check(preflightLog.contains("Free quota: OpenRouter · z-ai/free-a:free"), "preflight skip reports the selected model's no-free-tokens state")
+        check(preflightLog.contains("switching from OpenRouter · z-ai/free-a:free to Google Gemini · gemini-2.5-flash"), "preflight skip logs the switch to the fallback provider")
+
+        for key in ["ai.freeModelRouter.v1", "ai.autoSwitchFreeModels.v1", "ai.crossProviderFreeModels.v1", "ai.freeQuota.v1", "ai.freeModelsOnly.v1"] {
+            defaults.removeObject(forKey: key)
+        }
+
+        if failures > 0 {
+            print("\n\(failures) test(s) failed")
+            exit(1)
+        }
+        print("\nAll quota and router tests passed.")
+    }
+}
+
+private extension ProviderHTTPError {
+    func with(status: Int) -> ProviderHTTPError {
+        ProviderHTTPError(status: status, message: message, retryAfter: retryAfter, rateLimitReset: rateLimitReset, hasRateLimitHeaders: hasRateLimitHeaders, errorType: errorType, providerCode: providerCode, bodyText: bodyText)
+    }
+}

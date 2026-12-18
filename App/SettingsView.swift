@@ -41,7 +41,9 @@ enum SettingsTab: String, CaseIterable, Identifiable {
     @State private var keyDebounce: DispatchWorkItem?
     @State private var freeModelsOnly = UserDefaults.standard.bool(forKey: "ai.freeModelsOnly.v1")
     @State private var autoSwitchFreeModels = FreeModelRouterStore.isEnabled
+    @State private var crossProviderFreeModels = FreeModelRouterStore.crossProviderEnabled
     @State private var routerModels: [String] = []
+    @State private var quotaRevision = 0
 
     private static let freeModelsKey = "ai.freeModelsOnly.v1"
 
@@ -108,6 +110,9 @@ enum SettingsTab: String, CaseIterable, Identifiable {
         .frame(minWidth: 700, minHeight: 540)
         .background(canvas)
         .task { load() }
+        .onReceive(NotificationCenter.default.publisher(for: .freeQuotaChanged)) { _ in
+            quotaRevision += 1
+        }
         .onReceive(NotificationCenter.default.publisher(for: .settingsTabRequested)) { notification in
             if let raw = notification.object as? String, let tab = SettingsTab(rawValue: raw) {
                 selectedTab = tab
@@ -143,7 +148,7 @@ enum SettingsTab: String, CaseIterable, Identifiable {
             .accessibilityHidden(true)
             VStack(alignment: .leading, spacing: 3) {
                 Text(selectedTab == .app ? "App Settings" : "AI Settings").appFont(.title2, weight: .bold)
-                Text(selectedTab == .app ? "Application appearance and preferences." : "AI provider, live coding models, free model router and bring-your-own-key controls.")
+                Text(selectedTab == .app ? "Application appearance and preferences." : "AI provider, live coding models, free quota switching and bring-your-own-key controls.")
                     .foregroundStyle(.secondary)
             }
             Spacer()
@@ -331,6 +336,17 @@ enum SettingsTab: String, CaseIterable, Identifiable {
                 }
                 .labelsHidden()
                 .accessibilityLabel("Provider")
+                if let providerQuota = providerPoolQuota {
+                    HStack(alignment: .top, spacing: 6) {
+                        Image(systemName: providerQuota.symbolName)
+                            .foregroundStyle(quotaColor(providerQuota))
+                            .help(providerQuota.detailText())
+                        Text("\(providerQuota.statusText()). \(provider.rawValue) free models are skipped until then; cross-provider fallback tries other providers with saved keys.")
+                            .appFont(.caption)
+                            .foregroundStyle(.orange)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                }
 
                 fieldLabel("Base URL")
                 TextField(provider.defaultBaseURL, text: $baseURL)
@@ -344,6 +360,12 @@ enum SettingsTab: String, CaseIterable, Identifiable {
 
                 fieldLabel("Model")
                 HStack(spacing: 6) {
+                    if let quota = selectedQuota {
+                        Image(systemName: quota.symbolName)
+                            .foregroundStyle(quotaColor(quota))
+                            .help(quota.detailText())
+                            .accessibilityLabel(quota.statusText())
+                    }
                     TextField(modelPlaceholder, text: $model)
                         .textFieldStyle(.roundedBorder)
                         .accessibilityLabel("Model")
@@ -401,6 +423,16 @@ enum SettingsTab: String, CaseIterable, Identifiable {
                             .fixedSize(horizontal: false, vertical: true)
                     }
                 }
+                if let quota = selectedQuota, !trimmedModelInput.isEmpty {
+                    HStack(alignment: .top, spacing: 5) {
+                        Image(systemName: quota.symbolName)
+                            .foregroundStyle(quotaColor(quota))
+                        Text("\(quota.statusText()). \(quota.reason) The agent switches to the next free model or fallback provider.")
+                            .appFont(.caption)
+                            .foregroundStyle(.orange)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                }
             }
             Spacer(minLength: 4)
             Button { loadModels(settings: currentSettings, token: trimmedKey, current: model) } label: {
@@ -434,10 +466,57 @@ enum SettingsTab: String, CaseIterable, Identifiable {
             return "No models loaded yet — press Load Models."
         }
         let isCustom = provider == .custom
+        let exhausted = exhaustedVisibleCount
+        let exhaustedNote = exhausted > 0 ? " · \(exhausted) with no free tokens" : ""
         if freeFilterActive {
-            return "Loaded \(models.count) \(isCustom ? "models" : "coding models") from \(provider.rawValue) · \(visibleModels.count) free."
+            return "Loaded \(models.count) \(isCustom ? "models" : "coding models") from \(provider.rawValue) · \(visibleModels.count) free\(exhaustedNote)."
         }
-        return "Loaded \(models.count) \(isCustom ? "models" : "coding models") from \(provider.rawValue)."
+        return "Loaded \(models.count) \(isCustom ? "models" : "coding models") from \(provider.rawValue)\(exhaustedNote)."
+    }
+
+    private func quotaEntry(provider: AIProviderKind, model: String, isFree: Bool?) -> QuotaExhaustion? {
+        _ = quotaRevision
+        guard !model.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return nil }
+        return FreeQuotaStore.exhaustion(provider: provider, model: model, isFree: isFree)
+    }
+
+    private var exhaustedVisibleCount: Int {
+        visibleModels.filter { quotaEntry(provider: provider, model: $0.id, isFree: $0.isFree) != nil }.count
+    }
+
+    private func quotaColor(_ quota: QuotaExhaustion) -> Color {
+        switch quota.kind {
+        case .tokensExhausted: return .orange
+        case .rateLimited: return .secondary
+        case .modelUnavailable: return .red
+        }
+    }
+
+    private var selectedQuota: QuotaExhaustion? {
+        guard !trimmedModelInput.isEmpty else { return nil }
+        let known = models.first(where: { $0.id == trimmedModelInput })?.isFree
+        let freeHint: Bool?
+        if let known {
+            freeHint = known
+        } else if provider == .openRouter {
+            freeHint = trimmedModelInput.lowercased().contains(":free")
+        } else {
+            freeHint = provider.supportsFreeTierFallback ? nil : false
+        }
+        return quotaEntry(provider: provider, model: trimmedModelInput, isFree: freeHint)
+    }
+
+    private var providerPoolQuota: QuotaExhaustion? {
+        _ = quotaRevision
+        return FreeQuotaStore.providerExhaustion(provider: provider)
+    }
+
+    private var fallbackProviderNames: [String] {
+        AIProviderKind.allCases.filter { kind in
+            guard kind != provider, kind != .custom, kind.supportsFreeTierFallback else { return false }
+            let key = (AITokenStore.read(account: kind.rawValue) ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+            return !key.isEmpty
+        }.map(\.rawValue)
     }
 
     private var freeFilterSupported: Bool {
@@ -485,11 +564,22 @@ enum SettingsTab: String, CaseIterable, Identifiable {
             Toggle("Auto-switch through free models on failure", isOn: $autoSwitchFreeModels)
                 .toggleStyle(.switch)
                 .controlSize(.small)
-                .disabled(!loadingModels && !models.isEmpty && !freeFilterSupported)
                 .onChange(of: autoSwitchFreeModels) { _, newValue in
                     FreeModelRouterStore.setEnabled(newValue)
                 }
-                .help("When the selected model is unavailable, rate-limited, returns a server error or unusable output, retry with the next free model in the router list")
+                .help("When a free model runs out of tokens, is rate-limited, unavailable or returns unusable output, retry with the next free model in the router list")
+
+            Toggle("Switch to another provider when this provider has no free tokens left", isOn: $crossProviderFreeModels)
+                .toggleStyle(.switch)
+                .controlSize(.small)
+                .onChange(of: crossProviderFreeModels) { _, newValue in
+                    FreeModelRouterStore.setCrossProviderEnabled(newValue)
+                }
+                .help("Use free models from other free-tier providers that have a saved API key and free quota left")
+            Text(crossProviderCaption)
+                .appFont(.caption)
+                .foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
 
             HStack(spacing: 6) {
                 Menu {
@@ -499,7 +589,9 @@ enum SettingsTab: String, CaseIterable, Identifiable {
                         Button("All loaded free models are in the router") {}.disabled(true)
                     } else {
                         ForEach(addableRouterModels) { item in
-                            Button(item.id) { addRouterModel(item.id) }
+                            Button { addRouterModel(item.id) } label: {
+                                Label(item.id, systemImage: quotaEntry(provider: provider, model: item.id, isFree: item.isFree)?.symbolName ?? "plus.circle")
+                            }
                         }
                     }
                     Divider()
@@ -512,6 +604,14 @@ enum SettingsTab: String, CaseIterable, Identifiable {
                 .disabled(!freeFilterSupported || freeModelsForRouter.isEmpty)
                 if !routerModels.isEmpty {
                     Button("Clear") { clearRouterModels() }.controlSize(.small)
+                }
+                if FreeQuotaStore.hasActiveEntries() {
+                    Button("Reset quota marks") {
+                        FreeQuotaStore.resetAll()
+                        quotaRevision += 1
+                    }
+                    .controlSize(.small)
+                    .help("Clear all no-free-tokens icons and retry those models immediately")
                 }
                 Spacer(minLength: 4)
                 Text("\(routerModels.count) in router")
@@ -542,14 +642,24 @@ enum SettingsTab: String, CaseIterable, Identifiable {
         }
     }
 
+    private var crossProviderCaption: String {
+        if !crossProviderFreeModels {
+            return "Cross-provider fallback is off — only the current provider's free models are tried."
+        }
+        if fallbackProviderNames.isEmpty {
+            return "No other free-tier provider has a saved API key yet. Add one (for example Google Gemini, Groq or Cerebras) to fall back when \(provider.rawValue) runs out of free tokens."
+        }
+        return "Fallback providers with saved keys, tried after \(provider.rawValue): \(fallbackProviderNames.joined(separator: ", "))."
+    }
+
     private var routerEmptyCaption: String {
         if loadingModels || models.isEmpty {
             return "Load models to configure which free models the router may switch between."
         }
         if !freeFilterSupported {
-            return "\(provider.rawValue) does not publish per-model free pricing, so the free model router is unavailable."
+            return "\(provider.rawValue) does not publish per-model free pricing, so same-provider routing is unavailable. Cross-provider fallback can still try free models from other providers with saved keys."
         }
-        return "Add free models to the router. The selected model is tried first; on failure the agent switches through these models in order."
+        return "Add free models to the router. The selected model is tried first; when it runs out of free tokens the agent switches through these models in order, then to another provider with free tokens."
     }
 
     private var routerCaption: String {
@@ -557,25 +667,33 @@ enum SettingsTab: String, CaseIterable, Identifiable {
             return "Router is off — turn it on to switch models automatically when a request fails."
         }
         if routerHasUnlisted {
-            return "In order after the selected model. Orange entries are not in the current free list and are skipped when live verification succeeds."
+            return "In order after the selected model. A question-mark icon after a name means it is not in the current free list and is skipped when live verification succeeds. The warning triangle before a name means no free tokens are left until its reset time."
         }
-        return "In order after the selected model. On an unavailable, rate-limited, server or unusable-output failure the agent moves to the next free model."
+        return "In order after the selected model. On a quota, rate-limit, server or unusable-output failure the agent moves to the next free model or fallback provider. The warning triangle before a name means no free tokens are left until its reset time."
     }
 
     private func routerModelRow(index: Int, id: String) -> some View {
         let listed = freeModelsForRouter.contains(where: { $0.id == id })
+        let quota = quotaEntry(provider: provider, model: id, isFree: listed ? true : nil)
         return HStack(spacing: 6) {
             Text("\(index + 1).")
                 .appFont(.caption, monospacedDigit: true)
                 .foregroundStyle(.secondary)
                 .frame(width: 20, alignment: .trailing)
+            if let quota {
+                Image(systemName: quota.symbolName)
+                    .appFont(.caption)
+                    .foregroundStyle(quotaColor(quota))
+                    .help(quota.detailText())
+                    .accessibilityLabel(quota.statusText())
+            }
             Text(id)
                 .font(.system(size: 11 * appFontScale, design: .monospaced))
                 .lineLimit(1)
                 .truncationMode(.middle)
                 .help(id)
             if !listed {
-                Image(systemName: "exclamationmark.triangle.fill")
+                Image(systemName: "questionmark.circle.fill")
                     .appFont(.caption)
                     .foregroundStyle(.orange)
                     .help("Not in the provider's currently listed free models — the router will skip it unless live verification is unavailable.")
@@ -693,36 +811,37 @@ enum SettingsTab: String, CaseIterable, Identifiable {
                 ScrollView {
                     LazyVStack(alignment: .leading, spacing: 1) {
                         ForEach(filteredModels) { item in
-                            Button { chooseModel(item.id) } label: {
-                                HStack(alignment: .firstTextBaseline, spacing: 6) {
-                                    Image(systemName: trimmedModelInput == item.id ? "checkmark" : "circle")
-                                        .appFont(.caption)
-                                        .foregroundStyle(trimmedModelInput == item.id ? Color.accentColor : Color.secondary)
-                                        .frame(width: 12)
-                                    VStack(alignment: .leading, spacing: 1) {
-                                        Text(item.id).appFont(.callout, design: .monospaced)
-                                        if let name = item.name, !name.isEmpty, name.caseInsensitiveCompare(item.id) != .orderedSame {
-                                            Text(name).appFont(.caption).foregroundStyle(.secondary).lineLimit(1)
-                                        }
-                                    }
-                                    Spacer(minLength: 0)
-                                }
-                                .padding(.vertical, 4)
-                                .padding(.horizontal, 6)
-                                .frame(maxWidth: .infinity, alignment: .leading)
-                                .contentShape(Rectangle())
-                                .background(trimmedModelInput == item.id ? Color.accentColor.opacity(0.12) : Color.clear, in: RoundedRectangle(cornerRadius: 5))
-                            }
-                            .buttonStyle(.plain)
+                            modelPickerRow(item)
                         }
                     }
                     .padding(.vertical, 2)
                 }
+                if exhaustedVisibleCount > 0 {
+                    HStack(alignment: .top, spacing: 5) {
+                        Image(systemName: "exclamationmark.triangle.fill")
+                            .appFont(.caption)
+                            .foregroundStyle(.orange)
+                        Text("Warning icon before a name: no free tokens left until reset — skipped automatically.")
+                            .appFont(.caption)
+                            .foregroundStyle(.secondary)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                }
             }
             HStack {
-                Text("\(filteredModels.count) of \(visibleModels.count) models")
-                    .appFont(.caption)
-                    .foregroundStyle(.secondary)
+                if let selectedQuota {
+                    Image(systemName: selectedQuota.symbolName)
+                        .foregroundStyle(quotaColor(selectedQuota))
+                    Text("\(selectedQuota.statusText()) — skipped until reset.")
+                        .appFont(.caption)
+                        .foregroundStyle(.orange)
+                        .lineLimit(1)
+                        .help(selectedQuota.detailText())
+                } else {
+                    Text("\(filteredModels.count) of \(visibleModels.count) models")
+                        .appFont(.caption)
+                        .foregroundStyle(.secondary)
+                }
                 Spacer()
                 Button("Refresh") { loadModels(settings: currentSettings, token: trimmedKey, current: model) }
                     .controlSize(.small)
@@ -733,6 +852,38 @@ enum SettingsTab: String, CaseIterable, Identifiable {
         }
         .padding(12)
         .frame(width: 440, height: 380)
+    }
+
+    private func modelPickerRow(_ item: ProviderModel) -> some View {
+        let quota = quotaEntry(provider: provider, model: item.id, isFree: item.isFree)
+        return Button { chooseModel(item.id) } label: {
+            HStack(alignment: .firstTextBaseline, spacing: 6) {
+                Image(systemName: trimmedModelInput == item.id ? "checkmark" : "circle")
+                    .appFont(.caption)
+                    .foregroundStyle(trimmedModelInput == item.id ? Color.accentColor : Color.secondary)
+                    .frame(width: 12)
+                if let quota {
+                    Image(systemName: quota.symbolName)
+                        .appFont(.caption)
+                        .foregroundStyle(quotaColor(quota))
+                        .help(quota.detailText())
+                        .accessibilityLabel(quota.statusText())
+                }
+                VStack(alignment: .leading, spacing: 1) {
+                    Text(item.id).appFont(.callout, design: .monospaced)
+                    if let name = item.name, !name.isEmpty, name.caseInsensitiveCompare(item.id) != .orderedSame {
+                        Text(name).appFont(.caption).foregroundStyle(.secondary).lineLimit(1)
+                    }
+                }
+                Spacer(minLength: 0)
+            }
+            .padding(.vertical, 4)
+            .padding(.horizontal, 6)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .contentShape(Rectangle())
+            .background(trimmedModelInput == item.id ? Color.accentColor.opacity(0.12) : Color.clear, in: RoundedRectangle(cornerRadius: 5))
+        }
+        .buttonStyle(.plain)
     }
 
     private func chooseModel(_ id: String) {
@@ -882,7 +1033,9 @@ enum SettingsTab: String, CaseIterable, Identifiable {
         loadedKey = key.trimmingCharacters(in: .whitespacesAndNewlines)
         storedKeyFingerprint = AITokenStore.fingerprint(key)
         autoSwitchFreeModels = FreeModelRouterStore.isEnabled
+        crossProviderFreeModels = FreeModelRouterStore.crossProviderEnabled
         routerModels = FreeModelRouterStore.routes(for: settings.provider)
+        quotaRevision += 1
         loaded = true
         if selectedTab == .ai {
             loadModels(settings: settings, token: key, current: settings.model)
@@ -901,6 +1054,7 @@ enum SettingsTab: String, CaseIterable, Identifiable {
         loadedKey = key.trimmingCharacters(in: .whitespacesAndNewlines)
         storedKeyFingerprint = AITokenStore.fingerprint(key)
         routerModels = FreeModelRouterStore.routes(for: newProvider)
+        quotaRevision += 1
         let settings = AISettings(provider: newProvider, baseURL: newProvider.defaultBaseURL, model: "")
         loadModels(settings: settings, token: key, current: "")
     }
@@ -1002,6 +1156,7 @@ enum SettingsTab: String, CaseIterable, Identifiable {
         loadedKey = key
         storedKeyFingerprint = AITokenStore.fingerprint(key)
         modelSelectionNote = nil
+        quotaRevision += 1
         status = SettingsStatus(message: "Saved — \(provider.rawValue) · \(settings.trimmedModel).", isError: false)
         NotificationCenter.default.post(name: .aiSettingsChanged, object: nil)
     }

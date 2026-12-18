@@ -250,7 +250,13 @@ struct BuildTools {
         if request.target == .simulator {
             if let id = request.installID {
                 stage("Installing in Simulator…")
-                if request.openSimulator { try run("/usr/bin/open", ["-a", "Simulator"], stage: "Open Simulator") }
+                if request.openSimulator {
+                    do {
+                        try run("/usr/bin/open", ["-a", "Simulator"], stage: "Open Simulator")
+                    } catch {
+                        log("Simulator GUI could not be opened (\(error.localizedDescription)); continuing with headless boot and install.\n")
+                    }
+                }
                 try run("/usr/bin/xcrun", ["simctl", "bootstatus", id, "-b"], stage: "Boot simulator")
                 try run("/usr/bin/xcrun", ["simctl", "install", id, app.path], stage: "Simulator install")
             }

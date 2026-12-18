@@ -38,7 +38,7 @@ enum ModelCatalog {
         return URLSession(configuration: configuration)
     }()
 
-    static func fetchModels(settings: AISettings, token: String) async throws -> [ProviderModel] {
+    static func fetchModels(settings: AISettings, token: String, session: URLSession? = nil) async throws -> [ProviderModel] {
         let provider = settings.provider
         let key = token.trimmingCharacters(in: .whitespacesAndNewlines)
         let base = settings.trimmedBaseURL.hasSuffix("/") ? String(settings.trimmedBaseURL.dropLast()) : settings.trimmedBaseURL
@@ -52,12 +52,80 @@ enum ModelCatalog {
         }
         switch provider.apiFormat {
         case .openAI:
-            return try await fetchOpenAICompatible(provider: provider, base: base, key: key)
+            return try await fetchOpenAICompatible(provider: provider, base: base, key: key, session: session)
         case .anthropic:
-            return try await fetchAnthropic(base: base, key: key)
+            return try await fetchAnthropic(base: base, key: key, session: session)
         case .google:
-            return try await fetchGoogle(base: base, key: key)
+            return try await fetchGoogle(base: base, key: key, session: session)
         }
+    }
+
+    /// Preferred model IDs for each provider, used only when they exist in the
+    /// live list. Nothing is guessed or sent unless the provider offered it.
+    static func preferredModelIDs(for provider: AIProviderKind) -> [String] {
+        switch provider {
+        case .openAI:
+            return ["gpt-4o-mini", "gpt-4.1-mini", "gpt-4o", "gpt-4.1"]
+        case .anthropic:
+            return ["claude-sonnet-4-6", "claude-sonnet-4-20250514", "claude-sonnet-4-0", "claude-3-5-sonnet-latest", "claude-3-5-haiku-latest", "claude-opus-5-5"]
+        case .google:
+            return ["gemini-2.5-flash", "gemini-2.5-flash-lite", "gemini-2.5-pro", "gemini-2.0-flash"]
+        case .openRouter:
+            return [
+                "openai/gpt-4o-mini", "google/gemini-2.5-flash-lite", "anthropic/claude-sonnet-4.6", "openai/gpt-4.1-mini",
+                "z-ai/glm-5.3:free", "nvidia/nemotron-3.5-lightning:free", "google/gemma-4-31b-it:free",
+            ]
+        case .xAI:
+            return ["grok-3-mini", "grok-4", "grok-3"]
+        case .groq:
+            return ["llama-3.3-70b-versatile", "llama-3.1-8b-instant", "qwen/qwen3-32b"]
+        case .nvidia:
+            return ["deepseek-ai/deepseek-v4-flash", "moonshotai/kimi-k3.1-pro", "qwen/qwen4-35b-a3b", "z-ai/glm-5.3-flash"]
+        case .mistral:
+            return ["mistral-large-latest", "mistral-medium-latest", "codestral-latest", "mistral-small-latest"]
+        case .deepSeek:
+            return ["deepseek-flash", "deepseek-v4-pro", "deepseek-chat", "deepseek-reasoner"]
+        case .together:
+            return ["openai/gpt-oss-120b", "meta-models/Muse-Glimmer-30B", "MiniMaxAI/MiniMax-M3.1-Flash"]
+        case .cerebras:
+            return ["llama-3.3-70b", "gpt-oss-120b", "qwen-3-32b"]
+        case .sambaNova:
+            return ["GLM-5.3", "gpt-4.1", "MiniMax-M3.1-Flash", "gemma-4-31B-it"]
+        case .fireworks:
+            return ["accounts/fireworks/models/deepseek-v3", "accounts/fireworks/models/llama-v3p3-70b-instruct"]
+        case .nebius:
+            return ["deepseek-ai/DeepSeek-V3", "meta-llama/Llama-3.3-70B-Instruct"]
+        case .moonshot:
+            return ["kimi-latest", "moonshot-v1-8k", "kimi-k2-0711-preview"]
+        case .qwen:
+            return ["qwen-plus", "qwen-max", "qwen-turbo", "qwen3-coder-plus"]
+        case .custom:
+            return []
+        }
+    }
+
+    /// Ranked model IDs from a live list, starting with the current selection
+    /// when present, then provider preferences, then stable models in list order.
+    static func rankedModelIDs(for provider: AIProviderKind, from models: [ProviderModel], current: String = "", limit: Int = 4) -> [String] {
+        guard limit > 0 else { return [] }
+        let ids = Set(models.map(\.id))
+        var result: [String] = []
+        let trimmedCurrent = current.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !trimmedCurrent.isEmpty, ids.contains(trimmedCurrent) { result.append(trimmedCurrent) }
+        for candidate in preferredModelIDs(for: provider) where ids.contains(candidate) && !result.contains(candidate) {
+            result.append(candidate)
+        }
+        let stable = models.filter {
+            let lower = $0.id.lowercased()
+            return !lower.contains("preview") && !lower.contains("experimental") && !lower.contains("snapshot")
+        }
+        for model in stable where !result.contains(model.id) {
+            result.append(model.id)
+        }
+        for model in models where !result.contains(model.id) {
+            result.append(model.id)
+        }
+        return Array(result.prefix(limit))
     }
 
     /// Uses the saved model when it is still offered, otherwise returns the
@@ -67,46 +135,7 @@ enum ModelCatalog {
         let ids = Set(models.map(\.id))
         let trimmedCurrent = current.trimmingCharacters(in: .whitespacesAndNewlines)
         if !trimmedCurrent.isEmpty, ids.contains(trimmedCurrent) { return trimmedCurrent }
-        let preferences: [String]
-        switch provider {
-        case .openAI:
-            preferences = ["gpt-4o-mini", "gpt-4.1-mini", "gpt-4o", "gpt-4.1"]
-        case .anthropic:
-            preferences = ["claude-sonnet-4-6", "claude-sonnet-4-20250514", "claude-sonnet-4-0", "claude-3-5-sonnet-latest", "claude-3-5-haiku-latest", "claude-opus-5-5"]
-        case .google:
-            preferences = ["gemini-2.5-flash", "gemini-2.5-flash-lite", "gemini-2.5-pro", "gemini-2.0-flash"]
-        case .openRouter:
-            preferences = [
-                "openai/gpt-4o-mini", "google/gemini-2.5-flash-lite", "anthropic/claude-sonnet-4.6", "openai/gpt-4.1-mini",
-                "z-ai/glm-5.3:free", "nvidia/nemotron-3.5-lightning:free", "google/gemma-4-31b-it:free",
-            ]
-        case .xAI:
-            preferences = ["grok-3-mini", "grok-4", "grok-3"]
-        case .groq:
-            preferences = ["llama-3.3-70b-versatile", "llama-3.1-8b-instant", "qwen/qwen3-32b"]
-        case .nvidia:
-            preferences = ["deepseek-ai/deepseek-v4-flash", "moonshotai/kimi-k3.1-pro", "qwen/qwen4-35b-a3b", "z-ai/glm-5.3-flash"]
-        case .mistral:
-            preferences = ["mistral-large-latest", "mistral-medium-latest", "codestral-latest", "mistral-small-latest"]
-        case .deepSeek:
-            preferences = ["deepseek-flash", "deepseek-v4-pro", "deepseek-chat", "deepseek-reasoner"]
-        case .together:
-            preferences = ["openai/gpt-oss-120b", "meta-models/Muse-Glimmer-30B", "MiniMaxAI/MiniMax-M3.1-Flash"]
-        case .cerebras:
-            preferences = ["llama-3.3-70b", "gpt-oss-120b", "qwen-3-32b"]
-        case .sambaNova:
-            preferences = ["GLM-5.3", "gpt-oss-120b", "MiniMax-M3.1-Flash", "gemma-4-31B-it"]
-        case .fireworks:
-            preferences = ["accounts/fireworks/models/deepseek-v3", "accounts/fireworks/models/llama-v3p3-70b-instruct"]
-        case .nebius:
-            preferences = ["deepseek-ai/DeepSeek-V3", "meta-llama/Llama-3.3-70B-Instruct"]
-        case .moonshot:
-            preferences = ["kimi-latest", "moonshot-v1-8k", "kimi-k2-0711-preview"]
-        case .qwen:
-            preferences = ["qwen-plus", "qwen-max", "qwen-turbo", "qwen3-coder-plus"]
-        case .custom:
-            preferences = []
-        }
+        let preferences = preferredModelIDs(for: provider)
         for candidate in preferences where ids.contains(candidate) { return candidate }
         let stable = models.filter {
             let lower = $0.id.lowercased()
@@ -136,7 +165,7 @@ enum ModelCatalog {
 
     // MARK: - OpenAI-compatible (OpenAI, OpenRouter, xAI, Groq, Custom)
 
-    private static func fetchOpenAICompatible(provider: AIProviderKind, base: String, key: String) async throws -> [ProviderModel] {
+    private static func fetchOpenAICompatible(provider: AIProviderKind, base: String, key: String, session: URLSession?) async throws -> [ProviderModel] {
         var query = ""
         if provider == .openRouter { query = "?limit=500" }
         guard let firstURL = URL(string: base + "/models" + query) else {
@@ -154,7 +183,7 @@ enum ModelCatalog {
         var seenURLs = Set<String>()
         for _ in 0..<5 {
             guard let url = nextURL, seenURLs.insert(url.absoluteString).inserted else { break }
-            let data = try await get(url, headers: headers)
+            let data = try await get(url, headers: headers, session: session)
             guard let jsonObject = try? JSONSerialization.jsonObject(with: data) else {
                 throw AgentError.invalidResponse("The provider returned an unexpected models response.")
             }
@@ -277,7 +306,7 @@ enum ModelCatalog {
 
     // MARK: - Anthropic
 
-    private static func fetchAnthropic(base: String, key: String) async throws -> [ProviderModel] {
+    private static func fetchAnthropic(base: String, key: String, session: URLSession?) async throws -> [ProviderModel] {
         var models: [ProviderModel] = []
         var afterID: String?
         for _ in 0..<5 {
@@ -290,7 +319,7 @@ enum ModelCatalog {
             guard let url = components.url else {
                 throw AgentError.configuration("Enter a valid base URL before loading models.")
             }
-            let data = try await anthropicGet(url, key: key)
+            let data = try await anthropicGet(url, key: key, session: session)
             guard let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else {
                 throw AgentError.invalidResponse("Anthropic returned an unexpected models response.")
             }
@@ -313,7 +342,7 @@ enum ModelCatalog {
 
     // MARK: - Google Gemini
 
-    private static func fetchGoogle(base: String, key: String) async throws -> [ProviderModel] {
+    private static func fetchGoogle(base: String, key: String, session: URLSession?) async throws -> [ProviderModel] {
         var models: [ProviderModel] = []
         var pageToken: String?
         for _ in 0..<5 {
@@ -326,7 +355,7 @@ enum ModelCatalog {
             guard let url = components.url else {
                 throw AgentError.configuration("Enter a valid base URL before loading models.")
             }
-            let data = try await get(url, headers: [:])
+            let data = try await get(url, headers: [:], session: session)
             guard let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else {
                 throw AgentError.invalidResponse("Google Gemini returned an unexpected models response.")
             }
@@ -393,26 +422,26 @@ enum ModelCatalog {
     /// Anthropic's established API authenticates with x-api-key; the current
     /// Models API reference also shows Authorization: Bearer. Try x-api-key
     /// first and fall back to Bearer when the API rejects that header.
-    private static func anthropicGet(_ url: URL, key: String) async throws -> Data {
+    private static func anthropicGet(_ url: URL, key: String, session: URLSession?) async throws -> Data {
         let primary = ["x-api-key": key, "anthropic-version": "2023-06-01"]
-        let (status, data) = try await rawGet(url, headers: primary)
+        let (status, data) = try await rawGet(url, headers: primary, session: session)
         if (200..<300).contains(status) { return data }
         if [400, 401, 403].contains(status) {
             let bearer = ["Authorization": "Bearer \(key)", "anthropic-version": "2026-10-21"]
-            let (fallbackStatus, fallbackData) = try await rawGet(url, headers: bearer)
+            let (fallbackStatus, fallbackData) = try await rawGet(url, headers: bearer, session: session)
             if (200..<300).contains(fallbackStatus) { return fallbackData }
             throw AgentError.http(errorMessage(from: fallbackData, status: fallbackStatus))
         }
         throw AgentError.http(errorMessage(from: data, status: status))
     }
 
-    private static func rawGet(_ url: URL, headers: [String: String]) async throws -> (Int, Data) {
+    private static func rawGet(_ url: URL, headers: [String: String], session: URLSession?) async throws -> (Int, Data) {
         var request = URLRequest(url: url)
         request.httpMethod = "GET"
         request.setValue("application/json", forHTTPHeaderField: "Accept")
         for (name, value) in headers { request.setValue(value, forHTTPHeaderField: name) }
         do {
-            let (data, response) = try await session.data(for: request)
+            let (data, response) = try await (session ?? self.session).data(for: request)
             guard let http = response as? HTTPURLResponse else {
                 throw AgentError.http("The provider returned an unexpected models response.")
             }
@@ -424,8 +453,8 @@ enum ModelCatalog {
         }
     }
 
-    private static func get(_ url: URL, headers: [String: String]) async throws -> Data {
-        let (status, data) = try await rawGet(url, headers: headers)
+    private static func get(_ url: URL, headers: [String: String], session: URLSession?) async throws -> Data {
+        let (status, data) = try await rawGet(url, headers: headers, session: session)
         guard (200..<300).contains(status) else {
             throw AgentError.http(errorMessage(from: data, status: status))
         }
