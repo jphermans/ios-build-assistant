@@ -164,6 +164,22 @@ enum AITokenStore {
         loadAll()[account]
     }
 
+    /// Account names whose stored token is non-empty. Reads the protected token
+    /// file (never returns token values) so provider selection can choose the
+    /// next provider that actually has a usable saved token.
+    static func accountsWithTokens() -> Set<String> {
+        let tokens = loadAll()
+        var accounts = Set<String>()
+        for (account, value) in tokens where !value.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            accounts.insert(account)
+        }
+        return accounts
+    }
+
+    static func hasToken(account: String) -> Bool {
+        accountsWithTokens().contains(account)
+    }
+
     @discardableResult
     static func save(_ key: String, account: String) -> Bool {
         var tokens = loadAll()

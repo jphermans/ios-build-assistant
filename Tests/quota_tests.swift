@@ -127,6 +127,7 @@ struct QuotaTests {
 
     static func main() async throws {
         let defaults = UserDefaults.standard
+        PaidTierStore.clear()
         for key in ["ai.freeModelRouter.v1", "ai.autoSwitchFreeModels.v1", "ai.crossProviderFreeModels.v1", "ai.freeQuota.v1"] {
             defaults.removeObject(forKey: key)
         }
@@ -402,6 +403,7 @@ struct QuotaTests {
             AITokenStore.delete(account: AIProviderKind.openRouter.rawValue)
             AITokenStore.delete(account: AIProviderKind.google.rawValue)
             FreeQuotaStore.resetAll()
+            PaidTierStore.clear()
             for key in ["ai.freeModelRouter.v1", "ai.autoSwitchFreeModels.v1", "ai.crossProviderFreeModels.v1", "ai.freeModelsOnly.v1"] {
                 defaults.removeObject(forKey: key)
             }
@@ -506,6 +508,7 @@ struct QuotaTests {
 
         // Paid tiers: when every free tier is unavailable, ask permission and which provider/model to use.
         FreeQuotaStore.resetAll()
+        PaidTierStore.clear()
         FreeModelRouterStore.setEnabled(true)
         FreeModelRouterStore.setCrossProviderEnabled(true)
         FreeModelRouterStore.saveRoutes(["z-ai/free-a:free"], for: .openRouter)
@@ -563,6 +566,89 @@ struct QuotaTests {
         check(cancelThrew && cancelPrompts == 1, "paid tier alert is asked once and cancellation stops the run")
         check(!recorder.chatRequests.contains("openrouter:openai/paid-x"), "cancelled paid tier does not call a paid model")
         check(cancelLog.contains("Paid tiers: not allowed"), "paid tier cancellation is logged")
+
+        // Configured paid tiers store: multiple paid provider/model entries, ordering, dedupe and validation.
+        PaidTierStore.clear()
+        check(PaidTierStore.load().isEmpty, "paid tier store starts empty")
+        let paidA = PaidTierStore.add(provider: .openRouter, model: "openai/paid-x")
+        let paidB = PaidTierStore.add(provider: .google, model: "gemini-2.5-pro")
+        check(paidA != nil && paidB != nil && PaidTierStore.load().map(\.label) == ["OpenRouter · openai/paid-x", "Google Gemini · gemini-2.5-pro"], "multiple paid tiers can be added and are listed in order")
+        check(PaidTierStore.add(provider: .openRouter, model: "openai/paid-x") == nil, "duplicate paid tiers are rejected")
+        check(PaidTierStore.add(provider: .openRouter, model: "  ") == nil && PaidTierStore.add(provider: .custom, model: "my-model") == nil, "empty models and custom provider cannot be added as paid tiers")
+        check(defaults.data(forKey: PaidTierStore.storageKey) != nil, "paid tier list is stored as JSON Data")
+        PaidTierStore.move(from: 0, to: 1)
+        check(PaidTierStore.load().map(\.label) == ["Google Gemini · gemini-2.5-pro", "OpenRouter · openai/paid-x"], "paid tiers can be reordered")
+        if let firstPaid = PaidTierStore.load().first {
+            PaidTierStore.remove(id: firstPaid.id)
+        }
+        check(PaidTierStore.load().map(\.model) == ["openai/paid-x"], "paid tiers can be removed")
+        PaidTierStore.clear()
+
+        // Before asking for paid tiers, other free-tier providers (including Gemini) are checked even when cross-provider auto-switch is off.
+        FreeQuotaStore.resetAll()
+        PaidTierStore.clear()
+        PaidTierStore.add(provider: .openRouter, model: "openai/paid-x")
+        PaidTierStore.add(provider: .google, model: "gemini-2.5-pro")
+        FreeModelRouterStore.setEnabled(true)
+        FreeModelRouterStore.setCrossProviderEnabled(false)
+        FreeModelRouterStore.saveRoutes(["z-ai/free-a:free"], for: .openRouter)
+        AITokenStore.save("synthetic-test-key-openrouter", account: AIProviderKind.openRouter.rawValue)
+        AITokenStore.save("synthetic-test-key-google", account: AIProviderKind.google.rawValue)
+        let tokenAccounts = AITokenStore.accountsWithTokens()
+        check(tokenAccounts.contains(AIProviderKind.google.rawValue) && tokenAccounts.contains(AIProviderKind.openRouter.rawValue) && AITokenStore.hasToken(account: AIProviderKind.google.rawValue), "provider selection reads the protected token file accounts")
+        recorder.scenario = "providerFallback"
+        recorder.chatRequests = []
+        var freeBeforePaidPrompts = 0
+        let freeBeforePaidLog = TestLog()
+        let freeBeforePaidFiles = try await CodingAgent.generate(
+            request: NewProjectRequest(name: "QuotaTest"),
+            prompt: "Build a tiny test app",
+            settings: modelSettings,
+            token: "synthetic-test-key-openrouter",
+            skills: [],
+            session: mockSession,
+            paidTierConsent: { _ in freeBeforePaidPrompts += 1; return nil },
+            onOutput: { line in freeBeforePaidLog.append(line) }
+        )
+        check(freeBeforePaidFiles.count == 4, "free fallback to Gemini returns files before any paid tier is used")
+        check(freeBeforePaidPrompts == 0, "no paid-tier prompt is shown while another provider still has free tokens")
+        check(recorder.chatRequests == ["openrouter:z-ai/free-a:free", "google:gemini-2.5-flash"], "Google Gemini free tier is tried before paid tiers")
+        check(freeBeforePaidLog.contains("checking other providers with free tiers before considering a paid tier"), "free-provider sweep before paid is logged")
+
+        // Configured paid tiers: the picker offers multiple configured tiers in order and skips tiers without a saved key.
+        FreeQuotaStore.resetAll()
+        PaidTierStore.clear()
+        PaidTierStore.add(provider: .openRouter, model: "openai/paid-x")
+        PaidTierStore.add(provider: .google, model: "gemini-2.5-pro")
+        PaidTierStore.add(provider: .openRouter, model: "openai/paid-y")
+        AITokenStore.delete(account: AIProviderKind.google.rawValue)
+        FreeModelRouterStore.setEnabled(true)
+        FreeModelRouterStore.setCrossProviderEnabled(false)
+        FreeModelRouterStore.saveRoutes(["z-ai/free-a:free"], for: .openRouter)
+        recorder.scenario = "providerFallback"
+        recorder.chatRequests = []
+        let configuredLog = TestLog()
+        var configuredPrompts: [PaidTierPrompt] = []
+        let configuredFiles = try await CodingAgent.generate(
+            request: NewProjectRequest(name: "QuotaTest"),
+            prompt: "Build a tiny test app",
+            settings: modelSettings,
+            token: "synthetic-test-key-openrouter",
+            skills: [],
+            session: mockSession,
+            paidTierConsent: { prompt in
+                configuredPrompts.append(prompt)
+                return prompt.options.first(where: { $0.model == "openai/paid-y" })
+            },
+            onOutput: { line in configuredLog.append(line) }
+        )
+        check(configuredFiles.count == 4, "configured paid tier continuation returns files")
+        check(configuredPrompts.count == 1, "configured paid tier picker is shown once after free tiers are exhausted")
+        check(configuredPrompts.first?.options.map(\.model) == ["openai/paid-x", "openai/paid-y"], "paid picker offers multiple configured paid tiers in their saved order")
+        check(configuredPrompts.first?.options.allSatisfy { $0.note == "Configured paid tier in AI Settings" } == true, "configured paid tier options are marked as configured")
+        check(configuredLog.contains("skipping Google Gemini · gemini-2.5-pro"), "configured paid tier without a saved API key is skipped with a log")
+        check(recorder.chatRequests == ["openrouter:z-ai/free-a:free", "openrouter:openai/paid-y"], "chosen configured paid tier is used for the retry")
+        PaidTierStore.clear()
 
         // MCP store: Context7 preset, token field storage, custom servers, enable/disable.
         defaults.removeObject(forKey: MCPStore.storageKey)
@@ -959,6 +1045,7 @@ struct QuotaTests {
 
         AITokenStore.delete(account: "mcp.context7")
         for server in MCPStore.load() where !server.builtIn { AITokenStore.delete(account: server.tokenAccount) }
+        PaidTierStore.clear()
         defaults.removeObject(forKey: MCPStore.storageKey)
         defaults.removeObject(forKey: MCPStore.useKey)
 

@@ -82,6 +82,7 @@ enum CodingAgent {
         var visited: Set<String> = [routeKey(provider: settings.provider, model: settings.trimmedModel)]
         var skipped: Set<String> = []
         var routeCandidates: [AgentRoute]?
+        var crossProviderChecked = false
         var paidConsentRequested = false
         var lastFailure = ""
         if routing.isActive {
@@ -96,65 +97,72 @@ enum CodingAgent {
                 }
             }
         }
-        func prepareCandidates() async -> [AgentRoute] {
-            if let routeCandidates { return routeCandidates }
-            var result: [AgentRoute] = []
-
-            // 1. Same-provider free models from the configured router.
-            if !routing.routerModels.isEmpty {
-                await onOutput?("Router: checking \(routing.routerModels.count) configured free model\(routing.routerModels.count == 1 ? "" : "s") with \(settings.provider.rawValue)…")
-                do {
-                    let live = try await ModelCatalog.fetchModels(settings: settings, token: token, session: session)
-                    let publishesFree = live.contains { $0.isFree != nil }
-                    let allowed: [String]
-                    if publishesFree {
-                        let freeIDs = Set(live.filter { $0.isFree == true }.map(\.id))
-                        allowed = routing.routerModels.filter { freeIDs.contains($0) }
-                        let skippedModels = routing.routerModels.filter { !freeIDs.contains($0) }
-                        if !skippedModels.isEmpty {
-                            await onOutput?("Router: skipping models not currently listed as free: \(skippedModels.joined(separator: ", "))")
-                        }
-                    } else {
-                        allowed = routing.routerModels
-                    }
-                    if allowed.isEmpty {
-                        await onOutput?("Router: none of the configured free models are currently available.")
-                    }
-                    for model in allowed {
-                        result.append(AgentRoute(provider: settings.provider, model: model, baseURL: settings.trimmedBaseURL, token: token, isFree: true))
-                    }
-                } catch {
-                    await onOutput?("Router: could not verify the live free list (\(error.localizedDescription)); using the configured order.")
-                    for model in routing.routerModels {
-                        result.append(AgentRoute(provider: settings.provider, model: model, baseURL: settings.trimmedBaseURL, token: token, isFree: true))
-                    }
-                }
+        func prepareCandidates(forceCrossProvider: Bool = false) async -> [AgentRoute] {
+            if let cached = routeCandidates, crossProviderChecked || !forceCrossProvider {
+                return cached
             }
+            var result: [AgentRoute] = routeCandidates ?? []
 
-            // 1b. Free-tier providers without per-model pricing: discover the
-            // provider's next preferred models from its live list automatically.
-            if routing.routerModels.isEmpty, settings.provider.supportsFreeTierFallback {
-                await onOutput?("Router: discovering free-tier models on \(settings.provider.rawValue)…")
-                do {
-                    let live = try await ModelCatalog.fetchModels(settings: settings, token: token, session: session)
-                    let pool: [ProviderModel] = live.contains { $0.isFree != nil } ? live.filter { $0.isFree == true } : live
-                    let ids = ModelCatalog.rankedModelIDs(for: settings.provider, from: pool, current: settings.trimmedModel, limit: 4)
-                    let candidatesIDs = ids.filter { $0 != settings.trimmedModel }
-                    if candidatesIDs.isEmpty {
-                        await onOutput?("Router: \(settings.provider.rawValue) offered no other free-tier models.")
-                    } else {
-                        await onOutput?("Router: \(settings.provider.rawValue) free-tier candidates: \(candidatesIDs.joined(separator: ", ")).")
-                        for model in candidatesIDs {
+            if routeCandidates == nil {
+                // 1. Same-provider free models from the configured router.
+                if !routing.routerModels.isEmpty {
+                    await onOutput?("Router: checking \(routing.routerModels.count) configured free model\(routing.routerModels.count == 1 ? "" : "s") with \(settings.provider.rawValue)…")
+                    do {
+                        let live = try await ModelCatalog.fetchModels(settings: settings, token: token, session: session)
+                        let publishesFree = live.contains { $0.isFree != nil }
+                        let allowed: [String]
+                        if publishesFree {
+                            let freeIDs = Set(live.filter { $0.isFree == true }.map(\.id))
+                            allowed = routing.routerModels.filter { freeIDs.contains($0) }
+                            let skippedModels = routing.routerModels.filter { !freeIDs.contains($0) }
+                            if !skippedModels.isEmpty {
+                                await onOutput?("Router: skipping models not currently listed as free: \(skippedModels.joined(separator: ", "))")
+                            }
+                        } else {
+                            allowed = routing.routerModels
+                        }
+                        if allowed.isEmpty {
+                            await onOutput?("Router: none of the configured free models are currently available.")
+                        }
+                        for model in allowed {
+                            result.append(AgentRoute(provider: settings.provider, model: model, baseURL: settings.trimmedBaseURL, token: token, isFree: true))
+                        }
+                    } catch {
+                        await onOutput?("Router: could not verify the live free list (\(error.localizedDescription)); using the configured order.")
+                        for model in routing.routerModels {
                             result.append(AgentRoute(provider: settings.provider, model: model, baseURL: settings.trimmedBaseURL, token: token, isFree: true))
                         }
                     }
-                } catch {
-                    await onOutput?("Router: could not load free-tier models from \(settings.provider.rawValue) (\(error.localizedDescription)) — skipping same-provider discovery.")
+                }
+
+                // 1b. Free-tier providers without per-model pricing: discover the
+                // provider's next preferred models from its live list automatically.
+                if routing.routerModels.isEmpty, settings.provider.supportsFreeTierFallback {
+                    await onOutput?("Router: discovering free-tier models on \(settings.provider.rawValue)…")
+                    do {
+                        let live = try await ModelCatalog.fetchModels(settings: settings, token: token, session: session)
+                        let pool: [ProviderModel] = live.contains { $0.isFree != nil } ? live.filter { $0.isFree == true } : live
+                        let ids = ModelCatalog.rankedModelIDs(for: settings.provider, from: pool, current: settings.trimmedModel, limit: 4)
+                        let candidatesIDs = ids.filter { $0 != settings.trimmedModel }
+                        if candidatesIDs.isEmpty {
+                            await onOutput?("Router: \(settings.provider.rawValue) offered no other free-tier models.")
+                        } else {
+                            await onOutput?("Router: \(settings.provider.rawValue) free-tier candidates: \(candidatesIDs.joined(separator: ", ")).")
+                            for model in candidatesIDs {
+                                result.append(AgentRoute(provider: settings.provider, model: model, baseURL: settings.trimmedBaseURL, token: token, isFree: true))
+                            }
+                        }
+                    } catch {
+                        await onOutput?("Router: could not load free-tier models from \(settings.provider.rawValue) (\(error.localizedDescription)) — skipping same-provider discovery.")
+                    }
                 }
             }
 
             // 2. Other providers with a saved key and free-tier capacity left.
-            if routing.crossProviderEnabled {
+            // This sweep can also be forced before asking about paid tiers even
+            // when automatic cross-provider switching is switched off.
+            if (routing.crossProviderEnabled || forceCrossProvider), !crossProviderChecked {
+                crossProviderChecked = true
                 let providers = fallbackProviders(excluding: settings.provider)
                 if !providers.isEmpty {
                     await onOutput?("Router: checking free models on other providers: \(providers.map(\.rawValue).joined(separator: ", "))…")
@@ -205,6 +213,25 @@ enum CodingAgent {
             return nil
         }
 
+        /// Before offering a paid tier, always sweep free models on other
+        /// providers with saved keys (including Google Gemini's free tier),
+        /// even when automatic cross-provider switching is turned off.
+        func freeFallbackBeforePaid(currentLabel: String) async -> AgentRoute? {
+            await onOutput?("Router: checking other providers with free tiers before considering a paid tier…")
+            let candidates = await prepareCandidates(forceCrossProvider: true)
+            for candidate in candidates where candidate.isFree {
+                if visited.contains(candidate.key) || skipped.contains(candidate.key) { continue }
+                if let block = FreeQuotaStore.exhaustion(provider: candidate.provider, model: candidate.model, isFree: candidate.isFree) {
+                    skipped.insert(candidate.key)
+                    await onOutput?("Router: skipping \(candidate.label) — \(block.statusText()).")
+                    continue
+                }
+                return candidate
+            }
+            await onOutput?("Router: no other provider with a free tier and saved key has free tokens left.")
+            return nil
+        }
+
         func offerPaidTier(reason: String) async -> AgentRoute? {
             guard let paidTierConsent, !paidConsentRequested else { return nil }
             await onOutput?("Paid tiers: free tiers are unavailable — checking paid models that have saved API keys…")
@@ -243,6 +270,11 @@ enum CodingAgent {
                     activeToken = next.token
                     activeIsFree = next.isFree
                     await onOutput?("Router: switching from \(initialLabel) to \(next.label)…")
+                } else if let freeFallback = await freeFallbackBeforePaid(currentLabel: initialLabel) {
+                    activeSettings = AISettings(provider: freeFallback.provider, baseURL: freeFallback.baseURL, model: freeFallback.model)
+                    activeToken = freeFallback.token
+                    activeIsFree = freeFallback.isFree
+                    await onOutput?("Router: switching from \(initialLabel) to \(freeFallback.label)…")
                 } else if let paid = await offerPaidTier(reason: "\(initialLabel) has no free tokens left and no free fallback is available.") {
                     activeSettings = AISettings(provider: paid.provider, baseURL: paid.baseURL, model: paid.model)
                     activeToken = paid.token
@@ -282,13 +314,21 @@ enum CodingAgent {
                         await onOutput?("Router: switching from \(currentLabel) to \(next.label)…")
                         continue outer
                     }
-                    if isRoutable(error), routing.isActive, exhausted != nil || isQuotaLike(error),
-                       let paid = await offerPaidTier(reason: exhausted?.detailText() ?? "\(currentLabel) failed and no free fallback has tokens left: \(lastFailure)") {
-                        activeSettings = AISettings(provider: paid.provider, baseURL: paid.baseURL, model: paid.model)
-                        activeToken = paid.token
-                        activeIsFree = false
-                        await onOutput?("Router: switching from \(currentLabel) to \(paid.label) (paid, user approved)…")
-                        continue outer
+                    if isRoutable(error), routing.isActive, exhausted != nil || isQuotaLike(error) {
+                        if let freeFallback = await freeFallbackBeforePaid(currentLabel: currentLabel) {
+                            activeSettings = AISettings(provider: freeFallback.provider, baseURL: freeFallback.baseURL, model: freeFallback.model)
+                            activeToken = freeFallback.token
+                            activeIsFree = freeFallback.isFree
+                            await onOutput?("Router: switching from \(currentLabel) to \(freeFallback.label)…")
+                            continue outer
+                        }
+                        if let paid = await offerPaidTier(reason: exhausted?.detailText() ?? "\(currentLabel) failed and no free fallback has tokens left: \(lastFailure)") {
+                            activeSettings = AISettings(provider: paid.provider, baseURL: paid.baseURL, model: paid.model)
+                            activeToken = paid.token
+                            activeIsFree = false
+                            await onOutput?("Router: switching from \(currentLabel) to \(paid.label) (paid, user approved)…")
+                            continue outer
+                        }
                     }
                     if !isRoutable(error) {
                         await onOutput?("Router: not switching — this error needs a settings change, not another model.")
@@ -346,8 +386,35 @@ enum CodingAgent {
         var result: [PaidTierOption] = []
         var seen = Set<String>()
         let current = settings.provider
+
+        // 1. Paid tiers explicitly configured by the user in AI Settings, in
+        // their chosen order. Multiple tiers across providers are supported.
+        let configured = PaidTierStore.load()
+        if !configured.isEmpty {
+            await onOutput?("Paid tiers: using \(configured.count) configured paid tier\(configured.count == 1 ? "" : "s") from AI Settings.")
+            for tier in configured {
+                let provider = tier.provider
+                let storedKey = (AITokenStore.read(account: provider.rawValue) ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+                let key = provider == current
+                    ? (token.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? storedKey : token.trimmingCharacters(in: .whitespacesAndNewlines))
+                    : storedKey
+                if provider.requiresKey && key.isEmpty {
+                    await onOutput?("Paid tiers: skipping \(tier.label) — no saved API key for \(provider.rawValue).")
+                    continue
+                }
+                let base = provider == current ? settings.trimmedBaseURL : provider.defaultBaseURL
+                let optionID = "\(provider.rawValue)|\(tier.model.lowercased())"
+                guard seen.insert(optionID).inserted else { continue }
+                result.append(PaidTierOption(id: optionID, provider: provider, model: tier.model, baseURL: base, token: key, note: "Configured paid tier in AI Settings"))
+            }
+            return result
+        }
+
+        // 2. No configured paid tiers: fall back to detecting paid models from
+        // providers that already have saved API keys (previous behaviour).
+        let tokenAccounts = AITokenStore.accountsWithTokens()
         let others = AIProviderKind.allCases.filter { kind in
-            kind != current && kind != .custom && !((AITokenStore.read(account: kind.rawValue) ?? "").trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+            kind != current && kind != .custom && tokenAccounts.contains(kind.rawValue)
         }
         let ordered: [AIProviderKind] = [current] + others
         for provider in ordered {
@@ -406,10 +473,12 @@ enum CodingAgent {
     /// known free-tier providers that already have a saved API key. Providers
     /// with configured router lists are tried first.
     private static func fallbackProviders(excluding current: AIProviderKind) -> [AIProviderKind] {
+        // Read the protected token file's account names once to choose the next
+        // provider with a usable saved token (values never leave AITokenStore).
+        let tokenAccounts = AITokenStore.accountsWithTokens()
         let candidates = AIProviderKind.allCases.filter { kind in
             guard kind != current, kind != .custom, kind.supportsFreeTierFallback else { return false }
-            let key = (AITokenStore.read(account: kind.rawValue) ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
-            return !key.isEmpty
+            return tokenAccounts.contains(kind.rawValue)
         }
         return candidates.enumerated().sorted { lhs, rhs in
             let lConfigured = !FreeModelRouterStore.routes(for: lhs.element).isEmpty

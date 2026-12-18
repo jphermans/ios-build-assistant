@@ -46,6 +46,13 @@ enum SettingsTab: String, CaseIterable, Identifiable {
     @State private var crossProviderFreeModels = FreeModelRouterStore.crossProviderEnabled
     @State private var routerModels: [String] = []
     @State private var quotaRevision = 0
+    @State private var paidTiers: [PaidTierConfig] = []
+    @State private var newPaidProvider: AIProviderKind = .openAI
+    @State private var newPaidModel = ""
+    @State private var paidTierModels: [ProviderModel] = []
+    @State private var paidTierLoadingModels = false
+    @State private var paidTierModelsError: String?
+    @State private var paidTierModelLoadID = UUID()
 
     private static let freeModelsKey = "ai.freeModelsOnly.v1"
 
@@ -99,6 +106,7 @@ enum SettingsTab: String, CaseIterable, Identifiable {
                     } else if selectedTab == .ai {
                         providerPanel
                         keyPanel
+                        paidTiersPanel
                         agentNote
                     } else if selectedTab == .mcp {
                         MCPSettingsView()
@@ -935,6 +943,206 @@ enum SettingsTab: String, CaseIterable, Identifiable {
         status = SettingsStatus(message: "Model selected — press Save to store it.", isError: false)
     }
 
+    private var paidTiersPanel: some View {
+        panel("Paid tiers", icon: "creditcard") {
+            VStack(alignment: .leading, spacing: 9) {
+                Text("Free models and other providers with free tiers (including Google Gemini when its API key is saved) are always checked first. Only when all free tiers are out of tokens does iOS Build Assistant ask before using a paid tier. Add one or more paid provider/model tiers below; the paid-tier picker offers them in this order. API keys stay in the protected token file.")
+                    .appFont(.caption)
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+                if paidTiers.isEmpty {
+                    Text("No paid tiers selected yet. Without configured tiers, paid models are detected automatically from providers with saved API keys as a fallback.")
+                        .appFont(.caption)
+                        .foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                } else {
+                    ScrollView {
+                        VStack(spacing: 3) {
+                            ForEach(Array(paidTiers.enumerated()), id: \.element.id) { index, tier in
+                                paidTierRow(index: index, tier: tier)
+                            }
+                        }
+                        .padding(.vertical, 1)
+                    }
+                    .frame(height: min(CGFloat(paidTiers.count) * 30 + 4, 150))
+                }
+                Divider()
+                fieldLabel("Add paid tier")
+                HStack(spacing: 6) {
+                    Picker("Paid provider", selection: $newPaidProvider) {
+                        ForEach(AIProviderKind.allCases.filter { $0 != .custom }) { kind in
+                            Text(kind.rawValue).tag(kind)
+                        }
+                    }
+                    .labelsHidden()
+                    .controlSize(.small)
+                    .frame(width: 185)
+                    .accessibilityLabel("Paid tier provider")
+                    .onChange(of: newPaidProvider) { _, _ in
+                        newPaidModel = ""
+                        paidTierModels = []
+                        paidTierModelsError = nil
+                    }
+                    TextField("Model ID (e.g. gemini-2.5-pro)", text: $newPaidModel)
+                        .textFieldStyle(.roundedBorder)
+                        .controlSize(.small)
+                        .accessibilityLabel("Paid tier model")
+                    Button { loadPaidModels(for: newPaidProvider) } label: {
+                        Label(paidTierLoadingModels ? "Loading…" : "Load models", systemImage: "arrow.clockwise")
+                    }
+                    .controlSize(.small)
+                    .disabled(paidTierLoadingModels)
+                    .help("Load models from \(newPaidProvider.rawValue) using its saved API key")
+                    Button("Add") { addPaidTier() }
+                        .controlSize(.small)
+                        .disabled(newPaidModel.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || paidTierLoadingModels)
+                }
+                if !paidTierModels.isEmpty {
+                    HStack(spacing: 8) {
+                        Menu {
+                            ForEach(paidTierModels) { item in
+                                Button(item.id) { newPaidModel = item.id }
+                            }
+                        } label: {
+                            Label("Choose a loaded model…", systemImage: "list.bullet")
+                        }
+                        .controlSize(.small)
+                        Text("\(paidTierModels.count) loaded from \(newPaidProvider.rawValue)")
+                            .appFont(.caption)
+                            .foregroundStyle(.secondary)
+                    }
+                }
+                if let paidTierModelsError {
+                    Label(paidTierModelsError, systemImage: "exclamationmark.triangle.fill")
+                        .appFont(.caption)
+                        .foregroundStyle(.orange)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                if paidTierKeyMissing(for: newPaidProvider) {
+                    Label("No API key is saved for \(newPaidProvider.rawValue) yet. Switch Provider above to \(newPaidProvider.rawValue), save its key in API Key, then add it here.", systemImage: "exclamationmark.triangle.fill")
+                        .appFont(.caption)
+                        .foregroundStyle(.orange)
+                        .fixedSize(horizontal: false, vertical: true)
+                } else {
+                    Text("Uses the saved API key for \(newPaidProvider.rawValue); the token is never stored in the paid tier list.")
+                        .appFont(.caption)
+                        .foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+            }
+        }
+    }
+
+    private func paidTierRow(index: Int, tier: PaidTierConfig) -> some View {
+        HStack(spacing: 6) {
+            Text("\(index + 1).")
+                .appFont(.caption, monospacedDigit: true)
+                .foregroundStyle(.secondary)
+                .frame(width: 20, alignment: .trailing)
+            if paidTierKeyMissing(for: tier.provider) {
+                Image(systemName: "exclamationmark.triangle.fill")
+                    .appFont(.caption)
+                    .foregroundStyle(.orange)
+                    .help("No saved API key for \(tier.provider.rawValue) — this tier is skipped until its key is saved.")
+            }
+            Text(tier.label)
+                .font(.system(size: 11 * appFontScale, design: .monospaced))
+                .lineLimit(1)
+                .truncationMode(.middle)
+                .help(tier.label)
+            Spacer(minLength: 4)
+            Button { movePaidTier(from: index, to: index - 1) } label: { Image(systemName: "arrow.up") }
+                .buttonStyle(.borderless)
+                .controlSize(.small)
+                .disabled(index == 0)
+                .help("Move up (tried earlier)")
+                .accessibilityLabel("Move \(tier.label) up")
+            Button { movePaidTier(from: index, to: index + 1) } label: { Image(systemName: "arrow.down") }
+                .buttonStyle(.borderless)
+                .controlSize(.small)
+                .disabled(index == paidTiers.count - 1)
+                .help("Move down")
+                .accessibilityLabel("Move \(tier.label) down")
+            Button { removePaidTier(tier) } label: { Image(systemName: "xmark") }
+                .buttonStyle(.borderless)
+                .controlSize(.small)
+                .help("Remove paid tier")
+                .accessibilityLabel("Remove \(tier.label) from paid tiers")
+        }
+        .padding(.vertical, 3)
+        .padding(.horizontal, 6)
+        .background(.primary.opacity(0.035), in: RoundedRectangle(cornerRadius: 6))
+    }
+
+    private func paidTierKeyMissing(for provider: AIProviderKind) -> Bool {
+        guard provider.requiresKey else { return false }
+        let stored = (AITokenStore.read(account: provider.rawValue) ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        if !stored.isEmpty { return false }
+        return !(provider == self.provider && !trimmedKey.isEmpty)
+    }
+
+    private func loadPaidModels(for provider: AIProviderKind) {
+        let stored = (AITokenStore.read(account: provider.rawValue) ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        let key = (provider == self.provider && !trimmedKey.isEmpty) ? trimmedKey : stored
+        paidTierLoadingModels = true
+        paidTierModelsError = nil
+        paidTierModels = []
+        if provider.requiresKey && key.isEmpty {
+            paidTierLoadingModels = false
+            paidTierModelsError = "Save an API key for \(provider.rawValue) first, then load its models."
+            return
+        }
+        let requestID = UUID()
+        paidTierModelLoadID = requestID
+        Task {
+            do {
+                let fetched = try await ModelCatalog.fetchModels(settings: AISettings(provider: provider, baseURL: provider.defaultBaseURL, model: ""), token: key)
+                guard paidTierModelLoadID == requestID else { return }
+                let paid = fetched.filter { $0.isFree != true }
+                paidTierModels = paid
+                paidTierLoadingModels = false
+                if paid.isEmpty {
+                    paidTierModelsError = "\(provider.rawValue) did not list any paid models. You can still type a model ID."
+                }
+            } catch {
+                guard paidTierModelLoadID == requestID else { return }
+                paidTierModels = []
+                paidTierLoadingModels = false
+                paidTierModelsError = "Could not load models from \(provider.rawValue): \(error.localizedDescription)"
+            }
+        }
+    }
+
+    private func addPaidTier() {
+        let modelID = newPaidModel.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !modelID.isEmpty else {
+            status = SettingsStatus(message: "Enter a model ID for the paid tier.", isError: true)
+            return
+        }
+        guard let added = PaidTierStore.add(provider: newPaidProvider, model: modelID) else {
+            status = SettingsStatus(message: "\(newPaidProvider.rawValue) · \(modelID) is already in your paid tiers or is not supported.", isError: true)
+            return
+        }
+        paidTiers = PaidTierStore.load()
+        newPaidModel = ""
+        if paidTierKeyMissing(for: added.provider) {
+            status = SettingsStatus(message: "Paid tier added — save an API key for \(added.provider.rawValue) to use it.", isError: false)
+        } else {
+            status = SettingsStatus(message: "Paid tier added — \(added.label).", isError: false)
+        }
+    }
+
+    private func removePaidTier(_ tier: PaidTierConfig) {
+        PaidTierStore.remove(id: tier.id)
+        paidTiers = PaidTierStore.load()
+        status = SettingsStatus(message: "Removed paid tier \(tier.label).", isError: false)
+    }
+
+    private func movePaidTier(from index: Int, to target: Int) {
+        PaidTierStore.move(from: index, to: target)
+        paidTiers = PaidTierStore.load()
+    }
+
     private var keyPanel: some View {
         panel("API Key", icon: "key") {
             VStack(alignment: .leading, spacing: 10) {
@@ -1043,7 +1251,8 @@ enum SettingsTab: String, CaseIterable, Identifiable {
         switch selectedTab {
         case .app: return "Changes apply immediately."
         case .skills: return "Skills are saved immediately and injected into Create with AI."
-        case .ai, .mcp: return "Tokens stay in a protected file."
+        case .ai: return "Tokens stay in a protected file. Paid tiers save immediately; provider, model, router and key are stored on Save."
+        case .mcp: return "Tokens stay in a protected file."
         }
     }
 
@@ -1085,6 +1294,8 @@ enum SettingsTab: String, CaseIterable, Identifiable {
         autoSwitchFreeModels = FreeModelRouterStore.isEnabled
         crossProviderFreeModels = FreeModelRouterStore.crossProviderEnabled
         routerModels = FreeModelRouterStore.routes(for: settings.provider)
+        paidTiers = PaidTierStore.load()
+        newPaidProvider = settings.provider == .custom ? .openAI : settings.provider
         quotaRevision += 1
         loaded = true
         if selectedTab == .ai {
