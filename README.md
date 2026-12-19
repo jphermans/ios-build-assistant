@@ -334,7 +334,7 @@ Build & Install opens with a calm, single-card **progress wizard**. The Environm
 
 ### 4. Build log and results
 
-After starting, the window switches to the **Build Log** (with your choices in the header and a **Change setup** button to return to the wizard). Every `xcodebuild`, `simctl` and `devicectl` command is shown with its arguments; **Save Log…** exports the text and **Show Output** opens the run folder in Finder.
+After starting, the window switches to the **Build Log** (with your choices in the header and a **Change setup** button to return to the wizard). Every `xcodebuild`, `simctl` and `devicectl` command is shown with its arguments; **Save Log…** exports the text and **Show Output** opens the run folder in Finder. When the build and any requested install finish successfully, the app automatically returns to the main Project step with a completion banner offering **New iOS App**, **Adapt this App**, **Show Output** and **View Build Log**; failures stay on the log for review.
 
 Each run creates a folder next to your project by default:
 
@@ -413,7 +413,7 @@ The built app is at `.build/Build/Products/Release/iOS Build Assistant.app`. You
 The script regenerates the project, builds an Apple Silicon (arm64) Release app (`ARCHS=arm64`, verified arm64-only with `lipo`), verifies the ad-hoc signature, stages the app with an Applications symlink and volume icon, and creates and verifies:
 
 ```text
-dist/iOS-Build-Assistant-0.17.0.dmg
+dist/iOS-Build-Assistant-0.17.1.dmg
 ```
 
 ### Build an Intel (x86_64) or universal version
@@ -439,7 +439,7 @@ lipo -archs ".build-intel/Build/Products/Release/iOS Build Assistant.app/Content
 IOS_BUILD_ASSISTANT_ARCHS=x86_64 \
 IOS_BUILD_ASSISTANT_DMG_SUFFIX=-intel \
 ./scripts/make_dmg.sh
-# → dist/iOS-Build-Assistant-0.17.0-intel.dmg (Intel x86_64 only)
+# → dist/iOS-Build-Assistant-0.17.1-intel.dmg (Intel x86_64 only)
 ```
 
 **Universal DMG (Apple Silicon + Intel in one app):**
@@ -448,7 +448,7 @@ IOS_BUILD_ASSISTANT_DMG_SUFFIX=-intel \
 IOS_BUILD_ASSISTANT_ARCHS="arm64 x86_64" \
 IOS_BUILD_ASSISTANT_DMG_SUFFIX=-universal \
 ./scripts/make_dmg.sh
-# → dist/iOS-Build-Assistant-0.17.0-universal.dmg
+# → dist/iOS-Build-Assistant-0.17.1-universal.dmg
 ```
 
 `make_dmg.sh` still regenerates the project, verifies the ad-hoc signature and checks with `lipo -archs` that the app contains exactly the requested architecture(s) before packaging. Intel builds need an Xcode/SDK version that still ships the x86_64 macOS slices; on Xcode versions that dropped Intel support, only arm64 is available. Intel Macs need macOS 14 or newer to run the app. In Xcode’s GUI you can do the same by setting **Build Settings → Architectures → ARCHS** to `x86_64` (or `arm64 x86_64`) before archiving.

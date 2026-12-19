@@ -460,6 +460,41 @@ import AppKit
 
     private var projectContent: some View {
         VStack(alignment: .leading, spacing: 8) {
+            if let folder = result, !failure, !busy {
+                VStack(alignment: .leading, spacing: 8) {
+                    Label(status, systemImage: "checkmark.seal.fill")
+                        .appFont(.callout, weight: .semibold)
+                        .foregroundStyle(.green)
+                        .help("The build finished successfully. Start another app or adapt this one, view the log, or open the output folder.")
+                    HStack(spacing: 8) {
+                        Button { AppWindows.showNewProject() } label: {
+                            Label("New iOS App", systemImage: "plus")
+                        }
+                        .buttonStyle(.borderedProminent)
+                        .controlSize(.small)
+                        .help("Open New Project in Create mode to start a new iOS app")
+                        if let project {
+                            Button { AppWindows.showAdaptProject(url: project) } label: {
+                                Label("Adapt this App", systemImage: "wand.and.stars")
+                            }
+                            .controlSize(.small)
+                            .help("Open this app in Adapt mode to add features or change its icon without starting over")
+                        }
+                        Button("Show Output") { NSWorkspace.shared.open(folder) }
+                            .controlSize(.small)
+                            .help("Open the timestamped build output folder in Finder")
+                        Button("View Build Log") {
+                            withAnimation(.easeInOut(duration: 0.16)) { showingWizard = false }
+                        }
+                        .controlSize(.small)
+                        .help("Show the full Build Log for this build")
+                    }
+                }
+                .padding(11)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .background(Color.green.opacity(0.08), in: RoundedRectangle(cornerRadius: 11, style: .continuous))
+                .overlay(RoundedRectangle(cornerRadius: 11, style: .continuous).strokeBorder(Color.green.opacity(0.24)))
+            }
             HStack {
                 Button("Open Project…") { openProject() }
                     .help("Open an .iosproject project file, an .xcodeproj or an .xcworkspace. A project file without an Xcode project creates one so you can continue building.")
@@ -1060,6 +1095,17 @@ import AppKit
                     result = folder
                     status = request.installID == nil ? "Build completed" : "Build completed and installed"
                     if autoOpenOutput { NSWorkspace.shared.open(folder) }
+                    // After a successful build (and install when requested), return to
+                    // the main wizard step so the user can start a new iOS app or
+                    // adapt this one. Failures keep the Build Log visible for review.
+                    Task { @MainActor in
+                        try? await Task.sleep(nanoseconds: 1_200_000_000)
+                        guard !busy, !failure, result == folder, !showingWizard else { return }
+                        withAnimation(.easeInOut(duration: 0.2)) {
+                            wizardStep = .project
+                            showingWizard = true
+                        }
+                    }
                 case .failure(let error): setError(error.localizedDescription)
                 }
             }
