@@ -11,6 +11,16 @@ SCHEME="IOSBuildAssistant"
 DERIVED="$ROOT/.build-release"
 DIST="$ROOT/dist"
 
+# Default is Apple Silicon only (arm64). Override for a local Intel or universal build:
+#   IOS_BUILD_ASSISTANT_ARCHS=x86_64 IOS_BUILD_ASSISTANT_DMG_SUFFIX=-intel ./scripts/make_dmg.sh
+#   IOS_BUILD_ASSISTANT_ARCHS="arm64 x86_64" IOS_BUILD_ASSISTANT_DMG_SUFFIX=-universal ./scripts/make_dmg.sh
+ARCHS_REQUESTED="${IOS_BUILD_ASSISTANT_ARCHS:-arm64}"
+DMG_SUFFIX="${IOS_BUILD_ASSISTANT_DMG_SUFFIX:-}"
+if [[ ! "$DMG_SUFFIX" =~ ^[A-Za-z0-9._-]*$ ]]; then
+  echo "error: IOS_BUILD_ASSISTANT_DMG_SUFFIX may only contain letters, numbers, dots, underscores and dashes" >&2
+  exit 1
+fi
+
 if [[ -x /opt/homebrew/bin/xcodegen ]]; then
   XCODEGEN=/opt/homebrew/bin/xcodegen
 elif command -v xcodegen >/dev/null 2>&1; then
@@ -27,7 +37,7 @@ xcodebuild -project IOSBuildAssistant.xcodeproj \
   -configuration Release \
   -destination 'generic/platform=macOS' \
   -derivedDataPath "$DERIVED" \
-  ARCHS=arm64 \
+  ARCHS="$ARCHS_REQUESTED" \
   ONLY_ACTIVE_ARCH=NO \
   CODE_SIGN_IDENTITY=- \
   build
@@ -36,11 +46,14 @@ APP="$DERIVED/Build/Products/Release/$APP_NAME.app"
 [[ -d "$APP" ]] || { echo "error: built app not found at $APP" >&2; exit 1; }
 
 ARCHS_BUILT="$(lipo -archs "$APP/Contents/MacOS/$APP_NAME")"
-[[ "$ARCHS_BUILT" == "arm64" ]] || { echo "error: expected an Apple Silicon (arm64) only build, got: $ARCHS_BUILT" >&2; exit 1; }
+normalise_archs() { tr ' ' '\n' | sed '/^$/d' | sort | tr '\n' ' ' | sed 's/ $//'; }
+EXPECTED_NORMALISED="$(printf '%s' "$ARCHS_REQUESTED" | normalise_archs)"
+BUILT_NORMALISED="$(printf '%s' "$ARCHS_BUILT" | normalise_archs)"
+[[ "$BUILT_NORMALISED" == "$EXPECTED_NORMALISED" ]] || { echo "error: expected architecture(s) '$EXPECTED_NORMALISED', got: '$BUILT_NORMALISED'" >&2; exit 1; }
 
 VERSION="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$APP/Contents/Info.plist")"
 BUILD="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleVersion' "$APP/Contents/Info.plist")"
-DMG_NAME="iOS-Build-Assistant-${VERSION}.dmg"
+DMG_NAME="iOS-Build-Assistant-${VERSION}${DMG_SUFFIX}.dmg"
 
 codesign --verify --deep --strict "$APP"
 

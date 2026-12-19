@@ -394,6 +394,43 @@ The script regenerates the project, builds an Apple Silicon (arm64) Release app 
 dist/iOS-Build-Assistant-0.15.0.dmg
 ```
 
+### Build an Intel (x86_64) or universal version
+
+The checked-in project sets `ARCHS: arm64`, so `make_dmg.sh` and normal Xcode builds produce **Apple Silicon only** by default. On a toolchain whose macOS SDK still includes x86_64 (verified with Xcode 27.2) you can build an Intel or universal app locally by overriding `ARCHS` — command-line build settings take precedence over `project.yml`.
+
+**One-off Intel app build with `xcodebuild`:**
+
+```bash
+xcodegen generate
+xcodebuild -project IOSBuildAssistant.xcodeproj \
+  -scheme IOSBuildAssistant -configuration Release \
+  -destination 'generic/platform=macOS' \
+  -derivedDataPath .build-intel \
+  ARCHS=x86_64 ONLY_ACTIVE_ARCH=NO CODE_SIGN_IDENTITY=- build
+lipo -archs ".build-intel/Build/Products/Release/iOS Build Assistant.app/Contents/MacOS/iOS Build Assistant"
+# → x86_64
+```
+
+**Intel DMG (keeps the Apple Silicon DMG untouched):**
+
+```bash
+IOS_BUILD_ASSISTANT_ARCHS=x86_64 \
+IOS_BUILD_ASSISTANT_DMG_SUFFIX=-intel \
+./scripts/make_dmg.sh
+# → dist/iOS-Build-Assistant-0.15.0-intel.dmg (Intel x86_64 only)
+```
+
+**Universal DMG (Apple Silicon + Intel in one app):**
+
+```bash
+IOS_BUILD_ASSISTANT_ARCHS="arm64 x86_64" \
+IOS_BUILD_ASSISTANT_DMG_SUFFIX=-universal \
+./scripts/make_dmg.sh
+# → dist/iOS-Build-Assistant-0.15.0-universal.dmg
+```
+
+`make_dmg.sh` still regenerates the project, verifies the ad-hoc signature and checks with `lipo -archs` that the app contains exactly the requested architecture(s) before packaging. Intel builds need an Xcode/SDK version that still ships the x86_64 macOS slices; on Xcode versions that dropped Intel support, only arm64 is available. Intel Macs need macOS 14 or newer to run the app. In Xcode’s GUI you can do the same by setting **Build Settings → Architectures → ARCHS** to `x86_64` (or `arm64 x86_64`) before archiving.
+
 ### Regenerate artwork
 
 ```bash
