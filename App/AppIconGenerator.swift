@@ -57,7 +57,7 @@ enum AppIconGenerator {
     static let aiHordeProviderName = "AI Horde (free fallback)"
     static let aiHordeSubmitURL = URL(string: "https://aihorde.net/api/v2/generate/async")!
     static let aiHordeAnonymousKey = "0000000000"
-    static let aiHordeClientAgent = "iOSBuildAssistant:0.26.0:https://github.com/jphermans/ios-build-assistant"
+    static let aiHordeClientAgent = "iOSBuildAssistant:0.26.1:https://github.com/jphermans/ios-build-assistant"
 
     /// Builds a prompt that follows Apple's Icon Composer / iOS 26 guidance:
     /// a bold, centered, full-bleed symbol without baked-in text, borders or
@@ -219,8 +219,12 @@ enum AppIconGenerator {
             throw AppIconGeneratorError.serviceError("AI Horde did not return a job id")
         }
 
-        let checkURL = URL(string: "https://aihorde.net/api/v2/generate/check/\(job.id)")!
-        let statusURL = URL(string: "https://aihorde.net/api/v2/generate/status/\(job.id)")!
+        let encodedJobID = job.id.addingPercentEncoding(withAllowedCharacters: CharacterSet.alphanumerics.union(CharacterSet(charactersIn: "-_."))) ?? ""
+        guard !encodedJobID.isEmpty,
+              let checkURL = URL(string: "https://aihorde.net/api/v2/generate/check/\(encodedJobID)"),
+              let statusURL = URL(string: "https://aihorde.net/api/v2/generate/status/\(encodedJobID)") else {
+            throw AppIconGeneratorError.serviceError("AI Horde returned an invalid job id")
+        }
         let deadline = Date().addingTimeInterval(180)
         while Date() < deadline {
             try? await Task.sleep(nanoseconds: 3_000_000_000)

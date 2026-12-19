@@ -1451,6 +1451,8 @@ enum SettingsTab: String, CaseIterable, Identifiable {
     private func loadPaidModels(for provider: AIProviderKind) {
         let stored = (AITokenStore.read(account: provider.rawValue) ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
         let key = (provider == self.provider && !trimmedKey.isEmpty) ? trimmedKey : stored
+        let trimmedBase = baseURL.trimmingCharacters(in: .whitespacesAndNewlines)
+        let baseURLForProvider = (provider == self.provider && !trimmedBase.isEmpty) ? trimmedBase : provider.defaultBaseURL
         paidTierLoadingModels = true
         paidTierModelsError = nil
         paidTierModels = []
@@ -1463,7 +1465,7 @@ enum SettingsTab: String, CaseIterable, Identifiable {
         paidTierModelLoadID = requestID
         Task {
             do {
-                let fetched = try await ModelCatalog.fetchModels(settings: AISettings(provider: provider, baseURL: provider.defaultBaseURL, model: ""), token: key)
+                let fetched = try await ModelCatalog.fetchModels(settings: AISettings(provider: provider, baseURL: baseURLForProvider, model: ""), token: key)
                 guard paidTierModelLoadID == requestID else { return }
                 let paid = fetched.filter { $0.isFree != true }
                 paidTierModels = paid
@@ -1738,7 +1740,11 @@ enum SettingsTab: String, CaseIterable, Identifiable {
         paidTiers = PaidTierStore.load()
         helperProvider = settings.helperProvider
         helperModelID = settings.helperModelID ?? ""
-        helperBaseURL = settings.helperBaseURL ?? settings.helperProvider?.defaultBaseURL ?? ""
+        if let helper = settings.helperProvider {
+            helperBaseURL = settings.helperBaseURL ?? (helper == settings.provider ? settings.trimmedBaseURL : helper.defaultBaseURL)
+        } else {
+            helperBaseURL = ""
+        }
         routeSmallEditsToHelper = settings.usesHelperForSmallEdits
         helperModels = []
         helperModelsError = nil

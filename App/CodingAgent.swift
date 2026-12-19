@@ -1043,8 +1043,10 @@ enum CodingAgent {
         } catch {
             return nil
         }
-        process.waitUntilExit()
+        // Drain stderr before waiting so a large compiler error output cannot
+        // fill the pipe buffer and deadlock the child process.
         let data = stderr.fileHandleForReading.readDataToEndOfFile()
+        process.waitUntilExit()
         let text = String(decoding: data, as: UTF8.self)
         let errors = text.split(whereSeparator: { $0.isNewline }).map(String.init).filter { $0.contains("error:") }
         if process.terminationStatus == 0 && errors.isEmpty { return nil }

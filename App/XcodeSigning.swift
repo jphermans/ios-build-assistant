@@ -156,7 +156,8 @@ enum XcodeSigningReader {
         process.arguments = ["cms", "-D", "-i", url.path]
         let output = Pipe()
         process.standardOutput = output
-        process.standardError = Pipe()
+        // Discard stderr: an unread Pipe could fill up and block `security`.
+        process.standardError = FileHandle.nullDevice
         do {
             try process.run()
         } catch {

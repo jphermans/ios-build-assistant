@@ -372,6 +372,12 @@ extension Notification.Name {
                 focusedField = .prompt
             } else {
                 createStep = .app
+                // Opening Edit with AI directly (or loading a project clears the
+                // Create New fields) must not leave Create New without autosave
+                // or its saved draft: restore the autosaved draft when needed.
+                if !autosaveReady || adaptedProject != nil {
+                    restoreAutosavedDraftIfAny()
+                }
             }
         }
         .onReceive(NotificationCenter.default.publisher(for: NSApplication.willTerminateNotification)) { _ in
@@ -2504,13 +2510,14 @@ extension Notification.Name {
         }
         useDeveloperIdentityInAbout = draft.useDeveloperIdentityInAbout ?? false
         refreshDeveloperIdentity()
-        // AI provider/model selection (never the API token).
+        // AI provider/model selection (never the API token). Drafts do not store
+        // the Fast Helper model configuration, so keep the existing helper
+        // settings instead of overwriting them with defaults.
         if let providerRaw = draft.aiProvider, let provider = AIProviderKind(rawValue: providerRaw) {
-            let restored = AISettings(
-                provider: provider,
-                baseURL: draft.aiBaseURL ?? provider.defaultBaseURL,
-                model: draft.aiModel ?? provider.defaultModel
-            )
+            var restored = AISettingsStore.load()
+            restored.provider = provider
+            restored.baseURL = draft.aiBaseURL ?? provider.defaultBaseURL
+            restored.model = draft.aiModel ?? provider.defaultModel
             AISettingsStore.save(restored)
             refreshAI()
             NotificationCenter.default.post(name: .aiSettingsChanged, object: nil)
@@ -2700,7 +2707,6 @@ extension Notification.Name {
                     settings: settings,
                     token: key,
                     skills: active,
-                    referenceAnalysisContext: referenceAnalysisContext,
                     memoryNotes: AgentMemoryStore.notes,
                     projectMemory: AgentMemoryStore().load(),
                     adaptContext: adapted.adaptContext,

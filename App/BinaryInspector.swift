@@ -198,11 +198,29 @@ struct BinaryInspector: Sendable {
         return nil
     }
 
+    private static func isMachOBinary(at url: URL) -> Bool {
+        guard let handle = try? FileHandle(forReadingFrom: url) else { return false }
+        defer { try? handle.close() }
+        guard let data = try? handle.read(upToCount: 4), data.count == 4 else { return false }
+        let bytes = [UInt8](data)
+        // 32/64-bit Mach-O (both byte orders) and universal/fat binaries.
+        let magics: [[UInt8]] = [
+            [0xfe, 0xed, 0xfa, 0xce], [0xce, 0xfa, 0xed, 0xfe],
+            [0xfe, 0xed, 0xfa, 0xcf], [0xcf, 0xfa, 0xed, 0xfe],
+            [0xca, 0xfe, 0xba, 0xbe], [0xbe, 0xba, 0xfe, 0xca],
+            [0xca, 0xfe, 0xba, 0xbf], [0xbf, 0xba, 0xfe, 0xca],
+        ]
+        return magics.contains(bytes)
+    }
+
     private static func locateMainBinary(bundle: URL?, inputURL: URL, executableName: String?, fallbackName: String, kind: BinaryInspectionReport.InputKind, fileManager fm: FileManager) throws -> URL {
         guard let bundle else {
             let values = try? inputURL.resourceValues(forKeys: [.isRegularFileKey])
             guard values?.isRegularFile == true || fm.fileExists(atPath: inputURL.path) else {
                 throw BinaryInspectorError.mainBinaryNotFound(inputURL.path)
+            }
+            guard isMachOBinary(at: inputURL) else {
+                throw BinaryInspectorError.unsupportedInput(inputURL.lastPathComponent)
             }
             return inputURL
         }
@@ -217,14 +235,22 @@ struct BinaryInspector: Sendable {
         if let discovered = try? fm.contentsOfDirectory(at: bundle.appendingPathComponent("Contents/MacOS", isDirectory: true), includingPropertiesForKeys: nil, options: [.skipsHiddenFiles]).first(where: { !$0.hasDirectoryPath }) {
             allCandidates.append(discovered.path)
         }
+        var foundExecutableNonMachO = false
         for candidate in allCandidates where fm.isExecutableFile(atPath: candidate) {
-            return URL(fileURLWithPath: candidate)
+            if isMachOBinary(at: URL(fileURLWithPath: candidate)) {
+                return URL(fileURLWithPath: candidate)
+            }
+            foundExecutableNonMachO = true
         }
         if let discovered = try? fm.contentsOfDirectory(at: bundle, includingPropertiesForKeys: [.isRegularFileKey], options: [.skipsHiddenFiles]).first(where: { url in
             let values = try? url.resourceValues(forKeys: [.isRegularFileKey, .isExecutableKey])
             return values?.isRegularFile == true && values?.isExecutable == true && url.pathExtension.lowercased() != "plist"
         }) {
-            return discovered
+            if isMachOBinary(at: discovered) { return discovered }
+            foundExecutableNonMachO = true
+        }
+        if foundExecutableNonMachO {
+            throw BinaryInspectorError.unsupportedInput(bundle.lastPathComponent)
         }
         throw BinaryInspectorError.mainBinaryNotFound(bundle.path)
     }

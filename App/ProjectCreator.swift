@@ -136,6 +136,9 @@ struct ProjectCreator {
                 log("AI-generated files: \(generatedFiles.map(\.path).joined(separator: ", "))\n")
             }
         } catch {
+            // Never leave a half-written folder behind: a retry would otherwise be
+            // refused because the app folder already exists.
+            if !folderExisted { try? fm.removeItem(at: folder) }
             throw BuildError("Could not write the new project: \(error.localizedDescription)")
         }
         log("$ xcodegen generate\n")

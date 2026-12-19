@@ -969,6 +969,38 @@ struct QuotaTests {
         MCPStore.setUseDuringGeneration(true)
         let sseData = "event: message\ndata: {\"jsonrpc\":\"2.0\",\"id\":7,\"result\":{\"ok\":true}}\n\n".data(using: .utf8)!
         check(MCPHTTPClient.parseBody(sseData, expectedID: 7)?["result"] != nil, "MCP client parses SSE data replies")
+        let jsonReplyData = "{\"jsonrpc\":\"2.0\",\"id\":7,\"result\":{\"ok\":true}}".data(using: .utf8)!
+        let mismatchReplyData = "{\"jsonrpc\":\"2.0\",\"id\":9,\"result\":{\"ok\":true}}".data(using: .utf8)!
+        check(MCPHTTPClient.parseBody(jsonReplyData, expectedID: 7)?["result"] != nil, "MCP client parses JSON replies matching the request id")
+        check(MCPHTTPClient.parseBody(mismatchReplyData, expectedID: 7) == nil, "MCP client rejects JSON replies with a different request id")
+        check(MCPHTTPClient.parseBody(sseData, expectedID: 9) == nil, "MCP client rejects SSE replies with a different request id")
+        MockURLProtocol.handler = { request in
+            let url = request.url!
+            if url.path == "/mcp" {
+                return (HTTPURLResponse(url: url, statusCode: 404, httpVersion: nil, headerFields: ["Location": "/session/abc/mcp"])!, Data())
+            }
+            let bodyData = MockURLProtocol.body(of: request) ?? Data()
+            let json = (try? JSONSerialization.jsonObject(with: bodyData)) as? [String: Any] ?? [:]
+            let method = json["method"] as? String ?? ""
+            let id = json["id"] as? Int ?? 1
+            if method == "notifications/initialized" {
+                return (HTTPURLResponse(url: url, statusCode: 202, httpVersion: nil, headerFields: [:])!, Data())
+            }
+            var result: [String: Any] = ["protocolVersion": "2025-03-26", "capabilities": [String: Any](), "serverInfo": ["name": "redirect-mock", "version": "1.0"]]
+            if method == "tools/list" {
+                result = ["tools": [["name": "search_docs", "description": "docs", "inputSchema": ["type": "object", "properties": ["query": ["type": "string"]]]]]]
+            }
+            let object: [String: Any] = ["jsonrpc": "2.0", "id": id, "result": result]
+            return (HTTPURLResponse(url: url, statusCode: 200, httpVersion: nil, headerFields: ["Content-Type": "application/json"])!, try! JSONSerialization.data(withJSONObject: object))
+        }
+        do {
+            let redirectServer = MCPServerConfig(id: "custom-redirect", name: "Redirect", url: "https://docs.example.com/mcp", enabled: true, builtIn: false)
+            let redirectClient = try MCPHTTPClient(server: redirectServer, token: nil, session: mockSession)
+            let redirectTools = try await redirectClient.connect()
+            check(redirectTools.count == 1 && redirectTools.first?.name == "search_docs", "MCP client follows a 404 session endpoint redirect and retries the request")
+        } catch {
+            check(false, "MCP 404 session redirect failed: \(error)")
+        }
 
         // App icon generator: free prompt, iOS 26 normalization, opaque 1024 PNG and asset catalog JSON.
         let iconPrompt = AppIconGenerator.iconPrompt(for: "a bold orange rocket", appName: "RocketDemo")
@@ -2064,6 +2096,18 @@ struct QuotaTests {
                 check(false, "missing binary should fail inspection")
             } catch {
                 check(!error.localizedDescription.isEmpty, "missing reference input fails with a clear error")
+            }
+            do {
+                let textFile = scratch.appendingPathComponent("notes.txt")
+                try "not a Mach-O binary".write(to: textFile, atomically: true, encoding: .utf8)
+                _ = try await BinaryInspector().inspect(url: textFile)
+                check(false, "non-Mach-O input should fail inspection")
+            } catch {
+                if case BinaryInspectorError.unsupportedInput = error {
+                    check(true, "non-Mach-O reference input is rejected with an unsupported-input error")
+                } else {
+                    check(false, "non-Mach-O input failed with the wrong error: \(error.localizedDescription)")
+                }
             }
         }
 

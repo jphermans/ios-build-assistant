@@ -304,37 +304,43 @@ final class MCPHTTPClient {
         let id = nextRequestID()
         var body: [String: Any] = ["jsonrpc": "2.0", "id": id, "method": method]
         if !params.isEmpty { body["params"] = params }
-        let request = try makeRequest(body: body)
-        let data: Data
-        let response: URLResponse
-        do {
-            (data, response) = try await session.data(for: request)
-        } catch {
-            throw MCPClientError("Could not reach \(server.name): \(error.localizedDescription)")
+        for attempt in 0..<2 {
+            let request = try makeRequest(body: body)
+            let data: Data
+            let response: URLResponse
+            do {
+                (data, response) = try await session.data(for: request)
+            } catch {
+                throw MCPClientError("Could not reach \(server.name): \(error.localizedDescription)")
+            }
+            guard let http = response as? HTTPURLResponse else {
+                throw MCPClientError("\(server.name) returned an unexpected MCP response.")
+            }
+            if let newSession = Self.headerValue("Mcp-Session-Id", in: http), !newSession.isEmpty {
+                sessionID = newSession
+            }
+            if http.statusCode == 404, attempt == 0,
+               let location = Self.headerValue("Location", in: http),
+               let newURL = URL(string: location, relativeTo: endpoint),
+               newURL != endpoint {
+                // Some Streamable HTTP servers redirect to a session-specific endpoint.
+                endpoint = newURL
+                continue
+            }
+            guard (200..<300).contains(http.statusCode) else {
+                let message = Self.errorMessage(from: data, status: http.statusCode)
+                throw MCPClientError("\(server.name) MCP error: \(message)")
+            }
+            guard let object = Self.parseBody(data, expectedID: id) else {
+                throw MCPClientError("\(server.name) returned an unreadable MCP response.")
+            }
+            if let error = object["error"] as? [String: Any] {
+                let message = (error["message"] as? String) ?? "MCP request failed"
+                throw MCPClientError("\(server.name): \(message)")
+            }
+            return object
         }
-        guard let http = response as? HTTPURLResponse else {
-            throw MCPClientError("\(server.name) returned an unexpected MCP response.")
-        }
-        if let newSession = Self.headerValue("Mcp-Session-Id", in: http), !newSession.isEmpty {
-            sessionID = newSession
-        }
-        if http.statusCode == 404, let location = Self.headerValue("Location", in: http),
-           let newURL = URL(string: location, relativeTo: endpoint) {
-            // Some Streamable HTTP servers redirect to a session-specific endpoint.
-            endpoint = newURL
-        }
-        guard (200..<300).contains(http.statusCode) else {
-            let message = Self.errorMessage(from: data, status: http.statusCode)
-            throw MCPClientError("\(server.name) MCP error: \(message)")
-        }
-        guard let object = Self.parseBody(data, expectedID: id) else {
-            throw MCPClientError("\(server.name) returned an unreadable MCP response.")
-        }
-        if let error = object["error"] as? [String: Any] {
-            let message = (error["message"] as? String) ?? "MCP request failed"
-            throw MCPClientError("\(server.name): \(message)")
-        }
-        return object
+        throw MCPClientError("\(server.name) MCP error: the session endpoint redirect failed.")
     }
 
     private func notification(method: String) async throws {
@@ -370,11 +376,11 @@ final class MCPHTTPClient {
     static func parseBody(_ data: Data, expectedID: Int? = nil) -> [String: Any]? {
         if let object = try? JSONSerialization.jsonObject(with: data) {
             if let dictionary = object as? [String: Any] {
-                if let expectedID, let id = dictionary["id"] as? Int, id != expectedID { return dictionary }
+                if let expectedID, (dictionary["id"] as? Int) != expectedID { return nil }
                 return dictionary
             }
             if let array = object as? [[String: Any]] {
-                if let expectedID, let match = array.first(where: { ($0["id"] as? Int) == expectedID }) { return match }
+                if let expectedID { return array.first(where: { ($0["id"] as? Int) == expectedID }) }
                 return array.first
             }
         }
@@ -402,6 +408,7 @@ final class MCPHTTPClient {
             if let dictionary = object as? [String: Any] {
                 if let expectedID {
                     if let id = dictionary["id"] as? Int, id == expectedID { return dictionary }
+                    continue
                 }
                 if firstObject == nil { firstObject = dictionary }
             }
