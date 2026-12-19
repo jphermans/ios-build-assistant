@@ -1,5 +1,19 @@
 import Foundation
 
+enum ModelCategory: String, CaseIterable, Codable, Hashable {
+    case code = "Code"
+    case image = "Image"
+    case other = "Other"
+
+    var symbolName: String {
+        switch self {
+        case .code: return "chevron.left.forwardslash.chevron.right"
+        case .image: return "photo"
+        case .other: return "text.bubble"
+        }
+    }
+}
+
 struct ProviderModel: Identifiable, Hashable {
     let id: String
     let name: String?
@@ -7,11 +21,14 @@ struct ProviderModel: Identifiable, Hashable {
     /// $0 pricing or a `:free` variant); nil when the provider publishes no
     /// per-model pricing/free information.
     let isFree: Bool?
+    /// Broad purpose label shown in model lists: Code, Image or Other.
+    let category: ModelCategory
 
-    init(id: String, name: String?, isFree: Bool? = nil) {
+    init(id: String, name: String?, isFree: Bool? = nil, category: ModelCategory = .other) {
         self.id = id
         self.name = name
         self.isFree = isFree
+        self.category = category
     }
 
     var title: String {
@@ -229,7 +246,7 @@ enum ModelCatalog {
                 }
                 let name = (item["name"] as? String) ?? (item["display_name"] as? String)
                 let description = item["description"] as? String
-                let model = ProviderModel(id: id, name: name, isFree: freeInfo(for: item, id: id, provider: provider))
+                let model = ProviderModel(id: id, name: name, isFree: freeInfo(for: item, id: id, provider: provider), category: classifyCategory(id: id, name: name, description: description))
                 models.append(model)
                 if isCodingModel(id: id, name: name, description: description, provider: provider) {
                     codingModels.append(model)
@@ -261,7 +278,32 @@ enum ModelCatalog {
     /// hundreds of niche models are filtered by known coding families, model
     /// size and catalogue descriptions. Roleplay/creative-only models and tiny
     /// models are excluded. Custom endpoints are never filtered.
+    /// Broad category shown in model lists: Image generation models are
+    /// labelled Image, coding-capable chat models Code, everything else Other.
+    /// Image takes precedence (e.g. gpt-image-*, gemini-*-image, flux, dall-e).
+    static func classifyCategory(id: String, name: String?, description: String? = nil) -> ModelCategory {
+        let idName = (id + " " + (name ?? "")).lowercased()
+        let desc = (description ?? "").lowercased()
+        let imageSignals = [
+            "image", "flux", "dall-e", "dalle", "stable-diffusion", "sdxl", "imagen", "midjourney",
+            "seedream", "cogview", "recraft", "ideogram", "kolors", "wanx", "kandinsky", "playground-v",
+            "realvis", "juggernaut", "text-to-image", "t2i", "picture", "photo", "sd3", "sd-3",
+        ]
+        if imageSignals.contains(where: { idName.contains($0) }) { return .image }
+        if ["text-to-image", "image generation", "generates images", "image model", "diffusion model"].contains(where: { desc.contains($0) }) { return .image }
+        let codeSignals = [
+            "coder", "coding", "code", "starcoder", "codestral", "devstral", "deepseek", "qwen", "qwq",
+            "glm", "kimi", "claude", "gpt", "o1", "o3", "o4", "gemini", "gemma", "grok", "llama",
+            "mistral", "magistral", "nemotron", "phi", "granite", "flint", "laguna", "minimax", "poolside",
+            "command", "nova", "jamba", "hermes", "r1", "reason", "codex", "sonnet", "opus", "haiku",
+        ]
+        if codeSignals.contains(where: { idName.contains($0) }) { return .code }
+        return .other
+    }
+
     private static func isCodingModel(id: String, name: String?, description: String?, provider: AIProviderKind) -> Bool {
+        let category = classifyCategory(id: id, name: name, description: description)
+        if category == .image { return false }
         if provider == .custom || provider.isFreeLLMAPIProvider { return true }
         switch provider {
         case .openAI, .anthropic, .google, .xAI, .groq, .deepSeek, .qwen, .moonshot, .cerebras:
@@ -347,7 +389,7 @@ enum ModelCatalog {
                 if let lifecycle = item["lifecycle"] as? String, lifecycle.lowercased() == "retired" { continue }
                 guard let id = (item["id"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines), !id.isEmpty else { continue }
                 let name = (item["display_name"] as? String) ?? (item["name"] as? String)
-                models.append(ProviderModel(id: id, name: name))
+                models.append(ProviderModel(id: id, name: name, category: classifyCategory(id: id, name: name, description: nil)))
             }
             if json["has_more"] as? Bool == true,
                let lastID = json["last_id"] as? String, !lastID.isEmpty, lastID != afterID {
@@ -385,7 +427,7 @@ enum ModelCatalog {
                 let id = fullName.hasPrefix("models/") ? String(fullName.dropFirst("models/".count)) : fullName
                 guard looksLikeChatModel(id) else { continue }
                 let name = (item["displayName"] as? String) ?? (item["description"] as? String)
-                models.append(ProviderModel(id: id, name: name))
+                models.append(ProviderModel(id: id, name: name, category: classifyCategory(id: id, name: name, description: nil)))
             }
             if let next = json["nextPageToken"] as? String, !next.isEmpty, next != pageToken {
                 pageToken = next

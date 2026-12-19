@@ -14,6 +14,7 @@
 		258AFC9F2678C7C30E37D226 /* XcodeSigning.swift in Sources */ = {isa = PBXBuildFile; fileRef = AFC6835996234DEEC91F9ACD /* XcodeSigning.swift */; };
 		327AFB29C3B373CF4FCD0D68 /* help-mcp.png in Resources */ = {isa = PBXBuildFile; fileRef = 5AF0323EE2E03BA9316B4AB2 /* help-mcp.png */; };
 		32DAD14569C544568AA99AD5 /* Setup.swift in Sources */ = {isa = PBXBuildFile; fileRef = 124416DD48C4388878859F26 /* Setup.swift */; };
+		356DD539661754C6930F241B /* PaidModelsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = F8852F3CD1644B3698B9C578 /* PaidModelsView.swift */; };
 		3686CB3D1D54B165953F8D92 /* AgentMemoryStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6C8B2363689BCD62EA0B81C9 /* AgentMemoryStore.swift */; };
 		37934BC7D097C1AF70298591 /* MCPSettingsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 07CFB6B05FEC4E43828AF785 /* MCPSettingsView.swift */; };
 		3D072C67A3F3495DEF80B401 /* ModelCatalog.swift in Sources */ = {isa = PBXBuildFile; fileRef = CB59DDA9F7B36B2C385647D1 /* ModelCatalog.swift */; };
@@ -112,6 +113,7 @@
 		DDF43522C50B21EF9A81663C /* BuilderView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BuilderView.swift; sourceTree = "<group>"; };
 		E62F67B68186788E0129F4FF /* AgentLiveConsoleView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AgentLiveConsoleView.swift; sourceTree = "<group>"; };
 		E97D447D13AA8DC7E5F75DEE /* AboutHero.png */ = {isa = PBXFileReference; lastKnownFileType = image.png; path = AboutHero.png; sourceTree = "<group>"; };
+		F8852F3CD1644B3698B9C578 /* PaidModelsView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PaidModelsView.swift; sourceTree = "<group>"; };
 		F8B704F03842DA76CF5259CD /* help-signing.png */ = {isa = PBXFileReference; lastKnownFileType = image.png; path = "help-signing.png"; sourceTree = "<group>"; };
 		FA1B2E00DE200FD45614DFA9 /* FreeSmartRouter.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FreeSmartRouter.swift; sourceTree = "<group>"; };
 		FF4F3A282C8BA76875E412BC /* help-main.png */ = {isa = PBXFileReference; lastKnownFileType = image.png; path = "help-main.png"; sourceTree = "<group>"; };
@@ -157,6 +159,7 @@
 				07CFB6B05FEC4E43828AF785 /* MCPSettingsView.swift */,
 				CB59DDA9F7B36B2C385647D1 /* ModelCatalog.swift */,
 				0582E0F7B9374B1C1B73AEB1 /* NewProjectView.swift */,
+				F8852F3CD1644B3698B9C578 /* PaidModelsView.swift */,
 				AE01459CA7C6187A50239A62 /* PaidTier.swift */,
 				1ABB0EF219330222F29B9DF3 /* Pipeline.swift */,
 				7340ACEA7BB3E6A7F461BA31 /* ProjectAdapter.swift */,
@@ -311,6 +314,7 @@
 				FA5ABBC42D1220E1FFEDAA43 /* Main.swift in Sources */,
 				3D072C67A3F3495DEF80B401 /* ModelCatalog.swift in Sources */,
 				5284E5CF83C46640EF256AB3 /* NewProjectView.swift in Sources */,
+				356DD539661754C6930F241B /* PaidModelsView.swift in Sources */,
 				8BE4FA1E2BC4F7719E5E9FC9 /* PaidTier.swift in Sources */,
 				D43BF2E7D2D857135A99B221 /* Pipeline.swift in Sources */,
 				835FA766AC62D83092A2C6AD /* ProjectAdapter.swift in Sources */,
@@ -340,7 +344,7 @@
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
 				ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME = AccentColor;
 				COMBINE_HIDPI_IMAGES = YES;
-				CURRENT_PROJECT_VERSION = 49;
+				CURRENT_PROJECT_VERSION = 50;
 				ENABLE_APP_INTENTS_METADATA = NO;
 				ENABLE_APP_SANDBOX = NO;
 				GENERATE_INFOPLIST_FILE = YES;
@@ -352,7 +356,7 @@
 					"$(inherited)",
 					"@executable_path/../Frameworks",
 				);
-				MARKETING_VERSION = 0.28.0;
+				MARKETING_VERSION = 0.29.0;
 				PRODUCT_BUNDLE_IDENTIFIER = io.jphsystems.IOSBuildAssistant;
 				PRODUCT_NAME = "iOS Build Assistant";
 				SDKROOT = macosx;
@@ -430,7 +434,7 @@
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
 				ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME = AccentColor;
 				COMBINE_HIDPI_IMAGES = YES;
-				CURRENT_PROJECT_VERSION = 49;
+				CURRENT_PROJECT_VERSION = 50;
 				ENABLE_APP_INTENTS_METADATA = NO;
 				ENABLE_APP_SANDBOX = NO;
 				GENERATE_INFOPLIST_FILE = YES;
@@ -442,7 +446,7 @@
 					"$(inherited)",
 					"@executable_path/../Frameworks",
 				);
-				MARKETING_VERSION = 0.28.0;
+				MARKETING_VERSION = 0.29.0;
 				PRODUCT_BUNDLE_IDENTIFIER = io.jphsystems.IOSBuildAssistant;
 				PRODUCT_NAME = "iOS Build Assistant";
 				SDKROOT = macosx;

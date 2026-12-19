@@ -138,6 +138,9 @@ enum HelperModelResolver {
             return (nil, "no saved API key for \(helper.provider.rawValue)")
         }
         let isFree = looksFree(provider: helper.provider, model: helper.model, routing: plan)
+        if !isFree {
+            return (nil, "model \(helper.model) is not a free model — paid helper models are never used automatically")
+        }
         if let block = FreeQuotaStore.exhaustion(provider: helper.provider, model: helper.model, isFree: isFree) {
             return (nil, "marked \(block.statusText()) for \(helper.label)")
         }

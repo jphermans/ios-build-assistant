@@ -55,6 +55,8 @@ enum SettingsTab: String, CaseIterable, Identifiable {
     @State private var paidTierModelLoadID = UUID()
     @State private var showingFreeRouter = false
     @State private var showingProviderKeys = false
+    @State private var showingPaidModels = false
+    @State private var modelCategoryFilter: ModelCategory? = nil
     @State private var helperProvider: AIProviderKind?
     @State private var helperBaseURL = ""
     @State private var helperModelID = ""
@@ -129,7 +131,7 @@ enum SettingsTab: String, CaseIterable, Identifiable {
                         providerPanel
                         helperModelPanel
                         keyPanel
-                        paidTiersPanel
+                        paidModelsRedirectPanel
                         agentMemoryPanel
                         agentNote
                     } else if selectedTab == .mcp {
@@ -163,6 +165,9 @@ enum SettingsTab: String, CaseIterable, Identifiable {
         }
         .sheet(isPresented: $showingProviderKeys) {
             ProviderKeysView()
+        }
+        .sheet(isPresented: $showingPaidModels) {
+            PaidModelsView()
         }
         .task { load() }
         .onReceive(NotificationCenter.default.publisher(for: .freeQuotaChanged)) { _ in
@@ -538,8 +543,8 @@ enum SettingsTab: String, CaseIterable, Identifiable {
         panel("Provider", icon: "cpu") {
             VStack(alignment: .leading, spacing: 11) {
                 fieldLabel("Provider")
-                Picker("Provider", selection: providerBinding) {
-                    ForEach(AIProviderKind.allCases) { kind in
+                Picker("Free provider", selection: providerBinding) {
+                    ForEach(freeProviderChoices) { kind in
                         Text(kind.rawValue).tag(kind)
                     }
                 }
@@ -729,28 +734,24 @@ enum SettingsTab: String, CaseIterable, Identifiable {
     }
 
     private var freeFilterSupported: Bool {
-        models.contains(where: { $0.isFree != nil })
+        provider == .custom || models.contains(where: { $0.isFree != nil })
     }
 
     private var freeFilterActive: Bool {
-        freeModelsOnly && freeFilterSupported
+        provider != .custom
     }
 
     private var visibleModels: [ProviderModel] {
-        freeFilterActive ? models.filter { $0.isFree == true } : models
+        provider == .custom ? models : models.filter { $0.isFree == true }
     }
 
     private var freeFilterRow: some View {
         VStack(alignment: .leading, spacing: 5) {
-            Toggle("Free models only", isOn: $freeModelsOnly)
-                .toggleStyle(.switch)
-                .controlSize(.small)
-                .disabled(!loadingModels && !models.isEmpty && !freeFilterSupported)
-                .onChange(of: freeModelsOnly) { _, _ in freeFilterChanged() }
-                .help(provider.catalogModelsAreFree
-                      ? "NVIDIA NIM's catalog is a free developer tier — show only its free models"
-                      : "Show only models the provider marks as free ($0 pricing or a :free variant)")
-            Text(freeFilterCaption)
+            HStack(spacing: 5) {
+                Image(systemName: "leaf.fill").foregroundStyle(.green).appFont(.caption2)
+                Text("Free models only").appFont(.caption, weight: .semibold)
+            }
+            Text(provider == .custom ? "Custom endpoints may be local/free; paid providers and models are managed separately in Paid Models." : "AI Settings lists only free models from the FreeLLMAPI free catalog or the provider's free pricing/flags. Paid providers and models are configured separately in Open Paid Models… and always require approval before use.")
                 .appFont(.caption)
                 .foregroundStyle(.secondary)
                 .fixedSize(horizontal: false, vertical: true)
@@ -758,12 +759,15 @@ enum SettingsTab: String, CaseIterable, Identifiable {
     }
 
     private var freeModelsForRouter: [ProviderModel] {
+        if provider == .custom { return models }
+        if let catalogIDs = FreeLLMCatalogStore.freeModelIDs(for: provider) {
+            return models.filter { catalogIDs.contains($0.id) }
+        }
         if freeFilterSupported {
             return models.filter { $0.isFree == true }
         }
-        // Providers without per-model pricing/free metadata (Cloudflare Workers
-        // AI, Cohere, Hugging Face) still expose a free-tier catalog; let users
-        // pick any loaded model for the free-model router.
+        // Providers without per-model pricing/free metadata still expose a
+        // free-tier catalog; let users pick any loaded model for the router.
         if provider.supportsRouterWithoutPricing {
             return models
         }
@@ -1048,8 +1052,9 @@ enum SettingsTab: String, CaseIterable, Identifiable {
 
     private var filteredModels: [ProviderModel] {
         let query = modelSearch.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-        guard !query.isEmpty else { return visibleModels }
-        return visibleModels.filter { $0.searchText.contains(query) }
+        let byCategory = modelCategoryFilter == nil ? visibleModels : visibleModels.filter { $0.category == modelCategoryFilter }
+        guard !query.isEmpty else { return byCategory }
+        return byCategory.filter { $0.searchText.contains(query) }
     }
 
     private var modelPickerPopover: some View {
@@ -1063,6 +1068,15 @@ enum SettingsTab: String, CaseIterable, Identifiable {
                     Button("Clear") { modelSearch = "" }.controlSize(.small)
                 }
             }
+            Picker("Model type", selection: $modelCategoryFilter) {
+                Text("All types").tag(ModelCategory?.none)
+                ForEach(ModelCategory.allCases, id: \.self) { category in
+                    Text(category.rawValue).tag(ModelCategory?.some(category))
+                }
+            }
+            .pickerStyle(.segmented)
+            .labelsHidden()
+            .controlSize(.small)
             if filteredModels.isEmpty {
                 ContentUnavailableView("No matching models", systemImage: "magnifyingglass", description: Text("Try a different search."))
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -1129,7 +1143,10 @@ enum SettingsTab: String, CaseIterable, Identifiable {
                         .accessibilityLabel(quota.statusText())
                 }
                 VStack(alignment: .leading, spacing: 1) {
-                    Text(item.id).appFont(.callout, design: .monospaced)
+                    HStack(spacing: 4) {
+                        Text(item.id).appFont(.callout, design: .monospaced)
+                        modelCategoryBadge(item.category)
+                    }
                     if let name = item.name, !name.isEmpty, name.caseInsensitiveCompare(item.id) != .orderedSame {
                         Text(name).appFont(.caption).foregroundStyle(.secondary).lineLimit(1)
                     }
@@ -1152,8 +1169,45 @@ enum SettingsTab: String, CaseIterable, Identifiable {
         status = SettingsStatus(message: "Model selected — press Save to store it.", isError: false)
     }
 
+    private func modelCategoryBadge(_ category: ModelCategory) -> some View {
+        let color: Color = category == .code ? Color.accentColor : (category == .image ? Color.purple : Color.secondary)
+        return Text(category.rawValue.uppercased())
+            .font(.system(size: 7.5, weight: .bold))
+            .padding(.horizontal, 4)
+            .padding(.vertical, 1)
+            .background(color.opacity(0.14), in: Capsule())
+            .foregroundStyle(color)
+            .help("Model type: \(category.rawValue). Code = coding/text model; Image = image-generation model (not used for coding); Other = general text/chat/vision model.")
+    }
+
+    private var freeProviderChoices: [AIProviderKind] {
+        AIProviderKind.allCases.filter { $0.supportsFreeTierFallback || $0 == .custom }
+    }
+
+    private var paidModelsRedirectPanel: some View {
+        panel("Paid providers & models", icon: "creditcard") {
+            HStack(alignment: .center, spacing: 10) {
+                Image(systemName: "lock.shield.fill").foregroundStyle(.orange)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("Managed separately from AI Settings").appFont(.caption, weight: .semibold)
+                    Text("AI Settings only configures free providers and free models. Paid providers and models live in their own view, and every paid model always requires your approval before it is used.")
+                        .appFont(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                }
+                Spacer(minLength: 8)
+                Button { showingPaidModels = true } label: {
+                    Label("Open Paid Models…", systemImage: "creditcard")
+                }
+                .controlSize(.small)
+                .help("Open the separate Paid Providers & Models view to configure ordered paid tiers and approval behavior")
+            }
+            .padding(9)
+            .background(Color.orange.opacity(0.06), in: RoundedRectangle(cornerRadius: 9, style: .continuous))
+            .overlay(RoundedRectangle(cornerRadius: 9, style: .continuous).strokeBorder(Color.orange.opacity(0.18)))
+        }
+    }
+
     private var helperProviderChoices: [AIProviderKind] {
-        AIProviderKind.allCases.filter { kind in
+        freeProviderChoices.filter { kind in
             if kind == .custom { return true }
             if helperProvider == kind { return true }
             if AITokenStore.hasToken(account: kind.rawValue) { return true }
@@ -1194,7 +1248,7 @@ enum SettingsTab: String, CaseIterable, Identifiable {
     private var helperModelPanel: some View {
         panel("Fast Helper Model (optional)", icon: "bolt.fill") {
             VStack(alignment: .leading, spacing: 9) {
-                Text("Optional lightweight model for the initial <plan> outline and targeted swiftc -parse syntax repair turns. Multi-file SwiftUI code generation stays on the primary model and free-model router. If the helper fails, is out of quota or has no saved key, the agent falls back to the primary model automatically. API keys stay in the protected token file.")
+                Text("Optional lightweight FREE model for the initial <plan> outline and targeted swiftc -parse syntax repair turns. Only free helper models from free providers are allowed; paid helper models are never used automatically. Multi-file SwiftUI code generation stays on the free primary model and free-model router. If the helper fails, is out of quota or has no saved key, the agent falls back to the primary free model automatically. API keys stay in the protected token file.")
                     .appFont(.caption)
                     .foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
@@ -1236,7 +1290,7 @@ enum SettingsTab: String, CaseIterable, Identifiable {
                                     Button {
                                         helperModelID = item.id
                                     } label: {
-                                        Label(item.id, systemImage: quotaEntry(provider: hp, model: item.id, isFree: item.isFree)?.symbolName ?? "plus.circle")
+                                        Label("\(item.id) · \(item.category.rawValue)", systemImage: quotaEntry(provider: hp, model: item.id, isFree: item.isFree)?.symbolName ?? item.category.symbolName)
                                     }
                                 }
                             }
@@ -1315,12 +1369,14 @@ enum SettingsTab: String, CaseIterable, Identifiable {
         helperModelLoadID = requestID
         Task {
             do {
+                _ = try? await FreeLLMCatalogStore.refreshIfNeeded()
                 let fetched = try await ModelCatalog.fetchModels(settings: AISettings(provider: kind, baseURL: base, model: ""), token: key)
                 guard helperModelLoadID == requestID else { return }
-                helperModels = fetched
+                let freeOnly = kind == .custom ? fetched : fetched.filter { $0.isFree == true }
+                helperModels = freeOnly
                 helperLoadingModels = false
-                if fetched.isEmpty {
-                    helperModelsError = "\(kind.rawValue) returned no models — you can still type a model ID."
+                if freeOnly.isEmpty {
+                    helperModelsError = "\(kind.rawValue) returned no free coding models — paid helper models are not used automatically."
                 }
             } catch {
                 guard helperModelLoadID == requestID else { return }
@@ -1755,10 +1811,22 @@ enum SettingsTab: String, CaseIterable, Identifiable {
 
     private func load() {
         guard !loaded else { return }
-        let settings = AISettingsStore.load()
+        let storedSettings = AISettingsStore.load()
+        let settings: AISettings
+        if freeProviderChoices.contains(storedSettings.provider) {
+            settings = storedSettings
+        } else {
+            // AI Settings is free-only now: migrate a saved paid primary provider
+            // to a free provider that has a saved key, or Google Gemini.
+            let accounts = AITokenStore.accountsWithTokens()
+            let freeWithKey = freeProviderChoices.first { $0 != .custom && $0.supportsFreeTierFallback && accounts.contains($0.rawValue) }
+            let migrated = freeWithKey ?? .google
+            settings = AISettings(provider: migrated, baseURL: migrated.defaultBaseURL, model: "")
+        }
         provider = settings.provider
         baseURL = settings.baseURL
         model = settings.model
+        freeModelsOnly = true
         appearanceMode = AppearanceStore.load()
         developerName = DeveloperIdentityStore().loadName()
         developerLogoPNG = DeveloperIdentityStore().loadLogoPNG()
@@ -1837,9 +1905,9 @@ enum SettingsTab: String, CaseIterable, Identifiable {
                     modelsError = "\(requestedProvider.rawValue) returned no models."
                     return
                 }
-                let freeSupported = fetched.contains(where: { $0.isFree != nil })
-                let freeActive = freeModelsOnly && freeSupported
-                let pool = freeActive ? fetched.filter { $0.isFree == true } : fetched
+                let freeSupported = requestedProvider == .custom || fetched.contains(where: { $0.isFree != nil })
+                let freeActive = requestedProvider != .custom
+                let pool = requestedProvider == .custom ? fetched : fetched.filter { $0.isFree == true }
                 if pool.isEmpty {
                     if freeActive { modelSelectionNote = "No free models are currently listed by \(requestedProvider.rawValue). Turn off Free models only or reload later." }
                     return
@@ -1871,6 +1939,10 @@ enum SettingsTab: String, CaseIterable, Identifiable {
             return
         }
         if provider != .custom {
+            if let chosen = models.first(where: { $0.id == settings.trimmedModel }), chosen.category == .image {
+                status = SettingsStatus(message: "\(settings.trimmedModel) is an Image model, not a coding/text model. Choose a Code or Other model for AI app creation.", isError: true)
+                return
+            }
             if !provider.modelSupportsChatEndpoint(settings.trimmedModel) {
                 status = SettingsStatus(message: "\(settings.trimmedModel) is not a chat model on \(provider.rawValue) — it does not support /chat/completions. Choose a chat or coding model.", isError: true)
                 return

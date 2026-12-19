@@ -8,7 +8,6 @@ struct FreeRouterView: View {
 
     @State private var freeFirstEnabled = FreeModelRouterStore.freeFirstEnabled
     @State private var crossProviderEnabled = FreeModelRouterStore.crossProviderEnabled
-    @State private var autoPaidEnabled = PaidTierStore.autoAfterFreeEnabled
 
     @State private var loading = false
     @State private var progressText = ""
@@ -179,16 +178,16 @@ struct FreeRouterView: View {
                     .help("Sweep free models from other free-tier providers that have a saved API key when the current provider has no free tokens left.")
                 caption(crossProviderCaption)
 
-                Toggle("Automatically use my paid tiers after all free tokens are used", isOn: $autoPaidEnabled)
-                    .toggleStyle(.switch)
-                    .controlSize(.small)
-                    .onChange(of: autoPaidEnabled) { _, value in
-                        PaidTierStore.setAutoAfterFreeEnabled(value)
+                HStack(alignment: .top, spacing: 7) {
+                    Image(systemName: "lock.shield.fill").foregroundStyle(.orange).appFont(.caption2)
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("Paid models always require approval").appFont(.caption, weight: .semibold)
+                        caption("App creation uses only free providers and free models automatically. When every free model/provider is exhausted, the app asks permission and shows your configured paid tiers in order. A paid selected primary model also requires approval — no paid model is ever called silently.")
                     }
-                    .help("Off: after free tokens are used up the app asks permission and which paid tier to use. On: it automatically continues with the first available configured paid tier below.")
-                caption(autoPaidEnabled
-                        ? "On: when every free model and provider is exhausted, the first available configured paid tier is used automatically (only providers with saved keys)."
-                        : "Off (safer): when free tokens are exhausted the app asks permission and shows your configured paid tiers to choose from.")
+                }
+                .padding(8)
+                .background(Color.orange.opacity(0.06), in: RoundedRectangle(cornerRadius: 9, style: .continuous))
+                .overlay(RoundedRectangle(cornerRadius: 9, style: .continuous).strokeBorder(Color.orange.opacity(0.18)))
 
                 Toggle("Auto-switch through free models on failure", isOn: Binding(
                     get: { FreeModelRouterStore.isEnabled },
@@ -518,7 +517,10 @@ struct FreeRouterView: View {
                 .foregroundStyle(index == 0 ? Color.accentColor : Color.secondary)
                 .frame(width: 26, alignment: .trailing)
             VStack(alignment: .leading, spacing: 1) {
-                Text(item.label).appFont(.caption, weight: .semibold).lineLimit(1)
+                HStack(spacing: 4) {
+                    Text(item.label).appFont(.caption, weight: .semibold).lineLimit(1)
+                    modelCategoryBadge(ModelCatalog.classifyCategory(id: item.model, name: nil, description: nil))
+                }
                 HStack(spacing: 8) {
                     metric("score", String(format: "%.2f", item.score.score))
                     metric("reliability", String(format: "%.2f", item.score.reliability))
@@ -546,6 +548,16 @@ struct FreeRouterView: View {
         .background(Color.primary.opacity(0.028), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
     }
 
+    private func modelCategoryBadge(_ category: ModelCategory) -> some View {
+        let color: Color = category == .code ? Color.accentColor : (category == .image ? Color.purple : Color.secondary)
+        return Text(category.rawValue.uppercased())
+            .font(.system(size: 7.5, weight: .bold))
+            .padding(.horizontal, 4).padding(.vertical, 1)
+            .background(color.opacity(0.14), in: Capsule())
+            .foregroundStyle(color)
+            .help("Model type: \(category.rawValue). Code = coding/text model; Image = image-generation model; Other = general text model.")
+    }
+
     private func metric(_ label: String, _ value: String) -> some View {
         HStack(spacing: 2) {
             Text(label).font(.system(size: 9)).foregroundStyle(.secondary)
@@ -556,7 +568,7 @@ struct FreeRouterView: View {
     private var paidTiersSection: some View {
         card("Paid tiers after free tokens", icon: "creditcard.fill") {
             VStack(alignment: .leading, spacing: 8) {
-                caption("Free models and other providers with free tiers are always tried first. Only when every free model/provider is exhausted does the router use this ordered list — asking you first unless automatic paid fallback is switched on above.")
+                caption("Free models and other providers with free tiers are always tried first. Only when every free model/provider is exhausted does the router ask permission and show this ordered list. Paid models are never used automatically. AI Settings only configures free providers/models; this paid list lives separately.")
                 if paidTiers.isEmpty {
                     Text("No paid tiers configured yet. Without them, after free tokens are used up the agent offers paid models detected from providers with saved keys.")
                         .appFont(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)

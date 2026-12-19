@@ -350,16 +350,9 @@ enum CodingAgent {
                     }
                 }
             }
-            if FreeModelRouterStore.freeFirstEnabled, !selectedModelIsFree(provider: settings.provider, model: settings.trimmedModel, routing: routing) {
-                let original = AgentRoute(provider: settings.provider, model: settings.trimmedModel, baseURL: settings.trimmedBaseURL, token: token, isFree: false)
-                if !result.contains(where: { $0.key == original.key }) {
-                    result.append(original)
-                }
-            }
             let indexedFree = result.enumerated().filter { $0.element.isFree }.map { (element: $0.element, offset: $0.offset) }
             let rankedFree = FreeModelHealthStore.sortCandidates(indexedFree, provider: { $0.element.provider }, model: { $0.element.model }, priority: { $0.offset }).map(\.element)
-            let paidTail = result.filter { !$0.isFree }
-            let ranked = rankedFree + paidTail
+            let ranked = rankedFree
             if !rankedFree.isEmpty, let top = rankedFree.first {
                 let topScore = FreeModelHealthStore.score(provider: top.provider, model: top.model)
                 await onOutput?(String(format: "Router: smart free pool ranked %d free candidate%@ — #1 %@ (score %.2f, reliability %.2f, speed %.2f, headroom %.2f).", rankedFree.count, rankedFree.count == 1 ? "" : "s", top.label, topScore.score, topScore.reliability, topScore.speed, topScore.headroom))
@@ -373,6 +366,7 @@ enum CodingAgent {
             await onOutput?("Router: \(currentLabel) failed — \(failure)")
             let candidates = await prepareCandidates()
             for candidate in candidates {
+                guard candidate.isFree else { continue }
                 if visited.contains(candidate.key) || skipped.contains(candidate.key) { continue }
                 if let block = FreeQuotaStore.exhaustion(provider: candidate.provider, model: candidate.model, isFree: candidate.isFree) {
                     skipped.insert(candidate.key)
@@ -405,19 +399,43 @@ enum CodingAgent {
         }
 
         func offerPaidTier(reason: String) async -> AgentRoute? {
-            guard let paidTierConsent, !paidConsentRequested else { return nil }
-            await onOutput?("Paid tiers: free tiers are unavailable — checking paid models that have saved API keys…")
-            let options = await paidTierOptions(for: settings, token: token, session: session, onOutput: onOutput)
+            guard let paidTierConsent, !paidConsentRequested else {
+                if paidConsentRequested {
+                    await onOutput?("Paid tiers: paid use was already approved once this run — no additional paid model will be tried automatically.")
+                } else {
+                    await onOutput?("Paid tiers: approval is required before using any paid model, but no approval UI is available in this run.")
+                }
+                return nil
+            }
+            await onOutput?("Paid tiers: free tiers are unavailable — checking paid models that have saved API keys (approval is always required)…")
+            var options = await paidTierOptions(for: settings, token: token, session: session, onOutput: onOutput)
+            let selectedIsFree = selectedModelIsFree(provider: settings.provider, model: settings.trimmedModel, routing: routing)
+            if !selectedIsFree {
+                let selectedID = "\(settings.provider.rawValue)|\(settings.trimmedModel.lowercased())"
+                let selectedOption = PaidTierOption(
+                    id: selectedID,
+                    provider: settings.provider,
+                    model: settings.trimmedModel,
+                    baseURL: settings.trimmedBaseURL,
+                    token: token,
+                    note: "Selected primary model (paid — requires your approval)"
+                )
+                if let existing = options.firstIndex(where: { $0.id == selectedID }) {
+                    options[existing] = selectedOption
+                    if existing != 0 {
+                        let item = options.remove(at: existing)
+                        options.insert(item, at: 0)
+                    }
+                } else {
+                    options.insert(selectedOption, at: 0)
+                }
+            }
             guard !options.isEmpty else {
                 await onOutput?("Paid tiers: no paid model is available with the saved API keys.")
                 return nil
             }
             paidConsentRequested = true
-            if PaidTierStore.autoAfterFreeEnabled, !PaidTierStore.load().isEmpty, let first = options.first {
-                await onOutput?("Paid tiers: all free tokens are used — automatically continuing with configured paid tier \(first.label). Turn this off in Free Router to be asked each time.")
-                return AgentRoute(provider: first.provider, model: first.model, baseURL: first.baseURL, token: first.token, isFree: false)
-            }
-            await onOutput?("Paid tiers: asking permission to use a paid tier and which provider/model to continue with…")
+            await onOutput?("Paid tiers: asking permission to use a paid tier and which provider/model to continue with (approval always required)…")
             let prompt = PaidTierPrompt(reason: reason, options: options)
             guard let chosen = await paidTierConsent(prompt) else {
                 await onOutput?("Paid tiers: not allowed — stopping without using paid models.")
@@ -465,17 +483,45 @@ enum CodingAgent {
 
         if routing.isActive, FreeModelRouterStore.freeFirstEnabled, !activeIsFree {
             let paidLabel = "\(settings.provider.rawValue) · \(settings.trimmedModel)"
-            await onOutput?("Router: free-first pool — looking for a free model across providers with saved keys before using \(paidLabel)…")
+            await onOutput?("Router: free-first pool — looking for a free model across providers with saved keys before using paid selected model \(paidLabel)…")
             let pool = await prepareCandidates(forceCrossProvider: true)
-            if let firstFree = pool.first(where: { $0.isFree }) {
-                if !visited.contains(firstFree.key), FreeQuotaStore.exhaustion(provider: firstFree.provider, model: firstFree.model, isFree: true) == nil {
-                    activeSettings = AISettings(provider: firstFree.provider, baseURL: firstFree.baseURL, model: firstFree.model)
-                    activeToken = firstFree.token
-                    activeIsFree = true
-                    await onOutput?("Router: free-first pool selected \(firstFree.label) before paid primary \(paidLabel).")
+            var chosenFree: AgentRoute?
+            for candidate in pool where candidate.isFree {
+                if visited.contains(candidate.key) { continue }
+                if let block = FreeQuotaStore.exhaustion(provider: candidate.provider, model: candidate.model, isFree: true) {
+                    skipped.insert(candidate.key)
+                    await onOutput?("Router: skipping \(candidate.label) — \(block.statusText()).")
+                    continue
                 }
+                chosenFree = candidate
+                break
+            }
+            if let firstFree = chosenFree {
+                activeSettings = AISettings(provider: firstFree.provider, baseURL: firstFree.baseURL, model: firstFree.model)
+                activeToken = firstFree.token
+                activeIsFree = true
+                await onOutput?("Router: free-first pool selected \(firstFree.label) before paid primary \(paidLabel).")
             } else {
-                await onOutput?("Router: no free pool model with free tokens is available right now — using selected model \(paidLabel).")
+                await onOutput?("Router: no free pool model with free tokens is available right now — \(paidLabel) is a paid model and requires approval before use.")
+                if let paid = await offerPaidTier(reason: "No free provider/model with free tokens is available. \(paidLabel) is paid and requires your approval before the app is created.") {
+                    activeSettings = AISettings(provider: paid.provider, baseURL: paid.baseURL, model: paid.model)
+                    activeToken = paid.token
+                    activeIsFree = false
+                    await onOutput?("Router: switching from \(paidLabel) to \(paid.label) (paid, user approved)…")
+                } else {
+                    throw AgentError.http("All free models and fallback providers are out of free tokens. \(paidLabel) is a paid model and was not approved.")
+                }
+            }
+        } else if routing.isActive, !activeIsFree {
+            let paidLabel = "\(settings.provider.rawValue) · \(settings.trimmedModel)"
+            await onOutput?("Router: \(paidLabel) is a paid model — approval is required before use.")
+            if let paid = await offerPaidTier(reason: "\(paidLabel) is a paid model. Only free models are used automatically; approve paid use for this creation.") {
+                activeSettings = AISettings(provider: paid.provider, baseURL: paid.baseURL, model: paid.model)
+                activeToken = paid.token
+                activeIsFree = false
+                await onOutput?("Router: switching from \(paidLabel) to \(paid.label) (paid, user approved)…")
+            } else {
+                throw AgentError.http("All free models and fallback providers are out of free tokens. \(paidLabel) is a paid model and was not approved.")
             }
         }
 

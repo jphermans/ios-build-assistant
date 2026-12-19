@@ -496,6 +496,17 @@ struct QuotaTests {
             }
         }
 
+        // Model purpose labels: Code, Image and Other.
+        do {
+            check(ModelCatalog.classifyCategory(id: "gpt-4.1", name: "GPT-4.1", description: nil) == .code, "coding/text flagship models are labelled Code")
+            check(ModelCatalog.classifyCategory(id: "qwen2.5-coder:32b", name: nil, description: nil) == .code, "coder-tuned models are labelled Code")
+            check(ModelCatalog.classifyCategory(id: "black-forest-labs/flux-1.1-pro", name: nil, description: nil) == .image, "image generation models are labelled Image")
+            check(ModelCatalog.classifyCategory(id: "dall-e-3", name: nil, description: nil) == .image && ModelCatalog.classifyCategory(id: "gemini-2.5-flash-image", name: nil, description: nil) == .image, "image model variants take precedence over chat-family names")
+            check(ModelCatalog.classifyCategory(id: "llama-3.1-8b-instruct", name: nil, description: nil) == .code, "general instruct models are still coding-capable Code models")
+            check(ModelCatalog.classifyCategory(id: "some-random-helper", name: "Mystery", description: nil) == .other, "unrecognized models fall into Other")
+            check(ProviderModel(id: "x", name: nil, isFree: true, category: .image).category == .image && ProviderModel(id: "nilm", name: nil).category == .other, "ProviderModel carries the category with a safe Other default")
+        }
+
         // FreeLLMAPI provider pack + free catalog budget parsing + free-only filtering.
         do {
             check(AIProviderKind.allCases.count >= 90, "all FreeLLMAPI chat providers are included in the provider list")
@@ -604,9 +615,11 @@ struct QuotaTests {
             check(poolLog.contains("recorded success for OpenRouter/z-ai/free-a:free"), "health and estimated token usage are recorded on success")
         }
 
-        // Auto paid fallback uses the first configured paid tier without prompting when explicitly enabled.
+        // Paid models always require approval; even an old auto-paid preference cannot bypass the prompt.
         do {
             FreeQuotaStore.resetAll()
+            FreeModelHealthStore.resetAll()
+            FreeUsageStore.resetAll()
             PaidTierStore.clear()
             PaidTierStore.add(provider: .openRouter, model: "openai/paid-x")
             PaidTierStore.setAutoAfterFreeEnabled(true)
@@ -617,8 +630,9 @@ struct QuotaTests {
             FreeModelRouterStore.saveRoutes(["z-ai/free-a:free"], for: .openRouter)
             recorder.scenario = "providerFallback"
             recorder.chatRequests = []
-            var autoPaidPrompts = 0
-            let autoPaidLog = TestLog()
+            var approvalPrompts = 0
+            var approvalOptions: [PaidTierOption] = []
+            let approvalLog = TestLog()
             let autoPaidSettings = AISettings(provider: .openRouter, baseURL: AIProviderKind.openRouter.defaultBaseURL, model: "z-ai/free-a:free")
             let autoPaidFiles = try await CodingAgent.generate(
                 request: NewProjectRequest(name: "AutoPaid"),
@@ -627,12 +641,54 @@ struct QuotaTests {
                 token: "synthetic-test-key-openrouter",
                 skills: [],
                 session: mockSession,
-                paidTierConsent: { _ in autoPaidPrompts += 1; return nil },
-                onOutput: { line in autoPaidLog.append(line) }
+                paidTierConsent: { prompt in
+                    approvalPrompts += 1
+                    approvalOptions = prompt.options
+                    return prompt.options.first
+                },
+                onOutput: { line in approvalLog.append(line) }
             )
-            check(autoPaidFiles.count == 4 && autoPaidPrompts == 0, "enabled automatic paid fallback continues without asking permission")
-            check(recorder.chatRequests == ["openrouter:z-ai/free-a:free", "openrouter:openai/paid-x"], "automatic paid fallback uses the first configured paid tier after free tokens are exhausted")
-            check(autoPaidLog.contains("automatically continuing with configured paid tier"), "automatic paid-tier switch is logged")
+            check(autoPaidFiles.count == 4 && approvalPrompts == 1, "paid models always require an approval prompt, even when the old auto-paid preference is on")
+            check(approvalOptions.contains(where: { $0.provider == .openRouter && $0.model == "openai/paid-x" }), "paid approval prompt offers the configured paid tier")
+            check(recorder.chatRequests == ["openrouter:z-ai/free-a:free", "openrouter:openai/paid-x"], "paid tier is called only after free tokens are exhausted and the user approves")
+            check(approvalLog.contains("approval always required"), "paid approval requirement is logged")
+            recorder.scenario = "normal"
+        }
+
+        // A paid selected primary model is not silently used: free-first pool runs first, then approval is required.
+        do {
+            FreeQuotaStore.resetAll()
+            FreeModelHealthStore.resetAll()
+            FreeUsageStore.resetAll()
+            PaidTierStore.clear()
+            FreeModelRouterStore.setEnabled(true)
+            FreeModelRouterStore.setCrossProviderEnabled(false)
+            FreeModelRouterStore.setFreeFirstEnabled(true)
+            FreeModelRouterStore.saveRoutes(["z-ai/free-a:free", "google/free-b:free"], for: .openRouter)
+            recorder.scenario = "providerFallback"
+            recorder.chatRequests = []
+            var selectedPrompts = 0
+            var selectedOptions: [PaidTierOption] = []
+            let selectedLog = TestLog()
+            let selectedPaidSettings = AISettings(provider: .openRouter, baseURL: AIProviderKind.openRouter.defaultBaseURL, model: "openai/paid-x")
+            let selectedPaidFiles = try await CodingAgent.generate(
+                request: NewProjectRequest(name: "PaidSelected"),
+                prompt: "Build a tiny test app",
+                settings: selectedPaidSettings,
+                token: "synthetic-test-key-openrouter",
+                skills: [],
+                session: mockSession,
+                paidTierConsent: { prompt in
+                    selectedPrompts += 1
+                    selectedOptions = prompt.options
+                    return prompt.options.first
+                },
+                onOutput: { line in selectedLog.append(line) }
+            )
+            check(selectedPaidFiles.count == 4 && selectedPrompts == 1, "a paid selected primary model requires approval after free models fail")
+            check(selectedOptions.first?.provider == .openRouter && selectedOptions.first?.model == "openai/paid-x" && selectedOptions.first?.note.contains("requires your approval") == true, "paid approval prompt lists the selected paid primary model first with a clear approval note")
+            check(recorder.chatRequests == ["openrouter:z-ai/free-a:free", "openrouter:openai/paid-x"], "paid selected model is only called after every free candidate is exhausted (provider-wide 429 skips other free models) and the user approves")
+            check(selectedLog.contains("approval always required") && selectedLog.contains("(paid, user approved)"), "paid selected-model approval flow is logged")
             recorder.scenario = "normal"
         }
 
