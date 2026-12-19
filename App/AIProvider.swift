@@ -106,11 +106,77 @@ struct AISettings: Codable, Equatable {
     var provider: AIProviderKind = .openAI
     var baseURL: String = AIProviderKind.openAI.defaultBaseURL
     var model: String = AIProviderKind.openAI.defaultModel
+    /// Optional lightweight helper model for <plan> outlines and targeted
+    /// swiftc -parse syntax repairs. All optional so older saved settings decode.
+    var helperProvider: AIProviderKind? = nil
+    var helperModelID: String? = nil
+    var helperBaseURL: String? = nil
+    /// Optional toggle for routing small localized Edit with AI requests to the
+    /// helper model. nil means the default: true when a helper model is set.
+    var routeSmallEditsToHelper: Bool? = nil
 
     static let `default` = AISettings()
 
     var trimmedBaseURL: String { baseURL.trimmingCharacters(in: .whitespacesAndNewlines) }
     var trimmedModel: String { model.trimmingCharacters(in: .whitespacesAndNewlines) }
+    var trimmedHelperModelID: String { (helperModelID ?? "").trimmingCharacters(in: .whitespacesAndNewlines) }
+    var helperConfigured: Bool { helperProvider != nil && !trimmedHelperModelID.isEmpty }
+    var usesHelperForSmallEdits: Bool { routeSmallEditsToHelper ?? true }
+
+    var helperModel: HelperModelConfig? {
+        guard let provider = helperProvider, !trimmedHelperModelID.isEmpty else { return nil }
+        let explicit = (helperBaseURL ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        let base: String
+        if !explicit.isEmpty {
+            base = explicit
+        } else if provider == self.provider {
+            base = trimmedBaseURL
+        } else {
+            base = provider.defaultBaseURL
+        }
+        return HelperModelConfig(provider: provider, model: trimmedHelperModelID, baseURL: base)
+    }
+
+    mutating func setHelper(provider: AIProviderKind, model: String, baseURL: String? = nil) {
+        helperProvider = provider
+        helperModelID = model.trimmingCharacters(in: .whitespacesAndNewlines)
+        helperBaseURL = baseURL?.trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    mutating func clearHelper() {
+        helperProvider = nil
+        helperModelID = nil
+        helperBaseURL = nil
+        routeSmallEditsToHelper = nil
+    }
+
+    /// Validation for the optional Fast Helper Model. A non-custom helper
+    /// provider must have a saved key — or use the primary provider's current
+    /// token when the helper runs on the same provider.
+    func helperValidationError(primaryToken: String) -> String? {
+        guard let helper = helperProvider else {
+            return trimmedHelperModelID.isEmpty ? nil : "Choose a helper provider or press Clear."
+        }
+        if trimmedHelperModelID.isEmpty {
+            return "Enter a helper model ID or press Clear to disable the Fast Helper Model."
+        }
+        let explicitBase = (helperBaseURL ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        let helperBase = explicitBase.isEmpty ? (helper == provider ? trimmedBaseURL : helper.defaultBaseURL) : explicitBase
+        guard let url = URL(string: helperBase), let scheme = url.scheme?.lowercased(),
+              ["http", "https"].contains(scheme), let host = url.host(), !host.isEmpty else {
+            return "Enter a valid http(s) base URL for the helper model."
+        }
+        if helper.requiresKey {
+            let primary = primaryToken.trimmingCharacters(in: .whitespacesAndNewlines)
+            let available = helper == provider && !primary.isEmpty
+                ? primary
+                : (AITokenStore.read(account: helper.rawValue) ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+            if available.isEmpty {
+                return "Save an API key for \(helper.rawValue) before selecting it as the Fast Helper Model."
+            }
+        }
+        return nil
+    }
 
     func validationError(token: String) -> String? {
         if trimmedModel.isEmpty {
@@ -127,6 +193,14 @@ struct AISettings: Codable, Equatable {
         }
         return nil
     }
+}
+
+struct HelperModelConfig: Equatable {
+    let provider: AIProviderKind
+    let model: String
+    let baseURL: String
+
+    var label: String { "\(provider.rawValue)/\(model)" }
 }
 
 enum AISettingsStore {

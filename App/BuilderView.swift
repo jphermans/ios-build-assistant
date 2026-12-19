@@ -879,11 +879,13 @@ import AppKit
             }
             row("Minimum iOS") { TextField("18.0", text: $minimum).accessibilityLabel("Minimum iOS version") }
             Picker("Destination", selection: $target) {
-                Text("iPhone").tag(Destination.phone)
+                Text("iPhone & iPhone Duo").tag(Destination.phone)
                 Text("iPad").tag(Destination.pad)
+                Text("iPhone & iPad").tag(Destination.universal)
                 Text("Simulator").tag(Destination.simulator)
             }
             .pickerStyle(.segmented)
+            .help("iPhone & iPhone Duo builds for all iPhones including iPhone Duo; iPhone & iPad uses the generic iOS destination and lists paired iPhones and iPads for installation; Simulator builds for the Simulator SDK and skips signing.")
         }
     }
 
@@ -945,7 +947,7 @@ import AppKit
     }
 
     private var reviewText: String {
-        var lines = [project?.lastPathComponent ?? "", "Scheme: \(scheme) • \(configuration)", "Destination: \(target.rawValue) • iOS \(minimum)+"]
+        var lines = [project?.lastPathComponent ?? "", "Scheme: \(scheme) • \(configuration)", "Destination: \(target.title) • iOS \(minimum)+"]
         if target != .simulator { lines += ["Signing: \(signing.rawValue) • Export: \(export.rawValue)"] }
         if install, let selected = devices.first(where: { $0.id == device }) { lines += ["Install on: \(selected.label)"] }
         return lines.joined(separator: "\n")

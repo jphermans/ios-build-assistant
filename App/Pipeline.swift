@@ -7,9 +7,34 @@ struct BuildError: LocalizedError {
 }
 
 enum Destination: String, CaseIterable, Identifiable {
-    case phone = "iPhone", pad = "iPad", simulator = "Simulator"
+    case phone = "iPhone"
+    case pad = "iPad"
+    case universal = "iPhone + iPad"
+    case simulator = "Simulator"
+
     var id: String { rawValue }
+
+    /// Label shown in the Destination picker. iPhone covers iPhone and iPhone Duo.
+    var title: String {
+        switch self {
+        case .phone: return "iPhone & iPhone Duo"
+        case .pad: return "iPad"
+        case .universal: return "iPhone & iPad"
+        case .simulator: return "Simulator"
+        }
+    }
+
     var xcode: String { self == .simulator ? "generic/platform=iOS Simulator" : "generic/platform=iOS" }
+
+    /// devicectl hardware deviceType values included for this destination.
+    var deviceTypes: [String] {
+        switch self {
+        case .phone: return ["iPhone"]
+        case .pad: return ["iPad"]
+        case .universal: return ["iPhone", "iPad"]
+        case .simulator: return []
+        }
+    }
 }
 
 enum Signing: String, CaseIterable, Identifiable {
@@ -146,10 +171,10 @@ struct BuildTools {
             let hardware = item["hardwareProperties"] as? [String: Any]
             let connection = item["connectionProperties"] as? [String: Any]
             let details = item["deviceProperties"] as? [String: Any]
-            guard hardware?["reality"] as? String == "physical", hardware?["deviceType"] as? String == target.rawValue,
+            guard hardware?["reality"] as? String == "physical", let deviceType = hardware?["deviceType"] as? String, target.deviceTypes.contains(deviceType),
                   connection?["pairingState"] as? String == "paired", connection?["tunnelState"] as? String != "unavailable",
                   let id = item["identifier"] as? String else { return nil }
-            return TargetDevice(id: id, label: "\(details?["name"] as? String ?? target.rawValue) · \(id.suffix(4))")
+            return TargetDevice(id: id, label: "\(details?["name"] as? String ?? target.title) · \(id.suffix(4))")
         }.sorted { $0.label.localizedStandardCompare($1.label) == .orderedAscending }
     }
 
@@ -329,7 +354,7 @@ struct BuildTools {
         let ipa = try onlyArtifact(in: exports, extension: "ipa")
         log("IPA: \(ipa.path)\n")
         if let id = request.installID {
-            stage("Installing on \(request.target.rawValue)…")
+            stage("Installing on \(request.target.title)…")
             let scratch = try temporaryFolder()
             defer { try? fm.removeItem(at: scratch) }
             try run("/usr/bin/ditto", ["-x", "-k", ipa.path, scratch.path], stage: "Unpack exported IPA")

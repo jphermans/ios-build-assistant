@@ -45,6 +45,7 @@ struct DeveloperIdentityStore {
     static let defaultApplicationSupportFolder = "iOS Build Assistant"
     static let maxLogoDimension: CGFloat = 1024
     static let maxInputBytes = 12 * 1024 * 1024
+    static let aboutScreenInstruction = "Create an About screen with this identity and logo."
 
     let rootDirectory: URL
     let defaults: UserDefaults
@@ -84,6 +85,29 @@ struct DeveloperIdentityStore {
     func saveName(_ name: String) {
         defaults.set(name, forKey: Self.nameKey)
         NotificationCenter.default.post(name: .developerIdentityChanged, object: nil)
+    }
+
+    /// Restores an identity snapshot from a saved/autosaved project draft.
+    /// Empty or missing values never erase the current identity — the developer
+    /// name and logo stay until they are explicitly changed or removed in App
+    /// Settings. Returns true when something was restored.
+    @discardableResult
+    func restoreFromDraft(name: String?, logoPNG: Data?) -> Bool {
+        var changed = false
+        if let name {
+            let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
+            if !trimmed.isEmpty, trimmed != loadName() {
+                saveName(trimmed)
+                changed = true
+            }
+        }
+        if let logoPNG, !logoPNG.isEmpty {
+            let current = loadLogoPNG()
+            if current != logoPNG, (try? setLogo(data: logoPNG)) != nil {
+                changed = true
+            }
+        }
+        return changed
     }
 
     /// Validates, normalizes and stores logo bytes as PNG in Application Support.

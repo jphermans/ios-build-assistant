@@ -58,6 +58,13 @@ struct ProjectAdaptContext {
 struct ProjectRepairContext {
     let diagnostics: String
     let errorCount: Int
+    let referencedFileCount: Int
+
+    init(diagnostics: String, errorCount: Int, referencedFileCount: Int = 1) {
+        self.diagnostics = diagnostics
+        self.errorCount = errorCount
+        self.referencedFileCount = referencedFileCount
+    }
 }
 
 enum CodingAgent {
@@ -119,6 +126,26 @@ enum CodingAgent {
         }
         let mcpContext = await MCPContextProvider.gather(prompt: skillStrippedPrompt, requestName: appName, onOutput: onOutput, session: session)
         let client = AgentClient(session: session)
+        let routing = AgentRoutingPlan.current(for: settings.provider)
+        let helperResolution = HelperModelResolver.resolve(settings: settings, primaryToken: token, routing: routing)
+        let helperRoute = helperResolution.route
+        let isEdit = adaptContext != nil && repairContext == nil
+        let editClassification = isEdit ? HelperTaskRouting.classifyEdit(prompt: effectivePrompt, fileCount: adaptContext?.files.count ?? 0) : nil
+        let smallEdit = isEdit && settings.usesHelperForSmallEdits && (editClassification?.isSmall ?? false)
+        let singleFileRepair = repairContext != nil && (repairContext?.referencedFileCount ?? 0) <= 1
+        var helperPlanText: String?
+        if let helper = helperRoute, adaptContext == nil, repairContext == nil {
+            await onOutput?("Routing: <plan> via Fast Helper (\(helper.provider.rawValue)/\(helper.model))")
+            helperPlanText = await generatePlanWithHelper(helper: helper, request: request, appName: appName, prompt: effectivePrompt, adaptContext: adaptContext, skills: activeSkills, memoryNotes: memoryNotes, session: session, onOutput: onOutput)
+            if let plan = helperPlanText {
+                await onOutput?("Fast Helper plan ready (\(plan.split(whereSeparator: { $0.isNewline }).count) lines).")
+            } else {
+                await onOutput?("Fast Helper plan unavailable — continuing with the primary model without a helper plan.")
+            }
+        } else if settings.helperProvider != nil, adaptContext == nil, repairContext == nil {
+            await onOutput?("Fast Helper model skipped: \(helperResolution.reason ?? "unavailable") — falling back to the primary model for planning.")
+        }
+        let helperPlanSection = helperPlanText.map { "\n\nPlanning outline from the Fast Helper model (follow it where sensible):\n\($0)" } ?? ""
         let systemMessage: AgentMessage
         let userMessage: AgentMessage
         if let adaptContext {
@@ -128,13 +155,43 @@ enum CodingAgent {
             if let repair = repairContext {
                 userMessage = AgentMessage(role: .user, content: "Fix the following Swift compiler errors in the existing \(adaptContext.appName) app. Return only the corrected complete Swift files for the files that must change.\n\nCompiler errors from xcodebuild:\n\(repair.diagnostics)\n\nExisting app source files (relative to the app source root):\n\(sourceText)")
             } else {
-                userMessage = AgentMessage(role: .user, content: "Change request for the existing \(adaptContext.appName) app:\n\(effectivePrompt)\n\nExisting app source files (relative to the app source root):\n\(sourceText)")
+                userMessage = AgentMessage(role: .user, content: "Change request for the existing \(adaptContext.appName) app:\n\(effectivePrompt)\n\nExisting app source files (relative to the app source root):\n\(sourceText)\(helperPlanSection)")
             }
         } else {
             systemMessage = AgentMessage(role: .system, content: systemPrompt(for: request, mcpContext: mcpContext, skills: activeSkills, memoryNotes: memoryNotes, projectMemory: projectMemory))
-            userMessage = AgentMessage(role: .user, content: "App idea:\n\(effectivePrompt)")
+            userMessage = AgentMessage(role: .user, content: "App idea:\n\(effectivePrompt)\(helperPlanSection)")
         }
-        let routing = AgentRoutingPlan.current(for: settings.provider)
+        if isEdit {
+            let primaryKey = "\(settings.provider.rawValue)/\(settings.trimmedModel)"
+            if smallEdit, let helper = helperRoute {
+                await onOutput?("Routing: Small edit via Fast Helper (\(helper.provider.rawValue)/\(helper.model))")
+                if let helperFiles = await attemptHelperTask(helper: helper, messages: [systemMessage, userMessage], appName: appName, adapting: true, session: session, onOutput: onOutput) {
+                    await onOutput?("Fast Helper completed the small edit — \(helperFiles.count) Swift file\(helperFiles.count == 1 ? "" : "s") validated.")
+                    return helperFiles
+                }
+                await onOutput?("Routing: Small edit fallback via Primary (\(primaryKey))")
+            } else if settings.helperProvider != nil, editClassification?.isSmall == true, !settings.usesHelperForSmallEdits {
+                await onOutput?("Routing: Small edit via Primary (\(primaryKey)) — helper routing for small edits is turned off.")
+            } else if settings.helperProvider != nil, editClassification?.isSmall == true, helperRoute == nil {
+                await onOutput?("Routing: Small edit via Primary (\(primaryKey)) — Fast Helper unavailable (\(helperResolution.reason ?? "unavailable")).")
+            } else {
+                await onOutput?("Routing: Complex edit via Primary (\(primaryKey))" + (editClassification.map { " — \($0.reason)" } ?? ""))
+            }
+        } else if isEdit == false, repairContext != nil {
+            let primaryKey = "\(settings.provider.rawValue)/\(settings.trimmedModel)"
+            if singleFileRepair, let helper = helperRoute {
+                await onOutput?("Routing: Single-file repair via Fast Helper (\(helper.provider.rawValue)/\(helper.model))")
+                if let helperFiles = await attemptHelperTask(helper: helper, messages: [systemMessage, userMessage], appName: appName, adapting: true, session: session, onOutput: onOutput) {
+                    await onOutput?("Fast Helper completed the single-file repair — \(helperFiles.count) Swift file\(helperFiles.count == 1 ? "" : "s") validated.")
+                    return helperFiles
+                }
+                await onOutput?("Routing: Single-file repair fallback via Primary (\(primaryKey))")
+            } else {
+                await onOutput?("Routing: \(singleFileRepair ? "Single-file" : "Multi-file") repair via Primary (\(primaryKey))")
+            }
+        } else {
+            await onOutput?("Routing: Code generation via Primary (\(settings.provider.rawValue)/\(settings.trimmedModel))")
+        }
         let savedFallbackProviders = routing.enabled && routing.crossProviderEnabled ? fallbackProviders(excluding: settings.provider) : []
         var activeSettings = settings
         var activeToken = token
@@ -411,7 +468,7 @@ enum CodingAgent {
                     await onOutput?("Agent plan: no <plan> block returned — using the generated files directly.")
                 }
                 do {
-                    let files: [AgentFile]
+                    var files: [AgentFile]
                     if adaptContext != nil {
                         files = try parseAdaptFiles(raw, appName: appName)
                     } else {
@@ -419,9 +476,25 @@ enum CodingAgent {
                     }
                     if let syntaxIssue = await swiftSyntaxIssue(for: files) {
                         await onOutput?("Swift syntax check failed — sending the error back to the model for repair.")
-                        throw AgentError.invalidResponse("Swift syntax check failed: \(syntaxIssue)")
+                        if let helper = helperRoute {
+                            await onOutput?("Routing: swiftc -parse repair via Fast Helper (\(helper.provider.rawValue)/\(helper.model))")
+                            if let repaired = await repairSyntaxWithHelper(helper: helper, files: files, issue: syntaxIssue, appName: appName, session: session, onOutput: onOutput) {
+                                files = repaired
+                                if let remaining = await swiftSyntaxIssue(for: files) {
+                                    await onOutput?("Swift syntax check still failing after Fast Helper repair: \(remaining)")
+                                    throw AgentError.invalidResponse("Swift syntax check failed: \(remaining)")
+                                }
+                                await onOutput?("Swift syntax check passed after Fast Helper repair for \(files.count) files.")
+                            } else {
+                                await onOutput?("Fast Helper syntax repair unavailable — falling back to the primary model for the repair turn.")
+                                throw AgentError.invalidResponse("Swift syntax check failed: \(syntaxIssue)")
+                            }
+                        } else {
+                            throw AgentError.invalidResponse("Swift syntax check failed: \(syntaxIssue)")
+                        }
+                    } else {
+                        await onOutput?("Swift syntax check passed for \(files.count) files.")
                     }
-                    await onOutput?("Swift syntax check passed for \(files.count) files.")
                     await onOutput?(adaptContext == nil ? "Validated \(files.count) Swift files using the scaffold folders:" : "Validated \(files.count) Swift file change\(files.count == 1 ? "" : "s"):")
                     for file in files {
                         let lines = file.contents.split(separator: "\n", omittingEmptySubsequences: false).count
@@ -593,12 +666,7 @@ enum CodingAgent {
     }
 
     private static func selectedModelIsFree(provider: AIProviderKind, model: String, routing: AgentRoutingPlan) -> Bool {
-        let lower = model.lowercased()
-        if provider == .openRouter { return lower.hasSuffix(":free") || lower.contains(":free:") }
-        guard provider.supportsFreeTierFallback else { return lower.contains(":free") }
-        if routing.routerModels.contains(model) { return true }
-        if UserDefaults.standard.bool(forKey: "ai.freeModelsOnly.v1") { return true }
-        return !model.isEmpty && model == provider.defaultModel
+        HelperModelResolver.looksFree(provider: provider, model: model, routing: routing)
     }
 
     private static func isRoutable(_ error: Error) -> Bool {
@@ -690,7 +758,8 @@ enum CodingAgent {
             let path = sourcePath(for: error.relativePath)
             return "- \(path):\(error.line)\(error.column.map { ":\($0)" } ?? ""): error: \(error.message)"
         }.joined(separator: "\n")
-        let repair = ProjectRepairContext(diagnostics: diagnostics, errorCount: errors.count)
+        let uniqueReferenced = Set(errors.map { sourcePath(for: $0.relativePath) })
+        let repair = ProjectRepairContext(diagnostics: diagnostics, errorCount: errors.count, referencedFileCount: uniqueReferenced.count)
         let instruction = "Fix the \(errors.count) Swift compiler error\(errors.count == 1 ? "" : "s") reported by xcodebuild and return only the corrected complete Swift files."
         return try await generate(
             request: request,
@@ -706,6 +775,157 @@ enum CodingAgent {
             paidTierConsent: paidTierConsent,
             onOutput: onOutput
         )
+    }
+
+    // MARK: - Fast Helper Model routing
+
+    /// Runs one complete helper-model task (small edit or single-file repair).
+    /// Validates paths and swiftc -parse before returning files. Any failure —
+    /// including 429/402 quota errors — is recorded and returns nil so the
+    /// caller seamlessly falls back to the primary model / router.
+    private static func attemptHelperTask(
+        helper: HelperModelRoute,
+        messages: [AgentMessage],
+        appName: String,
+        adapting: Bool,
+        session: URLSession?,
+        onOutput: (@MainActor (String) -> Void)?
+    ) async -> [AgentFile]? {
+        let helperSettings = AISettings(provider: helper.provider, baseURL: helper.baseURL, model: helper.model)
+        let started = Date()
+        do {
+            let raw = try await AgentClient(session: session).complete(messages: messages, settings: helperSettings, token: helper.token)
+            let elapsed = Date().timeIntervalSince(started)
+            let sizeKB = Double(raw.utf8.count) / 1024.0
+            await onOutput?(String(format: "Fast Helper responded — %.1f KB in %.1fs. Parsing and validating files…", sizeKB, elapsed))
+            let files: [AgentFile]
+            if adapting {
+                files = try parseAdaptFiles(raw, appName: appName)
+            } else {
+                files = try parseFiles(raw, appName: appName)
+            }
+            if let syntaxIssue = await swiftSyntaxIssue(for: files) {
+                await onOutput?("Fast Helper output failed swiftc -parse: \(syntaxIssue)")
+                throw AgentError.invalidResponse("Swift syntax check failed: \(syntaxIssue)")
+            }
+            FreeQuotaStore.recordSuccess(provider: helper.provider, model: helper.model, isFreeModel: helper.isFree)
+            for file in files {
+                await onOutput?("  • \(file.path) — \(file.contents.split(separator: "\n", omittingEmptySubsequences: false).count) lines")
+            }
+            return files
+        } catch {
+            let message = error.localizedDescription
+            await onOutput?("Fast Helper request failed: \(message)")
+            let exhausted = FreeQuotaStore.recordFailure(error, provider: helper.provider, model: helper.model, isFreeModel: helper.isFree)
+            if let exhausted {
+                await onOutput?("Free quota: \(helper.label) — \(exhausted.detailText()).")
+            }
+            return nil
+        }
+    }
+
+    /// Lightweight planning turn: asks the configured Fast Helper model for a
+    /// short <plan> checklist only. Failures are logged, marked in FreeQuota and
+    /// return nil so the primary model continues without a plan.
+    private static func generatePlanWithHelper(
+        helper: HelperModelRoute,
+        request: NewProjectRequest,
+        appName: String,
+        prompt: String,
+        adaptContext: ProjectAdaptContext?,
+        skills: [AgentSkill],
+        memoryNotes: String,
+        session: URLSession?,
+        onOutput: (@MainActor (String) -> Void)?
+    ) async -> String? {
+        let system = "You are a fast planning helper for a SwiftUI iOS coding agent. Do not write code. Return ONLY a concise <plan>...</plan> block with 3 to 6 short bullet lines covering the screens, models, state and files needed. Keep it brief."
+        var details = "App: \(appName) · bundle: \(request.bundleID) · iOS \(request.minimum) · \(request.devices.rawValue)\nTask: \(adaptContext == nil ? "create a new app" : "edit the existing app")\nRequest: \(prompt)"
+        if let adaptContext {
+            details += "\nExisting files: \(adaptContext.includedFilePaths.prefix(24).joined(separator: ", "))"
+        }
+        if !skills.isEmpty { details += "\nSkills: \(skills.map(\.id).joined(separator: ", "))" }
+        if !memoryNotes.isEmpty { details += "\nNotes: \(memoryNotes.prefix(2000))" }
+        let helperSettings = AISettings(provider: helper.provider, baseURL: helper.baseURL, model: helper.model)
+        do {
+            let raw = try await AgentClient(session: session).complete(
+                messages: [AgentMessage(role: .system, content: system), AgentMessage(role: .user, content: details)],
+                settings: helperSettings,
+                token: helper.token
+            )
+            let plan = extractPlan(from: raw) ?? raw.components(separatedBy: .newlines).compactMap { line -> String? in
+                var cleaned = line.trimmingCharacters(in: .whitespaces)
+                while let first = cleaned.first, "-*•".contains(first) {
+                    cleaned.removeFirst()
+                    cleaned = cleaned.trimmingCharacters(in: .whitespaces)
+                }
+                return cleaned.isEmpty ? nil : String(cleaned.prefix(200))
+            }
+            guard !plan.isEmpty else { throw AgentError.invalidResponse("Fast Helper returned an empty plan.") }
+            FreeQuotaStore.recordSuccess(provider: helper.provider, model: helper.model, isFreeModel: helper.isFree)
+            let lines = plan.prefix(8).map { "- \($0)" }.joined(separator: "\n")
+            return "<plan>\n\(lines)\n</plan>"
+        } catch {
+            let message = error.localizedDescription
+            await onOutput?("Fast Helper request failed: \(message)")
+            let exhausted = FreeQuotaStore.recordFailure(error, provider: helper.provider, model: helper.model, isFreeModel: helper.isFree)
+            if let exhausted {
+                await onOutput?("Free quota: \(helper.label) — \(exhausted.detailText()).")
+            }
+            return nil
+        }
+    }
+
+    /// Targeted swiftc -parse syntax repair turn on the Fast Helper model. Only
+    /// the files referenced by the syntax error (or all files when unavoidable)
+    /// are sent. Returns the merged, syntax-clean file list, or nil to fall back
+    /// to the primary model's correction turn.
+    private static func repairSyntaxWithHelper(
+        helper: HelperModelRoute,
+        files: [AgentFile],
+        issue: String,
+        appName: String,
+        session: URLSession?,
+        onOutput: (@MainActor (String) -> Void)?
+    ) async -> [AgentFile]? {
+        let referenced = files.filter { issue.contains($0.path) }
+        let targetFiles = referenced.isEmpty ? files : referenced
+        let sources = targetFiles.map { "===FILE: \($0.path)===\n\($0.contents)\n===END FILE===" }.joined(separator: "\n\n")
+        let system = "You are a Swift syntax repair helper. Fix ONLY the syntax errors reported by swiftc -parse in the supplied Swift files. Return ONLY the corrected complete Swift files using the exact ===FILE: path=== / ===END FILE=== format. Keep the architecture, features, bundle ID and @main entry point unchanged; do not add or remove files unless required."
+        let user = "swiftc -parse errors:\n\(issue)\n\nSwift files to repair:\n\(sources)"
+        let helperSettings = AISettings(provider: helper.provider, baseURL: helper.baseURL, model: helper.model)
+        do {
+            let raw = try await AgentClient(session: session).complete(
+                messages: [AgentMessage(role: .system, content: system), AgentMessage(role: .user, content: user)],
+                settings: helperSettings,
+                token: helper.token
+            )
+            guard let blocks = parseFileBlocks(raw) ?? parseMarkdownFiles(raw), !blocks.isEmpty else {
+                throw AgentError.invalidResponse("Fast Helper returned no Swift file blocks for syntax repair.")
+            }
+            let validated = try validateAdaptFiles(blocks, appName: appName)
+            var merged = files
+            for file in validated {
+                if let index = merged.firstIndex(where: { $0.path == file.path }) {
+                    merged[index] = file
+                } else {
+                    merged.append(file)
+                }
+            }
+            if let remaining = await swiftSyntaxIssue(for: merged) {
+                await onOutput?("Fast Helper syntax repair did not fix the file: \(remaining)")
+                return nil
+            }
+            FreeQuotaStore.recordSuccess(provider: helper.provider, model: helper.model, isFreeModel: helper.isFree)
+            return merged
+        } catch {
+            let message = error.localizedDescription
+            await onOutput?("Fast Helper syntax repair failed: \(message)")
+            let exhausted = FreeQuotaStore.recordFailure(error, provider: helper.provider, model: helper.model, isFreeModel: helper.isFree)
+            if let exhausted {
+                await onOutput?("Free quota: \(helper.label) — \(exhausted.detailText()).")
+            }
+            return nil
+        }
     }
 
     static func parseFiles(_ raw: String, appName: String) throws -> [AgentFile] {

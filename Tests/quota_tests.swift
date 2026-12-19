@@ -1142,6 +1142,10 @@ struct QuotaTests {
                 check(developerStore.loadLogoPNG() == savedLogo, "developer logo is readable from Application Support")
                 let reopenedStore = DeveloperIdentityStore(rootDirectory: developerRoot, defaults: developerDefaults)
                 check(reopenedStore.loadIdentity() == DeveloperIdentity(name: "JPHsystems Studio", logoPNG: savedLogo), "developer name and logo persist across store instances")
+                let ignoredEmptyDraft = developerStore.restoreFromDraft(name: "", logoPNG: Data())
+                check(!ignoredEmptyDraft && developerStore.loadIdentity() == DeveloperIdentity(name: "JPHsystems Studio", logoPNG: savedLogo), "restoring a draft with empty developer fields never erases the saved identity")
+                let ignoredWhitespaceDraft = developerStore.restoreFromDraft(name: "   ", logoPNG: nil)
+                check(!ignoredWhitespaceDraft && developerStore.loadIdentity() == DeveloperIdentity(name: "JPHsystems Studio", logoPNG: savedLogo), "restoring a draft with missing developer logo preserves the saved logo")
                 let domain = developerDefaults.persistentDomain(forName: developerSuite) ?? [:]
                 check(!domain.values.contains(where: { ($0 as? Data) == savedLogo }) && developerDefaults.data(forKey: "developerLogoPNG") == nil, "developer logo image is not stored in UserDefaults")
                 if let source = CGImageSourceCreateWithData(savedLogo as CFData, nil), let image = CGImageSourceCreateImageAtIndex(source, 0, nil) {
@@ -1255,6 +1259,286 @@ struct QuotaTests {
             check(rejected, "adapt mode rejects unsafe file paths")
         } catch {
             check(false, "adapt validation failed: \(error)")
+        }
+
+        // Fast Helper Model: persistence, classification, <plan>/swiftc -parse/small-edit/single-file repair routing and 429 fallback.
+        do {
+            let helperSettings = AISettings(provider: .openRouter, baseURL: AIProviderKind.openRouter.defaultBaseURL, model: "primary/heavy-model", helperProvider: .groq, helperModelID: "llama-3.3-70b-versatile")
+            check(helperSettings.usesHelperForSmallEdits, "helper small-edit routing defaults to true when a helper model is configured")
+            let encodedHelper = try JSONEncoder().encode(helperSettings)
+            let decodedHelper = try JSONDecoder().decode(AISettings.self, from: encodedHelper)
+            check(decodedHelper.helperProvider == .groq && decodedHelper.helperModelID == "llama-3.3-70b-versatile" && decodedHelper.helperModel?.provider == .groq && decodedHelper.helperModel?.model == "llama-3.3-70b-volatile".replacingOccurrences(of: "volatile", with: "versatile"), "AISettings persists the optional helper provider and helper model ID")
+            var disabledSmallEdits = helperSettings
+            disabledSmallEdits.routeSmallEditsToHelper = false
+            let decodedDisabled = try JSONDecoder().decode(AISettings.self, from: try JSONEncoder().encode(disabledSmallEdits))
+            check(decodedDisabled.routeSmallEditsToHelper == false && !decodedDisabled.usesHelperForSmallEdits, "AISettings persists routeSmallEditsToHelper = false")
+            let legacyData = Data(#"{"provider":"OpenAI","baseURL":"https://api.openai.com/v1","model":"gpt-4o-mini"}"#.utf8)
+            let legacyDecoded = try JSONDecoder().decode(AISettings.self, from: legacyData)
+            check(legacyDecoded.helperProvider == nil && legacyDecoded.helperModelID == nil && !legacyDecoded.helperConfigured && legacyDecoded.usesHelperForSmallEdits, "older AISettings JSON without helper fields decodes with helper off")
+            var aboutDraft = ProjectDraft(name: "AboutApp", organization: "com.example", minimum: "18.0", devices: .phone, destinationPath: "/tmp", useDeveloperIdentityInAbout: true)
+            let aboutDecoded = try ProjectDraft.decode(Data(try aboutDraft.encoded()))
+            check(aboutDecoded.useDeveloperIdentityInAbout == true, "project draft persists the developer identity About-screen checkbox")
+            aboutDraft.useDeveloperIdentityInAbout = nil
+            let legacyAbout = try ProjectDraft.decode(Data(try aboutDraft.encoded()))
+            check(legacyAbout.useDeveloperIdentityInAbout == nil, "older project drafts without the About-screen checkbox decode with it off")
+            check(DeveloperIdentityStore.aboutScreenInstruction == "Create an About screen with this identity and logo.", "developer About-screen prompt instruction is exact")
+            let previousSettings = AISettingsStore.load()
+            AISettingsStore.save(helperSettings)
+            let storedHelper = AISettingsStore.load()
+            check(storedHelper.helperProvider == .groq && storedHelper.helperModelID == "llama-3.3-70b-versatile", "AISettingsStore round-trips the helper model in non-secret settings JSON")
+            AISettingsStore.save(previousSettings)
+            var customHelper = AISettings(provider: .openAI, baseURL: AIProviderKind.openAI.defaultBaseURL, model: "gpt-4o")
+            customHelper.setHelper(provider: .custom, model: "qwen2.5-coder", baseURL: "http://localhost:11434/v1")
+            check(customHelper.helperValidationError(primaryToken: "") == nil, "keyless custom endpoint is accepted as a Fast Helper Model")
+            customHelper.setHelper(provider: .custom, model: "qwen2.5-coder", baseURL: "not-a-url")
+            check(customHelper.helperValidationError(primaryToken: "") != nil, "invalid helper base URL is rejected")
+            var missingHelperModel = AISettings(provider: .openAI, baseURL: AIProviderKind.openAI.defaultBaseURL, model: "gpt-4o")
+            missingHelperModel.helperProvider = .groq
+            missingHelperModel.helperModelID = ""
+            check(missingHelperModel.helperValidationError(primaryToken: "synthetic") != nil, "helper provider without a model ID is rejected")
+            let sameProviderHelper = AISettings(provider: .groq, baseURL: AIProviderKind.groq.defaultBaseURL, model: "primary", helperProvider: .groq, helperModelID: AIProviderKind.groq.defaultModel)
+            check(sameProviderHelper.helperValidationError(primaryToken: "synthetic-same-provider-key") == nil, "helper on the primary provider uses the primary key")
+        } catch {
+            check(false, "helper persistence test failed: \(error)")
+        }
+        do {
+            let smallColor = HelperTaskRouting.classifyEdit(prompt: "Change the text color to blue", fileCount: 4)
+            let smallCopy = HelperTaskRouting.classifyEdit(prompt: "Rename the title to Daily Planner and adjust the subtitle text", fileCount: 4)
+            let complexScreen = HelperTaskRouting.classifyEdit(prompt: "Add a new screen with SwiftData and navigation for tasks", fileCount: 4)
+            let complexLeaderboard = HelperTaskRouting.classifyEdit(prompt: "Add a Leaderboard", fileCount: 4)
+            let longPrompt = HelperTaskRouting.classifyEdit(prompt: String(repeating: "Adjust the spacing and typography details. ", count: 6), fileCount: 5)
+            let twoFilesLong = HelperTaskRouting.classifyEdit(prompt: String(repeating: "Adjust the spacing and typography details. ", count: 4), fileCount: 2)
+            check(smallColor.isSmall && smallCopy.isSmall, "short localized UI, color and text edits are classified as small for the Fast Helper")
+            check(!complexScreen.isSmall && !complexLeaderboard.isSmall, "multi-screen, database, SwiftData, navigation and architecture edits stay on the primary model")
+            check(!longPrompt.isSmall, "long broad edit prompts stay on the primary model")
+            check(twoFilesLong.isSmall, "edits targeting at most two Swift files can use the Fast Helper")
+        }
+
+        do {
+            let wasRouterEnabled = FreeModelRouterStore.isEnabled
+            FreeModelRouterStore.setEnabled(false)
+            FreeQuotaStore.resetAll()
+            defer { FreeModelRouterStore.setEnabled(wasRouterEnabled); FreeQuotaStore.resetAll() }
+            let helperModel = AIProviderKind.groq.defaultModel
+            let primaryModel = "groq-primary-heavy"
+            let helperSettings = AISettings(provider: .groq, baseURL: AIProviderKind.groq.defaultBaseURL, model: primaryModel, helperProvider: .groq, helperModelID: helperModel)
+            let editContext = ProjectAdaptContext(
+                appName: "HelperFixture",
+                bundleID: "com.example.HelperFixture",
+                minimum: "18.0",
+                devices: "iPhone",
+                files: [AgentFile(path: "App/ContentView.swift", contents: "import SwiftUI\nstruct ContentView: View { var body: some View { Text(\"Old\") } }")]
+            )
+            let helperConfig = URLSessionConfiguration.ephemeral
+            helperConfig.protocolClasses = [MockURLProtocol.self]
+            let helperSession = URLSession(configuration: helperConfig)
+            let fourFilesPrimary = """
+            ===FILE: App/ContentView.swift===
+            import SwiftUI
+            struct ContentView: View { var body: some View { Text("New") }
+            ===END FILE===
+
+            ===FILE: Models/Item.swift===
+            import Foundation
+            struct Item: Identifiable { let id = UUID(); let title: String }
+            ===END FILE===
+
+            ===FILE: Views/RowView.swift===
+            import SwiftUI
+            struct RowView: View { var body: some View { Text("Row") } }
+            ===END FILE===
+
+            ===FILE: Components/BadgeView.swift===
+            import SwiftUI
+            struct BadgeView: View { var body: some View { Text("Badge") } }
+            ===END FILE===
+            """
+            let repairedContent = "===FILE: App/ContentView.swift===\nimport SwiftUI\nstruct ContentView: View { var body: some View { Text(\"New\") } }\n===END FILE==="
+
+            // 1) Create with AI: <plan> and swiftc -parse repair use Fast Helper; 4-file generation uses Primary.
+            var seenModels: [String] = []
+            var helperPlanCalls = 0
+            var helperRepairCalls = 0
+            var primaryCalls = 0
+            MockURLProtocol.handler = { request in
+                let body = String(decoding: MockURLProtocol.body(of: request) ?? Data(), as: UTF8.self)
+                let json = (try? JSONSerialization.jsonObject(with: Data(body.utf8))) as? [String: Any] ?? [:]
+                let model = (json["model"] as? String) ?? ""
+                let messages = (json["messages"] as? [[String: Any]] ?? []).compactMap { $0["content"] as? String }.joined(separator: "\n")
+                if !model.isEmpty { seenModels.append(model) }
+                var content = "Unexpected model request"
+                if model == helperModel {
+                    if messages.contains("planning helper") {
+                        helperPlanCalls += 1
+                        content = "<plan>\n- Update ContentView text\n- Keep the layout unchanged\n</plan>"
+                    } else if messages.contains("Swift syntax repair helper") {
+                        helperRepairCalls += 1
+                        content = repairedContent
+                    }
+                } else if model == primaryModel {
+                    primaryCalls += 1
+                    content = fourFilesPrimary
+                }
+                let data = try! JSONSerialization.data(withJSONObject: ["choices": [["message": ["content": content]]]])
+                let response = HTTPURLResponse(url: request.url!, statusCode: 200, httpVersion: nil, headerFields: ["Content-Type": "application/json"])!
+                return (response, data)
+            }
+            let planLog = TestLog()
+            let createdFiles = try await CodingAgent.generate(
+                request: NewProjectRequest(name: "HelperFixture"),
+                prompt: "Build a simple notes app with a list",
+                settings: helperSettings,
+                token: "synthetic-groq-key",
+                skills: [],
+                session: helperSession,
+                onOutput: { line in planLog.append(line) }
+            )
+            check(helperPlanCalls == 1 && helperRepairCalls == 1 && primaryCalls == 1, "Fast Helper handles <plan> and swiftc -parse repair while the primary model handles multi-file generation")
+            check(createdFiles.count == 4 && createdFiles.first(where: { $0.path == "App/ContentView.swift" })?.contents.contains("New") == true, "files repaired by the Fast Helper are merged and returned")
+            check(planLog.contains("Routing: <plan> via Fast Helper (Groq/\(helperModel))"), "Live log shows <plan> routing to the Fast Helper model")
+            check(planLog.contains("Routing: Code generation via Primary (Groq/\(primaryModel))"), "Live log shows code generation routing to the Primary model")
+            check(planLog.contains("Routing: swiftc -parse repair via Fast Helper (Groq/\(helperModel))"), "Live log shows swiftc -parse repair routing to the Fast Helper model")
+
+            // 2) Small Edit with AI goes to Fast Helper only; complex edit stays on Primary.
+            var smallHelperCalls = 0
+            var smallPrimaryCalls = 0
+            MockURLProtocol.handler = { request in
+                let body = String(decoding: MockURLProtocol.body(of: request) ?? Data(), as: UTF8.self)
+                let json = (try? JSONSerialization.jsonObject(with: Data(body.utf8))) as? [String: Any] ?? [:]
+                let model = (json["model"] as? String) ?? ""
+                var content = "Unexpected model request"
+                if model == helperModel {
+                    smallHelperCalls += 1
+                    content = "===FILE: App/ContentView.swift===\nimport SwiftUI\nstruct ContentView: View { var body: some View { Text(\"Blue\") } }\n===END FILE==="
+                } else if model == primaryModel {
+                    smallPrimaryCalls += 1
+                }
+                let data = try! JSONSerialization.data(withJSONObject: ["choices": [["message": ["content": content]]]])
+                let response = HTTPURLResponse(url: request.url!, statusCode: 200, httpVersion: nil, headerFields: ["Content-Type": "application/json"])!
+                return (response, data)
+            }
+            let smallLog = TestLog()
+            let smallFiles = try await CodingAgent.generate(
+                request: NewProjectRequest(name: "HelperFixture"),
+                prompt: "Change the text color to blue",
+                settings: helperSettings,
+                token: "synthetic-groq-key",
+                skills: [],
+                session: helperSession,
+                adaptContext: editContext,
+                onOutput: { line in smallLog.append(line) }
+            )
+            check(smallHelperCalls == 1 && smallPrimaryCalls == 0, "small localized Edit with AI is routed to the Fast Helper model only")
+            check(smallFiles.count == 1 && smallFiles[0].contents.contains("Blue"), "small edit result comes from the Fast Helper model")
+            check(smallLog.contains("Routing: Small edit via Fast Helper (Groq/\(helperModel))"), "Live log shows Small edit routing to the Fast Helper model")
+
+            var complexHelperCalls = 0
+            var complexPrimaryCalls = 0
+            MockURLProtocol.handler = { request in
+                let body = String(decoding: MockURLProtocol.body(of: request) ?? Data(), as: UTF8.self)
+                let json = (try? JSONSerialization.jsonObject(with: Data(body.utf8))) as? [String: Any] ?? [:]
+                let model = (json["model"] as? String) ?? ""
+                var content = "Unexpected model request"
+                if model == helperModel {
+                    complexHelperCalls += 1
+                } else if model == primaryModel {
+                    complexPrimaryCalls += 1
+                    content = "===FILE: App/ContentView.swift===\nimport SwiftUI\nstruct ContentView: View { var body: some View { Text(\"Screen\") } }\n===END FILE==="
+                }
+                let data = try! JSONSerialization.data(withJSONObject: ["choices": [["message": ["content": content]]]])
+                let response = HTTPURLResponse(url: request.url!, statusCode: 200, httpVersion: nil, headerFields: ["Content-Type": "application/json"])!
+                return (response, data)
+            }
+            let complexLog = TestLog()
+            _ = try await CodingAgent.generate(
+                request: NewProjectRequest(name: "HelperFixture"),
+                prompt: "Add a new screen with SwiftData and navigation for tasks",
+                settings: helperSettings,
+                token: "synthetic-groq-key",
+                skills: [],
+                session: helperSession,
+                adaptContext: editContext,
+                onOutput: { line in complexLog.append(line) }
+            )
+            check(complexHelperCalls == 0 && complexPrimaryCalls == 1, "complex multi-screen or SwiftData Edit with AI stays on the Primary model")
+            check(complexLog.contains("Routing: Complex edit via Primary (Groq/\(primaryModel))"), "Live log shows Complex edit routing to the Primary model")
+
+            // 3) Single-file Fix with AI compiler repair goes to Fast Helper.
+            var repairHelperCalls = 0
+            var repairPrimaryCalls = 0
+            MockURLProtocol.handler = { request in
+                let body = String(decoding: MockURLProtocol.body(of: request) ?? Data(), as: UTF8.self)
+                let json = (try? JSONSerialization.jsonObject(with: Data(body.utf8))) as? [String: Any] ?? [:]
+                let model = (json["model"] as? String) ?? ""
+                var content = "Unexpected model request"
+                if model == helperModel {
+                    repairHelperCalls += 1
+                    content = "===FILE: App/ContentView.swift===\nimport SwiftUI\nstruct ContentView: View { var body: some View { Text(\"Fixed\") } }\n===END FILE==="
+                } else if model == primaryModel {
+                    repairPrimaryCalls += 1
+                }
+                let data = try! JSONSerialization.data(withJSONObject: ["choices": [["message": ["content": content]]]])
+                let response = HTTPURLResponse(url: request.url!, statusCode: 200, httpVersion: nil, headerFields: ["Content-Type": "application/json"])!
+                return (response, data)
+            }
+            let singleError = [BuildCompilerError(filePath: "/tmp/HelperFixture/HelperFixture/App/ContentView.swift", relativePath: "HelperFixture/App/ContentView.swift", line: 2, column: 9, message: "cannot find 'Old' in scope")]
+            let singleLog = TestLog()
+            let repairedSingle = try await CodingAgent.repairBuildErrors(
+                request: NewProjectRequest(name: "HelperFixture"),
+                adaptContext: editContext,
+                errors: singleError,
+                settings: helperSettings,
+                token: "synthetic-groq-key",
+                skills: [],
+                session: helperSession,
+                onOutput: { line in singleLog.append(line) }
+            )
+            check(repairHelperCalls == 1 && repairPrimaryCalls == 0, "single-file Fix with AI compiler repairs route to the Fast Helper model")
+            check(repairedSingle.count == 1 && repairedSingle[0].contents.contains("Fixed"), "single-file repair result comes from the Fast Helper model")
+            check(singleLog.contains("Routing: Single-file repair via Fast Helper (Groq/\(helperModel))"), "Live log shows single-file repair routing to the Fast Helper model")
+
+            // 4) Helper 429 on a small edit: mark quota and fall back seamlessly to Primary.
+            FreeQuotaStore.resetAll()
+            var fallbackHelperCalls = 0
+            var fallbackPrimaryCalls = 0
+            MockURLProtocol.handler = { request in
+                let body = String(decoding: MockURLProtocol.body(of: request) ?? Data(), as: UTF8.self)
+                let json = (try? JSONSerialization.jsonObject(with: Data(body.utf8))) as? [String: Any] ?? [:]
+                let model = (json["model"] as? String) ?? ""
+                var statusCode = 200
+                var payload: [String: Any]
+                if model == helperModel {
+                    fallbackHelperCalls += 1
+                    statusCode = 429
+                    payload = ["error": ["message": "Rate limit exceeded: free tokens exhausted for helper"]]
+                } else if model == primaryModel {
+                    fallbackPrimaryCalls += 1
+                    payload = ["choices": [["message": ["content": "===FILE: App/ContentView.swift===\nimport SwiftUI\nstruct ContentView: View { var body: some View { Text(\"Fallback\") } }\n===END FILE==="]]]]
+                } else {
+                    payload = ["choices": [["message": ["content": "Unexpected model request"]]]]
+                }
+                let data = try! JSONSerialization.data(withJSONObject: payload)
+                let response = HTTPURLResponse(url: request.url!, statusCode: statusCode, httpVersion: nil, headerFields: ["Content-Type": "application/json"])!
+                return (response, data)
+            }
+            let fallbackLog = TestLog()
+            let fallbackFiles = try await CodingAgent.generate(
+                request: NewProjectRequest(name: "HelperFixture"),
+                prompt: "Change the text color to green",
+                settings: helperSettings,
+                token: "synthetic-groq-key",
+                skills: [],
+                session: helperSession,
+                adaptContext: editContext,
+                onOutput: { line in fallbackLog.append(line) }
+            )
+            check(fallbackHelperCalls == 1 && fallbackPrimaryCalls == 1, "when the Fast Helper is rate-limited the small edit falls back to the primary model without failing")
+            check(fallbackFiles.count == 1 && fallbackFiles[0].contents.contains("Fallback"), "fallback to the primary model returns usable edited files")
+            check(FreeQuotaStore.exhaustion(provider: .groq, model: helperModel, isFree: true) != nil, "a 429 from the Fast Helper is recorded in FreeQuota")
+            check(fallbackLog.contains("Fast Helper request failed"), "a Fast Helper failure is logged in Live agent output")
+            check(fallbackLog.contains("Routing: Small edit fallback via Primary (Groq/\(primaryModel))"), "fallback log shows the small edit falling back to the Primary model")
+        } catch {
+            check(false, "helper routing test failed: \(error)")
         }
 
         // Fix with AI: xcodebuild compiler error parsing, path filtering, dedupe, mock repair turn and backup restoration.

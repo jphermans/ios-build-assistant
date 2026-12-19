@@ -89,3 +89,88 @@ struct AgentRoutingPlan {
 
     var isActive: Bool { enabled }
 }
+
+
+/// Resolved runtime route for the optional Fast Helper Model (planning and
+/// swiftc -parse syntax repairs).
+struct HelperModelRoute: Equatable {
+    let provider: AIProviderKind
+    let model: String
+    let baseURL: String
+    let token: String
+    let isFree: Bool
+
+    var key: String { "\(provider.rawValue)|\(model.lowercased())" }
+    var label: String { "\(provider.rawValue)/\(model)" }
+}
+
+enum HelperModelResolver {
+    /// Mirrors the coding agent's free-model heuristic so quota marks and
+    /// provider-wide free-pool exhaustion apply to the helper as well.
+    static func looksFree(provider: AIProviderKind, model: String, routing: AgentRoutingPlan) -> Bool {
+        let lower = model.lowercased()
+        if provider == .openRouter { return lower.hasSuffix(":free") || lower.contains(":free:") }
+        guard provider.supportsFreeTierFallback else { return lower.contains(":free") }
+        if routing.routerModels.contains(model) { return true }
+        if UserDefaults.standard.bool(forKey: "ai.freeModelsOnly.v1") { return true }
+        return !model.isEmpty && model == provider.defaultModel
+    }
+
+    /// Resolves the configured helper model against saved API keys (or a
+    /// keyless custom endpoint) and the FreeQuota ledger. Returns nil with a
+    /// human-readable reason when the helper cannot be used; callers must fall
+    /// back to the primary model/router without failing the run.
+    static func resolve(settings: AISettings, primaryToken: String, routing: AgentRoutingPlan? = nil) -> (route: HelperModelRoute?, reason: String?) {
+        guard let helper = settings.helperModel else { return (nil, "not configured") }
+        let plan = routing ?? AgentRoutingPlan.current(for: settings.provider)
+        let primary = primaryToken.trimmingCharacters(in: .whitespacesAndNewlines)
+        let saved = (AITokenStore.read(account: helper.provider.rawValue) ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        let token = (helper.provider == settings.provider && !primary.isEmpty) ? primary : saved
+        if helper.provider.requiresKey && token.isEmpty {
+            return (nil, "no saved API key for \(helper.provider.rawValue)")
+        }
+        let isFree = looksFree(provider: helper.provider, model: helper.model, routing: plan)
+        if let block = FreeQuotaStore.exhaustion(provider: helper.provider, model: helper.model, isFree: isFree) {
+            return (nil, "marked \(block.statusText()) for \(helper.label)")
+        }
+        let route = HelperModelRoute(provider: helper.provider, model: helper.model, baseURL: helper.baseURL, token: token, isFree: isFree)
+        return (route, nil)
+    }
+}
+
+
+/// Lightweight task classification for Fast/Heavy routing. Small localized
+/// Edit with AI requests can run on the Fast Helper model; full generation and
+/// complex/multi-file edits stay on the primary model and router.
+enum HelperTaskRouting {
+    struct EditClassification: Equatable {
+        let isSmall: Bool
+        let reason: String
+    }
+
+    static let complexKeywords: [String] = [
+        "new screen", "new view", "new page", "new feature", "add a screen", "add a view", "add a page",
+        "navigation", "navigator", "database", "swiftdata", "core data", "coredata", "persistence",
+        "architect", "refactor", "rewrite", "restructure", "multi-file", "multiple screens", "multi screen",
+        "full app", "leaderboard", "authentication", "login", "networking", "backend", "viewmodel",
+        "state management", "add a tab", "tab bar", "onboarding", "api integration"
+    ]
+
+    /// Classifies an Edit with AI request as small when it is a short/localized
+    /// request without multi-screen or architecture keywords, or when it targets
+    /// at most two small Swift files.
+    static func classifyEdit(prompt: String, fileCount: Int) -> EditClassification {
+        let trimmed = prompt.trimmingCharacters(in: .whitespacesAndNewlines)
+        let lower = trimmed.lowercased()
+        if let hit = complexKeywords.first(where: { lower.contains($0) }) {
+            return EditClassification(isSmall: false, reason: "request mentions '\(hit)' — complex/multi-file edit stays on the primary model")
+        }
+        if trimmed.count <= 180 {
+            return EditClassification(isSmall: true, reason: "short localized request (\(trimmed.count) characters) can use the Fast Helper")
+        }
+        if fileCount <= 2 && trimmed.count <= 260 {
+            return EditClassification(isSmall: true, reason: "targets at most two Swift files — localized edit can use the Fast Helper")
+        }
+        return EditClassification(isSmall: false, reason: "long or broad request (\(trimmed.count) characters) stays on the primary model")
+    }
+}

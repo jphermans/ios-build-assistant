@@ -129,6 +129,13 @@ struct ProjectAdapter {
         )
     }
 
+    /// Classification used by Fast/Heavy routing for Edit with AI requests on
+    /// an already loaded project. Short localized tweaks can use the helper
+    /// model; multi-screen or architecture edits stay on the primary model.
+    static func editRoutingClassification(prompt: String, for project: AdaptableProject) -> HelperTaskRouting.EditClassification {
+        HelperTaskRouting.classifyEdit(prompt: prompt, fileCount: project.swiftFiles.count)
+    }
+
     /// Validates and writes the returned Swift files (complete files, not diffs)
     /// and optionally replaces AppIcon-1024.png. Existing files are snapshotted
     /// in Application Support/Backups/<project-hash>/<timestamp>/ first so the

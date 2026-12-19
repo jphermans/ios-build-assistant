@@ -53,11 +53,20 @@ enum SettingsTab: String, CaseIterable, Identifiable {
     @State private var paidTierLoadingModels = false
     @State private var paidTierModelsError: String?
     @State private var paidTierModelLoadID = UUID()
+    @State private var helperProvider: AIProviderKind?
+    @State private var helperBaseURL = ""
+    @State private var helperModelID = ""
+    @State private var helperModels: [ProviderModel] = []
+    @State private var helperLoadingModels = false
+    @State private var helperModelsError: String?
+    @State private var helperModelLoadID = UUID()
+    @State private var routeSmallEditsToHelper = true
     @State private var agentMemoryNotes = ""
     @State private var agentMemoryRuns: [AgentMemoryEntry] = []
     @State private var developerName = DeveloperIdentityStore().loadName()
     @State private var developerLogoPNG: Data? = DeveloperIdentityStore().loadLogoPNG()
     @State private var showMoreOptions = false
+    @State private var confirmCleanProjectData = false
 
     private static let freeModelsKey = "ai.freeModelsOnly.v1"
 
@@ -79,7 +88,13 @@ enum SettingsTab: String, CaseIterable, Identifiable {
     }
 
     private var currentSettings: AISettings {
-        AISettings(provider: provider, baseURL: baseURL.trimmingCharacters(in: .whitespacesAndNewlines), model: model.trimmingCharacters(in: .whitespacesAndNewlines))
+        var settings = AISettings(provider: provider, baseURL: baseURL.trimmingCharacters(in: .whitespacesAndNewlines), model: model.trimmingCharacters(in: .whitespacesAndNewlines))
+        settings.helperProvider = helperProvider
+        settings.helperModelID = helperProvider == nil ? nil : helperModelID.trimmingCharacters(in: .whitespacesAndNewlines)
+        let explicitBase = helperBaseURL.trimmingCharacters(in: .whitespacesAndNewlines)
+        settings.helperBaseURL = helperProvider == nil ? nil : (explicitBase.isEmpty ? nil : explicitBase)
+        settings.routeSmallEditsToHelper = routeSmallEditsToHelper
+        return settings
     }
 
     private var trimmedKey: String { apiKey.trimmingCharacters(in: .whitespacesAndNewlines) }
@@ -110,6 +125,7 @@ enum SettingsTab: String, CaseIterable, Identifiable {
                         moreOptionsPanel
                     } else if selectedTab == .ai {
                         providerPanel
+                        helperModelPanel
                         keyPanel
                         paidTiersPanel
                         agentMemoryPanel
@@ -129,6 +145,17 @@ enum SettingsTab: String, CaseIterable, Identifiable {
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background(canvas)
+        .alert("Clean project data?", isPresented: $confirmCleanProjectData) {
+            Button("Cancel", role: .cancel) {}
+            Button("Clean Project Data", role: .destructive) {
+                ProjectDataCleaner.cleanProjectData { line in
+                    status = SettingsStatus(message: line, isError: false)
+                }
+                status = SettingsStatus(message: "Project data cleaned — autosave, saved app icons and AI edit backups cleared. App, AI, router and developer settings were kept.", isError: false)
+            }
+        } message: {
+            Text("Clears the New Project autosave, saved app icons and AI edit/fix backups so you can start completely fresh. App Settings, AI Settings, tokens, router/helper configuration, developer identity, Skills and MCP settings are kept.")
+        }
         .task { load() }
         .onReceive(NotificationCenter.default.publisher(for: .freeQuotaChanged)) { _ in
             quotaRevision += 1
@@ -140,7 +167,9 @@ enum SettingsTab: String, CaseIterable, Identifiable {
         }
         .onChange(of: selectedTab) { _, newTab in
             status = nil
-            guard newTab == .ai, loaded, !modelsLoadedOnce, !loadingModels else { return }
+            guard newTab == .ai, loaded else { return }
+            if let hp = helperProvider, helperModels.isEmpty, !helperLoadingModels { loadHelperModels(for: hp) }
+            guard !modelsLoadedOnce, !loadingModels else { return }
             loadModels(settings: currentSettings, token: trimmedKey, current: model)
         }
         .onChange(of: trimmedKey) { _, newKey in
@@ -360,13 +389,24 @@ enum SettingsTab: String, CaseIterable, Identifiable {
 
     private var resetPanel: some View {
         panel("Reset", icon: "arrow.counterclockwise") {
-            HStack(spacing: 12) {
-                Button("Reset App Settings") { resetAppSettings() }
-                Text("Appearance, fonts and build behavior only. Developer identity and AI settings are kept.")
-                    .appFont(.caption)
-                    .foregroundStyle(.secondary)
-                    .fixedSize(horizontal: false, vertical: true)
-                Spacer(minLength: 0)
+            VStack(alignment: .leading, spacing: 10) {
+                HStack(spacing: 12) {
+                    Button("Reset App Settings") { resetAppSettings() }
+                    Text("Appearance, fonts and build behavior only. Developer identity and AI settings are kept.")
+                        .appFont(.caption)
+                        .foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                    Spacer(minLength: 0)
+                }
+                HStack(spacing: 12) {
+                    Button("Clean Project Data…") { confirmCleanProjectData = true }
+                        .help("Clear the New Project autosave, saved app icons and AI edit/fix backups so you can start completely fresh.")
+                    Text("Clears the New Project autosave, saved app icons and AI edit/fix backups only. App Settings, AI Settings, tokens, router/helper configuration, developer identity, Skills and MCP settings are kept.")
+                        .appFont(.caption)
+                        .foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                    Spacer(minLength: 0)
+                }
             }
         }
     }
@@ -1054,6 +1094,196 @@ enum SettingsTab: String, CaseIterable, Identifiable {
         status = SettingsStatus(message: "Model selected — press Save to store it.", isError: false)
     }
 
+    private var helperProviderChoices: [AIProviderKind] {
+        AIProviderKind.allCases.filter { kind in
+            if kind == .custom { return true }
+            if helperProvider == kind { return true }
+            if AITokenStore.hasToken(account: kind.rawValue) { return true }
+            if kind == provider && !trimmedKey.isEmpty { return true }
+            return false
+        }
+    }
+
+    private var helperProviderBinding: Binding<AIProviderKind?> {
+        Binding(get: { helperProvider }, set: { newValue in
+            helperProvider = newValue
+            helperModelID = ""
+            helperModels = []
+            helperModelsError = nil
+            helperLoadingModels = false
+            guard let newValue else {
+                helperBaseURL = ""
+                return
+            }
+            helperBaseURL = newValue == provider ? baseURL.trimmingCharacters(in: .whitespacesAndNewlines) : newValue.defaultBaseURL
+            loadHelperModels(for: newValue)
+        })
+    }
+
+    private func helperKey(for kind: AIProviderKind) -> String {
+        let stored = (AITokenStore.read(account: kind.rawValue) ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        if kind == provider, !trimmedKey.isEmpty { return trimmedKey }
+        return stored
+    }
+
+    private func helperQuota(for modelID: String) -> QuotaExhaustion? {
+        _ = quotaRevision
+        guard let hp = helperProvider, !modelID.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return nil }
+        let freeHint = helperModels.first(where: { $0.id == modelID })?.isFree
+        return quotaEntry(provider: hp, model: modelID, isFree: freeHint)
+    }
+
+    private var helperModelPanel: some View {
+        panel("Fast Helper Model (optional)", icon: "bolt.fill") {
+            VStack(alignment: .leading, spacing: 9) {
+                Text("Optional lightweight model for the initial <plan> outline and targeted swiftc -parse syntax repair turns. Multi-file SwiftUI code generation stays on the primary model and free-model router. If the helper fails, is out of quota or has no saved key, the agent falls back to the primary model automatically. API keys stay in the protected token file.")
+                    .appFont(.caption)
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+                Toggle("Use helper for small Edit with AI changes", isOn: $routeSmallEditsToHelper)
+                    .toggleStyle(.switch)
+                    .controlSize(.small)
+                    .disabled(helperProvider == nil)
+                    .help("Route short, localized Edit with AI requests (under ~180 characters with no new screen, database, SwiftData or navigation keywords — for example a text, color, copy or single-view tweak) to the helper model. Full app generation and complex multi-file edits stay on the primary model / router.")
+                HStack(spacing: 8) {
+                    Picker("Fast Helper provider", selection: helperProviderBinding) {
+                        Text("Off").tag(AIProviderKind?.none)
+                        ForEach(helperProviderChoices) { kind in
+                            Text(kind.rawValue).tag(Optional(kind))
+                        }
+                    }
+                    .labelsHidden()
+                    .controlSize(.small)
+                    .frame(width: 190)
+                    .accessibilityLabel("Fast Helper provider")
+                    .help("Choose a provider that has a saved API key (or the keyless Custom endpoint). Only <plan> outlines and swiftc -parse syntax repairs use this model.")
+                    TextField("Helper model ID (e.g. a fast free coding model)", text: $helperModelID)
+                        .textFieldStyle(.roundedBorder)
+                        .controlSize(.small)
+                        .disabled(helperProvider == nil)
+                        .accessibilityLabel("Fast Helper model")
+                        .help("The lightweight model that handles <plan> outlines and swiftc -parse syntax repairs. Load models from the helper provider or type an exact model ID.")
+                    if let hp = helperProvider {
+                        Button { loadHelperModels(for: hp) } label: {
+                            Label(helperLoadingModels ? "Loading…" : "Load models", systemImage: "arrow.clockwise")
+                        }
+                        .controlSize(.small)
+                        .disabled(helperLoadingModels)
+                        .help("Fetch the live coding model list from \(hp.rawValue)")
+                        Menu {
+                            if helperModels.isEmpty {
+                                Button("No loaded helper models") {}.disabled(true)
+                            } else {
+                                ForEach(helperModels) { item in
+                                    Button {
+                                        helperModelID = item.id
+                                    } label: {
+                                        Label(item.id, systemImage: quotaEntry(provider: hp, model: item.id, isFree: item.isFree)?.symbolName ?? "plus.circle")
+                                    }
+                                }
+                            }
+                        } label: {
+                            Label("Choose loaded…", systemImage: "list.bullet")
+                        }
+                        .controlSize(.small)
+                        .disabled(helperModels.isEmpty)
+                        .help("Choose from the live loaded coding models for the helper provider")
+                        Button("Clear") { clearHelperModel() }
+                            .controlSize(.small)
+                            .help("Turn the Fast Helper Model off. Press Save to store the change.")
+                    }
+                    Spacer(minLength: 0)
+                }
+                if helperProvider == .custom {
+                    TextField("Helper base URL (OpenAI-compatible endpoint)", text: $helperBaseURL)
+                        .textFieldStyle(.roundedBorder)
+                        .controlSize(.small)
+                        .accessibilityLabel("Fast Helper base URL")
+                        .help("Base URL for the custom helper endpoint; it may be keyless, for example http://localhost:11434/v1.")
+                }
+                if let hp = helperProvider {
+                    HStack(alignment: .top, spacing: 6) {
+                        if let quota = helperQuota(for: helperModelID) {
+                            Image(systemName: quota.symbolName)
+                                .foregroundStyle(quotaColor(quota))
+                                .help(quota.detailText())
+                        }
+                        if helperLoadingModels {
+                            ProgressView().controlSize(.small)
+                            Text("Loading helper models from \(hp.rawValue)…")
+                                .appFont(.caption)
+                                .foregroundStyle(.secondary)
+                        } else if let error = helperModelsError {
+                            Text(error)
+                                .appFont(.caption)
+                                .foregroundStyle(.orange)
+                                .fixedSize(horizontal: false, vertical: true)
+                        } else if helperKey(for: hp).isEmpty && hp.requiresKey {
+                            Text("No API key saved for \(hp.rawValue). Switch the primary Provider above to \(hp.rawValue), save its key, then choose it here.")
+                                .appFont(.caption)
+                                .foregroundStyle(.orange)
+                                .fixedSize(horizontal: false, vertical: true)
+                        } else if !helperModels.isEmpty {
+                            Text("\(helperModels.count) coding model\(helperModels.count == 1 ? "" : "s") loaded from \(hp.rawValue)." + (helperQuota(for: helperModelID) != nil ? " The selected helper has no free tokens left and will be skipped automatically." : ""))
+                                .appFont(.caption)
+                                .foregroundStyle(.secondary)
+                                .fixedSize(horizontal: false, vertical: true)
+                        } else {
+                            Text("Load models to choose a helper model from \(hp.rawValue), or type its model ID. The helper only runs <plan> and swiftc -parse repairs; generation stays on the primary model.")
+                                .appFont(.caption)
+                                .foregroundStyle(.secondary)
+                                .fixedSize(horizontal: false, vertical: true)
+                        }
+                        Spacer(minLength: 0)
+                    }
+                }
+            }
+        }
+    }
+
+    private func loadHelperModels(for kind: AIProviderKind) {
+        helperLoadingModels = true
+        helperModelsError = nil
+        helperModels = []
+        let key = helperKey(for: kind)
+        if kind.requiresKey && key.isEmpty {
+            helperLoadingModels = false
+            helperModelsError = "No API key saved for \(kind.rawValue). Save its key first, then load helper models."
+            return
+        }
+        let explicit = helperBaseURL.trimmingCharacters(in: .whitespacesAndNewlines)
+        let base = explicit.isEmpty ? (kind == provider ? baseURL.trimmingCharacters(in: .whitespacesAndNewlines) : kind.defaultBaseURL) : explicit
+        let requestID = UUID()
+        helperModelLoadID = requestID
+        Task {
+            do {
+                let fetched = try await ModelCatalog.fetchModels(settings: AISettings(provider: kind, baseURL: base, model: ""), token: key)
+                guard helperModelLoadID == requestID else { return }
+                helperModels = fetched
+                helperLoadingModels = false
+                if fetched.isEmpty {
+                    helperModelsError = "\(kind.rawValue) returned no models — you can still type a model ID."
+                }
+            } catch {
+                guard helperModelLoadID == requestID else { return }
+                helperModels = []
+                helperLoadingModels = false
+                helperModelsError = "Could not load helper models from \(kind.rawValue): \(error.localizedDescription)"
+            }
+        }
+    }
+
+    private func clearHelperModel() {
+        helperProvider = nil
+        helperModelID = ""
+        helperBaseURL = ""
+        helperModels = []
+        helperModelsError = nil
+        helperLoadingModels = false
+        routeSmallEditsToHelper = true
+        status = SettingsStatus(message: "Fast Helper Model cleared — press Save to store the change.", isError: false)
+    }
+
     private var paidTiersPanel: some View {
         panel("Paid tiers", icon: "creditcard") {
             VStack(alignment: .leading, spacing: 9) {
@@ -1434,7 +1664,7 @@ enum SettingsTab: String, CaseIterable, Identifiable {
         switch selectedTab {
         case .app: return "Changes apply immediately."
         case .skills: return "Skills are saved immediately and injected into Create with AI."
-        case .ai: return "Tokens stay in a protected file. Paid tiers save immediately; provider, model, router and key are stored on Save."
+        case .ai: return "Tokens stay in a protected file. Paid tiers save immediately; helper model, provider, model, router and key are stored on Save."
         case .mcp: return "Tokens stay in a protected file."
         }
     }
@@ -1480,6 +1710,12 @@ enum SettingsTab: String, CaseIterable, Identifiable {
         crossProviderFreeModels = FreeModelRouterStore.crossProviderEnabled
         routerModels = FreeModelRouterStore.routes(for: settings.provider)
         paidTiers = PaidTierStore.load()
+        helperProvider = settings.helperProvider
+        helperModelID = settings.helperModelID ?? ""
+        helperBaseURL = settings.helperBaseURL ?? settings.helperProvider?.defaultBaseURL ?? ""
+        routeSmallEditsToHelper = settings.usesHelperForSmallEdits
+        helperModels = []
+        helperModelsError = nil
         newPaidProvider = settings.provider == .custom ? .openAI : settings.provider
         agentMemoryNotes = AgentMemoryStore.notes
         agentMemoryRuns = AgentMemoryStore().load()
@@ -1487,6 +1723,7 @@ enum SettingsTab: String, CaseIterable, Identifiable {
         loaded = true
         if selectedTab == .ai {
             loadModels(settings: settings, token: key, current: settings.model)
+            if let hp = settings.helperProvider { loadHelperModels(for: hp) }
         }
     }
 
@@ -1591,6 +1828,21 @@ enum SettingsTab: String, CaseIterable, Identifiable {
                 }
             }
         }
+        if let helperIssue = settings.helperValidationError(primaryToken: key) {
+            status = SettingsStatus(message: helperIssue, isError: true)
+            return
+        }
+        if let hp = helperProvider {
+            if helperLoadingModels {
+                status = SettingsStatus(message: "Loading helper models from \(hp.rawValue) — wait a moment, then press Save again.", isError: false)
+                return
+            }
+            if hp != .custom, !helperModels.isEmpty,
+               !helperModels.contains(where: { $0.id == settings.trimmedHelperModelID }) {
+                status = SettingsStatus(message: "Helper model \(settings.trimmedHelperModelID) is not in the \(helperModels.count) models loaded from \(hp.rawValue). Choose a loaded helper model.", isError: true)
+                return
+            }
+        }
         if key.isEmpty {
             AITokenStore.delete(account: provider.rawValue)
         } else if !AITokenStore.save(key, account: provider.rawValue) {
@@ -1600,12 +1852,16 @@ enum SettingsTab: String, CaseIterable, Identifiable {
         AISettingsStore.save(settings)
         baseURL = settings.trimmedBaseURL
         model = settings.trimmedModel
+        helperModelID = settings.helperProvider == nil ? "" : settings.trimmedHelperModelID
+        helperBaseURL = settings.helperProvider == nil ? "" : (settings.helperBaseURL ?? settings.helperProvider?.defaultBaseURL ?? "")
+        routeSmallEditsToHelper = settings.usesHelperForSmallEdits
         apiKey = key
         loadedKey = key
         storedKeyFingerprint = AITokenStore.fingerprint(key)
         modelSelectionNote = nil
         quotaRevision += 1
-        status = SettingsStatus(message: "Saved — \(provider.rawValue) · \(settings.trimmedModel).", isError: false)
+        let helperSummary = settings.helperModel.map { " · helper \($0.provider.rawValue)/\($0.model)" } ?? ""
+        status = SettingsStatus(message: "Saved — \(provider.rawValue) · \(settings.trimmedModel)\(helperSummary).", isError: false)
         NotificationCenter.default.post(name: .aiSettingsChanged, object: nil)
     }
 

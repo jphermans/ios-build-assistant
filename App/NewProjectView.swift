@@ -62,6 +62,10 @@ extension Notification.Name {
     @State private var adaptBaseDraft: ProjectDraft?
     @State private var adaptations: [ProjectDraft.AdaptationSnapshot] = []
     @State private var revertibleBackup: ProjectEditBackup?
+    @State private var confirmCleanProject = false
+    @State private var useDeveloperIdentityInAbout = false
+    @State private var developerIdentityName = ""
+    @State private var developerIdentityHasLogo = false
     @State private var createStep: CreateStep = .app
     @State private var adaptStep: AdaptStep = .project
 
@@ -87,10 +91,22 @@ extension Notification.Name {
 
     private var trimmedPrompt: String { prompt.trimmingCharacters(in: .whitespacesAndNewlines) }
     private var trimmedIconDescription: String { iconDescription.trimmingCharacters(in: .whitespacesAndNewlines) }
-    private var usingAI: Bool { !trimmedPrompt.isEmpty }
+    private var developerIdentityAvailable: Bool {
+        !developerIdentityName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || developerIdentityHasLogo
+    }
+    private var aboutIdentityInstruction: String? {
+        guard useDeveloperIdentityInAbout, developerIdentityAvailable, !adaptMode else { return nil }
+        return DeveloperIdentityStore.aboutScreenInstruction
+    }
+    /// App idea plus the automatic About-screen instruction when checked.
+    private var generationPrompt: String {
+        guard let about = aboutIdentityInstruction else { return trimmedPrompt }
+        return trimmedPrompt.isEmpty ? about : trimmedPrompt + "\n\n" + about
+    }
+    private var usingAI: Bool { !trimmedPrompt.isEmpty || aboutIdentityInstruction != nil }
     private var aiReady: Bool { aiSettings.validationError(token: aiKey) == nil }
     private var effectivePrompt: String {
-        let withoutSkills = SkillsStore().promptByStrippingInvocations(from: trimmedPrompt, skills: allSkills)
+        let withoutSkills = SkillsStore().promptByStrippingInvocations(from: generationPrompt, skills: allSkills)
         return MCPStore.strippingMentions(from: withoutSkills)
     }
     private var activeSkills: [AgentSkill] {
@@ -331,6 +347,7 @@ extension Notification.Name {
             refreshAI()
             refreshSkills()
             refreshSavedIcons()
+            refreshDeveloperIdentity()
             if let pending = AppRouter.shared.adaptProjectURL {
                 AppRouter.shared.adaptProjectURL = nil
                 adaptMode = true
@@ -370,6 +387,7 @@ extension Notification.Name {
             if working && usingAI { agentOutputExpanded = true }
         }
         .onReceive(NotificationCenter.default.publisher(for: .developerIdentityChanged)) { _ in
+            refreshDeveloperIdentity()
             if autosaveReady && !adaptMode { scheduleAutosave(currentDraft) }
         }
         .onChange(of: name) {
@@ -435,6 +453,20 @@ extension Notification.Name {
                     .controlSize(.small)
                     .disabled(busy || xcodegenBusy)
                     .help("Load a .iosproject file saved by iOS Build Assistant into this New Project draft")
+                    Button { confirmCleanProject = true } label: {
+                        Label("Clean Project…", systemImage: "eraser")
+                    }
+                    .controlSize(.small)
+                    .disabled(busy || xcodegenBusy || iconGenerating)
+                    .help("Reset every New Project field and clear the autosave, saved app icons and AI edit backups to start completely fresh. App, AI, router/helper and developer settings are kept.")
+                    .alert("Start a completely new project?", isPresented: $confirmCleanProject) {
+                        Button("Cancel", role: .cancel) {}
+                        Button("Clean Project", role: .destructive) {
+                            cleanProjectForFreshStart()
+                        }
+                    } message: {
+                        Text("Clears every New Project field, the prompt, the icon preview and selection, Agent output, the autosave, saved app icons and AI edit/fix backups. App Settings, AI Settings, tokens, router/helper configuration, developer identity, Skills and MCP settings are kept.")
+                    }
                 }
             }
             HStack(spacing: 6) {
@@ -493,6 +525,31 @@ extension Notification.Name {
                 .padding(.vertical, 6)
                 .background(.primary.opacity(0.04), in: RoundedRectangle(cornerRadius: 7, style: .continuous))
                 .help("Bundle ID used by Xcode and Signing: organization identifier + app name.")
+
+                if developerIdentityAvailable && !adaptMode {
+                    Divider().opacity(0.6).padding(.vertical, 1)
+                    Toggle("Use developer identity in an About screen", isOn: $useDeveloperIdentityInAbout)
+                        .toggleStyle(.switch)
+                        .controlSize(.small)
+                        .disabled(busy)
+                        .help("When checked, the AI prompt automatically includes: \(DeveloperIdentityStore.aboutScreenInstruction) Use your Developer name and logo from App Settings.")
+                    if useDeveloperIdentityInAbout {
+                        HStack(alignment: .top, spacing: 7) {
+                            Image(systemName: "person.crop.circle.badge.checkmark")
+                                .appFont(.caption)
+                                .foregroundStyle(Color.accentColor)
+                            Text("Adds to the prompt: “\(DeveloperIdentityStore.aboutScreenInstruction)” " + (developerIdentityName.isEmpty ? "Using your saved developer logo." : "Using \(developerIdentityName)" + (developerIdentityHasLogo ? " and your saved logo." : ".")))
+                                .appFont(.caption)
+                                .foregroundStyle(.secondary)
+                                .fixedSize(horizontal: false, vertical: true)
+                        }
+                    } else {
+                        Text("Developer identity available\(developerIdentityName.isEmpty ? "" : ": \(developerIdentityName)"). Turn on to add an About screen with this identity and logo to the AI prompt.")
+                            .appFont(.caption)
+                            .foregroundStyle(.secondary)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                }
 
                 Divider().opacity(0.6).padding(.vertical, 1)
                 Toggle("Generate app icon with free image generator", isOn: $generateIcon)
@@ -721,9 +778,9 @@ extension Notification.Name {
             VStack(alignment: .leading, spacing: 11) {
                 fieldLabel("Device support")
                 Picker("Device support", selection: $devices) {
-                    Text("iPhone").tag(ProjectDeviceSupport.phone)
+                    Text("iPhone & iPhone Duo").tag(ProjectDeviceSupport.phone)
                     Text("iPad").tag(ProjectDeviceSupport.pad)
-                    Text("iPhone + iPad").tag(ProjectDeviceSupport.universal)
+                    Text("iPhone & iPad").tag(ProjectDeviceSupport.universal)
                 }
                 .pickerStyle(.segmented)
                 .labelsHidden()
@@ -1980,6 +2037,43 @@ extension Notification.Name {
         savedIcons = SavedIconStore().load()
     }
 
+    private func cleanProjectForFreshStart() {
+        autosaveTask?.cancel()
+        autosaveReady = false
+        ProjectDataCleaner.cleanProjectData { line in appendAgentOutput(line) }
+        resetProjectFieldsAfterClean()
+        refreshSavedIcons()
+        autosaveStatus = "Clean · auto-save on"
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.15) {
+            DraftAutosaveStore().clear()
+            autosaveReady = true
+        }
+    }
+
+    /// Resets all transient New Project fields after a clean (does not touch
+    /// App, AI, router/helper, developer identity, Skills or MCP settings).
+    private func resetProjectFieldsAfterClean() {
+        name = ""
+        organization = "com.example"
+        minimum = "18.0"
+        initialVersion = NewProjectRequest.defaultVersion
+        devices = ProjectDeviceSupport.universal
+        destination = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Developer", isDirectory: true)
+        prompt = ""
+        iconDescription = ""
+        generateIcon = false
+        clearIconPreview()
+        iconPreviewError = nil
+        iconGenerating = false
+        useDeveloperIdentityInAbout = false
+        agentOutput = []
+        activity = nil
+        agentStartedAt = nil
+        errorMessage = nil
+        createStep = .app
+        focusedField = .name
+    }
+
     private func restoreAutosavedDraftIfAny() {
         guard !adaptMode else { return }
         guard let draft = DraftAutosaveStore().load() else {
@@ -2131,6 +2225,13 @@ extension Notification.Name {
         UTType(filenameExtension: ProjectDraft.fileExtension) ?? .json
     }
 
+    private func refreshDeveloperIdentity() {
+        let store = DeveloperIdentityStore()
+        developerIdentityName = store.loadName()
+        developerIdentityHasLogo = store.loadLogoPNG() != nil
+        if !developerIdentityAvailable { useDeveloperIdentityInAbout = false }
+    }
+
     private var currentDraft: ProjectDraft {
         let hasPreview = generateIcon && iconPreviewImage != nil && iconPreviewPNG != nil
         let choice: ProjectDraft.IconChoice?
@@ -2166,6 +2267,7 @@ extension Notification.Name {
             aiModel: aiSettings.model,
             developerName: DeveloperIdentityStore().loadName(),
             developerLogoPNG: DeveloperIdentityStore().loadLogoPNG() ?? Data(),
+            useDeveloperIdentityInAbout: useDeveloperIdentityInAbout ? true : nil,
             adaptations: adaptations.isEmpty ? nil : adaptations
         )
     }
@@ -2293,22 +2395,12 @@ extension Notification.Name {
         // these fields leave the current identity untouched.
         if draft.developerName != nil || draft.developerLogoPNG != nil {
             let store = DeveloperIdentityStore()
-            if let name = draft.developerName {
-                store.saveName(name)
+            if store.restoreFromDraft(name: draft.developerName, logoPNG: draft.developerLogoPNG) {
+                appendAgentOutput("Restored developer identity from the draft — logo stored in Application Support.")
             }
-            if let logo = draft.developerLogoPNG {
-                if logo.isEmpty {
-                    store.removeLogo()
-                } else {
-                    do {
-                        _ = try store.setLogo(data: logo)
-                    } catch {
-                        appendAgentOutput("Developer logo in the draft is not a usable PNG or JPG — \(error.localizedDescription)")
-                    }
-                }
-            }
-            appendAgentOutput("Restored developer identity from the draft — logo stored in Application Support.")
         }
+        useDeveloperIdentityInAbout = draft.useDeveloperIdentityInAbout ?? false
+        refreshDeveloperIdentity()
         // AI provider/model selection (never the API token).
         if let providerRaw = draft.aiProvider, let provider = AIProviderKind(rawValue: providerRaw) {
             let restored = AISettings(
@@ -2640,7 +2732,7 @@ extension Notification.Name {
         }
         let iconPNG = approvedIconPNG
         let active = activeSkills
-        let idea = trimmedPrompt
+        let idea = generationPrompt
         if idea.isEmpty {
             busy = true
             activity = iconPNG != nil ? "Creating project with the accepted app icon…" : "Creating project…"

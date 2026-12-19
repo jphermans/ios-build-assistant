@@ -90,6 +90,7 @@ struct ProjectDraft: Codable, Equatable {
     var aiModel: String?
     var developerName: String?
     var developerLogoPNG: Data?
+    var useDeveloperIdentityInAbout: Bool?
     var adaptations: [AdaptationSnapshot]?
 
     init(
@@ -115,6 +116,7 @@ struct ProjectDraft: Codable, Equatable {
         aiModel: String? = nil,
         developerName: String? = nil,
         developerLogoPNG: Data? = nil,
+        useDeveloperIdentityInAbout: Bool? = nil,
         adaptations: [AdaptationSnapshot]? = nil
     ) {
         self.schemaVersion = Self.currentSchemaVersion
@@ -140,6 +142,7 @@ struct ProjectDraft: Codable, Equatable {
         self.aiModel = aiModel
         self.developerName = developerName
         self.developerLogoPNG = developerLogoPNG
+        self.useDeveloperIdentityInAbout = useDeveloperIdentityInAbout
         self.adaptations = adaptations
     }
 
@@ -167,6 +170,7 @@ struct ProjectDraft: Codable, Equatable {
         case aiModel
         case developerName
         case developerLogoPNG
+        case useDeveloperIdentityInAbout
         case adaptations
     }
 
@@ -195,6 +199,7 @@ struct ProjectDraft: Codable, Equatable {
         try container.encodeIfPresent(aiModel, forKey: .aiModel)
         try container.encodeIfPresent(developerName, forKey: .developerName)
         try container.encodeIfPresent(developerLogoPNG, forKey: .developerLogoPNG)
+        try container.encodeIfPresent(useDeveloperIdentityInAbout, forKey: .useDeveloperIdentityInAbout)
         try container.encodeIfPresent(adaptations, forKey: .adaptations)
     }
 
@@ -337,6 +342,7 @@ extension ProjectDraft {
         aiModel = try container.decodeIfPresent(String.self, forKey: .aiModel)
         developerName = try container.decodeIfPresent(String.self, forKey: .developerName)
         developerLogoPNG = try container.decodeIfPresent(Data.self, forKey: .developerLogoPNG)
+        useDeveloperIdentityInAbout = try container.decodeIfPresent(Bool.self, forKey: .useDeveloperIdentityInAbout)
         adaptations = try container.decodeIfPresent([AdaptationSnapshot].self, forKey: .adaptations)
     }
 }
