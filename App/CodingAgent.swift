@@ -613,6 +613,38 @@ enum CodingAgent {
         return phrases.contains(where: { lower.contains($0) })
     }
 
+    /// Incremental "Edit with AI" entry point: sends the existing project's
+    /// Swift tree and source contents with the user's change request and returns
+    /// only modified or newly created complete files. Reuses skills mentions,
+    /// MCP context, memory and the free-model router / paid-tier consent flow.
+    static func editExistingProject(
+        request: NewProjectRequest,
+        instruction: String,
+        settings: AISettings,
+        token: String,
+        adaptContext: ProjectAdaptContext,
+        skills: [AgentSkill]? = nil,
+        session: URLSession? = nil,
+        memoryNotes: String = "",
+        projectMemory: [AgentMemoryEntry] = [],
+        paidTierConsent: (@MainActor (PaidTierPrompt) async -> PaidTierOption?)? = nil,
+        onOutput: (@MainActor (String) -> Void)? = nil
+    ) async throws -> [AgentFile] {
+        try await generate(
+            request: request,
+            prompt: instruction,
+            settings: settings,
+            token: token,
+            skills: skills,
+            session: session,
+            memoryNotes: memoryNotes,
+            projectMemory: projectMemory,
+            adaptContext: adaptContext,
+            paidTierConsent: paidTierConsent,
+            onOutput: onOutput
+        )
+    }
+
     static func parseFiles(_ raw: String, appName: String) throws -> [AgentFile] {
         if let files = parseFileBlocks(raw), !files.isEmpty {
             return try validate(files, appName: appName)

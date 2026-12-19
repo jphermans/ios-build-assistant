@@ -44,6 +44,7 @@ import AppKit
     @State private var showingWizard = true
     @State private var wizardStep: WizardStep = .project
     @State private var availableUpdate: AppUpdateInfo?
+    @State private var revertibleBackup: ProjectEditBackup?
 
     private enum WizardStep: Int, CaseIterable, Hashable {
         case project = 0, settings, signing, review
@@ -116,6 +117,11 @@ import AppKit
                 Button { AppWindows.showNewProject() } label: { Label("New Project…", systemImage: "plus") }
                     .buttonStyle(.bordered)
                     .help("Create a new SwiftUI iOS project")
+                if let project {
+                    Button { AppWindows.showAdaptProject(url: project) } label: { Label("Edit with AI…", systemImage: "pencil.and.sparkles") }
+                        .help("Refine or extend this project with natural-language prompts — incremental Swift edits, no Xcode and no starting over")
+                        .disabled(busy || materializingProjectFile)
+                }
                 Button { AppWindows.showSettings(tab: .app) } label: { Label("App Settings…", systemImage: "gearshape") }
                     .help("Appearance and application settings")
                 Button { AppWindows.showSettings(tab: .ai) } label: { Label("AI Settings…", systemImage: "sparkles") }
@@ -149,6 +155,7 @@ import AppKit
                 checkSetup()
                 loadXcodeSigning()
                 checkForUpdates()
+                refreshBackupState()
             }
             .onChange(of: target) {
                 if wizardStep == .signing && target == .simulator { wizardStep = .review }
@@ -158,6 +165,13 @@ import AppKit
             .onChange(of: export) { if !allowsInstall { install = false } }
             .onReceive(NotificationCenter.default.publisher(for: .openCreatedProject)) { notification in
                 if let url = notification.object as? URL { loadSchemes(url) }
+            }
+            .onReceive(NotificationCenter.default.publisher(for: .aiEditApplied)) { _ in
+                refreshBackupState()
+                if let project { loadSchemes(project) }
+            }
+            .onChange(of: project) { _, _ in
+                refreshBackupState()
             }
             .alert("Start the build?", isPresented: $confirm) {
                 Button("Cancel", role: .cancel) {}
@@ -436,6 +450,39 @@ import AppKit
         return parts.joined(separator: " · ")
     }
 
+    private func refreshBackupState() {
+        guard let project else {
+            revertibleBackup = nil
+            return
+        }
+        let folder = project.deletingLastPathComponent().standardizedFileURL
+        revertibleBackup = ProjectBackupStore.latestBackup(forProjectFolder: folder)?.manifest
+    }
+
+    private func revertLastAIEdit() {
+        guard let project, !busy, !materializingProjectFile else { return }
+        let folder = project.deletingLastPathComponent().standardizedFileURL
+        failure = false
+        status = "Reverting last AI edit…"
+        if !log.isEmpty, !log.hasSuffix("\n") { log += "\n" }
+        DispatchQueue.global(qos: .userInitiated).async {
+            let outcome = Result {
+                try ProjectAdapter.revertLastEdit(forProjectFolder: folder, log: { text in DispatchQueue.main.async { log += text + "\n" } })
+            }
+            DispatchQueue.main.async {
+                switch outcome {
+                case .success(let result):
+                    status = "Reverted last AI edit — restored \(result.restoredFiles.count) file\(result.restoredFiles.count == 1 ? "" : "s")" + (result.removedFiles.isEmpty ? "" : " and removed \(result.removedFiles.count) new file\(result.removedFiles.count == 1 ? "" : "s")")
+                    refreshBackupState()
+                    loadSchemes(project)
+                case .failure(let error):
+                    setError(error.localizedDescription)
+                    refreshBackupState()
+                }
+            }
+        }
+    }
+
     private func checkForUpdates() {
         Task {
             if let info = try? await UpdateChecker.latestRelease(), info.isNewerThanCurrent {
@@ -515,11 +562,19 @@ import AppKit
                     .help(project.path)
                 HStack(spacing: 8) {
                     Button { AppWindows.showAdaptProject(url: project) } label: {
-                        Label("Adapt with AI…", systemImage: "wand.and.stars")
+                        Label("Edit with AI…", systemImage: "pencil.and.sparkles")
                     }
                     .controlSize(.small)
                     .disabled(materializingProjectFile || busy)
-                    .help("Adapt this project with the AI agent — add features like a Leaderboard or change the app icon without recreating the app. Adapted files are backed up first.")
+                    .help("Edit this project with AI — add features like a Leaderboard, fix or change code, or replace the app icon without recreating the app. Files are backed up first.")
+                    if revertibleBackup != nil {
+                        Button { revertLastAIEdit() } label: {
+                            Label("Revert Last AI Edit", systemImage: "arrow.uturn.backward.circle")
+                        }
+                        .controlSize(.small)
+                        .disabled(materializingProjectFile || busy)
+                        .help("Restore the files changed by the last Edit with AI from its backup and remove files created by that edit, then refresh the Xcode project.")
+                    }
                 }
                 if loadingSchemes {
                     HStack { ProgressView().controlSize(.small); Text("Reading schemes…") }

@@ -61,6 +61,7 @@ extension Notification.Name {
     @State private var adaptResultChanged: [String] = []
     @State private var adaptBaseDraft: ProjectDraft?
     @State private var adaptations: [ProjectDraft.AdaptationSnapshot] = []
+    @State private var revertibleBackup: ProjectEditBackup?
     @State private var createStep: CreateStep = .app
     @State private var adaptStep: AdaptStep = .project
 
@@ -401,13 +402,13 @@ extension Notification.Name {
             .frame(width: 48, height: 48)
             .accessibilityHidden(true)
             VStack(alignment: .leading, spacing: 3) {
-                Text(adaptMode ? "Adapt Existing Project" : "New iOS Project").appFont(.title2, weight: .bold)
-                Text(adaptMode ? "Add features or change the icon without starting over." : "Create a SwiftUI app and an Xcode project without opening Xcode.").foregroundStyle(.secondary)
+                Text(adaptMode ? "Edit with AI" : "New iOS Project").appFont(.title2, weight: .bold)
+                Text(adaptMode ? "Refine the loaded app with prompts — keep existing features or change the icon." : "Create a SwiftUI app and an Xcode project without opening Xcode.").foregroundStyle(.secondary)
             }
             Spacer()
             Picker("Mode", selection: $adaptMode) {
                 Text("Create New").tag(false)
-                Text("Adapt Existing").tag(true)
+                Text("Edit with AI").tag(true)
             }
             .pickerStyle(.segmented)
             .labelsHidden()
@@ -976,10 +977,25 @@ extension Notification.Name {
                             .truncationMode(.middle)
                     }
                     .help("After Apply Changes this .iosproject file is overwritten automatically — the original prompt, all earlier adaptation prompts and the new settings are kept.")
-                    Text("The existing app concept, screens and features are kept. The agent returns only new or changed complete files; overwritten files are backed up in .iosbuildassistant-backups first. The project file is updated automatically with the new prompts and settings.")
+                    Text("The existing app concept, screens and features are kept. The agent returns only new or changed complete files; overwritten files are backed up in Application Support/iOS Build Assistant/Backups first. The project file is updated automatically with the new prompts and settings.")
                         .appFont(.caption)
                         .foregroundStyle(.secondary)
                         .fixedSize(horizontal: false, vertical: true)
+                    if revertibleBackup != nil {
+                        HStack(spacing: 8) {
+                            Button { revertAdaptLastEdit() } label: {
+                                Label("Revert Last AI Edit", systemImage: "arrow.uturn.backward.circle")
+                            }
+                            .controlSize(.small)
+                            .disabled(busy)
+                            .help("Restore the files changed by the last Edit with AI from its backup, remove files created by that edit and refresh the Xcode project.")
+                            if let backup = revertibleBackup {
+                                Text("Last backup: \(backup.id)")
+                                    .appFont(.caption2)
+                                    .foregroundStyle(.secondary)
+                            }
+                        }
+                    }
                 } else if !adaptLoading && adaptError == nil {
                     Text("Load an existing project, then describe what to add or change — for example “Add a Leaderboard screen” — or generate a replacement icon. Apps created here and Xcode projects with App/ContentView.swift are supported.")
                         .appFont(.caption)
@@ -2340,6 +2356,7 @@ extension Notification.Name {
                     try ProjectAdapter.load(from: url)
                 }.value
                 adaptedProject = loaded
+                revertibleBackup = ProjectBackupStore.latestBackup(forProjectFolder: loaded.folder)?.manifest
                 adaptLoading = false
                 let fileExists = FileManager.default.fileExists(atPath: loaded.projectFileURL.path)
                 let baseDraft: ProjectDraft
@@ -2550,16 +2567,53 @@ extension Notification.Name {
             appendAgentOutput("Project file save failed: \(error.localizedDescription)")
         }
         adaptSuccess = iconOnly ? "App icon replaced — \(result.summary)." : "Changes applied — \(result.summary)."
+        NotificationCenter.default.post(name: .aiEditApplied, object: project.folder)
         Task {
             if let refreshed = try? await Task.detached(priority: .userInitiated, operation: {
                 try ProjectAdapter.load(from: project.originURL)
             }).value {
                 adaptedProject = refreshed
             }
+            if let adapted = adaptedProject {
+                revertibleBackup = ProjectBackupStore.latestBackup(forProjectFolder: adapted.folder)?.manifest
+            }
             clearIconPreview()
             generateIcon = false
             iconDescription = ""
             prompt = ""
+        }
+    }
+
+    private func revertAdaptLastEdit() {
+        guard let adapted = adaptedProject, !busy else { return }
+        busy = true
+        adaptError = nil
+        adaptSuccess = nil
+        activity = "Reverting the last AI edit…"
+        agentStartedAt = Date()
+        appendAgentOutput("Reverting the last AI edit for \(adapted.name)…")
+        Task {
+            do {
+                let result = try await Task.detached(priority: .userInitiated) {
+                    try ProjectAdapter.revertLastEdit(forProjectFolder: adapted.folder, log: { line in Task { @MainActor in appendAgentOutput(line) } })
+                }.value
+                if let refreshed = try? await Task.detached(priority: .userInitiated, operation: { try ProjectAdapter.load(from: adapted.originURL) }).value {
+                    adaptedProject = refreshed
+                }
+                revertibleBackup = ProjectBackupStore.latestBackup(forProjectFolder: adapted.folder)?.manifest
+                busy = false
+                activity = nil
+                agentStartedAt = nil
+                adaptResultChanged = result.restoredFiles + result.removedFiles.map { "removed \($0)" }
+                adaptSuccess = "Reverted last AI edit — restored \(result.restoredFiles.count) file\(result.restoredFiles.count == 1 ? "" : "s") and removed \(result.removedFiles.count) new file\(result.removedFiles.count == 1 ? "" : "s")."
+                NotificationCenter.default.post(name: .aiEditApplied, object: adapted.folder)
+            } catch {
+                busy = false
+                activity = nil
+                agentStartedAt = nil
+                adaptError = error.localizedDescription
+                appendAgentOutput("Revert failed: \(error.localizedDescription)")
+            }
         }
     }
 

@@ -90,7 +90,7 @@ That is macOS quarantine, not a corrupted app. After dragging **iOS Build Assist
 - **Developer identity:** App Settings has a compact **Developer** name field and **Developer logo** picker (PNG/JPG) with preview, Replace and Remove. Both persist across launches; the logo is normalized to PNG (max 1024 px) and stored in `~/Library/Application Support/iOS Build Assistant/Developer/DeveloperLogo.png` — never in UserDefaults, generated project files or logs. Both are included in named `.iosproject` drafts and the New Project auto-save.
 - **Step-by-step Build setup:** Build & Install opens with a calm **progress wizard**: Environment status at the top, then Project → Build → Signing & export (skipped for Simulator) → Output, install and build. One large card asks only the current step, Back/Continue moves through the flow, the last card shows your choices and the Build button, and the Build Log takes over after starting with a **Change setup** button.
 - **Step-by-step New Project & Adapt wizards:** the New Project page now opens as a calm step wizard with a progress bar, Back / Continue and a final review card, matching Build & Install. **Create New:** 1 App (name, organization, bundle ID, optional free icon generator) → 2 AI (idea prompt, skills, MCP, provider/model) → 3 Target (device support, iOS target, initial version, folder) → 4 Review & create (summary + Create Project / Create with AI). **Adapt Existing:** 1 Project → 2 Change → 3 Icon → 4 Review & apply (summary + Apply Changes). The live project preview stays alongside each screen.
-- **Adapt an existing app (in place):** New Project has a **Create New / Adapt Existing** switch, and Build & Install has an **Adapt with AI…** button. Load an existing `.iosproject`, `.xcodeproj` or `.xcworkspace`, then ask for a change — for example “Add a Leaderboard screen with local high scores” — and the agent receives the existing Swift sources with instructions to keep the original concept, screens and features. It returns only new or changed complete files; they are validated with `swiftc -parse`, overwritten originals are backed up under `.iosbuildassistant-backups/<timestamp>/`, XcodeGen refreshes the project, and a failed refresh rolls everything back. You can also generate and accept a replacement icon and press **Apply Changes** without a prompt to change only the icon. Use **Open in Build & Install** afterwards.
+- **Edit with AI — iterative project edits (in place):** Build & Install has an **Edit with AI…** button in the header and next to the loaded project in the wizard. It opens the single-window Edit with AI overlay (⌘W / Cancel closes back to Build & Install). New Project also has a **Create New / Edit with AI** switch. Load an existing `.iosproject`, `.xcodeproj` or `.xcworkspace`, then ask for a change — for example “Add a Leaderboard screen with local high scores” — and the agent receives the existing Swift sources with instructions to keep the original concept, screens and features. It returns only new or changed complete files; every path is validated, `swiftc -parse` runs before writing, overwritten originals are snapshotted under `~/Library/Application Support/iOS Build Assistant/Backups/<project-hash>/<timestamp>/`, XcodeGen refreshes the project and a failed refresh rolls everything back. **Revert Last AI Edit** restores overwritten files, removes newly created files, refreshes the Xcode project and marks the backup reverted. You can also generate and accept a replacement icon and press **Apply Changes** without a prompt to change only the icon; the Builder reloads schemes after an edit. Use **Open in Build & Install** afterwards. Re-enter Edit with AI with another prompt to refine the app iteratively.
 - **Update check:** on launch the app quietly checks GitHub’s latest public release and shows an **Update x.y.z** button in the Build & Install header when a newer version exists; clicking it opens the release DMG download. **iOS Build Assistant › Check for Updates…** shows the same check interactively (Download Update / You’re up to date / offline error). No tokens or personal data are sent. **Updating never deletes your keys:** replacing the app in Applications touches only the app bundle — `~/Library/Application Support/iOS Build Assistant/` stays intact, including the protected owner-only `ai-tokens.json` (provider and MCP keys), skills, autosave, saved icons and developer logo.
 
 **Testing the update function while you already run the latest version:** simulate an older version with a debug default (or the `IOS_BUILD_ASSISTANT_SIMULATE_VERSION` environment variable), relaunch the app, and the header / Check for Updates… offer the current release:
@@ -252,7 +252,7 @@ All pages open in the **same single fixed-size main window** (1100 × 880): New 
 2. Press **Open Project…** and choose an `.iosproject`, `.xcodeproj` or `.xcworkspace`. The page reads `project.yml`/the project name, the Swift files under the app source folder (the folder containing `App/ContentView.swift`) and the current `AppIcon-1024.png`. The right preview lists the app icon, bundle ID, minimum iOS, version, device support and every Swift source file.
 3. Type the change in **AI change request** — for example *Add a Leaderboard screen with local high scores, keeping the existing game unchanged*. The agent gets the existing Swift sources and a strict adaptation prompt: keep the original concept and features, return only new/changed **complete** Swift files (1–8), never the `@main` entry point or project configuration, and follow the same modern SwiftUI + iPhone Duo adaptive rules. Skills, MCP mentions (`@mcp:deepwiki` etc.) and the free-model router work exactly as in Create with AI.
 4. Optionally change the icon: turn on **Generate a replacement icon with the free image generator**, describe it, press **Preview icon**, review it and choose **Use icon**. You can leave the prompt empty to change only the icon.
-5. Press **Apply Changes**. Validation runs `swiftc -parse` on the returned files before any write; paths are checked to stay inside the app source folder. Existing files are backed up to `<project>/.iosbuildassistant-backups/<timestamp>/` before being replaced; new files are added. `xcodegen generate` refreshes the `.xcodeproj` when `project.yml` exists (if it fails, all changes are rolled back from the backup). The project file (`<Name>.iosproject` in the project folder or next to it, or the file you opened) is then overwritten automatically: the original creation prompt and earlier adaptation prompts stay, the new prompt is appended to `adaptations`, and the new settings (icon, AI provider/model, skills, MCP servers, developer identity) are saved. After success the project reloads with the new file list and an **Open in Build & Install** button appears.
+5. Press **Apply Changes**. Validation runs `swiftc -parse` on the returned files before any write; paths are checked to stay inside the app source folder. Existing files are backed up to `~/Library/Application Support/iOS Build Assistant/Backups/<project-hash>/<timestamp>/` before being replaced; new files are added. **Revert Last AI Edit** restores them and removes files created by that edit. `xcodegen generate` refreshes the `.xcodeproj` when `project.yml` exists (if it fails, all changes are rolled back from the backup). The project file (`<Name>.iosproject` in the project folder or next to it, or the file you opened) is then overwritten automatically: the original creation prompt and earlier adaptation prompts stay, the new prompt is appended to `adaptations`, and the new settings (icon, AI provider/model, skills, MCP servers, developer identity) are saved. After success the project reloads with the new file list and an **Open in Build & Install** button appears.
 6. Adapt mode never touches the New Project autosave draft and never overwrites the app with a starter scaffold. Only files returned by the agent (and an accepted icon) change; everything else stays untouched.
 **App Settings** — applied immediately and remembered; nothing is sent over the network:
 
@@ -423,7 +423,7 @@ The built app is at `.build/Build/Products/Release/iOS Build Assistant.app`. You
 The script regenerates the project, builds an Apple Silicon (arm64) Release app (`ARCHS=arm64`, verified arm64-only with `lipo`), verifies the ad-hoc signature, stages the app with an Applications symlink and volume icon, and creates and verifies:
 
 ```text
-dist/iOS-Build-Assistant-0.18.1.dmg
+dist/iOS-Build-Assistant-0.19.0.dmg
 ```
 
 ### Build an Intel (x86_64) or universal version
@@ -449,7 +449,7 @@ lipo -archs ".build-intel/Build/Products/Release/iOS Build Assistant.app/Content
 IOS_BUILD_ASSISTANT_ARCHS=x86_64 \
 IOS_BUILD_ASSISTANT_DMG_SUFFIX=-intel \
 ./scripts/make_dmg.sh
-# → dist/iOS-Build-Assistant-0.18.1-intel.dmg (Intel x86_64 only)
+# → dist/iOS-Build-Assistant-0.19.0-intel.dmg (Intel x86_64 only)
 ```
 
 **Universal DMG (Apple Silicon + Intel in one app):**
@@ -458,7 +458,7 @@ IOS_BUILD_ASSISTANT_DMG_SUFFIX=-intel \
 IOS_BUILD_ASSISTANT_ARCHS="arm64 x86_64" \
 IOS_BUILD_ASSISTANT_DMG_SUFFIX=-universal \
 ./scripts/make_dmg.sh
-# → dist/iOS-Build-Assistant-0.18.1-universal.dmg
+# → dist/iOS-Build-Assistant-0.19.0-universal.dmg
 ```
 
 `make_dmg.sh` still regenerates the project, verifies the ad-hoc signature and checks with `lipo -archs` that the app contains exactly the requested architecture(s) before packaging. Intel builds need an Xcode/SDK version that still ships the x86_64 macOS slices; on Xcode versions that dropped Intel support, only arm64 is available. Intel Macs need macOS 14 or newer to run the app. In Xcode’s GUI you can do the same by setting **Build Settings → Architectures → ARCHS** to `x86_64` (or `arm64 x86_64`) before archiving.
@@ -503,7 +503,7 @@ The quota/router test is a standalone Swift executable with a mock HTTP layer; i
 
 ```bash
 swiftc -swift-version 5 -O -o "$TMPDIR/quota_tests" \
-  Tests/quota_tests.swift App/AIProvider.swift App/FreeModelRouter.swift App/FreeQuota.swift App/ModelCatalog.swift App/CodingAgent.swift App/MCPServers.swift App/PaidTier.swift App/AppIconGenerator.swift App/SkillsStore.swift App/ProjectDraft.swift App/SavedIconStore.swift App/AgentMemoryStore.swift App/DeveloperIdentityStore.swift App/UpdateChecker.swift
+  Tests/quota_tests.swift App/AIProvider.swift App/FreeModelRouter.swift App/FreeQuota.swift App/ModelCatalog.swift App/CodingAgent.swift App/MCPServers.swift App/PaidTier.swift App/AppIconGenerator.swift App/SkillsStore.swift App/ProjectDraft.swift App/SavedIconStore.swift App/AgentMemoryStore.swift App/DeveloperIdentityStore.swift App/UpdateChecker.swift App/ProjectBackupStore.swift
 "$TMPDIR/quota_tests"
 ```
 
@@ -596,6 +596,7 @@ App/
   SavedIconStore.swift used app icons saved for later reuse (browse/apply/delete)
   AgentMemoryStore.swift user notes/preferences + recent successful app summaries for the coding agent
   DeveloperIdentityStore.swift developer name (preferences) + Developer logo (Application Support/Developer/DeveloperLogo.png) and draft snapshots
+  ProjectBackupStore.swift app-managed Edit with AI backups (Application Support/Backups/<project-hash>/<timestamp>/) + 1-click revert
   ProjectAdapter.swift loads an existing project, applies incremental AI Swift changes + icon with backups/rollback
   UpdateChecker.swift GitHub latest-release check, version comparison, DMG download link and Check for Updates menu flow
   CodingAgent.swift   system prompt (incl. iPhone Duo adaptive rules + skills), file-block/JSON parsing, validation, multi-file output
@@ -610,7 +611,7 @@ App/
   Resources/          AppIcon, AccentColor
 Tests/
   smoke.py            real-Xcode pipeline smoke test
-  quota_tests.swift   quota/router/cooldown + mock cross-provider failover + MCP + paid-tier + icon + Agent Skills + project draft + developer identity + update check + adapt validation tests
+  quota_tests.swift   quota/router/cooldown + mock cross-provider failover + MCP + paid-tier + icon + Agent Skills + project draft + developer identity + update check + incremental edit validation + backup/revert + swiftc -parse tests
   new_project.py      project creation + standard-icon fallback + generated starter/icon build + custom --version test
   Fixture/            minimal SwiftUI project used by the smoke test
 Tools/

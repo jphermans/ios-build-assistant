@@ -153,6 +153,42 @@ struct ProjectCreator {
         return CreatedProject(folder: folder, project: request.project, scheme: request.name)
     }
 
+    /// Validates incremental AI edit files for an existing project: safe
+    /// relative `.swift` paths inside the app source folder, no `@main` entry
+    /// points, no App entry file replacement, and valid ContentView if present.
+    static func validateEditFiles(_ files: [AgentFile], appName: String, sourceRoot: URL) throws -> [AgentFile] {
+        let validated = try CodingAgent.validateAdaptFiles(files, appName: appName)
+        let rootPath = sourceRoot.standardizedFileURL.path + "/"
+        for file in validated {
+            let target = sourceRoot.appendingPathComponent(file.path).standardizedFileURL
+            guard target.path.hasPrefix(rootPath) else {
+                throw BuildError("The model returned an unsafe file path outside the app source folder: \(file.path).")
+            }
+        }
+        return validated
+    }
+
+    /// Runs `xcodegen generate` when the project has a `project.yml`, so newly
+    /// added Swift files are picked up by the `.xcodeproj`. Returns true when
+    /// XcodeGen ran. Throws when generation fails so the caller can roll back.
+    @discardableResult
+    static func regenerateXcodeProject(in folder: URL, log: (String) -> Void = { _ in }) throws -> Bool {
+        let fm = FileManager.default
+        guard fm.fileExists(atPath: folder.appendingPathComponent("project.yml").path) else { return false }
+        guard SetupChecker.xcodegenVersion() != nil else {
+            log("XcodeGen is not installed — source files were updated, but new files may need to be added to the Xcode project manually.")
+            return false
+        }
+        log("$ xcodegen generate")
+        let result = SetupChecker.runCommand("/usr/bin/env", ["xcodegen", "generate"], currentDirectory: folder)
+        if !result.output.isEmpty { log(result.output.trimmingCharacters(in: .whitespacesAndNewlines)) }
+        guard result.succeeded else {
+            let reason = result.output.split(whereSeparator: \.isNewline).last.map(String.init) ?? "XcodeGen failed."
+            throw BuildError("XcodeGen could not refresh the Xcode project: \(reason). Your files were restored.")
+        }
+        return true
+    }
+
     private func write(_ text: String, to url: URL) throws {
         try text.write(to: url, atomically: true, encoding: .utf8)
     }

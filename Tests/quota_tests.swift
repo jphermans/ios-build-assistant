@@ -1257,6 +1257,41 @@ struct QuotaTests {
             check(false, "adapt validation failed: \(error)")
         }
 
+        // Edit with AI: incremental file backup + one-click revert restores overwritten files and removes new ones.
+        let editBackupRoot = FileManager.default.temporaryDirectory.appendingPathComponent("ios-builder-backups-\(UUID().uuidString)", isDirectory: true)
+        let editProjectFolder = FileManager.default.temporaryDirectory.appendingPathComponent("ios-builder-editproject-\(UUID().uuidString)", isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: editBackupRoot); try? FileManager.default.removeItem(at: editProjectFolder) }
+        do {
+            let fm = FileManager.default
+            let contentView = editProjectFolder.appendingPathComponent("App/ContentView.swift")
+            try fm.createDirectory(at: contentView.deletingLastPathComponent(), withIntermediateDirectories: true)
+            try "import SwiftUI\nstruct ContentView: View { var body: some View { Text(\"Original\") } }\n".write(to: contentView, atomically: true, encoding: .utf8)
+            let backupDir = try ProjectBackupStore.beginBackup(projectFolder: editProjectFolder, root: editBackupRoot)
+            let backedUpRel = try ProjectBackupStore.backupFile(contentView, projectFolder: editProjectFolder, backupDir: backupDir)
+            try "import SwiftUI\nstruct ContentView: View { var body: some View { Text(\"Edited\") } }\n".write(to: contentView, atomically: true, encoding: .utf8)
+            let newFile = editProjectFolder.appendingPathComponent("Views/LeaderboardView.swift")
+            try fm.createDirectory(at: newFile.deletingLastPathComponent(), withIntermediateDirectories: true)
+            try "import SwiftUI\nstruct LeaderboardView: View { var body: some View { Text(\"Scores\") } }\n".write(to: newFile, atomically: true, encoding: .utf8)
+            let manifest = ProjectEditBackup(id: backupDir.lastPathComponent, projectFolder: editProjectFolder.path, createdAt: "2026-12-19T07:30:00Z", changedFiles: ["App/ContentView.swift", "Views/LeaderboardView.swift"], createdFiles: ["Views/LeaderboardView.swift"], overwrittenFiles: [backedUpRel], summary: "test edit")
+            try ProjectBackupStore.saveManifest(manifest, in: backupDir)
+            check(ProjectBackupStore.latestBackup(forProjectFolder: editProjectFolder, root: editBackupRoot)?.manifest == manifest, "AI edit backup manifest is stored in the app-managed backup folder")
+            let reverted = try ProjectBackupStore.revertLatest(projectFolder: editProjectFolder, root: editBackupRoot)
+            let restoredText = try String(contentsOf: contentView, encoding: .utf8)
+            check(restoredText.contains("Original") && !restoredText.contains("Edited") && reverted.restoredFiles == ["App/ContentView.swift"], "Revert Last AI Edit restores overwritten Swift files from the backup")
+            check(!fm.fileExists(atPath: newFile.path) && reverted.removedFiles == ["Views/LeaderboardView.swift"], "Revert Last AI Edit removes files created by that edit")
+            check(ProjectBackupStore.latestBackup(forProjectFolder: editProjectFolder, root: editBackupRoot) == nil, "a reverted backup is not offered again")
+            var noBackupRejected = false
+            do { _ = try ProjectBackupStore.revertLatest(projectFolder: editProjectFolder, root: editBackupRoot) } catch { noBackupRejected = true }
+            check(noBackupRejected, "reverting without a backup reports a clear error")
+        } catch {
+            check(false, "backup/revert test failed: \(error)")
+        }
+        // Incremental edit syntax validation with swiftc -parse.
+        let parseBad = await CodingAgent.swiftSyntaxIssue(for: [AgentFile(path: "App/Broken.swift", contents: "import SwiftUI\nstruct Broken: View { var body: some View {")])
+        check(parseBad != nil, "swiftc -parse rejects a syntax error before any edit is written")
+        let parseGood = await CodingAgent.swiftSyntaxIssue(for: [AgentFile(path: "App/Good.swift", contents: "import SwiftUI\nstruct Good: View { var body: some View { Text(\"ok\") } }")])
+        check(parseGood == nil, "swiftc -parse accepts valid incremental Swift files")
+
         // Autosaved draft: continuous save so New Project work can be resumed later.
         let autosaveURL = FileManager.default.temporaryDirectory.appendingPathComponent("ios-builder-autosave-\(UUID().uuidString)/Autosave.iosproject")
         defer { try? FileManager.default.removeItem(at: autosaveURL.deletingLastPathComponent()) }

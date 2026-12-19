@@ -130,11 +130,12 @@ struct ProjectAdapter {
     }
 
     /// Validates and writes the returned Swift files (complete files, not diffs)
-    /// and optionally replaces AppIcon-1024.png. Shows a backup folder whenever
-    /// existing files are overwritten.
+    /// and optionally replaces AppIcon-1024.png. Existing files are snapshotted
+    /// in Application Support/Backups/<project-hash>/<timestamp>/ first so the
+    /// whole edit can be reverted with one click.
     func apply(files: [AgentFile], appIconPNG: Data? = nil) throws -> AdaptApplyResult {
         let fm = FileManager.default
-        let validated = files.isEmpty ? [] : try CodingAgent.validateAdaptFiles(files, appName: project.name)
+        let validated = files.isEmpty ? [] : try ProjectCreator.validateEditFiles(files, appName: project.name, sourceRoot: project.sourceRoot)
         let usableIcon = appIconPNG.flatMap { AppIconGenerator.isUsableIconPNG($0) ? $0 : nil }
         if appIconPNG != nil && usableIcon == nil {
             throw BuildError("The replacement icon is not a usable 1024×1024 opaque PNG; no changes were applied.")
@@ -153,46 +154,54 @@ struct ProjectAdapter {
             targets.append((file, target))
         }
 
-        let formatter = DateFormatter()
-        formatter.locale = Locale(identifier: "en_US_POSIX")
-        formatter.dateFormat = "yyyyMMdd-HHmmss"
-        let stamp = formatter.string(from: Date())
-        let backupRoot = project.folder.appendingPathComponent(".iosbuildassistant-backups/\(stamp)", isDirectory: true)
         let folderPrefix = project.folder.standardizedFileURL.path + "/"
-        var backups: [URL: URL] = [:]
-        var created: [URL] = []
-
-        func backupIfNeeded(_ url: URL) throws {
-            guard fm.fileExists(atPath: url.path) else { return }
-            if backups[url] != nil { return }
-            let rel = url.standardizedFileURL.path.replacingOccurrences(of: folderPrefix, with: "")
-            let dest = backupRoot.appendingPathComponent(rel)
-            try fm.createDirectory(at: dest.deletingLastPathComponent(), withIntermediateDirectories: true)
-            try fm.copyItem(at: url, to: dest)
-            backups[url] = dest
+        func relativePath(_ url: URL) -> String {
+            let standardized = url.standardizedFileURL
+            if standardized.path.hasPrefix(folderPrefix) { return String(standardized.path.dropFirst(folderPrefix.count)) }
+            return "_external/" + standardized.lastPathComponent
         }
 
+        let backupDir = try ProjectBackupStore.beginBackup(projectFolder: project.folder)
+        var backups: [URL: URL] = [:]
+        var created: [URL] = []
+        var overwrittenRel: [String] = []
+        var createdRel: [String] = []
         var changed: [String] = []
         var iconReplaced = false
         var xcodegenRan = false
+
+        func recordExisting(_ url: URL) throws {
+            guard fm.fileExists(atPath: url.path) else { return }
+            if backups[url] != nil { return }
+            let rel = try ProjectBackupStore.backupFile(url, projectFolder: project.folder, backupDir: backupDir)
+            backups[url] = backupDir.appendingPathComponent("files", isDirectory: true).appendingPathComponent(rel)
+            overwrittenRel.append(relativePath(url))
+        }
+
         do {
             for item in targets {
-                try backupIfNeeded(item.url)
+                try recordExisting(item.url)
                 let existed = fm.fileExists(atPath: item.url.path)
                 try fm.createDirectory(at: item.url.deletingLastPathComponent(), withIntermediateDirectories: true)
                 try item.file.contents.write(to: item.url, atomically: true, encoding: .utf8)
-                if !existed { created.append(item.url) }
+                if !existed {
+                    created.append(item.url)
+                    createdRel.append(relativePath(item.url))
+                }
                 changed.append(item.file.path)
                 log("Updated \(item.file.path) (\(item.file.contents.split(separator: "\n", omittingEmptySubsequences: false).count) lines)")
             }
             if let usableIcon {
                 let iconURL = project.iconURL ?? project.sourceRoot.appendingPathComponent("Resources/Assets.xcassets/AppIcon.appiconset/\(AppIconGenerator.iconFileName)")
-                try backupIfNeeded(iconURL)
+                try recordExisting(iconURL)
                 let existed = fm.fileExists(atPath: iconURL.path)
                 let iconSet = iconURL.deletingLastPathComponent()
                 try fm.createDirectory(at: iconSet, withIntermediateDirectories: true)
-                if !existed { created.append(iconURL) }
                 try usableIcon.write(to: iconURL, options: .atomic)
+                if !existed {
+                    created.append(iconURL)
+                    createdRel.append(relativePath(iconURL))
+                }
                 let contentsURL = iconSet.appendingPathComponent("Contents.json")
                 if !fm.fileExists(atPath: contentsURL.path) {
                     try AppIconGenerator.appIconSetContentsJSON().write(to: contentsURL, atomically: true, encoding: .utf8)
@@ -201,30 +210,43 @@ struct ProjectAdapter {
                 changed.append("AppIcon-1024.png")
                 log("Replaced the app icon: AppIcon-1024.png (1024×1024 opaque PNG, iOS 26 rules).")
             }
-            if fm.fileExists(atPath: project.folder.appendingPathComponent("project.yml").path),
-               SetupChecker.xcodegenVersion() != nil {
-                xcodegenRan = true
-                log("$ xcodegen generate")
-                let result = SetupChecker.runCommand("/usr/bin/env", ["xcodegen", "generate"], currentDirectory: project.folder)
-                if !result.output.isEmpty { log(result.output.trimmingCharacters(in: .whitespacesAndNewlines)) }
-                if !result.succeeded {
-                    let reason = result.output.split(whereSeparator: \.isNewline).last.map(String.init) ?? "XcodeGen failed."
-                    throw BuildError("XcodeGen could not refresh \(project.name).xcodeproj: \(reason)." + " Your files were restored.")
-                }
-            } else if fm.fileExists(atPath: project.folder.appendingPathComponent("project.yml").path) {
-                log("XcodeGen is not installed — source files were updated, but new files may need to be added to the Xcode project manually.")
-            }
+
+            let formatter = DateFormatter()
+            formatter.locale = Locale(identifier: "en_US_POSIX")
+            formatter.dateFormat = "yyyy-MM-dd'T'HH:mm:ssZZZZZ"
+            let manifest = ProjectEditBackup(
+                id: backupDir.lastPathComponent,
+                projectFolder: project.folder.standardizedFileURL.path,
+                createdAt: formatter.string(from: Date()),
+                changedFiles: changed,
+                createdFiles: createdRel,
+                overwrittenFiles: overwrittenRel,
+                summary: changed.isEmpty ? "No changes" : changed.joined(separator: ", ")
+            )
+            try ProjectBackupStore.saveManifest(manifest, in: backupDir)
+            xcodegenRan = try ProjectCreator.regenerateXcodeProject(in: project.folder, log: log)
         } catch {
             rollback(backups: backups, created: created)
+            try? fm.removeItem(at: backupDir)
             log("Rolled back all file changes because applying them failed.")
             throw error
         }
 
-        for (_, backup) in backups {
-            log("Backup: \(backup.path)")
+        for url in backups.keys {
+            if let backup = backups[url] { log("Backup: \(backup.path)") }
         }
-        let backupFolder = backups.isEmpty ? nil : backupRoot
-        return AdaptApplyResult(changedFiles: changed, backupFolder: backupFolder, iconReplaced: iconReplaced, xcodegenRan: xcodegenRan)
+        log("Revert backup: \(backupDir.path)")
+        return AdaptApplyResult(changedFiles: changed, backupFolder: backupDir, iconReplaced: iconReplaced, xcodegenRan: xcodegenRan)
+    }
+
+    /// Restores the latest AI edit for an existing project from the app-managed
+    /// backup store and refreshes its Xcode project.
+    @discardableResult
+    static func revertLastEdit(forProjectFolder folder: URL, log: (String) -> Void = { _ in }) throws -> ProjectBackupRevertResult {
+        let result = try ProjectBackupStore.revertLatest(projectFolder: folder)
+        log("Reverted last AI edit: restored \(result.restoredFiles.count) file\(result.restoredFiles.count == 1 ? "" : "s") and removed \(result.removedFiles.count) new file\(result.removedFiles.count == 1 ? "" : "s").")
+        _ = try ProjectCreator.regenerateXcodeProject(in: folder, log: log)
+        return result
     }
 
     private func rollback(backups: [URL: URL], created: [URL]) {
