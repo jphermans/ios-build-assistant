@@ -17,6 +17,18 @@ import SwiftUI
                 exit(1)
             }
         }
+        if args.count == 3 && args[1] == "--repair-app-icon" {
+            do {
+                let folder = URL(fileURLWithPath: args[2], isDirectory: true)
+                let changed = try ProjectCreator.repairAppIconSetup(in: folder, log: { print($0, terminator: "") })
+                if changed { _ = try ProjectCreator.regenerateXcodeProject(in: folder, log: { print($0, terminator: "") }) }
+                print("Repaired: \(changed)")
+                exit(0)
+            } catch {
+                print(error.localizedDescription)
+                exit(1)
+            }
+        }
         if args.count == 3 && args[1] == "--materialize-draft" {
             do {
                 let opened = try ProjectFileLoader(log: { print($0, terminator: "") }).open(URL(fileURLWithPath: args[2]))

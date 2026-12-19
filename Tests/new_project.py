@@ -67,6 +67,23 @@ with tempfile.TemporaryDirectory(prefix='ios-builder-newproject-') as tmp:
     for directory in ['Models', 'Views', 'Components', 'Store']:
         assert (folder / 'StarterApp' / directory).is_dir(), directory
 
+    # Repair older generated projects whose AppIcon setting was cleared and
+    # whose AppIcon set is missing: the standard icon must be restored and used.
+    repair_folder = tmp / 'RepairCopy'
+    shutil.copytree(folder, repair_folder)
+    repair_yml = repair_folder / 'project.yml'
+    repair_yml.write_text(repair_yml.read_text().replace('ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon', 'ASSETCATALOG_COMPILER_APPICON_NAME: ""'))
+    shutil.rmtree(repair_folder / 'StarterApp' / 'Resources' / 'Assets.xcassets' / 'AppIcon.appiconset')
+    repair = subprocess.run([str(exe), '--repair-app-icon', str(repair_folder)], check=True, capture_output=True, text=True)
+    assert 'Repaired: true' in repair.stdout, repair.stdout + repair.stderr
+    assert 'ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon' in repair_yml.read_text()
+    repaired_icon = repair_folder / 'StarterApp' / 'Resources' / 'Assets.xcassets' / 'AppIcon.appiconset' / 'AppIcon-1024.png'
+    assert repaired_icon.is_file() and repaired_icon.stat().st_size > 1000
+    repair_pbx = (repair_folder / 'StarterApp.xcodeproj' / 'project.pbxproj').read_text()
+    assert 'Assets.xcassets' in repair_pbx and 'ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon' in repair_pbx, 'Xcode project was not refreshed with the repaired icon setting'
+    repair_again = subprocess.run([str(exe), '--repair-app-icon', str(repair_folder)], check=True, capture_output=True, text=True)
+    assert 'Repaired: false' in repair_again.stdout, repair_again.stdout
+
     duplicate = subprocess.run(
         [str(exe), '--create-project', 'StarterApp', 'com.example', '18.0', str(tmp)],
         capture_output=True, text=True,

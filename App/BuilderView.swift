@@ -1326,11 +1326,18 @@ import AppKit
     private func loadSchemes(_ url: URL) {
         project = url; schemes = []; scheme = ""; loadingSchemes = true
         status = "Reading schemes…"; failure = false
+        let root = url.deletingLastPathComponent()
         DispatchQueue.global(qos: .userInitiated).async {
+            var repairLog = ""
+            let repaired = (try? ProjectCreator.repairAppIconSetup(in: root, log: { repairLog += $0 })) ?? false
+            if repaired {
+                _ = try? ProjectCreator.regenerateXcodeProject(in: root, log: { repairLog += $0 })
+            }
             let details = Result { try tools().schemes(url) }
             DispatchQueue.main.async {
                 guard project == url else { return }
                 loadingSchemes = false
+                if !repairLog.isEmpty { log += "\n" + repairLog + (repairLog.hasSuffix("\n") ? "" : "\n") }
                 switch details {
                 case .success(let list):
                     schemes = list; scheme = list.first ?? ""

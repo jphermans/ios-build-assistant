@@ -209,6 +209,42 @@ struct ProjectAdapter {
                 iconReplaced = true
                 changed.append("AppIcon-1024.png")
                 log("Replaced the app icon: AppIcon-1024.png (1024×1024 opaque PNG, iOS 26 rules).")
+            } else {
+                // Standard fallback: when no custom icon is applied and the project
+                // has no usable AppIcon-1024.png, write the bundled standard icon.
+                let iconURL = project.iconURL ?? project.sourceRoot.appendingPathComponent("Resources/Assets.xcassets/AppIcon.appiconset/\(AppIconGenerator.iconFileName)")
+                let existing = (try? Data(contentsOf: iconURL))
+                let usableExisting = existing.map { AppIconGenerator.isUsableIconPNG($0) } ?? false
+                if !usableExisting, let fallback = AppIconGenerator.defaultAppIconPNG(), AppIconGenerator.isUsableIconPNG(fallback) {
+                    try recordExisting(iconURL)
+                    let existed = fm.fileExists(atPath: iconURL.path)
+                    let iconSet = iconURL.deletingLastPathComponent()
+                    try fm.createDirectory(at: iconSet, withIntermediateDirectories: true)
+                    try fallback.write(to: iconURL, options: .atomic)
+                    if !existed {
+                        created.append(iconURL)
+                        createdRel.append(relativePath(iconURL))
+                    }
+                    let contentsURL = iconSet.appendingPathComponent("Contents.json")
+                    if !fm.fileExists(atPath: contentsURL.path) {
+                        try AppIconGenerator.appIconSetContentsJSON().write(to: contentsURL, atomically: true, encoding: .utf8)
+                    }
+                    iconReplaced = true
+                    changed.append("AppIcon-1024.png (standard)")
+                    log("App icon: no usable app icon found — wrote the bundled standard app icon (DefaultAppIcon.png).")
+                }
+            }
+
+            // Repair older generated projects whose project.yml cleared or lost
+            // ASSETCATALOG_COMPILER_APPICON_NAME, so the icon actually ships.
+            let ymlURL = project.folder.appendingPathComponent("project.yml")
+            if fm.fileExists(atPath: ymlURL.path),
+               let ymlText = try? String(contentsOf: ymlURL, encoding: .utf8),
+               ProjectCreator.appIconSettingNeedsRepair(ymlText) {
+                try recordExisting(ymlURL)
+                if try ProjectCreator.enableAppIconSetting(in: project.folder, log: log) {
+                    changed.append("project.yml")
+                }
             }
 
             let formatter = DateFormatter()

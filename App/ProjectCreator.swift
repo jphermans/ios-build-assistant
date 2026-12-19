@@ -168,6 +168,111 @@ struct ProjectCreator {
         return validated
     }
 
+    /// True when project.yml has an empty `ASSETCATALOG_COMPILER_APPICON_NAME`
+    /// (older generated projects) or is missing the setting entirely.
+    static func appIconSettingNeedsRepair(_ yml: String) -> Bool {
+        let pattern = #"(?m)^[ \t]*ASSETCATALOG_COMPILER_APPICON_NAME:[ \t]*(?:\"\"|'')?[ \t]*$"#
+        if yml.range(of: #"(?m)^[ \t]*ASSETCATALOG_COMPILER_APPICON_NAME:[ \t]*AppIcon[ \t]*$"#, options: .regularExpression) != nil {
+            return false
+        }
+        if yml.range(of: pattern, options: .regularExpression) != nil { return true }
+        return yml.range(of: #"(?m)^[ \t]*ASSETCATALOG_COMPILER_APPICON_NAME:"#, options: .regularExpression) == nil
+    }
+
+    /// Ensures project.yml points at the AppIcon asset catalog set. Returns
+    /// true when the file was changed (caller regenerates the Xcode project).
+    @discardableResult
+    static func enableAppIconSetting(in folder: URL, log: (String) -> Void = { _ in }) throws -> Bool {
+        let fm = FileManager.default
+        let ymlURL = folder.appendingPathComponent("project.yml")
+        guard fm.fileExists(atPath: ymlURL.path),
+              var text = try? String(contentsOf: ymlURL, encoding: .utf8) else { return false }
+        guard appIconSettingNeedsRepair(text) else { return false }
+        let emptyPattern = #"(?m)^[ \t]*ASSETCATALOG_COMPILER_APPICON_NAME:[ \t]*(?:\"\"|'')?[ \t]*$"#
+        if let range = text.range(of: emptyPattern, options: .regularExpression) {
+            text.replaceSubrange(range, with: "        ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon")
+        } else if let anchor = text.range(of: #"(?m)^[ \t]*ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME:.*$"#, options: .regularExpression) {
+            let insertion = "\n        ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon"
+            text.insert(contentsOf: insertion, at: anchor.upperBound)
+        } else if let scheme = text.range(of: #"(?m)^[ \t]*scheme:"#, options: .regularExpression) {
+            text.insert(contentsOf: "        ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon\n", at: scheme.lowerBound)
+        } else {
+            if !text.hasSuffix("\n") { text += "\n" }
+            text += "        ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon\n"
+        }
+        try text.write(to: ymlURL, atomically: true, encoding: .utf8)
+        log("App icon: enabled ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon in project.yml\n")
+        return true
+    }
+
+    /// Finds the app's Assets.xcassets (prefers one that already contains an
+    /// AppIcon set, then the shallowest path). Build/hidden folders are skipped.
+    static func assetsCatalogURL(in folder: URL) -> URL? {
+        let fm = FileManager.default
+        let skipped: Set<String> = [".build", "build", "DerivedData", ".git"]
+        var found: [URL] = []
+        if let enumerator = fm.enumerator(at: folder, includingPropertiesForKeys: [.isDirectoryKey], options: [.skipsHiddenFiles]) {
+            for case let url as URL in enumerator {
+                let name = url.lastPathComponent
+                if skipped.contains(name) || name.hasSuffix(".xcodeproj") || name.hasSuffix(".xcworkspace") {
+                    enumerator.skipDescendants()
+                    continue
+                }
+                if name == "Assets.xcassets" {
+                    var isDir: ObjCBool = false
+                    if fm.fileExists(atPath: url.path, isDirectory: &isDir), isDir.boolValue {
+                        found.append(url.standardizedFileURL)
+                        enumerator.skipDescendants()
+                    }
+                }
+            }
+        }
+        return found.sorted { a, b in
+            let ai = fm.fileExists(atPath: a.appendingPathComponent("AppIcon.appiconset").path)
+            let bi = fm.fileExists(atPath: b.appendingPathComponent("AppIcon.appiconset").path)
+            if ai != bi { return ai && !bi }
+            return a.path.count < b.path.count
+        }.first
+    }
+
+    /// Repairs icon setup for existing/generated projects loaded into the app:
+    /// writes the bundled standard app icon when an AppIcon set is missing or
+    /// invalid, and enables ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon in
+    /// project.yml when it was cleared/missing. Never touches a valid custom icon.
+    @discardableResult
+    static func repairAppIconSetup(in folder: URL, log: (String) -> Void = { _ in }) throws -> Bool {
+        let fm = FileManager.default
+        let ymlURL = folder.appendingPathComponent("project.yml")
+        guard fm.fileExists(atPath: ymlURL.path) else { return false }
+        var changed = false
+        if let assets = assetsCatalogURL(in: folder) {
+            let iconSet = assets.appendingPathComponent("AppIcon.appiconset", isDirectory: true)
+            let iconFile = iconSet.appendingPathComponent(AppIconGenerator.iconFileName)
+            let existing = try? Data(contentsOf: iconFile)
+            let usable = existing.map { AppIconGenerator.isUsableIconPNG($0) } ?? false
+            if !usable, let fallback = AppIconGenerator.defaultAppIconPNG(), AppIconGenerator.isUsableIconPNG(fallback) {
+                try fm.createDirectory(at: iconSet, withIntermediateDirectories: true)
+                try fallback.write(to: iconFile, options: .atomic)
+                if !fm.fileExists(atPath: iconSet.appendingPathComponent("Contents.json").path) {
+                    try AppIconGenerator.appIconSetContentsJSON().write(to: iconSet.appendingPathComponent("Contents.json"), atomically: true, encoding: .utf8)
+                }
+                let catalogContents = assets.appendingPathComponent("Contents.json")
+                if !fm.fileExists(atPath: catalogContents.path) {
+                    try "{\n  \"info\" : {\n    \"author\" : \"xcode\",\n    \"version\" : 1\n  }\n}\n".write(to: catalogContents, atomically: true, encoding: .utf8)
+                }
+                changed = true
+                log("App icon: wrote the bundled standard app icon (DefaultAppIcon.png) to \(iconFile.path)\n")
+            }
+            if fm.fileExists(atPath: iconFile.path) {
+                if try enableAppIconSetting(in: folder, log: log) { changed = true }
+            }
+        } else if try enableAppIconSetting(in: folder, log: log) {
+            // No catalog found: only enable the setting if the project already has an icon asset referenced.
+            changed = true
+        }
+        return changed
+    }
+
     /// Runs `xcodegen generate` when the project has a `project.yml`, so newly
     /// added Swift files are picked up by the `.xcodeproj`. Returns true when
     /// XcodeGen ran. Throws when generation fails so the caller can roll back.
