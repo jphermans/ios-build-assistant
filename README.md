@@ -92,6 +92,15 @@ That is macOS quarantine, not a corrupted app. After dragging **iOS Build Assist
 - **Step-by-step New Project & Adapt wizards:** the New Project page now opens as a calm step wizard with a progress bar, Back / Continue and a final review card, matching Build & Install. **Create New:** 1 App (name, organization, bundle ID, optional free icon generator) → 2 AI (idea prompt, skills, MCP, provider/model) → 3 Target (device support, iOS target, initial version, folder) → 4 Review & create (summary + Create Project / Create with AI). **Adapt Existing:** 1 Project → 2 Change → 3 Icon → 4 Review & apply (summary + Apply Changes). The live project preview stays alongside each screen.
 - **Adapt an existing app (in place):** New Project has a **Create New / Adapt Existing** switch, and Build & Install has an **Adapt with AI…** button. Load an existing `.iosproject`, `.xcodeproj` or `.xcworkspace`, then ask for a change — for example “Add a Leaderboard screen with local high scores” — and the agent receives the existing Swift sources with instructions to keep the original concept, screens and features. It returns only new or changed complete files; they are validated with `swiftc -parse`, overwritten originals are backed up under `.iosbuildassistant-backups/<timestamp>/`, XcodeGen refreshes the project, and a failed refresh rolls everything back. You can also generate and accept a replacement icon and press **Apply Changes** without a prompt to change only the icon. Use **Open in Build & Install** afterwards.
 - **Update check:** on launch the app quietly checks GitHub’s latest public release and shows an **Update x.y.z** button in the Build & Install header when a newer version exists; clicking it opens the release DMG download. **iOS Build Assistant › Check for Updates…** shows the same check interactively (Download Update / You’re up to date / offline error). No tokens or personal data are sent. **Updating never deletes your keys:** replacing the app in Applications touches only the app bundle — `~/Library/Application Support/iOS Build Assistant/` stays intact, including the protected owner-only `ai-tokens.json` (provider and MCP keys), skills, autosave, saved icons and developer logo.
+
+**Testing the update function while you already run the latest version:** simulate an older version with a debug default (or the `IOS_BUILD_ASSISTANT_SIMULATE_VERSION` environment variable), relaunch the app, and the header / Check for Updates… offer the current release:
+
+```bash
+defaults write io.jphsystems.IOSBuildAssistant debug.simulateVersion -string "0.17.0"
+open -na "/Applications/iOS Build Assistant.app"
+# The header shows Update 0.18.1 and Check for Updates… offers Download Update.
+defaults delete io.jphsystems.IOSBuildAssistant debug.simulateVersion
+```
 - **Build starts with Build:** the last wizard step’s primary button is **Build** (no “Review Build…” label). When **Confirm before starting a build** is on, a short **Start the build?** summary alert confirms first; when off, Build starts immediately.
 - **Font size &amp; app preferences:** App Settings keeps **Build behavior** visible and folds **Font size** (Small, Default, Large, Extra Large), **Build log &amp; Agent output** font size and **Reset App Settings** into a collapsible **Text, display & reset** section — all applied immediately and remembered.
 - **Signing from Xcode settings:** Team IDs are read from Xcode’s saved Accounts teams and installed provisioning profiles when available, and Manual signing lists installed Xcode profiles — so signing can be configured without opening Xcode.
@@ -414,7 +423,7 @@ The built app is at `.build/Build/Products/Release/iOS Build Assistant.app`. You
 The script regenerates the project, builds an Apple Silicon (arm64) Release app (`ARCHS=arm64`, verified arm64-only with `lipo`), verifies the ad-hoc signature, stages the app with an Applications symlink and volume icon, and creates and verifies:
 
 ```text
-dist/iOS-Build-Assistant-0.18.0.dmg
+dist/iOS-Build-Assistant-0.18.1.dmg
 ```
 
 ### Build an Intel (x86_64) or universal version
@@ -440,7 +449,7 @@ lipo -archs ".build-intel/Build/Products/Release/iOS Build Assistant.app/Content
 IOS_BUILD_ASSISTANT_ARCHS=x86_64 \
 IOS_BUILD_ASSISTANT_DMG_SUFFIX=-intel \
 ./scripts/make_dmg.sh
-# → dist/iOS-Build-Assistant-0.18.0-intel.dmg (Intel x86_64 only)
+# → dist/iOS-Build-Assistant-0.18.1-intel.dmg (Intel x86_64 only)
 ```
 
 **Universal DMG (Apple Silicon + Intel in one app):**
@@ -449,7 +458,7 @@ IOS_BUILD_ASSISTANT_DMG_SUFFIX=-intel \
 IOS_BUILD_ASSISTANT_ARCHS="arm64 x86_64" \
 IOS_BUILD_ASSISTANT_DMG_SUFFIX=-universal \
 ./scripts/make_dmg.sh
-# → dist/iOS-Build-Assistant-0.18.0-universal.dmg
+# → dist/iOS-Build-Assistant-0.18.1-universal.dmg
 ```
 
 `make_dmg.sh` still regenerates the project, verifies the ad-hoc signature and checks with `lipo -archs` that the app contains exactly the requested architecture(s) before packaging. Intel builds need an Xcode/SDK version that still ships the x86_64 macOS slices; on Xcode versions that dropped Intel support, only arm64 is available. Intel Macs need macOS 14 or newer to run the app. In Xcode’s GUI you can do the same by setting **Build Settings → Architectures → ARCHS** to `x86_64` (or `arm64 x86_64`) before archiving.

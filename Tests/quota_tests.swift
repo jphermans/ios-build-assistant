@@ -1207,6 +1207,9 @@ struct QuotaTests {
         check(UpdateChecker.isVersion("0.17.0", newerThan: "0.16.2"), "update check treats a newer marketing version as an update")
         check(!UpdateChecker.isVersion("0.16.2", newerThan: "0.16.2") && !UpdateChecker.isVersion("0.16.1", newerThan: "0.16.2"), "update check does not flag the current or an older version")
         check(UpdateChecker.isVersion("1.0", newerThan: "0.9.9") && UpdateChecker.isVersion("0.16.10", newerThan: "0.16.9"), "update check compares numeric version components")
+        UserDefaults.standard.set("0.17.0", forKey: UpdateChecker.simulateVersionKey)
+        check(UpdateChecker.effectiveCurrentVersion == "0.17.0" && UpdateChecker.isVersion("0.18.0", newerThan: UpdateChecker.effectiveCurrentVersion), "update check supports a simulated older version for testing the update flow")
+        UserDefaults.standard.removeObject(forKey: UpdateChecker.simulateVersionKey)
         let releaseJSON: [String: Any] = [
             "tag_name": "v0.17.0",
             "html_url": "https://github.com/jphermans/ios-build-assistant/releases/tag/v0.17.0",

@@ -12,7 +12,7 @@ struct AppUpdateInfo: Equatable {
     let publishedAt: Date?
 
     var isNewerThanCurrent: Bool {
-        UpdateChecker.isVersion(version, newerThan: UpdateChecker.currentVersion)
+        UpdateChecker.isVersion(version, newerThan: UpdateChecker.effectiveCurrentVersion)
     }
 }
 
@@ -23,6 +23,22 @@ enum UpdateChecker {
     static var currentBuild: String {
         (Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String) ?? "0"
     }
+    /// Test hook so the update flow can be exercised while already running the
+    /// latest build. Set the `debug.simulateVersion` default or the
+    /// IOS_BUILD_ASSISTANT_SIMULATE_VERSION environment variable to an older
+    /// marketing version (for example 0.17.0). Never set in normal use.
+    static let simulateVersionKey = "debug.simulateVersion"
+    static var simulatedVersion: String? {
+        if let env = ProcessInfo.processInfo.environment["IOS_BUILD_ASSISTANT_SIMULATE_VERSION"]?.trimmingCharacters(in: .whitespacesAndNewlines), !env.isEmpty {
+            return env
+        }
+        if let value = UserDefaults.standard.string(forKey: simulateVersionKey)?.trimmingCharacters(in: .whitespacesAndNewlines), !value.isEmpty {
+            return value
+        }
+        return nil
+    }
+    static var effectiveCurrentVersion: String { simulatedVersion ?? currentVersion }
+    static var effectiveCurrentBuild: String { simulatedVersion == nil ? currentBuild : "test" }
     static let repository = "jphermans/ios-build-assistant"
     static let latestReleaseAPI = URL(string: "https://api.github.com/repos/\(repository)/releases/latest")!
 
@@ -89,7 +105,9 @@ enum UpdateChecker {
             let alert = NSAlert()
             if info.isNewerThanCurrent {
                 alert.messageText = "iOS Build Assistant \(info.version) is available"
-                alert.informativeText = "You have version \(currentVersion) (build \(currentBuild)). Download the latest version to get the newest features and fixes. Updating replaces only the app — your protected token file (ai-tokens.json), projects and settings in Application Support are never deleted."
+                let current = effectiveCurrentVersion
+                let simulated = simulatedVersion != nil ? " (simulated for testing)" : ""
+                alert.informativeText = "You have version \(current)\(simulated) (build \(effectiveCurrentBuild)). Download the latest version to get the newest features and fixes. Updating replaces only the app — your protected token file (ai-tokens.json), projects and settings in Application Support are never deleted."
                 alert.addButton(withTitle: "Download Update")
                 alert.addButton(withTitle: "Later")
                 if alert.runModal() == .alertFirstButtonReturn {
@@ -97,7 +115,7 @@ enum UpdateChecker {
                 }
             } else {
                 alert.messageText = "You're up to date"
-                alert.informativeText = "iOS Build Assistant \(currentVersion) (build \(currentBuild)) is the latest version."
+                alert.informativeText = "iOS Build Assistant \(effectiveCurrentVersion)\(simulatedVersion != nil ? " (simulated for testing)" : "") (build \(effectiveCurrentBuild)) is the latest version."
                 alert.addButton(withTitle: "OK")
                 alert.runModal()
             }

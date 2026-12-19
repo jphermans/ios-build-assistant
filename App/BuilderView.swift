@@ -126,7 +126,7 @@ import AppKit
                         Label("Update \(availableUpdate.version)", systemImage: "arrow.down.circle.fill")
                     }
                     .buttonStyle(.borderedProminent)
-                    .help("A newer version (\(availableUpdate.version)) is available on GitHub. Click to download it — you have \(AppWindows.marketingVersion). Updating keeps your protected token file and settings untouched.")
+                    .help("A newer version (\(availableUpdate.version)) is available on GitHub. Click to download it — you have \(UpdateChecker.effectiveCurrentVersion)\(UpdateChecker.simulatedVersion != nil ? " (simulated for testing)" : ""). Updating keeps your protected token file and settings untouched.")
                 }
             }.padding(.horizontal, 22).padding(.vertical, 16)
             Divider()
