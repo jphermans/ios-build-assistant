@@ -1679,6 +1679,17 @@ struct QuotaTests {
         let parseGood = await CodingAgent.swiftSyntaxIssue(for: [AgentFile(path: "App/Good.swift", contents: "import SwiftUI\nstruct Good: View { var body: some View { Text(\"ok\") } }")])
         check(parseGood == nil, "swiftc -parse accepts valid incremental Swift files")
 
+        // Editing an existing project reads the current version (0.1.1) instead of a stale 0.1.0 draft/yml value.
+        check(ProjectVersionResolver.newest(["0.1.0", "0.1.1"]) == "0.1.1", "project version resolver picks the current higher version 0.1.1 over 0.1.0")
+        check(ProjectVersionResolver.newest(["0.1.10", "0.2.0"]) == "0.2.0", "project version resolver compares numeric version components")
+        let pbxFixture = """
+        MARKETING_VERSION = 0.1.0;
+        MARKETING_VERSION = 0.1.1;
+        OTHER_SETTING = YES;
+        """
+        let pbxVersions = ProjectVersionResolver.marketingVersions(inPbxproj: pbxFixture)
+        check(pbxVersions == ["0.1.0", "0.1.1"] && ProjectVersionResolver.newest(pbxVersions + ["0.1.0"]) == "0.1.1", "project version resolver extracts MARKETING_VERSION from project.pbxproj and keeps 0.1.1")
+
         // Autosaved draft: continuous save so New Project work can be resumed later.
         let autosaveURL = FileManager.default.temporaryDirectory.appendingPathComponent("ios-builder-autosave-\(UUID().uuidString)/Autosave.iosproject")
         defer { try? FileManager.default.removeItem(at: autosaveURL.deletingLastPathComponent()) }

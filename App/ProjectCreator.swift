@@ -273,6 +273,30 @@ struct ProjectCreator {
         return changed
     }
 
+    /// Synchronizes project.yml MARKETING_VERSION to the project's current
+    /// version (read from the existing Xcode project / loaded project) so an
+    /// XcodeGen regeneration never downgrades it to a stale 0.1.0.
+    @discardableResult
+    static func syncMarketingVersion(in folder: URL, version: String, log: (String) -> Void = { _ in }) throws -> Bool {
+        let trimmed = version.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard trimmed.range(of: #"^[0-9]+(?:\.[0-9]+){1,2}$"#, options: .regularExpression) != nil else { return false }
+        let ymlURL = folder.appendingPathComponent("project.yml")
+        guard FileManager.default.fileExists(atPath: ymlURL.path),
+              var text = try? String(contentsOf: ymlURL, encoding: .utf8) else { return false }
+        let pattern = #"(?m)^([ \t]*)MARKETING_VERSION:[ \t]*"?([^"\n]+?)"?[ \t]*$"#
+        guard let regex = try? NSRegularExpression(pattern: pattern) else { return false }
+        let ns = text as NSString
+        guard let match = regex.firstMatch(in: text, range: NSRange(location: 0, length: ns.length)) else { return false }
+        let current = ns.substring(with: match.range(at: 2)).trimmingCharacters(in: .whitespacesAndNewlines)
+        guard current != trimmed else { return false }
+        let indent = ns.substring(with: match.range(at: 1))
+        let replacement = "\(indent)MARKETING_VERSION: \(trimmed)"
+        text = regex.stringByReplacingMatches(in: text, range: NSRange(location: 0, length: ns.length), withTemplate: NSRegularExpression.escapedTemplate(for: replacement))
+        try text.write(to: ymlURL, atomically: true, encoding: .utf8)
+        log("App version: kept current version \(trimmed) in project.yml (was \(current)).\n")
+        return true
+    }
+
     /// Runs `xcodegen generate` when the project has a `project.yml`, so newly
     /// added Swift files are picked up by the `.xcodeproj`. Returns true when
     /// XcodeGen ran. Throws when generation fails so the caller can roll back.

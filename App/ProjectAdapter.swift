@@ -96,7 +96,11 @@ struct ProjectAdapter {
             organization = "com.example"
         }
         let minimum = firstMatch(in: projectYML, pattern: #"(?is)deploymentTarget:\s*\n\s*iOS:\s*"?([0-9]+(?:\.[0-9]+){1,2})"#) ?? "18.0"
-        let version = firstMatch(in: projectYML, pattern: #"(?m)MARKETING_VERSION:\s*"?([0-9]+(?:\.[0-9]+){1,2})"#) ?? "0.1.0"
+        let ymlVersion = firstMatch(in: projectYML, pattern: #"(?m)MARKETING_VERSION:\s*"?([0-9]+(?:\.[0-9]+){1,2})"#)
+        let xcodeProjectURL = xcodeProject ?? ((try? fm.contentsOfDirectory(at: folder, includingPropertiesForKeys: nil, options: [.skipsHiddenFiles]))?.first { $0.pathExtension.lowercased() == "xcodeproj" })
+        let pbxText = xcodeProjectURL.flatMap { try? String(contentsOf: $0.appendingPathComponent("project.pbxproj"), encoding: .utf8) } ?? ""
+        let pbxVersions = ProjectVersionResolver.marketingVersions(inPbxproj: pbxText)
+        let version = ProjectVersionResolver.newest(([ymlVersion] + pbxVersions).compactMap { $0 }) ?? ymlVersion ?? "0.1.0"
         let family = firstMatch(in: projectYML, pattern: #"(?m)TARGETED_DEVICE_FAMILY:\s*"?([12,\s]+)"#)?.replacingOccurrences(of: " ", with: "") ?? "1,2"
         let devices: ProjectDeviceSupport
         switch family {
@@ -245,12 +249,19 @@ struct ProjectAdapter {
             // Repair older generated projects whose project.yml cleared or lost
             // ASSETCATALOG_COMPILER_APPICON_NAME, so the icon actually ships.
             let ymlURL = project.folder.appendingPathComponent("project.yml")
-            if fm.fileExists(atPath: ymlURL.path),
-               let ymlText = try? String(contentsOf: ymlURL, encoding: .utf8),
-               ProjectCreator.appIconSettingNeedsRepair(ymlText) {
+            if fm.fileExists(atPath: ymlURL.path) {
+                if let ymlText = try? String(contentsOf: ymlURL, encoding: .utf8),
+                   ProjectCreator.appIconSettingNeedsRepair(ymlText) {
+                    try recordExisting(ymlURL)
+                    if try ProjectCreator.enableAppIconSetting(in: project.folder, log: log) {
+                        changed.append("project.yml")
+                    }
+                }
+                // Keep the project's current marketing version when XcodeGen
+                // regenerates the project (for example 0.1.1, not stale 0.1.0).
                 try recordExisting(ymlURL)
-                if try ProjectCreator.enableAppIconSetting(in: project.folder, log: log) {
-                    changed.append("project.yml")
+                if try ProjectCreator.syncMarketingVersion(in: project.folder, version: project.version, log: log) {
+                    changed.append("project.yml (version \(project.version))")
                 }
             }
 

@@ -439,3 +439,43 @@ struct BuildCompilerError: Identifiable, Hashable, Codable {
         return result
     }
 }
+
+
+/// Resolves the current marketing version for an existing project from both
+/// project.yml and the generated Xcode project, so editing never downgrades a
+/// project (for example 0.1.1) to a stale default 0.1.0.
+enum ProjectVersionResolver {
+    static func components(_ version: String) -> [Int] {
+        var parts = version.trimmingCharacters(in: .whitespacesAndNewlines).split(separator: ".").map { Int($0) ?? 0 }
+        while parts.count < 3 { parts.append(0) }
+        return Array(parts.prefix(3))
+    }
+
+    static func isNewer(_ a: String, than b: String) -> Bool {
+        let left = components(a), right = components(b)
+        for index in 0..<3 where left[index] != right[index] {
+            return left[index] > right[index]
+        }
+        return false
+    }
+
+    /// Highest numeric version among valid MAJOR.MINOR[.PATCH] candidates.
+    static func newest(_ versions: [String]) -> String? {
+        let valid = versions.map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+            .filter { $0.range(of: #"^[0-9]+(?:\.[0-9]+){1,2}$"#, options: .regularExpression) != nil }
+        guard var best = valid.first else { return nil }
+        for candidate in valid.dropFirst() where isNewer(candidate, than: best) {
+            best = candidate
+        }
+        return best
+    }
+
+    /// Extracts all MARKETING_VERSION values from a project.pbxproj build settings block.
+    static func marketingVersions(inPbxproj text: String) -> [String] {
+        guard let regex = try? NSRegularExpression(pattern: #"MARKETING_VERSION\s*=\s*\"?([0-9]+(?:\.[0-9]+){1,2})\"?\s*;"#) else { return [] }
+        let ns = text as NSString
+        return regex.matches(in: text, range: NSRange(location: 0, length: ns.length)).compactMap { match in
+            match.numberOfRanges > 1 && match.range(at: 1).location != NSNotFound ? ns.substring(with: match.range(at: 1)) : nil
+        }
+    }
+}

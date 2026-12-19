@@ -2453,7 +2453,12 @@ extension Notification.Name {
                 let fileExists = FileManager.default.fileExists(atPath: loaded.projectFileURL.path)
                 let baseDraft: ProjectDraft
                 if fileExists, let existingDraft = try? ProjectDraft.decode(contentsOf: loaded.projectFileURL) {
-                    baseDraft = existingDraft
+                    // The live project is authoritative for its current version
+                    // (for example 0.1.1 in the Xcode project / project.yml),
+                    // even when an older .iosproject draft still says 0.1.0.
+                    var syncedDraft = existingDraft
+                    syncedDraft.version = loaded.version
+                    baseDraft = syncedDraft
                 } else {
                     baseDraft = ProjectDraft(
                         name: loaded.name,
