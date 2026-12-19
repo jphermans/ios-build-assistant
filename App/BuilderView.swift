@@ -43,6 +43,7 @@ import AppKit
     @State private var confirm = false
     @State private var showingWizard = true
     @State private var wizardStep: WizardStep = .project
+    @State private var availableUpdate: AppUpdateInfo?
 
     private enum WizardStep: Int, CaseIterable, Hashable {
         case project = 0, settings, signing, review
@@ -120,6 +121,13 @@ import AppKit
                 Button { AppWindows.showSettings(tab: .ai) } label: { Label("AI Settings…", systemImage: "sparkles") }
                     .help("AI provider, live coding models, free model router and API key")
                 Button { AppWindows.showHelp() } label: { Label("Help", systemImage: "questionmark.circle") }
+                if let availableUpdate {
+                    Button { UpdateChecker.open(availableUpdate) } label: {
+                        Label("Update \(availableUpdate.version)", systemImage: "arrow.down.circle.fill")
+                    }
+                    .buttonStyle(.borderedProminent)
+                    .help("A newer version (\(availableUpdate.version)) is available on GitHub. Click to download it — you have \(AppWindows.marketingVersion).")
+                }
             }.padding(.horizontal, 22).padding(.vertical, 16)
             Divider()
             if showingWizard {
@@ -140,6 +148,7 @@ import AppKit
             .task {
                 checkSetup()
                 loadXcodeSigning()
+                checkForUpdates()
             }
             .onChange(of: target) {
                 if wizardStep == .signing && target == .simulator { wizardStep = .review }
@@ -150,7 +159,7 @@ import AppKit
             .onReceive(NotificationCenter.default.publisher(for: .openCreatedProject)) { notification in
                 if let url = notification.object as? URL { loadSchemes(url) }
             }
-            .alert("Run this build?", isPresented: $confirm) {
+            .alert("Start the build?", isPresented: $confirm) {
                 Button("Cancel", role: .cancel) {}
                 Button("Build") { startBuild() }
             } message: { Text(reviewText) }
@@ -331,12 +340,13 @@ import AppKit
                             .appFont(.caption)
                             .foregroundStyle(.orange)
                     }
-                    Button(confirmBeforeBuild ? "Review Build…" : "Build") {
+                    Button("Build") {
                         if confirmBeforeBuild { confirm = true } else { startBuild() }
                     }
                     .buttonStyle(.borderedProminent)
                     .controlSize(.large)
                     .disabled(!canStart)
+                    .help(confirmBeforeBuild ? "Show a summary of your choices, then start the build" : "Start the build now")
                 } else {
                     Button("Continue") { goNext() }
                         .buttonStyle(.borderedProminent)
@@ -426,6 +436,14 @@ import AppKit
         return parts.joined(separator: " · ")
     }
 
+    private func checkForUpdates() {
+        Task {
+            if let info = try? await UpdateChecker.latestRelease(), info.isNewerThanCurrent {
+                availableUpdate = info
+            }
+        }
+    }
+
     private func goBack() {
         guard wizardIndex > 0 else { return }
         withAnimation(.easeInOut(duration: 0.16)) {
@@ -460,6 +478,14 @@ import AppKit
                     .truncationMode(.middle)
                     .textSelection(.enabled)
                     .help(project.path)
+                HStack(spacing: 8) {
+                    Button { AppWindows.showAdaptProject(url: project) } label: {
+                        Label("Adapt with AI…", systemImage: "wand.and.stars")
+                    }
+                    .controlSize(.small)
+                    .disabled(materializingProjectFile || busy)
+                    .help("Adapt this project with the AI agent — add features like a Leaderboard or change the app icon without recreating the app. Adapted files are backed up first.")
+                }
                 if loadingSchemes {
                     HStack { ProgressView().controlSize(.small); Text("Reading schemes…") }
                 } else {

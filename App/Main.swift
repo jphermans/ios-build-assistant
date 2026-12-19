@@ -246,6 +246,9 @@ struct IOSBuildAssistant: App {
                 }
                 CommandGroup(replacing: .appInfo) {
                     Button("About iOS Build Assistant") { AppWindows.showAbout() }
+                    Button("Check for Updates…") {
+                        Task { await UpdateChecker.interactiveCheck() }
+                    }
                 }
             }
     }

@@ -318,7 +318,7 @@ enum SettingsTab: String, CaseIterable, Identifiable {
                 Toggle("Confirm before starting a build", isOn: confirmBeforeBuildBinding)
                     .toggleStyle(.switch)
                     .controlSize(.small)
-                    .help("Show the Review Build summary alert before a build starts. When off, the button becomes Start Build and starts immediately.")
+                    .help("Show a summary of your build choices before the build starts when pressing Build. When off, Build starts immediately.")
                 Toggle("Reveal output folder after a successful build", isOn: autoOpenOutputBinding)
                     .toggleStyle(.switch)
                     .controlSize(.small)

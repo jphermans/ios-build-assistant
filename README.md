@@ -89,6 +89,9 @@ That is macOS quarantine, not a corrupted app. After dragging **iOS Build Assist
 - **Appearance:** System, Light or Dark from App Settings, applied immediately to every page and remembered.
 - **Developer identity:** App Settings has a compact **Developer** name field and **Developer logo** picker (PNG/JPG) with preview, Replace and Remove. Both persist across launches; the logo is normalized to PNG (max 1024 px) and stored in `~/Library/Application Support/iOS Build Assistant/Developer/DeveloperLogo.png` — never in UserDefaults, generated project files or logs. Both are included in named `.iosproject` drafts and the New Project auto-save.
 - **Step-by-step Build setup:** Build & Install opens with a calm **progress wizard**: Environment status at the top, then Project → Build → Signing & export (skipped for Simulator) → Output, install and build. One large card asks only the current step, Back/Continue moves through the flow, the last card shows your choices and the Build button, and the Build Log takes over after starting with a **Change setup** button.
+- **Adapt an existing app (in place):** New Project has a **Create New / Adapt Existing** switch, and Build & Install has an **Adapt with AI…** button. Load an existing `.iosproject`, `.xcodeproj` or `.xcworkspace`, then ask for a change — for example “Add a Leaderboard screen with local high scores” — and the agent receives the existing Swift sources with instructions to keep the original concept, screens and features. It returns only new or changed complete files; they are validated with `swiftc -parse`, overwritten originals are backed up under `.iosbuildassistant-backups/<timestamp>/`, XcodeGen refreshes the project, and a failed refresh rolls everything back. You can also generate and accept a replacement icon and press **Apply Changes** without a prompt to change only the icon. Use **Open in Build & Install** afterwards.
+- **Update check:** on launch the app quietly checks GitHub’s latest public release and shows an **Update x.y.z** button in the Build & Install header when a newer version exists; clicking it opens the release DMG download. **iOS Build Assistant › Check for Updates…** shows the same check interactively (Download Update / You’re up to date / offline error). No tokens or personal data are sent.
+- **Build starts with Build:** the last wizard step’s primary button is **Build** (no “Review Build…” label). When **Confirm before starting a build** is on, a short **Start the build?** summary alert confirms first; when off, Build starts immediately.
 - **Font size &amp; app preferences:** App Settings keeps **Build behavior** visible and folds **Font size** (Small, Default, Large, Extra Large), **Build log &amp; Agent output** font size and **Reset App Settings** into a collapsible **Text, display & reset** section — all applied immediately and remembered.
 - **Signing from Xcode settings:** Team IDs are read from Xcode’s saved Accounts teams and installed provisioning profiles when available, and Manual signing lists installed Xcode profiles — so signing can be configured without opening Xcode.
 - **One-click HelloWorld example:** **HelloWorld example** fills the app name `HelloWorld`, a short Hello World prompt, the app icon description and turns on the free icon generator — a standard low-token demo ready for the AI builder.
@@ -118,6 +121,12 @@ That is macOS quarantine, not a corrupted app. After dragging **iOS Build Assist
 </p>
 
 <p align="center"><sub><b>Create a project without Xcode.</b> Press <b>HelloWorld example</b> to fill the app name, a short HelloWorld prompt, the icon description and the free icon generator, or type your own. Set the initial version, preview and accept the app icon, and check the preview, bundle ID and scaffold folders before a single file is written. Work autosaves continuously (header shows the save time) and restores when you return or relaunch; <b>Save</b>/<b>Load</b> add named <code>.iosproject</code> files.</sub></p>
+
+<p align="center">
+  <img src="docs/screenshots/adapt-project.png" alt="Adapt Existing Project page with Create New / Adapt Existing switch, loaded AdaptDemo project showing its placeholder app icon, bundle ID, iOS 18+, iPhone + iPad, version 1.0.0, Swift source files and an AI change request prompt for adding a Leaderboard or changing the icon" width="900">
+</p>
+
+<p align="center"><sub><b>Adapt an existing app without starting over.</b> Switch to <b>Adapt Existing</b> (or press <b>Adapt with AI…</b> in Build &amp; Install), open the project, and describe what to add — for example a Leaderboard — or generate a replacement icon. Only new or changed Swift files are returned; originals are backed up and XcodeGen refreshes the project. <b>Apply Changes</b> writes the update, then <b>Open in Build &amp; Install</b> builds it.</sub></p>
 
 <p align="center">
   <img src="docs/screenshots/saved-icons.png" alt="Saved app icons sheet showing a saved HelloWorld icon card with app name, description, save date and Use and delete buttons" width="760">
@@ -225,11 +234,21 @@ The demo app uses five SwiftUI files — `App/ContentView.swift`, `Models/Greeti
 
 All pages open in the **same single fixed-size main window** (1100 × 880): New Project, App/AI/MCP/Skills Settings, Help and About overlay Build & Install (which stays alive underneath), so every function keeps the same window size and Command-Tab shows one iOS Build Assistant window. Open settings from the header or the app menu (**App Settings… ⌘,**, **AI Settings… ⇧⌘,**). The **AI Settings…** button on the New Project page opens the AI tab; closing settings returns to the New Project draft. **⌘W** closes the current page before the window, and Escape closes a page from its Close/Cancel button.
 
+
+
+### Adapting an existing app
+
+1. Open the New Project page and switch the header control from **Create New** to **Adapt Existing** — or, in Build & Install after opening a project, press **Adapt with AI…**. With a saved `.iosproject` in Build & Install, that same project is handed over.
+2. Press **Open Project…** and choose an `.iosproject`, `.xcodeproj` or `.xcworkspace`. The page reads `project.yml`/the project name, the Swift files under the app source folder (the folder containing `App/ContentView.swift`) and the current `AppIcon-1024.png`. The right preview lists the app icon, bundle ID, minimum iOS, version, device support and every Swift source file.
+3. Type the change in **AI change request** — for example *Add a Leaderboard screen with local high scores, keeping the existing game unchanged*. The agent gets the existing Swift sources and a strict adaptation prompt: keep the original concept and features, return only new/changed **complete** Swift files (1–8), never the `@main` entry point or project configuration, and follow the same modern SwiftUI + iPhone Duo adaptive rules. Skills, MCP mentions (`@mcp:deepwiki` etc.) and the free-model router work exactly as in Create with AI.
+4. Optionally change the icon: turn on **Generate a replacement icon with the free image generator**, describe it, press **Preview icon**, review it and choose **Use icon**. You can leave the prompt empty to change only the icon.
+5. Press **Apply Changes**. Validation runs `swiftc -parse` on the returned files before any write; paths are checked to stay inside the app source folder. Existing files are backed up to `<project>/.iosbuildassistant-backups/<timestamp>/` before being replaced; new files are added. `xcodegen generate` refreshes the `.xcodeproj` when `project.yml` exists (if it fails, all changes are rolled back from the backup). After success the project reloads with the new file list and an **Open in Build & Install** button appears.
+6. Adapt mode never touches the New Project autosave draft and never overwrites the app with a starter scaffold. Only files returned by the agent (and an accepted icon) change; everything else stays untouched.
 **App Settings** — applied immediately and remembered; nothing is sent over the network:
 
 - **Appearance** — System, Light or Dark.
 - **Developer identity** — a **Developer** name field and a **Developer logo** image picker (PNG/JPG) with a square preview plus **Replace…** and **Remove** buttons. The name saves immediately in preferences; the logo is normalized to PNG (max 1024 px, transparency preserved) and stored at `~/Library/Application Support/iOS Build Assistant/Developer/DeveloperLogo.png`, never in UserDefaults, generated project files or logs. Both survive relaunch and are included in `.iosproject` drafts and the New Project auto-save.
-- **Build behavior** — **Confirm before starting a build** (show the Review Build summary alert; when off, the last-step Build button starts immediately) and **Reveal output folder after a successful build** (open the timestamped run folder in Finder). Explanations live in hover tooltips instead of extra paragraphs.
+- **Build behavior** — **Confirm before starting a build** (show the Start the build? summary alert when pressing Build; when off, Build starts immediately) and **Reveal output folder after a successful build** (open the timestamped run folder in Finder). Explanations live in hover tooltips instead of extra paragraphs.
 - **Text, display &amp; reset** (collapsed by default) — **Font size** (Small, Default, Large, Extra Large) scales interface text; **Build log &amp; Agent output** sets Small/Default/Large for monospaced logs; **Reset App Settings** restores appearance, font sizes and build behaviour only — Developer identity and AI provider/models/router/keys are kept.
 
 **AI Settings:**
@@ -308,7 +327,7 @@ Build & Install opens with a calm, single-card **progress wizard**. The Environm
    | **Development** | Apple Development | Development profile | Only devices registered in your developer account | Testing directly on your own registered devices (installs directly from this app) |
    | **Ad Hoc** | Apple Distribution | Ad hoc profile | Must include each device's UDID | Distributing to a limited set of registered devices outside the App Store |
    | **App Store Connect** | Apple Distribution | App Store distribution profile | None | TestFlight / App Store submission; produces an `.ipa` and cannot be installed directly from this app |
-4. **Output, install and build** — choose the **output folder** (default `build/` next to the project), toggle **Install after build** and pick the device/simulator, then review the **YOUR CHOICES** summary (Project, Build, Signing, Output) and press **Review Build…** (or **Build** when Confirm before starting a build is off).
+4. **Output, install and build** — choose the **output folder** (default `build/` next to the project), toggle **Install after build** and pick the device/simulator, then review the **YOUR CHOICES** summary (Project, Build, Signing, Output) and press **Build**. When Confirm before starting a build is on a short summary alert confirms first; when off, Build starts immediately.
    - **Simulator:** pick an available simulator; after building the app boots the chosen simulator first, opens Simulator (Xcode 26 and earlier) or Device Hub focused on that device via `devices://device/open?id=<udid>` (Xcode 27+), installs with `simctl` and launches the app.
    - **iPhone / iPad:** pick a paired device detected by `devicectl`; after exporting the `.ipa`, the app installs its app bundle with `devicectl`.
    - **App Store Connect** exports do not offer direct installation.
@@ -394,7 +413,7 @@ The built app is at `.build/Build/Products/Release/iOS Build Assistant.app`. You
 The script regenerates the project, builds an Apple Silicon (arm64) Release app (`ARCHS=arm64`, verified arm64-only with `lipo`), verifies the ad-hoc signature, stages the app with an Applications symlink and volume icon, and creates and verifies:
 
 ```text
-dist/iOS-Build-Assistant-0.16.2.dmg
+dist/iOS-Build-Assistant-0.17.0.dmg
 ```
 
 ### Build an Intel (x86_64) or universal version
@@ -420,7 +439,7 @@ lipo -archs ".build-intel/Build/Products/Release/iOS Build Assistant.app/Content
 IOS_BUILD_ASSISTANT_ARCHS=x86_64 \
 IOS_BUILD_ASSISTANT_DMG_SUFFIX=-intel \
 ./scripts/make_dmg.sh
-# → dist/iOS-Build-Assistant-0.16.2-intel.dmg (Intel x86_64 only)
+# → dist/iOS-Build-Assistant-0.17.0-intel.dmg (Intel x86_64 only)
 ```
 
 **Universal DMG (Apple Silicon + Intel in one app):**
@@ -429,7 +448,7 @@ IOS_BUILD_ASSISTANT_DMG_SUFFIX=-intel \
 IOS_BUILD_ASSISTANT_ARCHS="arm64 x86_64" \
 IOS_BUILD_ASSISTANT_DMG_SUFFIX=-universal \
 ./scripts/make_dmg.sh
-# → dist/iOS-Build-Assistant-0.16.2-universal.dmg
+# → dist/iOS-Build-Assistant-0.17.0-universal.dmg
 ```
 
 `make_dmg.sh` still regenerates the project, verifies the ad-hoc signature and checks with `lipo -archs` that the app contains exactly the requested architecture(s) before packaging. Intel builds need an Xcode/SDK version that still ships the x86_64 macOS slices; on Xcode versions that dropped Intel support, only arm64 is available. Intel Macs need macOS 14 or newer to run the app. In Xcode’s GUI you can do the same by setting **Build Settings → Architectures → ARCHS** to `x86_64` (or `arm64 x86_64`) before archiving.
@@ -474,7 +493,7 @@ The quota/router test is a standalone Swift executable with a mock HTTP layer; i
 
 ```bash
 swiftc -swift-version 5 -O -o "$TMPDIR/quota_tests" \
-  Tests/quota_tests.swift App/AIProvider.swift App/FreeModelRouter.swift App/FreeQuota.swift App/ModelCatalog.swift App/CodingAgent.swift App/MCPServers.swift App/PaidTier.swift App/AppIconGenerator.swift App/SkillsStore.swift App/ProjectDraft.swift App/SavedIconStore.swift App/AgentMemoryStore.swift App/DeveloperIdentityStore.swift
+  Tests/quota_tests.swift App/AIProvider.swift App/FreeModelRouter.swift App/FreeQuota.swift App/ModelCatalog.swift App/CodingAgent.swift App/MCPServers.swift App/PaidTier.swift App/AppIconGenerator.swift App/SkillsStore.swift App/ProjectDraft.swift App/SavedIconStore.swift App/AgentMemoryStore.swift App/DeveloperIdentityStore.swift App/UpdateChecker.swift
 "$TMPDIR/quota_tests"
 ```
 
@@ -567,6 +586,8 @@ App/
   SavedIconStore.swift used app icons saved for later reuse (browse/apply/delete)
   AgentMemoryStore.swift user notes/preferences + recent successful app summaries for the coding agent
   DeveloperIdentityStore.swift developer name (preferences) + Developer logo (Application Support/Developer/DeveloperLogo.png) and draft snapshots
+  ProjectAdapter.swift loads an existing project, applies incremental AI Swift changes + icon with backups/rollback
+  UpdateChecker.swift GitHub latest-release check, version comparison, DMG download link and Check for Updates menu flow
   CodingAgent.swift   system prompt (incl. iPhone Duo adaptive rules + skills), file-block/JSON parsing, validation, multi-file output
   SettingsView.swift  App/AI/MCP/Skills settings page (appearance, fonts, behaviour, provider, model, BYOK key)
   Pipeline.swift      BuildTools: schemes, devices, archive, export, install
@@ -579,7 +600,7 @@ App/
   Resources/          AppIcon, AccentColor
 Tests/
   smoke.py            real-Xcode pipeline smoke test
-  quota_tests.swift   quota/router/cooldown + mock cross-provider failover + MCP + paid-tier + icon + Agent Skills + project draft + developer identity tests
+  quota_tests.swift   quota/router/cooldown + mock cross-provider failover + MCP + paid-tier + icon + Agent Skills + project draft + developer identity + update check + adapt validation tests
   new_project.py      project creation + standard-icon fallback + generated starter/icon build + custom --version test
   Fixture/            minimal SwiftUI project used by the smoke test
 Tools/

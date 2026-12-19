@@ -1197,6 +1197,57 @@ struct QuotaTests {
             check(false, "could not build a usable 1024 PNG for the saved icon test")
         }
 
+        // Update checker: public GitHub latest-release endpoint, version comparison and DMG link.
+        check(UpdateChecker.isVersion("0.17.0", newerThan: "0.16.2"), "update check treats a newer marketing version as an update")
+        check(!UpdateChecker.isVersion("0.16.2", newerThan: "0.16.2") && !UpdateChecker.isVersion("0.16.1", newerThan: "0.16.2"), "update check does not flag the current or an older version")
+        check(UpdateChecker.isVersion("1.0", newerThan: "0.9.9") && UpdateChecker.isVersion("0.16.10", newerThan: "0.16.9"), "update check compares numeric version components")
+        let releaseJSON: [String: Any] = [
+            "tag_name": "v0.17.0",
+            "html_url": "https://github.com/jphermans/ios-build-assistant/releases/tag/v0.17.0",
+            "body": "Release notes",
+            "published_at": "2026-12-19T06:30:00Z",
+            "assets": [["name": "iOS-Build-Assistant-0.17.0.dmg", "browser_download_url": "https://github.com/jphermans/ios-build-assistant/releases/download/v0.17.0/iOS-Build-Assistant-0.17.0.dmg"]],
+        ]
+        do {
+            let parsed = try UpdateChecker.parseRelease(data: try JSONSerialization.data(withJSONObject: releaseJSON))
+            check(parsed.version == "0.17.0" && parsed.tag == "v0.17.0" && parsed.downloadURL?.lastPathComponent == "iOS-Build-Assistant-0.17.0.dmg", "update check parses the latest release tag and DMG asset URL")
+            check(parsed.releaseURL.absoluteString.hasSuffix("/v0.17.0"), "update check keeps the GitHub release page URL")
+        } catch {
+            check(false, "update check release parsing failed: \(error)")
+        }
+        MockURLProtocol.handler = { request in
+            let url = request.url!
+            let data = try! JSONSerialization.data(withJSONObject: releaseJSON)
+            return (HTTPURLResponse(url: url, statusCode: 200, httpVersion: nil, headerFields: ["Content-Type": "application/json"])!, data)
+        }
+        do {
+            let latest = try await UpdateChecker.latestRelease(session: mockSession)
+            check(latest.version == "0.17.0" && latest.downloadURL != nil, "update check fetches and parses the latest GitHub release")
+        } catch {
+            check(false, "update check fetch failed: \(error)")
+        }
+
+        // Adapt mode validation: incremental Swift files are accepted, unsafe paths or a second entry point are rejected.
+        let adaptFiles = [AgentFile(path: "Views/LeaderboardView.swift", contents: "import SwiftUI\nstruct LeaderboardView: View { var body: some View { Text(\"Scores\") } }")]
+        do {
+            let validated = try CodingAgent.validateAdaptFiles(adaptFiles, appName: "Game2048")
+            check(validated.count == 1 && validated[0].path == "Views/LeaderboardView.swift", "adapt mode accepts a single new Swift file")
+            let reparsed = try CodingAgent.parseAdaptFiles("===FILE: Views/LeaderboardView.swift===\nimport SwiftUI\nstruct LeaderboardView: View { var body: some View { Text(\"Scores\") } }\n===END FILE===", appName: "Game2048")
+            check(reparsed.count == 1, "adapt mode parses incremental file blocks")
+            var rejected = false
+            do {
+                _ = try CodingAgent.validateAdaptFiles([AgentFile(path: "App/Game2048App.swift", contents: "import SwiftUI\n@main struct Game2048App: App { var body: some Scene { WindowGroup { Text(\"x\") } } }")], appName: "Game2048")
+            } catch { rejected = true }
+            check(rejected, "adapt mode refuses to replace the app entry point")
+            rejected = false
+            do {
+                _ = try CodingAgent.validateAdaptFiles([AgentFile(path: "../Escape.swift", contents: "import SwiftUI\nstruct EscapeView: View { var body: some View { Text(\"x\") } }")], appName: "Game2048")
+            } catch { rejected = true }
+            check(rejected, "adapt mode rejects unsafe file paths")
+        } catch {
+            check(false, "adapt validation failed: \(error)")
+        }
+
         // Autosaved draft: continuous save so New Project work can be resumed later.
         let autosaveURL = FileManager.default.temporaryDirectory.appendingPathComponent("ios-builder-autosave-\(UUID().uuidString)/Autosave.iosproject")
         defer { try? FileManager.default.removeItem(at: autosaveURL.deletingLastPathComponent()) }

@@ -16,6 +16,8 @@ enum AppPage: Equatable {
     static let shared = AppRouter()
 
     @Published var page: AppPage?
+    /// Existing project handed to New Project's Adapt mode (from Build & Install or New Project).
+    @Published var adaptProjectURL: URL?
     /// When AI/App Settings is opened from New Project, closing Settings returns
     /// to the still-mounted New Project draft.
     @Published var settingsReturnPage: AppPage?
@@ -28,6 +30,13 @@ enum AppPage: Equatable {
     }
 
     func showNewProject() {
+        adaptProjectURL = nil
+        page = .newProject
+        settingsReturnPage = nil
+    }
+
+    func showAdaptProject(url: URL) {
+        adaptProjectURL = url
         page = .newProject
         settingsReturnPage = nil
     }
@@ -74,6 +83,7 @@ enum AppPage: Equatable {
             }
         case "newProject":
             settingsReturnPage = nil
+            adaptProjectURL = nil
             if page == .newProject { page = nil }
         case "help":
             if page == .help { page = nil }

@@ -53,6 +53,12 @@ extension Notification.Name {
     @State private var showingPaidTierPicker = false
     @State private var paidTierApproved = false
     @State private var paidTierContinuation: CheckedContinuation<PaidTierOption?, Never>?
+    @State private var adaptMode = false
+    @State private var adaptedProject: AdaptableProject?
+    @State private var adaptLoading = false
+    @State private var adaptError: String?
+    @State private var adaptSuccess: String?
+    @State private var adaptResultChanged: [String] = []
 
     private static let examplePrompt = "A cheerful Hello World app with a colorful gradient, a waving hand symbol and a friendly greeting that cycles through languages."
     private static let exampleIconDescription = "A joyful glossy sky-blue sun with a friendly waving hand and tiny sparkles, soft gradient, bold centered symbol"
@@ -112,11 +118,20 @@ extension Notification.Name {
         (!usingAI || (aiReady && effectivePrompt.count >= 6))
     }
 
+    private var adaptCanApply: Bool {
+        guard adaptedProject != nil, !busy, !iconGenerating, iconIssue == nil else { return false }
+        if trimmedPrompt.isEmpty {
+            return approvedIconPNG != nil
+        }
+        return effectivePrompt.count >= 4 && aiReady
+    }
+
     private var canvas: Color {
         appearance == .dark ? Color(red: 17/255.0, green: 23/255.0, blue: 31/255.0) : Color(red: 235/255.0, green: 240/255.0, blue: 247/255.0)
     }
 
     private var previewName: String {
+        if adaptMode, let adaptedProject { return adaptedProject.name }
         let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
         return trimmed.isEmpty ? "MyApp" : trimmed
     }
@@ -210,15 +225,23 @@ extension Notification.Name {
             HStack(alignment: .top, spacing: 0) {
                 ScrollView {
                     VStack(alignment: .leading, spacing: 14) {
-                        projectPanel
-                        aiPanel
-                        targetPanel
-                        locationPanel
+                        if adaptMode {
+                            adaptProjectPanel
+                            aiPanel
+                            adaptIconPanel
+                        } else {
+                            projectPanel
+                            aiPanel
+                            targetPanel
+                            locationPanel
+                        }
                     }.padding(16)
                 }.frame(width: 430).disabled(busy || xcodegenBusy)
                 Divider()
                 ScrollView {
-                    previewPanel.padding(16)
+                    Group {
+                        if adaptMode { adaptPreviewPanel } else { previewPanel }
+                    }.padding(16)
                 }.frame(maxWidth: .infinity, maxHeight: .infinity)
             }
             .frame(maxHeight: .infinity)
@@ -232,14 +255,28 @@ extension Notification.Name {
             refreshAI()
             refreshSkills()
             refreshSavedIcons()
-            restoreAutosavedDraftIfAny()
+            if let pending = AppRouter.shared.adaptProjectURL {
+                AppRouter.shared.adaptProjectURL = nil
+                adaptMode = true
+                loadAdaptProject(url: pending)
+            } else {
+                restoreAutosavedDraftIfAny()
+            }
             focusedField = .name
         }
+        .onChange(of: adaptMode) { _, adapting in
+            errorMessage = nil
+            adaptError = nil
+            adaptSuccess = nil
+            if adapting {
+                focusedField = .prompt
+            }
+        }
         .onReceive(NotificationCenter.default.publisher(for: NSApplication.willTerminateNotification)) { _ in
-            if autosaveReady { saveAutosaveNow() }
+            if autosaveReady && !adaptMode { saveAutosaveNow() }
         }
         .onDisappear {
-            if autosaveReady { saveAutosaveNow() }
+            if autosaveReady && !adaptMode { saveAutosaveNow() }
         }
         .onReceive(NotificationCenter.default.publisher(for: .aiSettingsChanged)) { _ in
             refreshAI()
@@ -252,7 +289,7 @@ extension Notification.Name {
             if working && usingAI { agentOutputExpanded = true }
         }
         .onReceive(NotificationCenter.default.publisher(for: .developerIdentityChanged)) { _ in
-            if autosaveReady { scheduleAutosave(currentDraft) }
+            if autosaveReady && !adaptMode { scheduleAutosave(currentDraft) }
         }
         .onChange(of: name) {
             errorMessage = nil
@@ -267,6 +304,7 @@ extension Notification.Name {
         .onChange(of: destination) { errorMessage = nil }
         .onChange(of: prompt) { errorMessage = nil }
         .onChange(of: currentDraft) { _, draft in
+            guard !adaptMode else { return }
             scheduleAutosave(draft)
         }
     }
@@ -283,28 +321,40 @@ extension Notification.Name {
             .frame(width: 48, height: 48)
             .accessibilityHidden(true)
             VStack(alignment: .leading, spacing: 3) {
-                Text("New iOS Project").appFont(.title2, weight: .bold)
-                Text("Create a SwiftUI app and an Xcode project without opening Xcode.").foregroundStyle(.secondary)
+                Text(adaptMode ? "Adapt Existing Project" : "New iOS Project").appFont(.title2, weight: .bold)
+                Text(adaptMode ? "Add features or change the icon without starting over." : "Create a SwiftUI app and an Xcode project without opening Xcode.").foregroundStyle(.secondary)
             }
             Spacer()
-            Text(autosaveStatus)
-                .appFont(.caption2)
-                .foregroundStyle(.secondary)
-                .lineLimit(1)
-                .help("Your New Project fields and icon preview are saved automatically to Application Support/iOS Build Assistant/Autosave.iosproject so you can continue later.")
-            HStack(spacing: 8) {
-                Button { saveProjectDraft() } label: {
-                    Label("Save", systemImage: "square.and.arrow.down")
+            Picker("Mode", selection: $adaptMode) {
+                Text("Create New").tag(false)
+                Text("Adapt Existing").tag(true)
+            }
+            .pickerStyle(.segmented)
+            .labelsHidden()
+            .frame(width: 224)
+            .controlSize(.small)
+            .disabled(busy)
+            .help("Create a new app, or adapt an existing project by adding features (for example a Leaderboard) or replacing its icon — the original app is preserved.")
+            if !adaptMode {
+                Text(autosaveStatus)
+                    .appFont(.caption2)
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
+                    .help("Your New Project fields and icon preview are saved automatically to Application Support/iOS Build Assistant/Autosave.iosproject so you can continue later.")
+                HStack(spacing: 8) {
+                    Button { saveProjectDraft() } label: {
+                        Label("Save", systemImage: "square.and.arrow.down")
+                    }
+                    .controlSize(.small)
+                    .disabled(busy || xcodegenBusy)
+                    .help("Save this New Project draft, fields and accepted icon preview as a .iosproject file")
+                    Button { loadProjectDraft() } label: {
+                        Label("Load", systemImage: "square.and.arrow.up")
+                    }
+                    .controlSize(.small)
+                    .disabled(busy || xcodegenBusy)
+                    .help("Load a .iosproject file saved by iOS Build Assistant into this New Project draft")
                 }
-                .controlSize(.small)
-                .disabled(busy || xcodegenBusy)
-                .help("Save this New Project draft, fields and accepted icon preview as a .iosproject file")
-                Button { loadProjectDraft() } label: {
-                    Label("Load", systemImage: "square.and.arrow.up")
-                }
-                .controlSize(.small)
-                .disabled(busy || xcodegenBusy)
-                .help("Load a .iosproject file saved by iOS Build Assistant into this New Project draft")
             }
             HStack(spacing: 6) {
                 if usingAI {
@@ -333,6 +383,7 @@ extension Notification.Name {
                     .textFieldStyle(.roundedBorder)
                     .accessibilityLabel("App name")
                     .focused($focusedField, equals: .name)
+                    .help("The app name — also the folder name and Xcode project name. Letters and numbers only, starting with a letter (e.g. HelloWorld).")
                 Text("Letters and numbers, starting with a letter.")
                     .appFont(.caption)
                     .foregroundStyle(.secondary)
@@ -342,6 +393,7 @@ extension Notification.Name {
                     .textFieldStyle(.roundedBorder)
                     .accessibilityLabel("Organization identifier")
                     .focused($focusedField, equals: .organization)
+                    .help("Reverse-DNS organization identifier (e.g. com.example). Combined with the app name it becomes the bundle ID.")
 
                 HStack(spacing: 6) {
                     Image(systemName: "number")
@@ -359,6 +411,7 @@ extension Notification.Name {
                 .padding(.horizontal, 9)
                 .padding(.vertical, 6)
                 .background(.primary.opacity(0.04), in: RoundedRectangle(cornerRadius: 7, style: .continuous))
+                .help("Bundle ID used by Xcode and Signing: organization identifier + app name.")
 
                 Divider().opacity(0.6).padding(.vertical, 1)
                 Toggle("Generate app icon with free image generator", isOn: $generateIcon)
@@ -373,6 +426,7 @@ extension Notification.Name {
                         .frame(minHeight: 60)
                         .accessibilityLabel("App icon description")
                         .focused($focusedField, equals: .iconDescription)
+                        .help("Describe the app icon — a bold centered symbol, colours and mood, no text. The free generator turns this into a 1024×1024 icon; you can preview and approve it before anything is saved.")
                     Text("Free image generator (Pollinations.ai, no account). Produces a 1024×1024 opaque PNG. Preview first; nothing is saved until you choose Use icon. Without a custom icon the bundled default app icon is used.")
                         .appFont(.caption)
                         .foregroundStyle(.secondary)
@@ -392,10 +446,10 @@ extension Notification.Name {
     }
 
     private var aiPanel: some View {
-        panel("AI builder", icon: "sparkles") {
+        panel(adaptMode ? "AI change request" : "AI builder", icon: adaptMode ? "wand.and.stars" : "sparkles") {
             VStack(alignment: .leading, spacing: 9) {
                 HStack(spacing: 8) {
-                    Text("Low-token demo").appFont(.caption).foregroundStyle(.secondary)
+                    Text(adaptMode ? "What should change?" : "Low-token demo").appFont(.caption).foregroundStyle(.secondary)
                     Spacer(minLength: 4)
                     Menu {
                         Section("Skills for this run") {
@@ -431,16 +485,20 @@ extension Notification.Name {
                     .controlSize(.small)
                     .disabled(busy)
                     .help("Insert a skill mention (/skill-id or @skill-id) or an MCP server mention (@mcp:server-id) into your prompt")
-                    Button { loadHelloWorldExample() } label: {
-                        Label("HelloWorld example", systemImage: "wand.and.stars")
+                    if !adaptMode {
+                        Button { loadHelloWorldExample() } label: {
+                            Label("HelloWorld example", systemImage: "wand.and.stars")
+                        }
+                        .controlSize(.small)
+                        .disabled(busy)
+                        .help("Fill the HelloWorld example app name, AI prompt, app icon description and icon generator setting — a small standard demo that works well with low-cost models")
                     }
-                    .controlSize(.small)
-                    .disabled(busy)
-                    .help("Fill the HelloWorld example app name, AI prompt, app icon description and icon generator setting — a small standard demo that works well with low-cost models")
                 }
                 ZStack(alignment: .topLeading) {
                     if prompt.isEmpty {
-                        Text("Describe the app you want, e.g. a Hello World app with a waving hand greeting. Mention /skill-id (or @skill-id) to apply a skill, or @mcp:server-id to use an MCP server.")
+                        Text(adaptMode
+                             ? "What do you want to add or change? e.g. Add a Leaderboard screen with local high scores, keeping the existing game unchanged. Mention /skill-id or @mcp:server-id if useful."
+                             : "Describe the app you want, e.g. a Hello World app with a waving hand greeting. Mention /skill-id (or @skill-id) to apply a skill, or @mcp:server-id to use an MCP server.")
                             .appFont(.callout)
                             .foregroundStyle(.tertiary)
                             .padding(.horizontal, 8)
@@ -451,8 +509,11 @@ extension Notification.Name {
                         .appFont(.callout)
                         .scrollContentBackground(.hidden)
                         .padding(4)
-                        .accessibilityLabel("App idea prompt")
+                        .accessibilityLabel(adaptMode ? "Change request prompt" : "App idea prompt")
                         .focused($focusedField, equals: .prompt)
+                        .help(adaptMode
+                              ? "Describe the feature to add or change. The existing app is sent to the agent so it adapts it in place instead of starting over."
+                              : "Describe the app you want. The coding agent creates a multi-file SwiftUI app from this prompt; leave empty for a plain starter.")
                 }
                 .frame(height: 148)
                 .background(.primary.opacity(0.04), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
@@ -470,6 +531,7 @@ extension Notification.Name {
                     Spacer(minLength: 4)
                     Button("AI Settings…") { AppWindows.showSettings(tab: .ai) }
                         .controlSize(.small)
+                        .help("Choose the AI provider, live coding model, free-model router and API key")
                 }
 
                 Divider().opacity(0.6).padding(.vertical, 1)
@@ -485,6 +547,7 @@ extension Notification.Name {
                     Spacer(minLength: 4)
                     Button("Manage Skills…") { AppWindows.showSettings(tab: .skills) }
                         .controlSize(.small)
+                        .help("Open Agent Skills settings to add or enable reusable instructions for the AI agent")
                 }
                 HStack(alignment: .top, spacing: 6) {
                     Image(systemName: "network")
@@ -562,10 +625,13 @@ extension Notification.Name {
         if let issue = aiSettings.validationError(token: aiKey) {
             return issue + " Open AI Settings to choose a provider, model and key."
         }
+        if usingAI && adaptMode {
+            return "Only the new or changed Swift files are returned and written; the existing app concept and features stay intact."
+        }
         if usingAI {
             return "The agent will write App/ContentView plus separate Models, Views, Components and Store files using modern iOS 18 SwiftUI."
         }
-        return "Enter an idea to generate a multi-file app, or leave empty for the starter. Tokens stay in a protected file."
+        return adaptMode ? "Describe a change to update the loaded app, or leave empty to only replace its icon below. Tokens stay in a protected file." : "Enter an idea to generate a multi-file app, or leave empty for the starter. Tokens stay in a protected file."
     }
 
 
@@ -580,6 +646,7 @@ extension Notification.Name {
                 }
                 .pickerStyle(.segmented)
                 .labelsHidden()
+                .help("Device families the generated app supports: iPhone, iPad or both (universal). Sets TARGETED_DEVICE_FAMILY in the project.")
 
                 HStack(alignment: .bottom, spacing: 12) {
                     VStack(alignment: .leading, spacing: 5) {
@@ -589,6 +656,7 @@ extension Notification.Name {
                             .frame(width: 108)
                             .accessibilityLabel("Minimum iOS version")
                             .focused($focusedField, equals: .minimum)
+                            .help("Lowest iOS version the app supports — passed to Xcode as IPHONEOS_DEPLOYMENT_TARGET (default 18.0).")
                     }
                     Text("Deployment target for the generated app.")
                         .appFont(.caption)
@@ -605,6 +673,7 @@ extension Notification.Name {
                             .frame(width: 108)
                             .accessibilityLabel("Initial app version")
                             .focused($focusedField, equals: .version)
+                            .help("Initial version written to project.yml as MARKETING_VERSION (e.g. 0.1.0, 0.5.0 or 1.0.0). The build number starts at 1.")
                     }
                     Menu("Presets") {
                         Button("0.1.0") { initialVersion = "0.1.0" }
@@ -615,6 +684,7 @@ extension Notification.Name {
                     .fixedSize()
                     .controlSize(.small)
                     .padding(.bottom, 5)
+                    .help("Quick version presets — 0.1.0, 0.5.0 or 1.0.0")
                     Text("MARKETING_VERSION; build stays 1.")
                         .appFont(.caption)
                         .foregroundStyle(.secondary)
@@ -639,6 +709,7 @@ extension Notification.Name {
                     Spacer(minLength: 6)
                     Button("Choose…") { chooseDestination() }
                         .controlSize(.small)
+                        .help("Choose the folder where the new app folder and Xcode project will be created")
                 }
                 .padding(.horizontal, 10)
                 .padding(.vertical, 8)
@@ -656,6 +727,223 @@ extension Notification.Name {
                 }
             }
         }
+    }
+
+    private var adaptProjectPanel: some View {
+        panel("Existing project", icon: "folder.badge.gearshape") {
+            VStack(alignment: .leading, spacing: 10) {
+                HStack(spacing: 8) {
+                    Button("Open Project…") { chooseAdaptProject() }
+                        .controlSize(.small)
+                        .disabled(busy || adaptLoading)
+                        .help("Choose an .iosproject, .xcodeproj or .xcworkspace file of the app you want to adapt")
+                    if adaptLoading {
+                        ProgressView().controlSize(.small)
+                        Text("Reading project…").appFont(.caption).foregroundStyle(.secondary)
+                    }
+                }
+                if let adaptError {
+                    Label(adaptError, systemImage: "exclamationmark.triangle.fill")
+                        .appFont(.caption)
+                        .foregroundStyle(.orange)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                if let adapted = adaptedProject {
+                    HStack(alignment: .center, spacing: 10) {
+                        adaptCurrentIconView(size: 46)
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(adapted.name).appFont(.callout, weight: .semibold)
+                            Text(adapted.bundleID)
+                                .font(.system(size: 10.5 * appFontScale, design: .monospaced))
+                                .foregroundStyle(.secondary)
+                                .lineLimit(1)
+                            Text("\(adapted.swiftFiles.count) Swift files · iOS \(adapted.minimum)+ · \(adapted.devices.rawValue)")
+                                .appFont(.caption)
+                                .foregroundStyle(.secondary)
+                        }
+                    }
+                    .help("Loaded project: \(adapted.folder.path). Existing Swift files are sent to the agent so it can adapt them in place.")
+                    Text(adapted.folder.path)
+                        .appFont(.caption2)
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                        .truncationMode(.middle)
+                        .textSelection(.enabled)
+                        .help(adapted.folder.path)
+                    Text("The existing app concept, screens and features are kept. The agent returns only new or changed complete files; overwritten files are backed up in .iosbuildassistant-backups first.")
+                        .appFont(.caption)
+                        .foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                } else if !adaptLoading && adaptError == nil {
+                    Text("Load an existing project, then describe what to add or change — for example “Add a Leaderboard screen” — or generate a replacement icon. Apps created here and Xcode projects with App/ContentView.swift are supported.")
+                        .appFont(.caption)
+                        .foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+            }
+        }
+    }
+
+    @ViewBuilder private func adaptCurrentIconView(size: CGFloat) -> some View {
+        if let data = adaptedProject?.currentIconData, let image = NSImage(data: data) {
+            Image(nsImage: image)
+                .resizable()
+                .interpolation(.high)
+                .frame(width: size, height: size)
+                .clipShape(RoundedRectangle(cornerRadius: size * 0.225, style: .continuous))
+                .help("Current app icon of the loaded project — generate and accept a replacement below to change it")
+        } else {
+            RoundedRectangle(cornerRadius: size * 0.225, style: .continuous)
+                .fill(.primary.opacity(0.08))
+                .frame(width: size, height: size)
+                .overlay(Image(systemName: "app.dashed").foregroundStyle(.secondary))
+                .help("No AppIcon-1024.png found yet — you can generate a replacement icon below")
+        }
+    }
+
+    private var adaptIconPanel: some View {
+        panel("App icon", icon: "photo.on.rectangle.angled") {
+            VStack(alignment: .leading, spacing: 10) {
+                HStack(spacing: 10) {
+                    adaptCurrentIconView(size: 48)
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("Current icon").appFont(.callout, weight: .semibold)
+                        Text("Stays unchanged unless you generate and accept a replacement. You can also change only the icon without a change prompt.")
+                            .appFont(.caption)
+                            .foregroundStyle(.secondary)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                }
+                Divider().opacity(0.6)
+                Toggle("Generate a replacement icon with the free image generator", isOn: $generateIcon)
+                    .toggleStyle(.switch)
+                    .controlSize(.small)
+                    .help("Use the free, keyless Pollinations image generator to create a new 1024×1024 app icon for this existing project. Nothing changes until you accept the preview and press Apply Changes.")
+                if generateIcon {
+                    fieldLabel("New app icon description")
+                    TextField("e.g. a bold golden trophy on a deep purple background, minimal, no text", text: $iconDescription, axis: .vertical)
+                        .textFieldStyle(.roundedBorder)
+                        .lineLimit(3...5)
+                        .frame(minHeight: 60)
+                        .accessibilityLabel("New app icon description")
+                        .focused($focusedField, equals: .iconDescription)
+                        .help("Describe the replacement icon — symbol, colours and mood, without text. The free generator produces a 1024×1024 opaque PNG.")
+                    Text("Free image generator (Pollinations.ai, no account). Preview it on the right, choose Use icon, then press Apply Changes to replace the project's AppIcon-1024.png.")
+                        .appFont(.caption)
+                        .foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                    HStack(spacing: 8) {
+                        Button { generateIconPreview() } label: {
+                            Label(iconGenerating ? "Generating preview…" : (iconPreviewImage == nil ? "Preview icon" : "Generate another preview"), systemImage: iconPreviewImage == nil ? "eye" : "arrow.triangle.2.circlepath")
+                        }
+                        .controlSize(.small)
+                        .disabled(busy || iconGenerating || trimmedIconDescription.count < 3)
+                        .help("Generate a replacement icon preview without changing the project; accept it with Use icon on the right.")
+                        if iconGenerating { ProgressView().controlSize(.small) }
+                    }
+                }
+            }
+        }
+    }
+
+    private var adaptPreviewPanel: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            Label("Project preview", systemImage: "doc.text")
+                .appFont(.headline)
+            if let adapted = adaptedProject {
+                if let adaptSuccess {
+                    VStack(alignment: .leading, spacing: 8) {
+                        Label(adaptSuccess, systemImage: "checkmark.seal.fill")
+                            .appFont(.callout, weight: .semibold)
+                            .foregroundStyle(.green)
+                            .fixedSize(horizontal: false, vertical: true)
+                        if !adaptResultChanged.isEmpty {
+                            Text("Changed: " + adaptResultChanged.joined(separator: ", "))
+                                .appFont(.caption)
+                                .foregroundStyle(.secondary)
+                                .fixedSize(horizontal: false, vertical: true)
+                        }
+                        Button("Open in Build & Install") { openAdaptedInBuilder(adapted) }
+                            .controlSize(.small)
+                            .disabled(adapted.xcodeProject == nil)
+                            .help("Close this page and load the adapted project in Build & Install so you can build it")
+                    }
+                    .padding(12)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .background(Color.green.opacity(0.08), in: RoundedRectangle(cornerRadius: 11, style: .continuous))
+                    .overlay(RoundedRectangle(cornerRadius: 11, style: .continuous).strokeBorder(Color.green.opacity(0.25)))
+                }
+                if generateIcon && iconPreviewImage != nil {
+                    iconPreviewPanel
+                }
+                HStack(alignment: .top, spacing: 16) {
+                    adaptCurrentIconView(size: 88)
+                    VStack(alignment: .leading, spacing: 6) {
+                        Text(adapted.name).appFont(.title3, weight: .bold).lineLimit(1).minimumScaleFactor(0.7)
+                        Text(adapted.bundleID)
+                            .font(.system(size: 11 * appFontScale, design: .monospaced))
+                            .foregroundStyle(.secondary)
+                            .textSelection(.enabled)
+                        Divider().padding(.vertical, 2)
+                        previewFact(icon: "iphone", text: "iOS \(adapted.minimum)+")
+                        previewFact(icon: "square.grid.2x2", text: adapted.devices.rawValue)
+                        previewFact(icon: "shippingbox", text: "Version \(adapted.version)")
+                        previewFact(icon: "swift", text: "\(adapted.swiftFiles.count) Swift files")
+                    }
+                    Spacer(minLength: 0)
+                }
+                .padding(14)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .background(.primary.opacity(0.035), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+
+                if !agentOutput.isEmpty { agentOutputPanel }
+
+                VStack(alignment: .leading, spacing: 7) {
+                    Text("Source files in this project").appFont(.caption, weight: .semibold).foregroundStyle(.secondary)
+                    VStack(alignment: .leading, spacing: 4) {
+                        ForEach(adapted.swiftFiles.prefix(22), id: \.path) { file in
+                            HStack(spacing: 6) {
+                                Image(systemName: "swift")
+                                    .appFont(.caption2)
+                                    .foregroundStyle(.orange)
+                                Text(file.path)
+                                    .font(.system(size: 11 * logFontScale, design: .monospaced))
+                                    .foregroundStyle(.primary.opacity(0.82))
+                                    .lineLimit(1)
+                                    .truncationMode(.middle)
+                            }
+                        }
+                        if adapted.swiftFiles.count > 22 {
+                            Text("+ \(adapted.swiftFiles.count - 22) more files")
+                                .appFont(.caption)
+                                .foregroundStyle(.secondary)
+                        }
+                    }
+                    .padding(11)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .background(.primary.opacity(0.035), in: RoundedRectangle(cornerRadius: 9, style: .continuous))
+                    Text("These files are sent as context to the AI agent. It returns only new or changed files; every overwritten file is backed up first and XcodeGen refreshes the project.")
+                        .appFont(.caption)
+                        .foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+            } else {
+                VStack(alignment: .leading, spacing: 10) {
+                    Text("Nothing loaded yet").appFont(.title3, weight: .semibold)
+                    Text("Open an existing project on the left to see its icon, settings and source files here. Then ask the agent for a change — for example “Add a Leaderboard screen with local high scores” — or generate a replacement icon.")
+                        .appFont(.callout)
+                        .foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                .padding(14)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .background(.primary.opacity(0.035), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+            }
+        }
+        .padding(14)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(.primary.opacity(0.042), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).strokeBorder(.primary.opacity(0.09)))
     }
 
     private var previewPanel: some View {
@@ -1151,10 +1439,19 @@ extension Notification.Name {
             Button("Cancel") { AppWindows.closeWindow("newProject") }
                 .keyboardShortcut(.cancelAction)
                 .disabled(busy)
-            Button(busy ? "Creating…" : (usingAI ? "Create with AI" : "Create Project")) { createProject() }
-                .buttonStyle(.borderedProminent)
-                .keyboardShortcut(.defaultAction)
-                .disabled(!canCreate)
+            if adaptMode {
+                Button(busy ? "Applying…" : "Apply Changes") { adaptProject() }
+                    .buttonStyle(.borderedProminent)
+                    .keyboardShortcut(.defaultAction)
+                    .disabled(!adaptCanApply)
+                    .help("Apply the requested change (and any accepted replacement icon) to the loaded project. Overwritten files are backed up first.")
+            } else {
+                Button(busy ? "Creating…" : (usingAI ? "Create with AI" : "Create Project")) { createProject() }
+                    .buttonStyle(.borderedProminent)
+                    .keyboardShortcut(.defaultAction)
+                    .disabled(!canCreate)
+                    .help(usingAI ? "Ask the coding agent to create the app, validate the Swift files and generate the Xcode project" : "Create the SwiftUI starter and generate the Xcode project")
+            }
         }
         .padding(.horizontal, 18)
         .padding(.vertical, 12)
@@ -1186,6 +1483,42 @@ extension Notification.Name {
     }
 
     private var footerState: (icon: String, color: Color, title: String, detail: String?) {
+        if adaptMode {
+            if busy {
+                return ("circle", .secondary, activity ?? "Applying changes…", "Follow progress in Agent output on the right.")
+            }
+            if let adaptError {
+                return ("exclamationmark.triangle.fill", .orange, adaptError, nil)
+            }
+            if adaptLoading {
+                return ("circle", .secondary, "Reading project…", "Scanning Swift sources and the current app icon.")
+            }
+            if let errorMessage {
+                return ("exclamationmark.triangle.fill", .orange, errorMessage, nil)
+            }
+            guard let adapted = adaptedProject else {
+                return ("circle", .secondary, "Open an existing project to adapt", "Choose an .iosproject, .xcodeproj or .xcworkspace file.")
+            }
+            if let issue = iconIssue {
+                return ("circle", .secondary, issue, nil)
+            }
+            if let adaptSuccess {
+                return ("checkmark.circle.fill", .green, adaptSuccess, "Existing features are kept; overwritten files were backed up.")
+            }
+            if trimmedPrompt.isEmpty {
+                if approvedIconPNG != nil {
+                    return ("checkmark.circle.fill", .green, "Ready to replace the app icon", "Only AppIcon-1024.png will change; source files stay untouched.")
+                }
+                return ("circle", .secondary, "Describe what to add or change", "For \(adapted.name): e.g. “Add a Leaderboard screen with local high scores.” Or turn on a replacement icon below.")
+            }
+            if effectivePrompt.count < 4 {
+                return ("circle", .secondary, "Describe the change a bit more", "A few words are enough — for example “Add a Leaderboard”.")
+            }
+            if !aiReady {
+                return ("exclamationmark.triangle.fill", .orange, "AI provider not ready", aiSettings.validationError(token: aiKey) ?? "Open AI Settings to configure it.")
+            }
+            return ("checkmark.circle.fill", .green, "Ready to apply changes to \(adapted.name)", "\(aiSettings.provider.rawValue) · \(aiSettings.trimmedModel) updates only the files that change; originals are backed up first.")
+        }
         if busy {
             let detail = usingAI ? "Writing multiple Swift files — follow progress in Agent output on the right." : "Writing files and generating \(previewName).xcodeproj."
             return ("circle", .secondary, activity ?? "Creating project…", detail)
@@ -1309,6 +1642,7 @@ extension Notification.Name {
     }
 
     private func restoreAutosavedDraftIfAny() {
+        guard !adaptMode else { return }
         guard let draft = DraftAutosaveStore().load() else {
             autosaveReady = true
             return
@@ -1645,6 +1979,188 @@ extension Notification.Name {
             refreshAI()
             NotificationCenter.default.post(name: .aiSettingsChanged, object: nil)
         }
+    }
+
+    // MARK: - Adapt existing project
+
+    private func chooseAdaptProject() {
+        let panel = NSOpenPanel()
+        panel.message = "Select an existing project to adapt"
+        panel.prompt = "Load"
+        panel.allowedContentTypes = ["iosproject", "xcodeproj", "xcworkspace"].compactMap { .init(filenameExtension: $0) }
+        panel.canChooseFiles = true
+        panel.canChooseDirectories = false
+        panel.allowsMultipleSelection = false
+        panel.treatsFilePackagesAsDirectories = false
+        if panel.runModal() == .OK, let url = panel.url {
+            loadAdaptProject(url: url)
+        }
+    }
+
+    private func loadAdaptProject(url: URL) {
+        adaptLoading = true
+        adaptError = nil
+        adaptSuccess = nil
+        errorMessage = nil
+        adaptedProject = nil
+        adaptResultChanged = []
+        agentOutput = []
+        prompt = ""
+        generateIcon = false
+        iconDescription = ""
+        clearIconPreview()
+        Task {
+            do {
+                let loaded = try await Task.detached(priority: .userInitiated) {
+                    try ProjectAdapter.load(from: url)
+                }.value
+                adaptedProject = loaded
+                adaptLoading = false
+                appendAgentOutput("Loaded \(loaded.name) — \(loaded.swiftFiles.count) Swift files, \(loaded.iconURL == nil ? "no custom icon" : "custom app icon").")
+                appendAgentOutput("Source folder: \(loaded.sourceRoot.path)")
+            } catch {
+                adaptLoading = false
+                adaptError = error.localizedDescription
+                appendAgentOutput("Could not load project: \(error.localizedDescription)")
+            }
+        }
+    }
+
+    private func adaptProject() {
+        errorMessage = nil
+        adaptError = nil
+        adaptSuccess = nil
+        guard let adapted = adaptedProject else {
+            adaptError = "Open an existing project first."
+            return
+        }
+        if let iconIssue {
+            errorMessage = iconIssue
+            return
+        }
+        let iconPNG = approvedIconPNG
+        if trimmedPrompt.isEmpty {
+            guard let iconPNG else {
+                errorMessage = "Describe the change you want, or turn on a replacement icon, preview it and choose Use icon."
+                return
+            }
+            busy = true
+            focusedField = nil
+            agentOutput = []
+            agentStartedAt = Date()
+            activity = "Replacing the app icon of \(adapted.name)…"
+            appendAgentOutput("Starting app icon replacement for \(adapted.name)…")
+            Task {
+                do {
+                    let result = try await Task.detached(priority: .userInitiated) {
+                        try ProjectAdapter(project: adapted, log: { line in Task { @MainActor in appendAgentOutput(line) } })
+                            .apply(files: [], appIconPNG: iconPNG)
+                    }.value
+                    finishAdapt(result, project: adapted, iconOnly: true)
+                } catch {
+                    busy = false
+                    activity = nil
+                    agentStartedAt = nil
+                    adaptError = error.localizedDescription
+                    appendAgentOutput("Stopped: \(error.localizedDescription)")
+                }
+            }
+            return
+        }
+        guard effectivePrompt.count >= 4 else {
+            errorMessage = "Describe the change in a few words — for example “Add a Leaderboard”."
+            return
+        }
+        guard aiReady else {
+            errorMessage = aiSettings.validationError(token: aiKey) ?? "Configure an AI provider in Settings."
+            return
+        }
+        let settings = aiSettings
+        let key = aiKey
+        let idea = trimmedPrompt
+        let active = activeSkills
+        let request = NewProjectRequest(
+            name: adapted.name,
+            organization: adapted.organization,
+            minimum: adapted.minimum,
+            version: adapted.version,
+            devices: adapted.devices,
+            destination: adapted.folder.deletingLastPathComponent()
+        )
+        busy = true
+        focusedField = nil
+        agentOutput = []
+        agentStartedAt = Date()
+        appendAgentOutput("Starting adaptation of \(adapted.name)…")
+        appendAgentOutput("Request: \(idea)")
+        if iconPNG != nil {
+            appendAgentOutput("A replacement app icon will be applied too.")
+        } else {
+            appendAgentOutput("The current app icon stays unchanged.")
+        }
+        activity = "Asking \(settings.provider.rawValue) to adapt \(adapted.name)…"
+        Task {
+            do {
+                let files = try await CodingAgent.generate(
+                    request: request,
+                    prompt: idea,
+                    settings: settings,
+                    token: key,
+                    skills: active,
+                    memoryNotes: AgentMemoryStore.notes,
+                    projectMemory: AgentMemoryStore().load(),
+                    adaptContext: adapted.adaptContext,
+                    paidTierConsent: { prompt in
+                        await requestPaidTierConsent(prompt)
+                    },
+                    onOutput: { line in
+                        appendAgentOutput(line)
+                    }
+                )
+                activity = "Applying \(files.count) file change\(files.count == 1 ? "" : "s") to \(adapted.name)…"
+                let result = try await Task.detached(priority: .userInitiated) {
+                    try ProjectAdapter(project: adapted, log: { line in Task { @MainActor in appendAgentOutput(line) } })
+                        .apply(files: files, appIconPNG: iconPNG)
+                }.value
+                AgentMemoryStore().add(appName: adapted.name, prompt: idea, files: files, provider: settings.provider.rawValue, model: settings.trimmedModel)
+                finishAdapt(result, project: adapted, iconOnly: false)
+            } catch {
+                busy = false
+                activity = nil
+                agentStartedAt = nil
+                adaptError = error.localizedDescription
+                appendAgentOutput("Stopped: \(error.localizedDescription)")
+            }
+        }
+    }
+
+    private func finishAdapt(_ result: AdaptApplyResult, project: AdaptableProject, iconOnly: Bool) {
+        busy = false
+        activity = nil
+        agentStartedAt = nil
+        adaptResultChanged = result.changedFiles
+        adaptSuccess = iconOnly ? "App icon replaced — \(result.summary)." : "Changes applied — \(result.summary)."
+        if let backup = result.backupFolder {
+            appendAgentOutput("Backup of overwritten files: \(backup.path)")
+        }
+        appendAgentOutput("Done: \(result.summary). Existing features were kept.")
+        Task {
+            if let refreshed = try? await Task.detached(priority: .userInitiated, operation: {
+                try ProjectAdapter.load(from: project.originURL)
+            }).value {
+                adaptedProject = refreshed
+            }
+            clearIconPreview()
+            generateIcon = false
+            iconDescription = ""
+            prompt = ""
+        }
+    }
+
+    private func openAdaptedInBuilder(_ project: AdaptableProject) {
+        guard let url = project.xcodeProject else { return }
+        NotificationCenter.default.post(name: .openCreatedProject, object: url)
+        AppWindows.closeWindow("newProject")
     }
 
     private func createProject() {
