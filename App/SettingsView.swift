@@ -180,19 +180,8 @@ enum SettingsTab: String, CaseIterable, Identifiable {
         .onChange(of: selectedTab) { _, newTab in
             status = nil
             guard newTab == .ai, loaded else { return }
-            if let hp = helperProvider, helperModels.isEmpty, !helperLoadingModels { loadHelperModels(for: hp) }
             guard !modelsLoadedOnce, !loadingModels else { return }
             loadModels(settings: currentSettings, token: trimmedKey, current: model)
-        }
-        .onChange(of: trimmedKey) { _, newKey in
-            keyDebounce?.cancel()
-            guard !loadingModels, models.isEmpty, provider.requiresKey, !newKey.isEmpty else { return }
-            let work = DispatchWorkItem {
-                guard trimmedKey == newKey else { return }
-                loadModels(settings: currentSettings, token: newKey, current: model)
-            }
-            keyDebounce = work
-            DispatchQueue.main.asyncAfter(deadline: .now() + 0.8, execute: work)
         }
     }
 
@@ -818,14 +807,14 @@ enum SettingsTab: String, CaseIterable, Identifiable {
         }
         if models.isEmpty {
             if provider.requiresKey && trimmedKey.isEmpty {
-                return "Enter an API key and press Load Models to load the provider's model list."
+                return "Enter an API key and press Refresh Models to load and cache the provider's free model list."
             }
-            return "No models loaded yet — press Load Models."
+            return "No cached models for \(provider.rawValue) yet — press Refresh Models to sync and cache them."
         }
         let isCustom = provider == .custom
         let exhausted = exhaustedVisibleCount
         let exhaustedNote = exhausted > 0 ? " · \(exhausted) with no free tokens" : ""
-        let cacheNote = modelCacheDate.map { " · cached \($0.formatted(date: .omitted, time: .shortened))" } ?? ""
+        let cacheNote = modelCacheDate.map { " · cached \($0.formatted(date: .omitted, time: .shortened)) — press Refresh Models to sync" } ?? ""
         if freeFilterActive {
             return "Loaded \(models.count) \(isCustom ? "models" : "coding models") from \(provider.rawValue) · \(visibleModels.count) free\(exhaustedNote)\(cacheNote)."
         }
@@ -1324,8 +1313,9 @@ enum SettingsTab: String, CaseIterable, Identifiable {
         quotaRevision += 1
         loaded = true
         if selectedTab == .ai {
+            // Cache-first: reading cached models is instant; no helper/model
+            // network sync is started just by opening AI Settings.
             loadModels(settings: settings, token: key, current: settings.model)
-            if let hp = settings.helperProvider { loadHelperModels(for: hp) }
         }
     }
 
@@ -1389,20 +1379,28 @@ enum SettingsTab: String, CaseIterable, Identifiable {
             syncingModels = false
             applyModelSelection(fetched: cached.models, requestedProvider: requestedProvider, desired: desired)
             modelsLoadedOnce = true
-            if !forceRefresh && !cached.isStale {
+            // Cache-first and lag-free: never start a network sync just by
+            // opening/switching AI Settings. The cache is refreshed only when
+            // the user presses Refresh Models, or by the agent/Free Router when
+            // they legitimately fetch model lists.
+            if !forceRefresh {
                 return
             }
         } else {
             models = []
             modelCacheDate = nil
-            loadingModels = true
+            loadingModels = false
+            syncingModels = false
+            modelsLoadedOnce = true
+            // Zero network on open or provider switch: only the Refresh Models
+            // button triggers a live fetch when no cache exists yet.
+            if !forceRefresh { return }
         }
         if requestedProvider.requiresKey && key.isEmpty {
             loadingModels = false
             syncingModels = false
             return
         }
-        modelsLoadedOnce = true
         if cached != nil {
             syncingModels = true
         } else {
