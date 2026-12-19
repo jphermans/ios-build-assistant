@@ -394,7 +394,7 @@ The built app is at `.build/Build/Products/Release/iOS Build Assistant.app`. You
 The script regenerates the project, builds an Apple Silicon (arm64) Release app (`ARCHS=arm64`, verified arm64-only with `lipo`), verifies the ad-hoc signature, stages the app with an Applications symlink and volume icon, and creates and verifies:
 
 ```text
-dist/iOS-Build-Assistant-0.16.0.dmg
+dist/iOS-Build-Assistant-0.16.1.dmg
 ```
 
 ### Build an Intel (x86_64) or universal version
@@ -420,7 +420,7 @@ lipo -archs ".build-intel/Build/Products/Release/iOS Build Assistant.app/Content
 IOS_BUILD_ASSISTANT_ARCHS=x86_64 \
 IOS_BUILD_ASSISTANT_DMG_SUFFIX=-intel \
 ./scripts/make_dmg.sh
-# → dist/iOS-Build-Assistant-0.16.0-intel.dmg (Intel x86_64 only)
+# → dist/iOS-Build-Assistant-0.16.1-intel.dmg (Intel x86_64 only)
 ```
 
 **Universal DMG (Apple Silicon + Intel in one app):**
@@ -429,7 +429,7 @@ IOS_BUILD_ASSISTANT_DMG_SUFFIX=-intel \
 IOS_BUILD_ASSISTANT_ARCHS="arm64 x86_64" \
 IOS_BUILD_ASSISTANT_DMG_SUFFIX=-universal \
 ./scripts/make_dmg.sh
-# → dist/iOS-Build-Assistant-0.16.0-universal.dmg
+# → dist/iOS-Build-Assistant-0.16.1-universal.dmg
 ```
 
 `make_dmg.sh` still regenerates the project, verifies the ad-hoc signature and checks with `lipo -archs` that the app contains exactly the requested architecture(s) before packaging. Intel builds need an Xcode/SDK version that still ships the x86_64 macOS slices; on Xcode versions that dropped Intel support, only arm64 is available. Intel Macs need macOS 14 or newer to run the app. In Xcode’s GUI you can do the same by setting **Build Settings → Architectures → ARCHS** to `x86_64` (or `arm64 x86_64`) before archiving.

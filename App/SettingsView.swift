@@ -121,7 +121,7 @@ enum SettingsTab: String, CaseIterable, Identifiable {
                     }
                 }
                 .padding(18)
-                .frame(maxWidth: selectedTab == .app ? 1000 : 760, alignment: .leading)
+                .frame(maxWidth: 1000, alignment: .leading)
                 .frame(maxWidth: .infinity)
             }
             Divider()

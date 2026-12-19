@@ -28,7 +28,7 @@ import SwiftUI
                 usagePanel
             }
             .padding(18)
-            .frame(maxWidth: 760, alignment: .leading)
+            .frame(maxWidth: 1000, alignment: .leading)
             .frame(maxWidth: .infinity)
         }
         .task { loadTokens() }
