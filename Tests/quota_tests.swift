@@ -1257,6 +1257,109 @@ struct QuotaTests {
             check(false, "adapt validation failed: \(error)")
         }
 
+        // Fix with AI: xcodebuild compiler error parsing, path filtering, dedupe, mock repair turn and backup restoration.
+        let fixRoot = URL(fileURLWithPath: "/tmp/ios-builder-fix-fixture", isDirectory: true).standardizedFileURL
+        let fixLog = """
+        /tmp/ios-builder-fix-fixture/App/ContentView.swift:12:5: error: cannot find 'missing' in scope
+        /tmp/ios-builder-fix-fixture/App/ContentView.swift:12:5: error: cannot find 'missing' in scope
+        /tmp/ios-builder-fix-fixture/Views/Row.swift:7: error: missing return in closure
+        /tmp/ios-builder-fix-fixture/App/Main.swift:3:1: fatal error: '#error' directive
+        /Other/Project/App/ContentView.swift:1:1: error: outside the project
+        /tmp/ios-builder-fix-fixture/App/../../../etc/Escape.swift:1:1: error: traversal
+        /tmp/ios-builder-fix-fixture/App/Notes.txt:1:1: error: not a Swift file
+        /tmp/ios-builder-fix-fixture/build/Generated.swift:2:2: error: build output
+        /tmp/ios-builder-fix-fixture/.build/SwiftPM.swift:1:1: error: hidden build folder
+        /tmp/ios-builder-fix-fixture/DerivedData/X.swift:1:1: error: derived data
+        /tmp/ios-builder-fix-fixture/App/Warn.swift:1:1: warning: just a warning
+        """
+        let parsedErrors = BuildCompilerError.parse(fixLog, projectDirectory: fixRoot)
+        check(parsedErrors.count == 3, "compiler error parser keeps only actionable Swift errors inside the project")
+        check(parsedErrors.first?.filePath == fixRoot.appendingPathComponent("App/ContentView.swift").path && parsedErrors.first?.line == 12 && parsedErrors.first?.column == 5 && parsedErrors.first?.message == "cannot find 'missing' in scope", "compiler error parser extracts file, line, column and message")
+        check(parsedErrors.contains { $0.relativePath == "Views/Row.swift" && $0.line == 7 && $0.column == nil && $0.message == "missing return in closure" }, "compiler error parser supports diagnostics without a column")
+        check(parsedErrors.filter { $0.relativePath == "App/ContentView.swift" }.count == 1, "compiler error parser deduplicates identical diagnostics")
+        check(!parsedErrors.contains { $0.relativePath.contains("..") || $0.relativePath.hasPrefix("/") || $0.relativePath.contains("Escape") }, "compiler error parser rejects path traversal and outside-project files")
+        check(!parsedErrors.contains { $0.relativePath.contains("build/") || $0.relativePath.contains(".build") || $0.relativePath.contains("DerivedData") || $0.relativePath.contains("Notes.txt") || $0.relativePath.contains("Warn.swift") }, "compiler error parser excludes build folders, hidden folders, non-Swift and warnings")
+
+        do {
+            let fm = FileManager.default
+            // Mock repair turn: provider returns only the corrected complete Swift file.
+            FreeModelRouterStore.setEnabled(false)
+            FreeQuotaStore.resetAll()
+            let repairContent = "===FILE: App/ContentView.swift===\nimport SwiftUI\nstruct ContentView: View { var body: some View { Text(\"Fixed\") } }\n===END FILE==="
+            let repairResponse = String(decoding: try JSONSerialization.data(withJSONObject: [
+                "choices": [["message": ["content": repairContent]]],
+            ]), as: UTF8.self)
+            var capturedRepairBody = ""
+            MockURLProtocol.handler = { request in
+                if request.httpMethod == "POST", request.url?.path.contains("chat/completions") == true {
+                    capturedRepairBody = String(decoding: MockURLProtocol.body(of: request) ?? Data(), as: UTF8.self)
+                }
+                let response = HTTPURLResponse(url: request.url!, statusCode: 200, httpVersion: nil, headerFields: ["Content-Type": "application/json"])!
+                return (response, repairResponse.data(using: .utf8)!)
+            }
+            let repairConfig = URLSessionConfiguration.ephemeral
+            repairConfig.protocolClasses = [MockURLProtocol.self]
+            let repairSession = URLSession(configuration: repairConfig)
+            let repairContext = ProjectAdaptContext(
+                appName: "FixFixture",
+                bundleID: "com.example.FixFixture",
+                minimum: "18.0",
+                devices: "iPhone",
+                files: [
+                    AgentFile(path: "App/ContentView.swift", contents: "import SwiftUI\nstruct ContentView: View { var body: some View { Text(\"Before\") } }"),
+                    AgentFile(path: "Views/Row.swift", contents: "import SwiftUI\nstruct Row: View { var body: some View { Text(\"Row\") } }"),
+                ]
+            )
+            let diagnostics = [BuildCompilerError(filePath: fixRoot.appendingPathComponent("FixFixture/App/ContentView.swift").path, relativePath: "FixFixture/App/ContentView.swift", line: 3, column: 9, message: "cannot find 'missing' in scope")]
+            let repairLog = TestLog()
+            let repaired = try await CodingAgent.repairBuildErrors(
+                request: NewProjectRequest(name: "FixFixture"),
+                adaptContext: repairContext,
+                errors: diagnostics,
+                settings: AISettings(provider: .openRouter, baseURL: AIProviderKind.openRouter.defaultBaseURL, model: "z-ai/glm-5.3:free"),
+                token: "synthetic-test-key-openrouter",
+                skills: [],
+                session: repairSession,
+                onOutput: { line in repairLog.append(line) }
+            )
+            check(repaired.count == 1 && repaired[0].path == "App/ContentView.swift" && repaired[0].contents.contains("Fixed"), "repairBuildErrors returns only the corrected complete Swift file")
+            check(repairLog.contains("fix 1 Swift compiler error"), "repairBuildErrors reports the repair task and error count")
+            let repairRequestText: String = {
+                if let data = capturedRepairBody.data(using: .utf8),
+                   let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+                   let messages = json["messages"] as? [[String: Any]] {
+                    return messages.compactMap { $0["content"] as? String }.joined(separator: "\n")
+                }
+                return capturedRepairBody
+            }()
+            check(repairRequestText.contains("App/ContentView.swift:3:9: error: cannot find 'missing' in scope"), "repairBuildErrors sends the exact compiler diagnostic to the provider")
+            check(repairRequestText.contains("===FILE: App/ContentView.swift===") && repairRequestText.contains("Text(\"Before\")"), "repairBuildErrors sends the full existing source files to the provider")
+            let validatedRepair = try CodingAgent.validateAdaptFiles(repaired, appName: "FixFixture")
+            check(validatedRepair.count == 1, "repairBuildErrors patch passes path and Swift validation")
+            var traversalRejected = false
+            do {
+                _ = try CodingAgent.validateAdaptFiles([AgentFile(path: "../Escape.swift", contents: "import Foundation\n")], appName: "FixFixture")
+            } catch { traversalRejected = true }
+            check(traversalRejected, "repair patch rejects path traversal")
+
+            // Backup + revert restoration for the repaired file.
+            let fixProject = fm.temporaryDirectory.appendingPathComponent("ios-builder-fixproject-\(UUID().uuidString)", isDirectory: true)
+            let fixBackups = fm.temporaryDirectory.appendingPathComponent("ios-builder-fixbackups-\(UUID().uuidString)", isDirectory: true)
+            defer { try? fm.removeItem(at: fixProject); try? fm.removeItem(at: fixBackups) }
+            let target = fixProject.appendingPathComponent("App/ContentView.swift")
+            try fm.createDirectory(at: target.deletingLastPathComponent(), withIntermediateDirectories: true)
+            try repairContext.files[0].contents.write(to: target, atomically: true, encoding: .utf8)
+            let backupDir = try ProjectBackupStore.beginBackup(projectFolder: fixProject, root: fixBackups)
+            let rel = try ProjectBackupStore.backupFile(target, projectFolder: fixProject, backupDir: backupDir)
+            try repaired[0].contents.write(to: target, atomically: true, encoding: .utf8)
+            try ProjectBackupStore.saveManifest(ProjectEditBackup(id: backupDir.lastPathComponent, projectFolder: fixProject.path, createdAt: "2026-12-19T08:15:00Z", changedFiles: ["App/ContentView.swift"], createdFiles: [], overwrittenFiles: [rel], summary: "AI fix"), in: backupDir)
+            check(try String(contentsOf: target, encoding: .utf8).contains("Fixed"), "mock repair patch is written to the project")
+            _ = try ProjectBackupStore.revertLatest(projectFolder: fixProject, root: fixBackups)
+            check(try String(contentsOf: target, encoding: .utf8).contains("Before"), "Revert AI Fix restores the original file from the backup")
+        } catch {
+            check(false, "repair/backup test failed: \(error)")
+        }
+
         // Edit with AI: incremental file backup + one-click revert restores overwritten files and removes new ones.
         let editBackupRoot = FileManager.default.temporaryDirectory.appendingPathComponent("ios-builder-backups-\(UUID().uuidString)", isDirectory: true)
         let editProjectFolder = FileManager.default.temporaryDirectory.appendingPathComponent("ios-builder-editproject-\(UUID().uuidString)", isDirectory: true)

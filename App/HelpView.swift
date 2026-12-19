@@ -190,6 +190,14 @@ private let topics: [HelpTopic] = [
             "“Expected one .ipa” or “Expected one .app” means the scheme produced another artifact shape. Check that the scheme builds one iOS app."
         ])
     ]),
+    .init(id: "fixai", icon: "wrench.and.screwdriver", title: "Fix with AI", sections: [
+        ("Repair a failed build", [
+            "When xcodebuild exits with a non-zero status, the Build Log parses Swift compiler error: lines (file, line, column when present and message). Only diagnostics for .swift files inside the loaded project folder are kept; build, .build, DerivedData and hidden folders are ignored, traversal/outside paths are rejected and identical diagnostics are deduplicated. The parsed errors are stored with the build state.",
+            "If actionable compiler errors were found, the Build Log shows a prominent Fix with AI button with a badge showing the error count, next to Change setup and Save Log…. Press it to send the exact diagnostics plus the project’s Swift sources to the configured provider. Agent Skills, MCP mentions, agent memory, the free-model router/cross-provider failover and the paid-tier consent prompt work as elsewhere; progress streams into the dark Live agent output console.",
+            "The model must return only corrected complete Swift files in ===FILE: path=== / ===END FILE=== format, preserving the architecture, bundle ID and @main entry point. Every path is validated (no traversal, .swift only) and swiftc -parse runs before anything is written. Existing files are backed up first in ~/Library/Application Support/iOS Build Assistant/Backups/<project-hash>/<timestamp>/ and XcodeGen refreshes the .xcodeproj when project.yml exists; a failed XcodeGen run rolls the files back.",
+            "After applying the fix, press Rebuild Now to build again, or enable the Rebuild after fix checkbox to start the build automatically. Revert AI Fix restores overwritten files, removes files created by the fix and refreshes the project, so Fix with AI can be used again. If no AI provider is configured, Fix with AI explains what to set in AI Settings… (provider, model and saved API token)."
+        ])
+    ]),
     .init(id: "privacy", icon: "lock.shield", title: "Privacy & shortcuts", sections: [
         ("Local tools and files", [
             "The app runs local Xcode command-line tools (xcodebuild, simctl, devicectl and security). It has no account or analytics. When you load models, use the AI builder or press Test Token, it contacts only the provider and base URL configured in AI Settings, using your token from the protected token file.",

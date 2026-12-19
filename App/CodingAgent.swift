@@ -54,6 +54,12 @@ struct ProjectAdaptContext {
     var includedFilePaths: [String] { files.map(\.path) }
 }
 
+/// Compiler diagnostics sent to the model for a "Fix with AI" repair turn.
+struct ProjectRepairContext {
+    let diagnostics: String
+    let errorCount: Int
+}
+
 enum CodingAgent {
     private static let maxFiles = 16
     private static let maxTotalBytes = 200_000
@@ -80,6 +86,7 @@ enum CodingAgent {
         memoryNotes: String = "",
         projectMemory: [AgentMemoryEntry] = [],
         adaptContext: ProjectAdaptContext? = nil,
+        repairContext: ProjectRepairContext? = nil,
         paidTierConsent: (@MainActor (PaidTierPrompt) async -> PaidTierOption?)? = nil,
         onOutput: (@MainActor (String) -> Void)? = nil
     ) async throws -> [AgentFile] {
@@ -98,7 +105,10 @@ enum CodingAgent {
         let appName = adaptContext?.appName ?? request.name
         await onOutput?("Provider: \(settings.provider.rawValue) · model: \(settings.trimmedModel)")
         await onOutput?("Endpoint: \(settings.trimmedBaseURL)")
-        if adaptContext != nil {
+        if let repair = repairContext, adaptContext != nil {
+            await onOutput?("Task: fix \(repair.errorCount) Swift compiler error\(repair.errorCount == 1 ? "" : "s") in \(appName) — requesting only corrected complete Swift files…")
+            await onOutput?("Compiler diagnostics sent to the agent:\n\(repair.diagnostics)")
+        } else if adaptContext != nil {
             await onOutput?("Task: adapt existing app \(appName) — requesting only the Swift files that change…")
             await onOutput?("Change request: \(effectivePrompt.count) characters — preserving the existing app concept and features.")
         } else {
@@ -112,10 +122,14 @@ enum CodingAgent {
         let systemMessage: AgentMessage
         let userMessage: AgentMessage
         if let adaptContext {
-            systemMessage = AgentMessage(role: .system, content: adaptSystemPrompt(for: request, context: adaptContext, mcpContext: mcpContext, skills: activeSkills, memoryNotes: memoryNotes, projectMemory: projectMemory))
+            systemMessage = AgentMessage(role: .system, content: adaptSystemPrompt(for: request, context: adaptContext, mcpContext: mcpContext, skills: activeSkills, memoryNotes: memoryNotes, projectMemory: projectMemory, repair: repairContext))
             let sourceText = adaptContext.existingSourcesText()
             await onOutput?("Existing sources sent to the agent: \(adaptContext.includedFilePaths.count) Swift files (\(sourceText.count) characters).")
-            userMessage = AgentMessage(role: .user, content: "Change request for the existing \(adaptContext.appName) app:\n\(effectivePrompt)\n\nExisting app source files (relative to the app source root):\n\(sourceText)")
+            if let repair = repairContext {
+                userMessage = AgentMessage(role: .user, content: "Fix the following Swift compiler errors in the existing \(adaptContext.appName) app. Return only the corrected complete Swift files for the files that must change.\n\nCompiler errors from xcodebuild:\n\(repair.diagnostics)\n\nExisting app source files (relative to the app source root):\n\(sourceText)")
+            } else {
+                userMessage = AgentMessage(role: .user, content: "Change request for the existing \(adaptContext.appName) app:\n\(effectivePrompt)\n\nExisting app source files (relative to the app source root):\n\(sourceText)")
+            }
         } else {
             systemMessage = AgentMessage(role: .system, content: systemPrompt(for: request, mcpContext: mcpContext, skills: activeSkills, memoryNotes: memoryNotes, projectMemory: projectMemory))
             userMessage = AgentMessage(role: .user, content: "App idea:\n\(effectivePrompt)")
@@ -640,6 +654,55 @@ enum CodingAgent {
             memoryNotes: memoryNotes,
             projectMemory: projectMemory,
             adaptContext: adaptContext,
+            paidTierConsent: paidTierConsent,
+            onOutput: onOutput
+        )
+    }
+
+    /// Dedicated "Fix with AI" repair turn: sends the exact compiler
+    /// diagnostics (file, line, message) and the project's Swift sources to the
+    /// configured provider, reusing Agent Skills, MCP, memory, the free-model
+    /// router / cross-provider failover and paid-tier consent. Returns only
+    /// corrected complete Swift files in the `===FILE: ...===` format.
+    static func repairBuildErrors(
+        request: NewProjectRequest,
+        adaptContext: ProjectAdaptContext,
+        errors: [BuildCompilerError],
+        settings: AISettings,
+        token: String,
+        skills: [AgentSkill]? = nil,
+        session: URLSession? = nil,
+        memoryNotes: String = "",
+        projectMemory: [AgentMemoryEntry] = [],
+        paidTierConsent: (@MainActor (PaidTierPrompt) async -> PaidTierOption?)? = nil,
+        onOutput: (@MainActor (String) -> Void)? = nil
+    ) async throws -> [AgentFile] {
+        guard !errors.isEmpty else {
+            throw AgentError.invalidPrompt("There are no Swift compiler errors to repair.")
+        }
+        let sourcePaths = adaptContext.includedFilePaths
+        func sourcePath(for relative: String) -> String {
+            if sourcePaths.contains(relative) { return relative }
+            for candidate in sourcePaths where relative.hasSuffix("/" + candidate) { return candidate }
+            return relative
+        }
+        let diagnostics = errors.map { error in
+            let path = sourcePath(for: error.relativePath)
+            return "- \(path):\(error.line)\(error.column.map { ":\($0)" } ?? ""): error: \(error.message)"
+        }.joined(separator: "\n")
+        let repair = ProjectRepairContext(diagnostics: diagnostics, errorCount: errors.count)
+        let instruction = "Fix the \(errors.count) Swift compiler error\(errors.count == 1 ? "" : "s") reported by xcodebuild and return only the corrected complete Swift files."
+        return try await generate(
+            request: request,
+            prompt: instruction,
+            settings: settings,
+            token: token,
+            skills: skills,
+            session: session,
+            memoryNotes: memoryNotes,
+            projectMemory: projectMemory,
+            adaptContext: adaptContext,
+            repairContext: repair,
             paidTierConsent: paidTierConsent,
             onOutput: onOutput
         )
@@ -1208,7 +1271,7 @@ enum CodingAgent {
         """
     }
 
-    private static func adaptSystemPrompt(for request: NewProjectRequest, context: ProjectAdaptContext, mcpContext: String = "", skills: [AgentSkill] = [], memoryNotes: String = "", projectMemory: [AgentMemoryEntry] = []) -> String {
+    private static func adaptSystemPrompt(for request: NewProjectRequest, context: ProjectAdaptContext, mcpContext: String = "", skills: [AgentSkill] = [], memoryNotes: String = "", projectMemory: [AgentMemoryEntry] = [], repair: ProjectRepairContext? = nil) -> String {
         let base = """
         You are an expert SwiftUI engineer adapting an EXISTING iOS 18 app in place. The app already works and the user wants to add or change something without starting over. Preserve the original concept, visual identity, screens, data and behaviour; make the smallest coherent set of changes that satisfies the request.
 
@@ -1243,6 +1306,17 @@ enum CodingAgent {
         - Keep modern iOS 18 SwiftUI and adaptive iPhone/iPad/iPhone Duo layout rules: no fixed screen sizes, UIScreen.main.bounds or hard-coded geometry; use @Observable, NavigationStack, size classes/geometry, safe areas and state that survives resizing/folding/rotation. Avoid deprecated ObservableObject/NavigationView and unavailable APIs.
         """
         var combined = base
+        if let repair {
+            combined += """
+
+            Repair task (Fix with AI):
+            - xcodebuild failed with \(repair.errorCount) Swift compiler error\(repair.errorCount == 1 ? "" : "s"). The exact compiler diagnostics are included in the user message.
+            - Fix every reported error with the smallest coherent change. Return ONLY the complete corrected `.swift` files that need to change, in the exact `===FILE: path===` / `===END FILE===` format; do not resend untouched files and do not change the app's architecture, bundle ID or `@main` entry point.
+            - If a reported error is caused by another file, you may also return that file, but keep changes minimal and preserve all existing features and UI.
+            - Compiler errors:
+            \(repair.diagnostics)
+            """
+        }
         let skillSection = SkillsStore.promptSection(for: skills)
         if !skillSection.isEmpty { combined += "\n\n" + skillSection }
         let memorySection = AgentMemoryStore.promptSection(notes: memoryNotes, entries: projectMemory)

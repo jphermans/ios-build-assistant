@@ -339,3 +339,78 @@ struct BuildTools {
         return output
     }
 }
+
+/// One actionable Swift compiler diagnostic extracted from an `xcodebuild` log.
+struct BuildCompilerError: Identifiable, Hashable, Codable {
+    /// Absolute, standardized path inside the loaded project directory.
+    let filePath: String
+    /// Path relative to the loaded project directory (for logs and the agent).
+    let relativePath: String
+    let line: Int
+    let column: Int?
+    let message: String
+
+    var id: String { "\(filePath):\(line):\(column ?? 0):\(message)" }
+
+    var locationLabel: String {
+        "\(relativePath):\(line)\(column.map { ":\($0)" } ?? "")"
+    }
+
+    /// Parses Swift/Xcode `error:` lines from a build log. Only diagnostics for
+    /// `.swift` files inside `projectDirectory` are returned; identical
+    /// diagnostics are deduplicated and build folders / hidden folders ignored.
+    static func parse(_ output: String, projectDirectory: URL) -> [BuildCompilerError] {
+        let root = projectDirectory.standardizedFileURL
+        let rootPath = root.path.hasSuffix("/") ? root.path : root.path + "/"
+        let excluded: Set<String> = [".build", "DerivedData", "build"]
+        let pattern = #"^(.*?):([0-9]+):(?:([0-9]+):)?\s*(?:fatal\s+)?error:\s*(.+)$"#
+        guard let regex = try? NSRegularExpression(pattern: pattern) else { return [] }
+        var seen = Set<String>()
+        var result: [BuildCompilerError] = []
+
+        for rawLine in output.components(separatedBy: .newlines) {
+            let line = rawLine.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !line.isEmpty else { continue }
+            // Strip leading tool prefixes some Xcode versions add before a path.
+            let candidateLine = line
+                .replacingOccurrences(of: "^\\s*", with: "", options: .regularExpression)
+            let ns = candidateLine as NSString
+            guard let match = regex.firstMatch(in: candidateLine, options: [], range: NSRange(location: 0, length: ns.length)),
+                  match.numberOfRanges >= 5 else { continue }
+            let rawPath = ns.substring(with: match.range(at: 1)).trimmingCharacters(in: .whitespaces)
+            guard let lineNumber = Int(ns.substring(with: match.range(at: 2))), lineNumber > 0 else { continue }
+            let columnRange = match.range(at: 3)
+            let column: Int?
+            if columnRange.location == NSNotFound || columnRange.length == 0 {
+                column = nil
+            } else {
+                let columnText = ns.substring(with: columnRange)
+                column = columnText.isEmpty ? nil : Int(columnText)
+            }
+            let message = ns.substring(with: match.range(at: 4)).trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !message.isEmpty, !rawPath.isEmpty else { continue }
+
+            let resolved: URL
+            if rawPath.hasPrefix("/") {
+                resolved = URL(fileURLWithPath: rawPath)
+            } else {
+                resolved = root.appendingPathComponent(rawPath)
+            }
+            let standardized = resolved.standardizedFileURL
+            guard standardized.path.hasPrefix(rootPath) else { continue }
+            guard standardized.pathExtension.lowercased() == "swift" else { continue }
+            let relative = String(standardized.path.dropFirst(rootPath.count))
+            let components = relative.split(separator: "/").map(String.init)
+            guard !components.isEmpty,
+                  !components.contains(where: { excluded.contains($0) || $0.hasPrefix(".") }) else { continue }
+            guard components.last?.hasPrefix(".") != true else { continue }
+
+            let diagnostic = BuildCompilerError(filePath: standardized.path, relativePath: relative, line: lineNumber, column: column, message: message)
+            if seen.insert(diagnostic.id).inserted {
+                result.append(diagnostic)
+            }
+            if result.count >= 80 { break }
+        }
+        return result
+    }
+}

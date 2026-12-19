@@ -45,6 +45,14 @@ import AppKit
     @State private var wizardStep: WizardStep = .project
     @State private var availableUpdate: AppUpdateInfo?
     @State private var revertibleBackup: ProjectEditBackup?
+    @State private var buildErrors: [BuildCompilerError] = []
+    @State private var fixingWithAI = false
+    @State private var fixOutput: [String] = []
+    @State private var fixStartedAt: Date?
+    @State private var fixActivity: String?
+    @State private var fixAppliedSummary: String?
+    @State private var fixError: String?
+    @AppStorage("build.autoRebuildAfterFix") private var autoRebuildAfterFix = false
 
     private enum WizardStep: Int, CaseIterable, Hashable {
         case project = 0, settings, signing, review
@@ -420,6 +428,38 @@ import AppKit
                     .truncationMode(.middle)
                 Spacer(minLength: 6)
                 if !busy {
+                    if failure, !buildErrors.isEmpty, !fixingWithAI, fixAppliedSummary == nil {
+                        Button { fixWithAI() } label: {
+                            HStack(spacing: 6) {
+                                Image(systemName: "wrench.and.screwdriver.fill")
+                                Text("Fix with AI")
+                                Text("\(buildErrors.count)")
+                                    .font(.system(size: 10 * appFontScale, weight: .heavy, design: .rounded))
+                                    .padding(.horizontal, 6)
+                                    .padding(.vertical, 1)
+                                    .background(Color.white.opacity(0.22), in: Capsule())
+                            }
+                        }
+                        .buttonStyle(.borderedProminent)
+                        .tint(Color(red: 0.90, green: 0.47, blue: 0.16))
+                        .controlSize(.small)
+                        .keyboardShortcut("f", modifiers: [.command, .option])
+                        .help("Send the exact compiler errors and the affected Swift files to the AI agent, validate the corrected files and apply them (backed up and revertible).")
+                        .accessibilityLabel("Fix with AI, \(buildErrors.count) compiler error\(buildErrors.count == 1 ? "" : "s")")
+                        Toggle("Rebuild after fix", isOn: $autoRebuildAfterFix)
+                            .toggleStyle(.checkbox)
+                            .controlSize(.small)
+                            .help("Automatically start a new build right after the AI fix has been applied.")
+                    }
+                    if fixingWithAI {
+                        HStack(spacing: 7) {
+                            ProgressView().controlSize(.small)
+                            Text("Fixing with AI…")
+                                .appFont(.caption, weight: .semibold)
+                                .foregroundStyle(.orange)
+                        }
+                        .help("The AI agent is repairing the compiler errors and streaming its progress in the console below.")
+                    }
                     Button("Change setup") {
                         withAnimation(.easeInOut(duration: 0.16)) {
                             wizardStep = .review
@@ -428,9 +468,47 @@ import AppKit
                     }
                     .controlSize(.small)
                     .keyboardShortcut("b", modifiers: [.command, .shift])
+                    .disabled(fixingWithAI)
                     .help("Go back to the last setup step to change choices and build again")
                 }
                 Button("Save Log…") { saveLog() }.disabled(log.isEmpty)
+            }
+            if let summary = fixAppliedSummary, !busy {
+                HStack(spacing: 10) {
+                    Label("AI fix applied — \(summary)", systemImage: "checkmark.seal.fill")
+                        .appFont(.callout, weight: .semibold)
+                        .foregroundStyle(.green)
+                        .fixedSize(horizontal: false, vertical: true)
+                    Spacer(minLength: 8)
+                    Button("Rebuild Now") { startBuild() }
+                        .buttonStyle(.borderedProminent)
+                        .controlSize(.small)
+                        .disabled(!canStart)
+                        .help("Build the project again with the AI-corrected files")
+                    Button("Revert AI Fix") { revertAIFix() }
+                        .controlSize(.small)
+                        .help("Restore the Swift files from the backup taken before the AI fix and remove any files it created")
+                }
+                .padding(10)
+                .background(Color.green.opacity(0.08), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).strokeBorder(Color.green.opacity(0.24)))
+            }
+            if let fixError {
+                Label(fixError, systemImage: "exclamationmark.triangle.fill")
+                    .appFont(.callout, weight: .medium)
+                    .foregroundStyle(.orange)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .textSelection(.enabled)
+            }
+            if fixingWithAI || !fixOutput.isEmpty {
+                AgentLiveConsoleView(
+                    lines: fixOutput,
+                    busy: fixingWithAI,
+                    activity: fixActivity,
+                    startedAt: fixStartedAt,
+                    busyTitle: "Live agent output",
+                    idleTitle: "AI fix output"
+                )
             }
             if log.isEmpty {
                 ContentUnavailableView("No build output yet", systemImage: "text.alignleft", description: Text("Commands, progress and errors appear here."))
@@ -448,6 +526,159 @@ import AppKit
         if target != .simulator { parts.append(signingSummary) }
         if install && allowsInstall { parts.append("Install: \(selectedDeviceLabel)") }
         return parts.joined(separator: " · ")
+    }
+
+    private func appendFixOutput(_ raw: String) {
+        let start = fixStartedAt ?? Date()
+        let elapsed = String(format: "%5.1fs", max(0, Date().timeIntervalSince(start)))
+        for part in raw.components(separatedBy: .newlines) {
+            let line = part.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !line.isEmpty else { continue }
+            fixOutput.append("\(elapsed)  \(line)")
+        }
+        if fixOutput.count > 240 { fixOutput.removeFirst(fixOutput.count - 240) }
+    }
+
+    private func fixWithAI() {
+        guard let project, !buildErrors.isEmpty, !busy, !fixingWithAI else { return }
+        let settings = AISettingsStore.load()
+        let key = AITokenStore.read(account: settings.provider.rawValue) ?? ""
+        if let issue = settings.validationError(token: key) {
+            let alert = NSAlert()
+            alert.messageText = "AI provider not configured"
+            alert.informativeText = "\(issue)\n\nOpen AI Settings… to choose a coding provider, model and save your API key, then return and press Fix with AI."
+            alert.addButton(withTitle: "OK")
+            alert.runModal()
+            return
+        }
+        let errors = buildErrors
+        let root = project.deletingLastPathComponent().standardizedFileURL
+        fixingWithAI = true
+        fixError = nil
+        fixAppliedSummary = nil
+        fixOutput = []
+        fixStartedAt = Date()
+        fixActivity = "Reading the project sources and compiler errors…"
+        status = "Fixing \(errors.count) compiler error\(errors.count == 1 ? "" : "s") with AI…"
+        appendFixOutput("Fix with AI — \(errors.count) Swift compiler error\(errors.count == 1 ? "" : "s") detected in \(project.lastPathComponent).")
+        for error in errors {
+            appendFixOutput("  • \(error.locationLabel): \(error.message)")
+        }
+        appendFixOutput("Provider: \(settings.provider.rawValue) · model: \(settings.trimmedModel)")
+        Task {
+            do {
+                let loaded = try await Task.detached(priority: .userInitiated) {
+                    try ProjectAdapter.load(from: project, log: { line in Task { @MainActor in appendFixOutput(line) } })
+                }.value
+                let adaptContext = ProjectAdaptContext(
+                    appName: loaded.name,
+                    bundleID: loaded.bundleID,
+                    minimum: loaded.minimum,
+                    devices: loaded.devices.rawValue,
+                    files: loaded.swiftFiles
+                )
+                let request = NewProjectRequest(
+                    name: loaded.name,
+                    organization: loaded.organization,
+                    minimum: loaded.minimum,
+                    version: loaded.version,
+                    devices: loaded.devices,
+                    destination: loaded.folder.deletingLastPathComponent()
+                )
+                let repaired = try await CodingAgent.repairBuildErrors(
+                    request: request,
+                    adaptContext: adaptContext,
+                    errors: errors,
+                    settings: settings,
+                    token: key,
+                    skills: nil,
+                    memoryNotes: AgentMemoryStore.notes,
+                    projectMemory: AgentMemoryStore().load(),
+                    paidTierConsent: { prompt in
+                        await requestPaidTierConsent(prompt)
+                    },
+                    onOutput: { line in
+                        appendFixOutput(line)
+                    }
+                )
+                fixActivity = "Validating and applying \(repaired.count) corrected Swift file\(repaired.count == 1 ? "" : "s")…"
+                let result = try await Task.detached(priority: .userInitiated) {
+                    try ProjectAdapter(project: loaded, log: { line in Task { @MainActor in appendFixOutput(line) } })
+                        .apply(files: repaired, appIconPNG: nil)
+                }.value
+                AgentMemoryStore().add(
+                    appName: loaded.name,
+                    prompt: "Fix build errors: " + errors.prefix(6).map { "\($0.locationLabel): \($0.message)" }.joined(separator: " | "),
+                    files: repaired,
+                    provider: settings.provider.rawValue,
+                    model: settings.trimmedModel
+                )
+                fixingWithAI = false
+                fixActivity = nil
+                fixStartedAt = nil
+                appendFixOutput("AI fix applied: \(result.summary). Existing features and architecture were kept.")
+                if let backup = result.backupFolder { appendFixOutput("Revert backup: \(backup.path)") }
+                fixAppliedSummary = result.summary
+                status = "AI fix applied — \(result.summary). Ready to rebuild."
+                refreshBackupState()
+                if autoRebuildAfterFix {
+                    appendFixOutput("Rebuild after fix is on — starting a new build…")
+                    startBuild()
+                }
+            } catch {
+                fixingWithAI = false
+                fixActivity = nil
+                fixStartedAt = nil
+                fixError = error.localizedDescription
+                status = "AI fix failed — \(error.localizedDescription)"
+                appendFixOutput("Fix failed: \(error.localizedDescription)")
+            }
+        }
+    }
+
+    private func revertAIFix() {
+        guard let project, !busy, !fixingWithAI else { return }
+        let folder = project.deletingLastPathComponent().standardizedFileURL
+        fixError = nil
+        appendFixOutput("Reverting the last AI fix…")
+        DispatchQueue.global(qos: .userInitiated).async {
+            let outcome = Result {
+                try ProjectAdapter.revertLastEdit(forProjectFolder: folder, log: { text in DispatchQueue.main.async { appendFixOutput(text) } })
+            }
+            DispatchQueue.main.async {
+                switch outcome {
+                case .success(let result):
+                    fixAppliedSummary = nil
+                    status = "Reverted AI fix — restored \(result.restoredFiles.count) file\(result.restoredFiles.count == 1 ? "" : "s")" + (result.removedFiles.isEmpty ? "" : " and removed \(result.removedFiles.count) new file\(result.removedFiles.count == 1 ? "" : "s")") + ". You can Fix with AI again."
+                    appendFixOutput("Reverted AI fix — restored \(result.restoredFiles.count) file\(result.restoredFiles.count == 1 ? "" : "s") and removed \(result.removedFiles.count) new file\(result.removedFiles.count == 1 ? "" : "s").")
+                    refreshBackupState()
+                case .failure(let error):
+                    fixError = "Revert failed: \(error.localizedDescription)"
+                    appendFixOutput("Revert failed: \(error.localizedDescription)")
+                    refreshBackupState()
+                }
+            }
+        }
+    }
+
+    @MainActor private func requestPaidTierConsent(_ prompt: PaidTierPrompt) async -> PaidTierOption? {
+        let alert = NSAlert()
+        alert.alertStyle = .warning
+        alert.messageText = "Free tiers are out of tokens"
+        alert.informativeText = "\(prompt.reason)\n\nChoose which paid provider and model to continue with. This may charge your provider account or use paid credits. This choice applies only to this fix; AI Settings stay unchanged."
+        let popup = NSPopUpButton(frame: NSRect(x: 0, y: 0, width: 380, height: 26), pullsDown: false)
+        for option in prompt.options { popup.addItem(withTitle: option.label) }
+        alert.accessoryView = popup
+        alert.addButton(withTitle: "Continue with Paid Model")
+        alert.addButton(withTitle: "Cancel")
+        guard alert.runModal() == .alertFirstButtonReturn, !prompt.options.isEmpty else {
+            appendFixOutput("Paid tiers: not allowed — stopping without using paid models.")
+            return nil
+        }
+        let index = max(0, min(popup.indexOfSelectedItem, prompt.options.count - 1))
+        let chosen = prompt.options[index]
+        appendFixOutput("Paid tiers: continuing with \(chosen.provider.rawValue) · \(chosen.model).")
+        return chosen
     }
 
     private func refreshBackupState() {
@@ -1141,6 +1372,7 @@ import AppKit
         showingWizard = false
         let request = BuildRequest(project: project, scheme: scheme, configuration: configuration.trimmingCharacters(in: .whitespacesAndNewlines), minimum: minimum.trimmingCharacters(in: .whitespacesAndNewlines), target: target, signing: signing, team: target == .simulator ? "" : team.trimmingCharacters(in: .whitespacesAndNewlines), profile: profile, exportProfile: exportProfile, export: export, installID: allowsInstall && install ? device : nil, output: output)
         busy = true; failure = false; result = nil; log = ""; status = "Checking build tools…"
+        buildErrors = []; fixOutput = []; fixAppliedSummary = nil; fixError = nil; fixingWithAI = false; fixActivity = nil; fixStartedAt = nil
         DispatchQueue.global(qos: .userInitiated).async {
             let details = Result { try tools().build(request) }
             DispatchQueue.main.async {
@@ -1161,7 +1393,14 @@ import AppKit
                             showingWizard = true
                         }
                     }
-                case .failure(let error): setError(error.localizedDescription)
+                case .failure(let error):
+                    let parsed = BuildCompilerError.parse(log, projectDirectory: project.deletingLastPathComponent())
+                    buildErrors = parsed
+                    fixAppliedSummary = nil
+                    setError(error.localizedDescription)
+                    if !parsed.isEmpty {
+                        status = "Build failed — \(parsed.count) Swift compiler error\(parsed.count == 1 ? "" : "s") found. Use Fix with AI."
+                    }
                 }
             }
         }
