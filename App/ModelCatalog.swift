@@ -380,6 +380,7 @@ enum ModelCatalog {
     // MARK: - Helpers
 
     private static func freeInfo(for item: [String: Any], id: String, provider: AIProviderKind) -> Bool? {
+        if provider.catalogModelsAreFree { return true }
         if id.lowercased().hasSuffix(":free") || id.lowercased().contains(":free:") { return true }
         if let free = item["is_free"] as? Bool { return free }
         if let free = item["free"] as? Bool { return free }

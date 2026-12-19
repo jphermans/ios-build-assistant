@@ -739,7 +739,9 @@ enum SettingsTab: String, CaseIterable, Identifiable {
                 .controlSize(.small)
                 .disabled(!loadingModels && !models.isEmpty && !freeFilterSupported)
                 .onChange(of: freeModelsOnly) { _, _ in freeFilterChanged() }
-                .help("Show only models the provider marks as free ($0 pricing or a :free variant)")
+                .help(provider.catalogModelsAreFree
+                      ? "NVIDIA NIM's catalog is a free developer tier — show only its free models"
+                      : "Show only models the provider marks as free ($0 pricing or a :free variant)")
             Text(freeFilterCaption)
                 .appFont(.caption)
                 .foregroundStyle(.secondary)
@@ -856,6 +858,9 @@ enum SettingsTab: String, CaseIterable, Identifiable {
     private var routerEmptyCaption: String {
         if loadingModels || models.isEmpty {
             return "Load models to configure which free models the router may switch between."
+        }
+        if provider.catalogModelsAreFree {
+            return "All \(freeModelsForRouter.count) \(provider.rawValue) models count as free models. Add free models to build the auto-switch order — or leave the list empty and the router discovers free candidates automatically; auto-switch through free models on failure is available."
         }
         if !freeFilterSupported {
             return "\(provider.rawValue) does not publish per-model free pricing, so same-provider routing is unavailable. Cross-provider fallback can still try free models from other providers with saved keys."
@@ -976,6 +981,12 @@ enum SettingsTab: String, CaseIterable, Identifiable {
     private var freeFilterCaption: String {
         if loadingModels || models.isEmpty {
             return "Show only free models when the provider publishes per-model pricing or free flags (for example OpenRouter)."
+        }
+        if provider.catalogModelsAreFree {
+            if freeModelsOnly {
+                return "Showing \(visibleModels.count) free models from \(provider.rawValue)'s free developer catalog."
+            }
+            return "\(provider.rawValue)'s catalog is a free developer tier — all \(models.count) listed models count as free models for Free models only and automatic switching."
         }
         if !freeFilterSupported {
             return "\(provider.rawValue) does not publish per-model free pricing; showing all \(models.count) models."

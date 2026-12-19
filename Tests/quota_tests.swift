@@ -1852,6 +1852,23 @@ struct QuotaTests {
             check(false, "autosave store test failed: \(error)")
         }
 
+        // NVIDIA NIM's free developer catalog is marked free even without per-model pricing/flags,
+        // enabling Free models only and the auto-switch free-model router list.
+        do {
+            let nvConfig = URLSessionConfiguration.ephemeral
+            nvConfig.protocolClasses = [MockURLProtocol.self]
+            let nvSession = URLSession(configuration: nvConfig)
+            MockURLProtocol.handler = { request in
+                let payload = #"{"data":[{"id":"qwen/qwen4-35b-a3b"},{"id":"moonshotai/kimi-k3.1-pro"},{"id":"z-ai/glm-5.3-flash"}]}"#
+                let response = HTTPURLResponse(url: request.url!, statusCode: 200, httpVersion: nil, headerFields: ["Content-Type": "application/json"])!
+                return (response, payload.data(using: .utf8)!)
+            }
+            let nvProbe = AISettings(provider: .nvidia, baseURL: AIProviderKind.nvidia.defaultBaseURL, model: "")
+            let nvModels = try await ModelCatalog.fetchModels(settings: nvProbe, token: "synthetic-nvidia-key", session: nvSession)
+            check(!nvModels.isEmpty && nvModels.allSatisfy { $0.isFree == true }, "NVIDIA NIM listed models are marked free so Free models only and auto-switch router work without per-model pricing")
+            check(AIProviderKind.nvidia.catalogModelsAreFree && !AIProviderKind.groq.catalogModelsAreFree, "only NVIDIA NIM's free developer catalog is marked free without pricing")
+        }
+
         // Helper-model timeout records a 5m model cooldown and falls back to the primary model.
         do {
             let wasRouterEnabled = FreeModelRouterStore.isEnabled

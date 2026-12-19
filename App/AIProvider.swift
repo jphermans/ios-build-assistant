@@ -73,6 +73,13 @@ enum AIProviderKind: String, CaseIterable, Identifiable, Codable {
 
     var requiresKey: Bool { self != .custom }
 
+    /// Providers whose public API catalog is a free developer tier even though
+    /// its /models response does not publish per-model pricing/free flags.
+    /// NVIDIA NIM's integrate.api.nvidia.com catalog is free/rate-limited, so its
+    /// listed models count as free models for the Free models only filter and
+    /// the free-model router rather than being treated as unknown pricing.
+    var catalogModelsAreFree: Bool { self == .nvidia }
+
     var keyPlaceholder: String {
         switch self {
         case .anthropic: return "sk-ant-…"
