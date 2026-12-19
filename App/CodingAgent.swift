@@ -70,7 +70,7 @@ struct ProjectRepairContext {
 enum CodingAgent {
     private static let maxFiles = 16
     private static let maxTotalBytes = 200_000
-    private static let maxModelsPerFallbackProvider = 3
+    private static let maxModelsPerFallbackProvider = 8
 
     private static func isCancellation(_ error: Error) -> Bool {
         if error is CancellationError { return true }
@@ -242,6 +242,14 @@ enum CodingAgent {
             var result: [AgentRoute] = routeCandidates ?? []
 
             if routeCandidates == nil {
+                do {
+                    _ = try await FreeLLMCatalogStore.refreshIfNeeded(session: session)
+                    if let version = FreeLLMCatalogStore.currentVersion {
+                        await onOutput?("Router: FreeLLMAPI free catalog v\(version) — \(FreeLLMCatalogStore.freeChatModelCount) free chat models across \(FreeLLMCatalogStore.catalogPlatformCount) platforms (only catalog-listed free models are used).")
+                    }
+                } catch {
+                    await onOutput?("Router: FreeLLMAPI free catalog unavailable (\(error.localizedDescription)) — falling back to provider free pricing/flags.")
+                }
                 // 1. Same-provider free models from the configured router.
                 if !routing.routerModels.isEmpty {
                     await onOutput?("Router: checking \(routing.routerModels.count) configured free model\(routing.routerModels.count == 1 ? "" : "s") with \(settings.provider.rawValue)…")
@@ -249,7 +257,13 @@ enum CodingAgent {
                         let live = try await ModelCatalog.fetchModels(settings: settings, token: token, session: session)
                         let publishesFree = live.contains { $0.isFree != nil }
                         let allowed: [String]
-                        if publishesFree {
+                        if let catalogIDs = FreeLLMCatalogStore.freeModelIDs(for: settings.provider) {
+                            allowed = routing.routerModels.filter { catalogIDs.contains($0) }
+                            let skippedModels = routing.routerModels.filter { !catalogIDs.contains($0) }
+                            if !skippedModels.isEmpty {
+                                await onOutput?("Router: skipping models not listed as free in the FreeLLMAPI catalog: \(skippedModels.joined(separator: ", "))")
+                            }
+                        } else if publishesFree {
                             let freeIDs = Set(live.filter { $0.isFree == true }.map(\.id))
                             allowed = routing.routerModels.filter { freeIDs.contains($0) }
                             let skippedModels = routing.routerModels.filter { !freeIDs.contains($0) }
@@ -279,8 +293,14 @@ enum CodingAgent {
                     await onOutput?("Router: discovering free-tier models on \(settings.provider.rawValue)…")
                     do {
                         let live = try await ModelCatalog.fetchModels(settings: settings, token: token, session: session)
-                        let pool: [ProviderModel] = live.contains { $0.isFree != nil } ? live.filter { $0.isFree == true } : live
-                        let ids = ModelCatalog.rankedModelIDs(for: settings.provider, from: pool, current: settings.trimmedModel, limit: 4)
+                        let catalogIDs = FreeLLMCatalogStore.freeModelIDs(for: settings.provider)
+                        let pool: [ProviderModel]
+                        if let catalogIDs {
+                            pool = live.filter { catalogIDs.contains($0.id) }
+                        } else {
+                            pool = live.contains { $0.isFree != nil } ? live.filter { $0.isFree == true } : live
+                        }
+                        let ids = ModelCatalog.rankedModelIDs(for: settings.provider, from: pool, current: settings.trimmedModel, limit: 10)
                         let candidatesIDs = ids.filter { $0 != settings.trimmedModel }
                         if candidatesIDs.isEmpty {
                             await onOutput?("Router: \(settings.provider.rawValue) offered no other free-tier models.")
@@ -330,8 +350,22 @@ enum CodingAgent {
                     }
                 }
             }
-            routeCandidates = result
-            return result
+            if FreeModelRouterStore.freeFirstEnabled, !selectedModelIsFree(provider: settings.provider, model: settings.trimmedModel, routing: routing) {
+                let original = AgentRoute(provider: settings.provider, model: settings.trimmedModel, baseURL: settings.trimmedBaseURL, token: token, isFree: false)
+                if !result.contains(where: { $0.key == original.key }) {
+                    result.append(original)
+                }
+            }
+            let indexedFree = result.enumerated().filter { $0.element.isFree }.map { (element: $0.element, offset: $0.offset) }
+            let rankedFree = FreeModelHealthStore.sortCandidates(indexedFree, provider: { $0.element.provider }, model: { $0.element.model }, priority: { $0.offset }).map(\.element)
+            let paidTail = result.filter { !$0.isFree }
+            let ranked = rankedFree + paidTail
+            if !rankedFree.isEmpty, let top = rankedFree.first {
+                let topScore = FreeModelHealthStore.score(provider: top.provider, model: top.model)
+                await onOutput?(String(format: "Router: smart free pool ranked %d free candidate%@ — #1 %@ (score %.2f, reliability %.2f, speed %.2f, headroom %.2f).", rankedFree.count, rankedFree.count == 1 ? "" : "s", top.label, topScore.score, topScore.reliability, topScore.speed, topScore.headroom))
+            }
+            routeCandidates = ranked
+            return ranked
         }
 
         func nextRoute(after failure: String, currentLabel: String) async -> AgentRoute? {
@@ -379,6 +413,10 @@ enum CodingAgent {
                 return nil
             }
             paidConsentRequested = true
+            if PaidTierStore.autoAfterFreeEnabled, !PaidTierStore.load().isEmpty, let first = options.first {
+                await onOutput?("Paid tiers: all free tokens are used — automatically continuing with configured paid tier \(first.label). Turn this off in Free Router to be asked each time.")
+                return AgentRoute(provider: first.provider, model: first.model, baseURL: first.baseURL, token: first.token, isFree: false)
+            }
             await onOutput?("Paid tiers: asking permission to use a paid tier and which provider/model to continue with…")
             let prompt = PaidTierPrompt(reason: reason, options: options)
             guard let chosen = await paidTierConsent(prompt) else {
@@ -425,6 +463,22 @@ enum CodingAgent {
             }
         }
 
+        if routing.isActive, FreeModelRouterStore.freeFirstEnabled, !activeIsFree {
+            let paidLabel = "\(settings.provider.rawValue) · \(settings.trimmedModel)"
+            await onOutput?("Router: free-first pool — looking for a free model across providers with saved keys before using \(paidLabel)…")
+            let pool = await prepareCandidates(forceCrossProvider: true)
+            if let firstFree = pool.first(where: { $0.isFree }) {
+                if !visited.contains(firstFree.key), FreeQuotaStore.exhaustion(provider: firstFree.provider, model: firstFree.model, isFree: true) == nil {
+                    activeSettings = AISettings(provider: firstFree.provider, baseURL: firstFree.baseURL, model: firstFree.model)
+                    activeToken = firstFree.token
+                    activeIsFree = true
+                    await onOutput?("Router: free-first pool selected \(firstFree.label) before paid primary \(paidLabel).")
+                }
+            } else {
+                await onOutput?("Router: no free pool model with free tokens is available right now — using selected model \(paidLabel).")
+            }
+        }
+
         outer: while true {
             try Task.checkCancellation()
             let currentModel = activeSettings.trimmedModel
@@ -446,6 +500,7 @@ enum CodingAgent {
                     }
                     lastFailure = error.localizedDescription
                     await onOutput?("Request failed: \(lastFailure)")
+                    FreeModelHealthStore.recordFailure(provider: activeSettings.provider, model: currentModel, error: error)
                     let timeoutInfo = (error as? AgentError)?.timeoutInfo
                     let exhausted = FreeQuotaStore.recordFailure(error, provider: activeSettings.provider, model: currentModel, isFreeModel: activeIsFree)
                     if let timeoutInfo {
@@ -534,6 +589,10 @@ enum CodingAgent {
                         await onOutput?("  • \(file.path) — \(lines) lines")
                     }
                     FreeQuotaStore.recordSuccess(provider: activeSettings.provider, model: activeSettings.trimmedModel, isFreeModel: activeIsFree)
+                    FreeModelHealthStore.recordSuccess(provider: activeSettings.provider, model: activeSettings.trimmedModel, latencySeconds: elapsed)
+                    let promptChars = messages.reduce(0) { $0 + $1.content.count }
+                    let usedTokens = FreeUsageStore.recordUsage(provider: activeSettings.provider, model: activeSettings.trimmedModel, promptChars: promptChars, responseChars: raw.count)
+                    await onOutput?("Router: recorded success for \(activeSettings.provider.rawValue)/\(activeSettings.trimmedModel) — est. \(usedTokens) tokens this request; \(FreeUsageStore.usedTokens(provider: activeSettings.provider)) this month on \(activeSettings.provider.rawValue).")
                     if activeSettings.provider != settings.provider || activeSettings.trimmedModel != settings.trimmedModel {
                         await onOutput?("Router: completed with \(activeSettings.provider.rawValue) · \(activeSettings.trimmedModel) instead of \(settings.provider.rawValue) · \(settings.trimmedModel).")
                     }
@@ -675,7 +734,9 @@ enum CodingAgent {
     private static func crossProviderModelIDs(for provider: AIProviderKind, models: [ProviderModel], configured: [String]) -> [String] {
         let publishesFree = models.contains { $0.isFree != nil }
         let pool: [ProviderModel]
-        if publishesFree {
+        if let catalogIDs = FreeLLMCatalogStore.freeModelIDs(for: provider) {
+            pool = models.filter { catalogIDs.contains($0.id) }
+        } else if publishesFree {
             pool = models.filter { $0.isFree == true }
         } else if provider.supportsFreeTierFallback {
             // These providers do not publish per-model pricing; their catalog
@@ -849,6 +910,8 @@ enum CodingAgent {
                 throw AgentError.invalidResponse("Swift syntax check failed: \(syntaxIssue)")
             }
             FreeQuotaStore.recordSuccess(provider: helper.provider, model: helper.model, isFreeModel: helper.isFree)
+            FreeModelHealthStore.recordSuccess(provider: helper.provider, model: helper.model, latencySeconds: elapsed)
+            _ = FreeUsageStore.recordUsage(provider: helper.provider, model: helper.model, promptChars: messages.reduce(0) { $0 + $1.content.count }, responseChars: raw.count)
             for file in files {
                 await onOutput?("  • \(file.path) — \(file.contents.split(separator: "\n", omittingEmptySubsequences: false).count) lines")
             }
@@ -860,6 +923,7 @@ enum CodingAgent {
             }
             let message = error.localizedDescription
             await onOutput?("Fast Helper request failed: \(message)")
+            FreeModelHealthStore.recordFailure(provider: helper.provider, model: helper.model, error: error)
             let exhausted = FreeQuotaStore.recordFailure(error, provider: helper.provider, model: helper.model, isFreeModel: helper.isFree)
             if let info = (error as? AgentError)?.timeoutInfo {
                 await onOutput?("Timeout from \(info.provider)/\(info.model) — marking 5m cooldown and falling back to the primary model…")

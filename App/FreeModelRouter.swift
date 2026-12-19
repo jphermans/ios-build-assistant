@@ -109,6 +109,9 @@ enum HelperModelResolver {
     /// provider-wide free-pool exhaustion apply to the helper as well.
     static func looksFree(provider: AIProviderKind, model: String, routing: AgentRoutingPlan) -> Bool {
         let lower = model.lowercased()
+        if let catalogIDs = FreeLLMCatalogStore.freeModelIDs(for: provider) {
+            return catalogIDs.contains(model)
+        }
         if provider == .openRouter { return lower.hasSuffix(":free") || lower.contains(":free:") }
         guard provider.supportsFreeTierFallback else { return lower.contains(":free") }
         if routing.routerModels.contains(model) { return true }

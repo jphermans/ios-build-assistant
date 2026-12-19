@@ -11,6 +11,7 @@ extension AIProviderKind {
     /// their coding models are treated as free-tier candidates and quota is
     /// learned from provider errors and reset times.
     var supportsFreeTierFallback: Bool {
+        if isFreeLLMAPIProvider { return true }
         switch self {
         case .openRouter, .google, .groq, .cerebras, .mistral, .nvidia, .sambaNova, .nebius, .qwen,
              .zhipuAI, .cloudflareWorkersAI, .cohere, .huggingFace, .siliconFlow:

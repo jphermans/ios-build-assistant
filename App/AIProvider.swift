@@ -28,9 +28,120 @@ enum AIProviderKind: String, CaseIterable, Identifiable, Codable {
     case cohere = "Cohere"
     case huggingFace = "Hugging Face Inference"
     case siliconFlow = "SiliconFlow"
+    case bai = "B.AI"
+    case anyapi = "AnyAPI"
+    case powerTokens = "PowerTokens"
+    case cheapLLM = "cheapllm.shop"
+    case tokenReply = "TokenReply"
+    case radeonCloud = "AMD Radeon Cloud"
+    case ollamaCloud = "Ollama Cloud"
+    case kilo = "Kilo Gateway"
+    case llm7 = "LLM7"
+    case openCodeZen = "OpenCode Zen"
+    case ovhAI = "OVH AI Endpoints"
+    case agnesAI = "Agnes AI"
+    case reka = "Reka"
+    case routeway = "Routeway"
+    case bazaarLink = "BazaarLink"
+    case aiNative = "AINative Studio"
+    case aionLabs = "Aion Labs"
+    case requesty = "Requesty"
+    case navyAI = "NavyAI"
+    case naraRouter = "NaraRouter"
+    case seaLion = "SEA-LION"
+    case orcaRouter = "OrcaRouter"
+    case unoRouter = "UnoRouter"
+    case xKiro = "xKiro"
+    case modelScope = "ModelScope"
+    case qianfan = "Baidu Qianfan"
+    case volcengine = "Volcengine Ark"
+    case longcat = "LongCat"
+    case xfyun = "iFlytek Spark"
+    case llmKiwi = "LLM.kiwi"
+    case silvrAI = "SilvR AI"
+    case speka = "Speka"
+    case kenari = "Kenari"
+    case kiosAPI = "KiosAPI"
+    case typhoon = "Typhoon"
+    case plugsky = "Plugsky"
+    case inferbase = "Inferbase"
+    case simpleLLM = "SimpleLLM"
+    case llmtr = "LLMTR"
+    case gizmo = "Gizmo"
+    case blockrun = "BlockRun"
+    case nabh = "nabh.cloud"
+    case zro = "Zro (MoonMath.ai)"
+    case electronHub = "ElectronHub"
+    case experientialLabs = "Experiential Labs"
+    case router9 = "Router9"
+    case septorLabs = "Septor Labs"
+    case clod = "CLōD"
+    case lucidity = "Lucidity Composite"
+    case airforce = "Api.Airforce"
+    case dreamPrompting = "DreamPrompting"
+    case waterfall = "Waterfall"
+    case logfare = "Logfare"
+    case iteraCompute = "IteraCompute"
+    case freeModel = "FreeModel"
+    case freeInference = "FreeInference"
+    case megaNova = "MegaNova"
+    case voidAI = "VoidAI"
+    case munitoAI = "Munito AI"
+    case kado = "Kado"
+    case moondream = "Moondream"
+    case pollinations = "Pollinations"
+    case aiHorde = "AI Horde"
+    case nutrient = "Nutrient"
+    case meldport = "Meldport"
+    case onomeo = "onomeo"
+    case apinex = "APINex"
+    case beatAPI = "BeatAPI"
+    case blazeAPI = "BlazeAPI"
     case custom = "Custom (OpenAI-compatible)"
 
     var id: String { rawValue }
+
+    /// Chat providers ported from FreeLLMAPI's provider registry. They use the
+    /// OpenAI-compatible /models and /chat/completions surface (some keyless),
+    /// so the coding agent, live model listing, free-first pool and paid tiers
+    /// work with them without per-provider SDKs.
+    var isFreeLLMAPIProvider: Bool {
+        switch self {
+        case .bai, .anyapi, .powerTokens, .cheapLLM, .tokenReply, .radeonCloud, .ollamaCloud, .kilo, .llm7, .openCodeZen, .ovhAI, .agnesAI, .reka, .routeway, .bazaarLink, .aiNative, .aionLabs, .requesty, .navyAI, .naraRouter, .seaLion, .orcaRouter, .unoRouter, .xKiro, .modelScope, .qianfan, .volcengine, .longcat, .xfyun, .llmKiwi, .silvrAI, .speka, .kenari, .kiosAPI, .typhoon, .plugsky, .inferbase, .simpleLLM, .llmtr, .gizmo, .blockrun, .nabh, .zro, .electronHub, .experientialLabs, .router9, .septorLabs, .clod, .lucidity, .airforce, .dreamPrompting, .waterfall, .logfare, .iteraCompute, .freeModel, .freeInference, .megaNova, .voidAI, .munitoAI, .kado, .moondream, .pollinations, .aiHorde, .nutrient, .meldport, .onomeo, .apinex, .beatAPI, .blazeAPI:
+            return true
+        default:
+            return false
+        }
+    }
+
+    /// Providers that work without an API key (keyless public tiers).
+    var isKeylessProvider: Bool {
+        switch self {
+        case .kilo, .ovhAI, .aiHorde:
+            return true
+        default:
+            return false
+        }
+    }
+
+    /// Extra headers some FreeLLMAPI-compatible gateways require.
+    var extraRequestHeaders: [String: String] {
+        switch self {
+        case .routeway:
+            return ["User-Agent": "Mozilla/5.0 FreeLLMAPI/1.0"]
+        case .navyAI:
+            return ["User-Agent": "FreeLLMAPI/1.0"]
+        case .meldport:
+            return ["X-Meldport-Funding": "promo"]
+        default:
+            return [:]
+        }
+    }
+
+    /// Anonymous key for keyless gateways that expect a placeholder bearer.
+    var anonymousToken: String? {
+        self == .aiHorde ? "0000000000" : nil
+    }
 
     var apiFormat: AIAPIFormat {
         switch self {
@@ -63,6 +174,75 @@ enum AIProviderKind: String, CaseIterable, Identifiable, Codable {
         case .cohere: return "https://api.cohere.ai/compatibility/v1"
         case .huggingFace: return "https://huggingface.co"
         case .siliconFlow: return "https://siliconflow.com"
+        case .bai: return "https://api.b.ai/v1"
+        case .anyapi: return "https://api.anyapi.ai/v1"
+        case .powerTokens: return "https://api.powertokens.ai/v1"
+        case .cheapLLM: return "https://cheapllm.shop/v1"
+        case .tokenReply: return "https://api.tokenreply.com/v1"
+        case .radeonCloud: return "https://developer.amd.com.cn/radeon/api/v1"
+        case .ollamaCloud: return "https://ollama.com/v1"
+        case .kilo: return "https://api.kilo.ai/api/gateway/v1"
+        case .llm7: return "https://api.llm7.io/v1"
+        case .openCodeZen: return "https://opencode.ai/zen/v1"
+        case .ovhAI: return "https://oai.endpoints.kepler.ai.cloud.ovh.net/v1"
+        case .agnesAI: return "https://apihub.agnes-ai.com/v1"
+        case .reka: return "https://api.reka.ai/v1"
+        case .routeway: return "https://api.routeway.ai/v1"
+        case .bazaarLink: return "https://bazaarlink.ai/api/v1"
+        case .aiNative: return "https://api.ainative.studio/api/v1"
+        case .aionLabs: return "https://api.aionlabs.ai/v1"
+        case .requesty: return "https://router.requesty.ai/v1"
+        case .navyAI: return "https://api.navy/v1"
+        case .naraRouter: return "https://router.bynara.id/v1"
+        case .seaLion: return "https://api.sea-lion.ai/v1"
+        case .orcaRouter: return "https://api.orcarouter.ai/v1"
+        case .unoRouter: return "https://api.unorouter.com/v1"
+        case .xKiro: return "https://api.xkiro.com/v1"
+        case .modelScope: return "https://api-inference.modelscope.cn/v1"
+        case .qianfan: return "https://qianfan.baidubce.com/v2"
+        case .volcengine: return "https://ark.cn-beijing.volces.com/api/v3"
+        case .longcat: return "https://api.longcat.chat/openai/v1"
+        case .xfyun: return "https://spark-api-open.xf-yun.com/v1"
+        case .llmKiwi: return "https://api.llm.kiwi/v1"
+        case .silvrAI: return "https://api.silvrai.net/v1"
+        case .speka: return "https://speka.me/v1"
+        case .kenari: return "https://kenari.id/v1"
+        case .kiosAPI: return "https://api.kiosapi.id/v1"
+        case .typhoon: return "https://api.opentyphoon.ai/v1"
+        case .plugsky: return "https://plugsky.com/v1"
+        case .inferbase: return "https://api.inferbase.ai/v1"
+        case .simpleLLM: return "https://api.simplellm.eu/v1"
+        case .llmtr: return "https://llmtr.com/v1"
+        case .gizmo: return "https://api.gizmoplatforms.com/api/v1"
+        case .blockrun: return "https://api.blockrun.ai/v1"
+        case .nabh: return "https://api.nabh.cloud/v1"
+        case .zro: return "https://zro.moonmath.ai/v1"
+        case .electronHub: return "https://api.electronhub.ai/v1"
+        case .experientialLabs: return "https://api.experientiallabs.ai/v1"
+        case .router9: return "https://api.router9.com/v1"
+        case .septorLabs: return "https://api.septorlabs.com/v1"
+        case .clod: return "https://api.clod.io/v1"
+        case .lucidity: return "https://composite.lucidity.sh/v1"
+        case .airforce: return "https://api.airforce/v1"
+        case .dreamPrompting: return "https://dreamprompting.com/api/v1"
+        case .waterfall: return "https://api.getwaterfall.org/v1"
+        case .logfare: return "https://logfare.ai/v1"
+        case .iteraCompute: return "https://api.iteracompute.com/v1"
+        case .freeModel: return "https://freemodel.in/v1"
+        case .freeInference: return "https://freeinference.org/v1"
+        case .megaNova: return "https://api.meganova.ai/v1"
+        case .voidAI: return "https://api.voidai.app/v1"
+        case .munitoAI: return "https://api.munito.ai/inference/v1"
+        case .kado: return "https://api.kado.so/v1"
+        case .moondream: return "https://api.moondream.ai/v1"
+        case .pollinations: return "https://gen.pollinations.ai/v1"
+        case .aiHorde: return "https://oai.aihorde.net/v1"
+        case .nutrient: return "https://api.nutrient.io/ai/v1"
+        case .meldport: return "https://api.meldport.com/v1"
+        case .onomeo: return "https://onomeo.com/v1"
+        case .apinex: return "https://api.apinex.bond/v1"
+        case .beatAPI: return "https://api.beatapi.io/v1"
+        case .blazeAPI: return "https://api.blazeapi.org/paid/v1"
         case .custom: return "http://localhost:11434/v1"
         }
     }
@@ -79,10 +259,11 @@ enum AIProviderKind: String, CaseIterable, Identifiable, Codable {
              .zhipuAI, .cloudflareWorkersAI, .cohere, .huggingFace, .siliconFlow:
             return ""
         case .custom: return ""
+        default: return ""
         }
     }
 
-    var requiresKey: Bool { self != .custom }
+    var requiresKey: Bool { self != .custom && !isKeylessProvider }
 
     /// Providers whose public API catalog is a free developer tier even though
     /// its /models response does not publish per-model pricing/free flags.
@@ -96,6 +277,7 @@ enum AIProviderKind: String, CaseIterable, Identifiable, Codable {
     /// (with a helpful note), while loaded models can still be added to the
     /// free-model router and are part of the cross-provider free sweep.
     var supportsRouterWithoutPricing: Bool {
+        if isFreeLLMAPIProvider { return true }
         switch self {
         case .cloudflareWorkersAI, .cohere, .huggingFace: return true
         default: return false
@@ -142,6 +324,8 @@ enum AIProviderKind: String, CaseIterable, Identifiable, Codable {
         case .huggingFace: return "hf_…"
         case .siliconFlow: return "sk-…"
         case .custom: return "Optional for local servers"
+        case .kilo, .ovhAI: return "Optional — keyless free tier"
+        case .aiHorde: return "Optional — anonymous key used when empty"
         default: return "sk-…"
         }
     }
@@ -636,7 +820,9 @@ struct AgentClient {
     private func completeOpenAI(messages: [AgentMessage], settings: AISettings, base: String, key: String, maxOutputTokens: Int?) async throws -> String {
         let url = try endpoint(base, "chat/completions")
         var headers: [String: String] = [:]
-        if !key.isEmpty { headers["Authorization"] = "Bearer \(key)" }
+        let requestKey = key.isEmpty ? (settings.provider.anonymousToken ?? "") : key
+        if !requestKey.isEmpty { headers["Authorization"] = "Bearer \(requestKey)" }
+        for (name, value) in settings.provider.extraRequestHeaders { headers[name] = value }
         if settings.provider == .openRouter {
             headers["HTTP-Referer"] = "https://github.com/jphermans/ios-build-assistant"
             headers["X-Title"] = "iOS Build Assistant"

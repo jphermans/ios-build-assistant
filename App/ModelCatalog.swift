@@ -111,6 +111,8 @@ enum ModelCatalog {
             return ["Qwen/Qwen3-8B", "deepseek-ai/DeepSeek-R1-Distill-Qwen-7B", "Qwen/Qwen2.5-7B-Instruct"]
         case .custom:
             return []
+        default:
+            return []
         }
     }
 
@@ -182,7 +184,9 @@ enum ModelCatalog {
             throw AgentError.configuration("Enter a valid base URL before loading models.")
         }
         var headers: [String: String] = [:]
-        if !key.isEmpty { headers["Authorization"] = "Bearer \(key)" }
+        let requestKey = key.isEmpty ? (provider.anonymousToken ?? "") : key
+        if !requestKey.isEmpty { headers["Authorization"] = "Bearer \(requestKey)" }
+        for (name, value) in provider.extraRequestHeaders { headers[name] = value }
         if provider == .openRouter {
             headers["HTTP-Referer"] = "https://github.com/jphermans/ios-build-assistant"
             headers["X-Title"] = "iOS Build Assistant"
@@ -258,7 +262,7 @@ enum ModelCatalog {
     /// size and catalogue descriptions. Roleplay/creative-only models and tiny
     /// models are excluded. Custom endpoints are never filtered.
     private static func isCodingModel(id: String, name: String?, description: String?, provider: AIProviderKind) -> Bool {
-        if provider == .custom { return true }
+        if provider == .custom || provider.isFreeLLMAPIProvider { return true }
         switch provider {
         case .openAI, .anthropic, .google, .xAI, .groq, .deepSeek, .qwen, .moonshot, .cerebras:
             return true
@@ -395,6 +399,13 @@ enum ModelCatalog {
     // MARK: - Helpers
 
     private static func freeInfo(for item: [String: Any], id: String, provider: AIProviderKind) -> Bool? {
+        if let catalogIDs = FreeLLMCatalogStore.freeModelIDs(for: provider) {
+            return catalogIDs.contains(id)
+        }
+        if provider.isFreeLLMAPIProvider {
+            let lower = id.lowercased()
+            if lower.hasSuffix(":free") || lower.contains(":free:") || lower.hasSuffix("-free") || lower == "auto:free" { return true }
+        }
         if provider.catalogModelsAreFree { return true }
         let lower = id.lowercased()
         if lower.hasSuffix(":free") || lower.contains(":free:") { return true }

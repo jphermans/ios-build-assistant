@@ -486,10 +486,154 @@ struct QuotaTests {
             AITokenStore.delete(account: AIProviderKind.openRouter.rawValue)
             AITokenStore.delete(account: AIProviderKind.google.rawValue)
             FreeQuotaStore.resetAll()
+            FreeModelHealthStore.resetAll()
+            FreeUsageStore.resetAll()
             PaidTierStore.clear()
-            for key in ["ai.freeModelRouter.v1", "ai.autoSwitchFreeModels.v1", "ai.crossProviderFreeModels.v1", "ai.freeModelsOnly.v1"] {
+            PaidTierStore.setAutoAfterFreeEnabled(false)
+            FreeModelRouterStore.setFreeFirstEnabled(true)
+            for key in ["ai.freeModelRouter.v1", "ai.autoSwitchFreeModels.v1", "ai.crossProviderFreeModels.v1", "ai.freeModelsOnly.v1", "ai.freeFirstPool.v1", "ai.autoPaidAfterFree.v1", "ai.freeModelHealth.v1", "ai.freeUsage.v1", "ai.freeLLMCatalog.v1"] {
                 defaults.removeObject(forKey: key)
             }
+        }
+
+        // FreeLLMAPI provider pack + free catalog budget parsing + free-only filtering.
+        do {
+            check(AIProviderKind.allCases.count >= 90, "all FreeLLMAPI chat providers are included in the provider list")
+            check(AIProviderKind.electronHub.supportsFreeTierFallback && AIProviderKind.electronHub.isFreeLLMAPIProvider && AIProviderKind.electronHub.defaultBaseURL == "https://api.electronhub.ai/v1", "FreeLLMAPI providers carry base URL and free-tier metadata")
+            check(AIProviderKind.kilo.isKeylessProvider && !AIProviderKind.kilo.requiresKey && AIProviderKind.ovhAI.isKeylessProvider && !AIProviderKind.ovhAI.requiresKey, "keyless FreeLLMAPI gateways work without an API key")
+            check(AIProviderKind.aiHorde.anonymousToken == "0000000000" && !AIProviderKind.aiHorde.requiresKey, "AI Horde uses an anonymous key when no saved key exists")
+            check(AIProviderKind.routeway.extraRequestHeaders["User-Agent"]?.contains("Mozilla") == true && AIProviderKind.meldport.extraRequestHeaders["X-Meldport-Funding"] == "promo", "gateway-specific required headers are included")
+            check(FreeLLMCatalogStore.parseBudgetLabel("~3M") == 3_000_000 && FreeLLMCatalogStore.parseBudgetLabel("~50-100M") == 100_000_000, "catalog budget parser handles monthly magnitudes and ranges")
+            check(FreeLLMCatalogStore.parseBudgetLabel("free · 500K tokens/day · 5,000 req/day") == 15_000_000, "catalog budget parser converts daily token caps to monthly (×30)")
+            check(FreeLLMCatalogStore.parseBudgetLabel("free · 40 RPM") == nil && FreeLLMCatalogStore.parseBudgetLabel("$0.25/week") == nil && FreeLLMCatalogStore.parseBudgetLabel("5,000 requests/month") == nil, "catalog budget parser ignores request counts and credit labels")
+        }
+
+        do {
+            let doc = FreeCatalogDoc(
+                version: "test-2026.12",
+                generatedAt: "2026-12-19T00:00:00Z",
+                tier: "monthly",
+                platforms: [FreeCatalogPlatform(id: "electronhub", name: "ElectronHub")],
+                models: [
+                    FreeCatalogModel(platform: "electronhub", modelId: "free/model:free", displayName: "Free Model", intelligenceRank: 10, speedRank: 5, sizeLabel: "Large", limits: FreeCatalogLimits(rpm: 20, rpd: nil, tpm: nil, tpd: nil), monthlyTokenBudget: "~3M", contextWindow: 128000, enabled: true, supportsVision: false, supportsTools: true, premiumSince: nil),
+                    FreeCatalogModel(platform: "electronhub", modelId: "paid/model", displayName: "Paid Model", intelligenceRank: 20, speedRank: 5, sizeLabel: "Large", limits: nil, monthlyTokenBudget: "~30M", contextWindow: 128000, enabled: true, supportsVision: false, supportsTools: true, premiumSince: nil),
+                ]
+            )
+            FreeLLMCatalogStore.save(doc)
+            let savedCatalogHandler = MockURLProtocol.handler
+            defer { MockURLProtocol.handler = savedCatalogHandler; FreeLLMCatalogStore.resetAll(); FreeModelHealthStore.resetAll() }
+            let freeIDs = FreeLLMCatalogStore.freeModelIDs(for: .electronHub) ?? []
+            check(freeIDs == ["free/model:free", "paid/model"], "catalog free model IDs are mapped to the Swift provider")
+            check(FreeLLMCatalogStore.estimatedMonthlyTokens(for: .electronHub) == 33_000_000, "catalog monthly budgets feed the provider headroom estimate")
+            check(FreeTierBudget.estimatedMonthlyTokens(for: .electronHub) == 33_000_000, "FreeTierBudget prefers the FreeLLMAPI catalog budget over static fallbacks")
+            let cfg = URLSessionConfiguration.ephemeral
+            cfg.protocolClasses = [MockURLProtocol.self]
+            let session = URLSession(configuration: cfg)
+            MockURLProtocol.handler = { request in
+                let body = #"{"data":[{"id":"free/model:free"},{"id":"paid/model"},{"id":"other/model"}]}"#
+                let response = HTTPURLResponse(url: request.url!, statusCode: 200, httpVersion: nil, headerFields: ["Content-Type": "application/json"])!
+                return (response, body.data(using: .utf8)!)
+            }
+            let listed = try await ModelCatalog.fetchModels(settings: AISettings(provider: .electronHub, baseURL: AIProviderKind.electronHub.defaultBaseURL, model: ""), token: "synthetic-electronhub", session: session)
+            // Both catalog IDs are free catalog rows; a model outside the catalog is not marked free.
+            check(listed.first(where: { $0.id == "free/model:free" })?.isFree == true && listed.first(where: { $0.id == "paid/model" })?.isFree == true && listed.first(where: { $0.id == "other/model" })?.isFree == false, "only catalog-listed free models are marked free for a catalog-managed provider")
+            check(HelperModelResolver.looksFree(provider: .electronHub, model: "free/model:free", routing: AgentRoutingPlan(enabled: true, routerModels: [], crossProviderEnabled: true)), "catalog free models are accepted by the helper resolver")
+            check(!HelperModelResolver.looksFree(provider: .electronHub, model: "other/model", routing: AgentRoutingPlan(enabled: true, routerModels: [], crossProviderEnabled: true)), "models outside the free catalog are not treated as free")
+        }
+
+        // Free-first smart router: health scores, penalties, decay, monthly usage headroom and priority tie-break.
+        do {
+            FreeModelHealthStore.resetAll()
+            FreeUsageStore.resetAll()
+            defer { FreeModelHealthStore.resetAll(); FreeUsageStore.resetAll() }
+            let hNow = Date(timeIntervalSince1970: 1_800_000_000)
+            let untried = FreeModelHealthStore.score(provider: .groq, model: "model-a", now: hNow)
+            check(abs(untried.score - 0.5) < 0.001 && untried.samples == 0, "untried free model has a neutral prior score")
+            FreeModelHealthStore.recordSuccess(provider: .groq, model: "model-a", latencySeconds: 2.0, now: hNow)
+            let fast = FreeModelHealthStore.score(provider: .groq, model: "model-a", now: hNow)
+            check(fast.score > untried.score && fast.reliability > 0.5 && fast.averageLatency == 2.0, "a fast successful model scores above an untried model")
+            FreeModelHealthStore.recordFailure(provider: .groq, model: "model-b", error: URLError(.timedOut), now: hNow)
+            let failed = FreeModelHealthStore.score(provider: .groq, model: "model-b", now: hNow)
+            check(failed.score < untried.score && failed.rateLimit < 1.0, "a failed model is penalized and demoted below an untried model")
+            FreeModelHealthStore.recordFailure(provider: .groq, model: "model-c", error: AgentError.providerHTTP(ProviderHTTPError(status: 429, message: "rate limit", retryAfter: nil, rateLimitReset: nil, hasRateLimitHeaders: false, errorType: nil, providerCode: nil, bodyText: "rate limit")), now: hNow)
+            let limited = FreeModelHealthStore.score(provider: .groq, model: "model-c", now: hNow)
+            check(limited.penalty >= 3.0 && limited.rateLimit < failed.rateLimit, "429 failure applies a heavier health penalty than a plain timeout")
+            let decayed = FreeModelHealthStore.score(provider: .groq, model: "model-c", now: hNow.addingTimeInterval(10 * 60))
+            check(decayed.penalty == 0.0 && abs(decayed.rateLimit - 1.0) < 0.0001, "health penalties decay over time")
+            let sorted = FreeModelHealthStore.sortCandidates(
+                [(provider: AIProviderKind.groq, model: "model-a", priority: 2), (provider: AIProviderKind.groq, model: "model-b", priority: 0), (provider: AIProviderKind.groq, model: "model-c", priority: 1)],
+                provider: { $0.provider }, model: { $0.model }, priority: { $0.priority }, now: hNow
+            )
+            check(sorted.first?.model == "model-a" && sorted.last?.model == "model-c", "smart routing ranks healthy models above failed/rate-limited ones")
+            check(FreeUsageStore.recordUsage(provider: .google, model: "gemini-2.5-flash", promptChars: 400, responseChars: 400, now: hNow) == 200, "usage meter estimates tokens from prompt and response length")
+            check(FreeUsageStore.usedTokens(provider: .google, now: hNow) == 200, "monthly free usage is tracked per provider")
+            _ = FreeUsageStore.recordUsage(provider: .google, model: "gemini-2.5-flash", promptChars: 1_600_000_000, responseChars: 0, now: hNow)
+            let headroom = FreeUsageStore.headroomFactor(provider: .google, now: hNow)
+            check(headroom < 1.0 && headroom >= 0.35, "monthly free-token headroom demotes a nearly spent provider but keeps a floor")
+            let p0 = FreeModelHealthStore.score(provider: .google, model: "gemini-2.5-flash", now: hNow)
+            check(p0.headroom < 1.0 && p0.score < FreeModelHealthStore.score(provider: .groq, model: "model-a", now: hNow).score, "headroom guardrail lowers a nearly spent model's overall score")
+            let resetAfterMonth = hNow.addingTimeInterval(40 * 86_400)
+            check(FreeUsageStore.usedTokens(provider: .google, now: resetAfterMonth) == 0, "monthly usage resets when the month changes")
+        }
+
+        // Free-first pool: a paid selected model tries the free pool first.
+        do {
+            FreeQuotaStore.resetAll()
+            FreeModelHealthStore.resetAll()
+            FreeModelRouterStore.setEnabled(true)
+            FreeModelRouterStore.setCrossProviderEnabled(false)
+            FreeModelRouterStore.setFreeFirstEnabled(true)
+            FreeModelRouterStore.saveRoutes(["z-ai/free-a:free", "google/free-b:free"], for: .openRouter)
+            recorder.scenario = "normal"
+            recorder.chatRequests = []
+            let poolLog = TestLog()
+            let paidPrimary = AISettings(provider: .openRouter, baseURL: AIProviderKind.openRouter.defaultBaseURL, model: "openai/paid-x")
+            let poolFiles = try await CodingAgent.generate(
+                request: NewProjectRequest(name: "FreeFirst"),
+                prompt: "Build a tiny test app",
+                settings: paidPrimary,
+                token: "synthetic-test-key-openrouter",
+                skills: [],
+                session: mockSession,
+                onOutput: { line in poolLog.append(line) }
+            )
+            check(poolFiles.count == 4, "free-first pool returns files from a free model")
+            check(recorder.chatRequests == ["openrouter:z-ai/free-a:free"], "paid selected primary is not called while a free pool model is available")
+            check(poolLog.contains("Router: free-first pool selected OpenRouter · z-ai/free-a:free before paid primary OpenRouter · openai/paid-x."), "free-first pool selection before a paid primary is logged")
+            check(poolLog.contains("Router: smart free pool ranked"), "smart free pool ranking is logged")
+            check(poolLog.contains("recorded success for OpenRouter/z-ai/free-a:free"), "health and estimated token usage are recorded on success")
+        }
+
+        // Auto paid fallback uses the first configured paid tier without prompting when explicitly enabled.
+        do {
+            FreeQuotaStore.resetAll()
+            PaidTierStore.clear()
+            PaidTierStore.add(provider: .openRouter, model: "openai/paid-x")
+            PaidTierStore.setAutoAfterFreeEnabled(true)
+            defer { PaidTierStore.setAutoAfterFreeEnabled(false); PaidTierStore.clear() }
+            FreeModelRouterStore.setEnabled(true)
+            FreeModelRouterStore.setCrossProviderEnabled(false)
+            FreeModelRouterStore.setFreeFirstEnabled(true)
+            FreeModelRouterStore.saveRoutes(["z-ai/free-a:free"], for: .openRouter)
+            recorder.scenario = "providerFallback"
+            recorder.chatRequests = []
+            var autoPaidPrompts = 0
+            let autoPaidLog = TestLog()
+            let autoPaidSettings = AISettings(provider: .openRouter, baseURL: AIProviderKind.openRouter.defaultBaseURL, model: "z-ai/free-a:free")
+            let autoPaidFiles = try await CodingAgent.generate(
+                request: NewProjectRequest(name: "AutoPaid"),
+                prompt: "Build a tiny test app",
+                settings: autoPaidSettings,
+                token: "synthetic-test-key-openrouter",
+                skills: [],
+                session: mockSession,
+                paidTierConsent: { _ in autoPaidPrompts += 1; return nil },
+                onOutput: { line in autoPaidLog.append(line) }
+            )
+            check(autoPaidFiles.count == 4 && autoPaidPrompts == 0, "enabled automatic paid fallback continues without asking permission")
+            check(recorder.chatRequests == ["openrouter:z-ai/free-a:free", "openrouter:openai/paid-x"], "automatic paid fallback uses the first configured paid tier after free tokens are exhausted")
+            check(autoPaidLog.contains("automatically continuing with configured paid tier"), "automatic paid-tier switch is logged")
+            recorder.scenario = "normal"
         }
 
         // A) Model-level upstream 429 switches to the next free model on the same provider.
@@ -2239,7 +2383,7 @@ struct QuotaTests {
         defaults.removeObject(forKey: MCPStore.storageKey)
         defaults.removeObject(forKey: MCPStore.useKey)
 
-        for key in ["ai.freeModelRouter.v1", "ai.autoSwitchFreeModels.v1", "ai.crossProviderFreeModels.v1", "ai.freeQuota.v1", "ai.freeModelsOnly.v1"] {
+        for key in ["ai.freeModelRouter.v1", "ai.autoSwitchFreeModels.v1", "ai.crossProviderFreeModels.v1", "ai.freeQuota.v1", "ai.freeModelsOnly.v1", "ai.freeLLMCatalog.v1", "ai.freeModelHealth.v1", "ai.freeUsage.v1", "ai.freeFirstPool.v1", "ai.autoPaidAfterFree.v1"] {
             defaults.removeObject(forKey: key)
         }
 

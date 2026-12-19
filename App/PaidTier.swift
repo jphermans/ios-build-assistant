@@ -34,6 +34,19 @@ struct PaidTierConfig: Codable, Equatable, Identifiable {
 
 enum PaidTierStore {
     static let storageKey = "ai.paidTiers.v1"
+    static let autoAfterFreeKey = "ai.autoPaidAfterFree.v1"
+
+    /// When enabled and at least one paid tier is configured, the router uses
+    /// the first available configured paid tier automatically after every free
+    /// model/provider is exhausted instead of asking each time. Off by default
+    /// so paid usage always requires consent unless the user opts in.
+    static var autoAfterFreeEnabled: Bool {
+        UserDefaults.standard.bool(forKey: autoAfterFreeKey)
+    }
+
+    static func setAutoAfterFreeEnabled(_ enabled: Bool) {
+        UserDefaults.standard.set(enabled, forKey: autoAfterFreeKey)
+    }
 
     static func load() -> [PaidTierConfig] {
         guard let data = UserDefaults.standard.data(forKey: storageKey),

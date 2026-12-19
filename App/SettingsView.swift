@@ -53,6 +53,8 @@ enum SettingsTab: String, CaseIterable, Identifiable {
     @State private var paidTierLoadingModels = false
     @State private var paidTierModelsError: String?
     @State private var paidTierModelLoadID = UUID()
+    @State private var showingFreeRouter = false
+    @State private var showingProviderKeys = false
     @State private var helperProvider: AIProviderKind?
     @State private var helperBaseURL = ""
     @State private var helperModelID = ""
@@ -155,6 +157,12 @@ enum SettingsTab: String, CaseIterable, Identifiable {
             }
         } message: {
             Text("Clears the New Project autosave, saved app icons and AI edit/fix backups so you can start completely fresh. App Settings, AI Settings, tokens, router/helper configuration, developer identity, Skills and MCP settings are kept.")
+        }
+        .sheet(isPresented: $showingFreeRouter) {
+            FreeRouterView()
+        }
+        .sheet(isPresented: $showingProviderKeys) {
+            ProviderKeysView()
         }
         .task { load() }
         .onReceive(NotificationCenter.default.publisher(for: .freeQuotaChanged)) { _ in
@@ -773,6 +781,30 @@ enum SettingsTab: String, CaseIterable, Identifiable {
 
     private var freeRouterRow: some View {
         VStack(alignment: .leading, spacing: 6) {
+            HStack(spacing: 8) {
+                Image(systemName: "bolt.horizontal.circle.fill")
+                    .foregroundStyle(Color.accentColor)
+                VStack(alignment: .leading, spacing: 1) {
+                    Text("Free-first smart router").appFont(.caption, weight: .semibold)
+                    Text("Auto-rank free models across all connected providers, then your paid tiers.")
+                        .appFont(.caption2).foregroundStyle(.secondary).lineLimit(2).fixedSize(horizontal: false, vertical: true)
+                }
+                Spacer(minLength: 4)
+                Button { showingFreeRouter = true } label: {
+                    Label("Open Free Router…", systemImage: "bolt.horizontal.circle")
+                }
+                .controlSize(.small)
+                .help("Open the complete Free Router view: free-first pool, ranked free models, monthly usage, provider connections and ordered paid tiers")
+                Button { showingProviderKeys = true } label: {
+                    Label("All providers & API keys…", systemImage: "key.horizontal")
+                }
+                .controlSize(.small)
+                .help("Open the complete list of all providers with secure fields to enter or replace API keys")
+            }
+            .padding(8)
+            .background(Color.accentColor.opacity(0.06), in: RoundedRectangle(cornerRadius: 9, style: .continuous))
+            .overlay(RoundedRectangle(cornerRadius: 9, style: .continuous).strokeBorder(Color.accentColor.opacity(0.18)))
+
             Toggle("Auto-switch through free models on failure", isOn: $autoSwitchFreeModels)
                 .toggleStyle(.switch)
                 .controlSize(.small)
@@ -1796,6 +1828,7 @@ enum SettingsTab: String, CaseIterable, Identifiable {
         modelsLoadedOnce = true
         Task {
             do {
+                _ = try? await FreeLLMCatalogStore.refreshIfNeeded()
                 let fetched = try await ModelCatalog.fetchModels(settings: settings, token: key)
                 guard modelLoadID == requestID else { return }
                 models = fetched
