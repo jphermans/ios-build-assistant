@@ -362,12 +362,22 @@ import AppKit
                             .appFont(.caption)
                             .foregroundStyle(.orange)
                     }
-                    Button("Build") {
-                        if confirmBeforeBuild { confirm = true } else { startBuild() }
+                    Button { requestBuild() } label: {
+                        HStack(spacing: 8) {
+                            Image(systemName: "hammer.fill")
+                            Text("Build")
+                                .fontWeight(.heavy)
+                        }
+                        .font(.system(size: 15 * appFontScale, weight: .bold))
+                        .padding(.horizontal, 12)
+                        .padding(.vertical, 3)
                     }
                     .buttonStyle(.borderedProminent)
                     .controlSize(.large)
+                    .tint(canStart ? Color.accentColor : Color.secondary)
+                    .shadow(color: canStart ? Color.accentColor.opacity(0.55) : Color.clear, radius: 10, x: 0, y: 2)
                     .disabled(!canStart)
+                    .keyboardShortcut(.defaultAction)
                     .help(confirmBeforeBuild ? "Show a summary of your choices, then start the build" : "Start the build now")
                 } else {
                     Button("Continue") { goNext() }
@@ -385,6 +395,38 @@ import AppKit
 
     private var reviewStepContent: some View {
         VStack(alignment: .leading, spacing: 12) {
+            if canStart {
+                HStack(spacing: 12) {
+                    Image(systemName: "hammer.circle.fill")
+                        .font(.system(size: 30 * appFontScale))
+                        .foregroundStyle(Color.accentColor)
+                        .symbolEffect(.pulse, options: .repeating, isActive: canStart)
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("Ready to build")
+                            .appFont(.headline, weight: .bold)
+                        Text("Your project and options are set — start the build whenever you are ready.")
+                            .appFont(.caption)
+                            .foregroundStyle(.secondary)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                    Spacer(minLength: 8)
+                    Button { requestBuild() } label: {
+                        Label("Build Now", systemImage: "hammer.fill")
+                            .font(.system(size: 14 * appFontScale, weight: .bold))
+                            .padding(.horizontal, 8)
+                            .padding(.vertical, 2)
+                    }
+                    .buttonStyle(.borderedProminent)
+                    .controlSize(.large)
+                    .tint(Color.accentColor)
+                    .shadow(color: Color.accentColor.opacity(0.45), radius: 8, y: 2)
+                    .help(confirmBeforeBuild ? "Show a summary of your choices, then start the build" : "Start the build now")
+                }
+                .padding(12)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .background(Color.accentColor.opacity(0.10), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).strokeBorder(Color.accentColor.opacity(0.32), lineWidth: 1.2))
+            }
             outputInstallContent
             VStack(alignment: .leading, spacing: 7) {
                 Text("YOUR CHOICES")
@@ -753,10 +795,10 @@ import AppKit
                         .help("Open New Project in Create mode to start a new iOS app")
                         if let project {
                             Button { AppWindows.showAdaptProject(url: project) } label: {
-                                Label("Adapt this App", systemImage: "wand.and.stars")
+                                Label("Edit with AI…", systemImage: "pencil.and.sparkles")
                             }
                             .controlSize(.small)
-                            .help("Open this app in Adapt mode to add features or change its icon without starting over")
+                            .help("Open this app in Edit with AI to add features or change its icon without starting over")
                         }
                         Button("Show Output") { NSWorkspace.shared.open(folder) }
                             .controlSize(.small)
@@ -1372,6 +1414,10 @@ import AppKit
 
     private nonisolated func tools() -> BuildTools {
         BuildTools(log: { text in DispatchQueue.main.async { log += text } }, stage: { name in DispatchQueue.main.async { status = name } })
+    }
+
+    private func requestBuild() {
+        if confirmBeforeBuild { confirm = true } else { startBuild() }
     }
 
     private func startBuild() {

@@ -11,13 +11,14 @@ private let topics: [HelpTopic] = [
     .init(id: "quick", icon: "play.circle", title: "Quick start", sections: [
         ("Build a project", [
             "New Project… in the header (or File › New iOS Project, ⌘N) opens the New iOS Project page in the main window — there is still only one window. Add an app idea to let the AI builder write a multi-file SwiftUI app, or leave the prompt empty for the plain starter.",
+            "Edit with AI… in the Build & Install header (once a project is loaded) refines an existing app with natural-language prompts without starting over. When xcodebuild fails with Swift compiler errors, the Build Log offers Fix with AI with an error-count badge; see the Edit with AI and Fix with AI topics.",
             "App Settings › Appearance switches the whole app between System, Light and Dark. The choice is saved and applied immediately to every page and window.",
             "Build & Install is a short step-by-step flow: 1 Project → 2 Build → 3 Signing & export (skipped for Simulator) → 4 Output, install and build. Each step asks only for its choices and continues with Back / Continue; the last step shows a summary of your choices and the Build button. The Environment status at the top checks tools and expands only when you ask for details.",
-            "Open Project… selects an .iosproject project file, a .xcodeproj or a .xcworkspace. When an .iosproject is loaded and no Xcode project exists, the app creates the project so building can continue: it creates the scaffold and runs XcodeGen when the folder is new (or holds only the project file), or regenerates only the missing .xcodeproj from project.yml when sources already exist. Existing unrelated files are never overwritten. Scan Folder… looks inside the folder you pick for Xcode projects and .iosproject files; if it finds several, a picker lets you choose one.",
+            "Open Project… selects an .iosproject project file, a .xcodeproj or a .xcworkspace. When an .iosproject is loaded and no Xcode project exists, the app creates the project so building can continue: it creates the scaffold and runs XcodeGen when the folder is new (or holds only the project file), or regenerates only the missing .xcodeproj from project.yml when sources already exist. Existing unrelated files are never overwritten. Scan Folder… looks inside the folder you pick for Xcode projects and .iosproject files; if it finds several, a picker lets you choose one. Loading a project also checks its app icon setup and repairs a cleared ASSETCATALOG_COMPILER_APPICON_NAME or a missing AppIcon set automatically.",
             "In step 1 choose one of the project’s shared schemes. Step 2 asks for the configuration (default Release), minimum iOS version (passed as IPHONEOS_DEPLOYMENT_TARGET) and destination.",
             "Choose iPhone, iPad or Simulator in step 2. iPhone and iPad use the generic iOS device destination; Simulator uses the simulator SDK and skips the Signing step automatically.",
             "For device builds, step 3 chooses Automatic or Manual signing, Team ID, optional manual profiles and the export method. Simulator builds need no signing.",
-            "Step 4 chooses the output folder and Install after build, shows a summary of your choices, and starts the build with the Build button. When Confirm before starting a build is on (default) a short summary alert asks Start the build? first; when off, Build starts immediately. While building, the window switches to the Build Log with your choices in the header. When the build and any requested install finish successfully, the app returns to the main Project step with a completion banner and buttons: New iOS App, Adapt this App, Show Output and View Build Log. Failures stay on the Build Log so you can read the error and press Change setup to adjust."
+            "Step 4 chooses the output folder and Install after build, shows a summary of your choices, and starts the build with the Build button. When Confirm before starting a build is on (default) a short summary alert asks Start the build? first; when off, Build starts immediately. While building, the window switches to the Build Log with your choices in the header. When the build and any requested install finish successfully, the app returns to the main Project step with a completion banner and buttons: New iOS App, Edit with AI…, Show Output and View Build Log. Failures stay on the Build Log so you can read the error, press Change setup to adjust, or press Fix with AI when Swift compiler errors were found."
         ]),
         ("What is produced", [
             "Each run creates a timestamped and short-ID-named folder inside your selected build folder (default: build next to the project).",
@@ -27,10 +28,10 @@ private let topics: [HelpTopic] = [
     ]),
     .init(id: "newproject", icon: "plus.circle", title: "New project", sections: [
         ("Create without Xcode", [
-            "New Project… in the header (or File › New iOS Project, ⌘N) opens a full-window New iOS Project page over Build & Install. New Project and Adapt mode are step-by-step wizards like Build & Install: a progress bar at the top shows the steps, Back / Continue move between screens, and the last screen reviews everything with the final Create or Apply Changes button.",
-            "Create New steps: 1 App (app name, organization identifier, bundle ID and optional free icon generation) → 2 AI (app idea prompt, skills, MCP servers and provider/model status) → 3 Target (device support, minimum iOS, initial version and parent folder) → 4 Review & create (summary plus Create Project / Create with AI). Adapt Existing steps: 1 Project (open an existing project) → 2 Change (AI change request, or leave empty for icon-only) → 3 Icon (keep or generate a replacement icon) → 4 Review & apply (summary plus Apply Changes).",
+            "New Project… in the header (or File › New iOS Project, ⌘N) opens a full-window New iOS Project page over Build & Install. New Project and Edit with AI are step-by-step wizards like Build & Install: a progress bar at the top shows the steps, Back / Continue move between screens, and the last screen reviews everything with the final Create or Apply Changes button.",
+            "Create New steps: 1 App (app name, organization identifier, bundle ID and optional free icon generation) → 2 AI (app idea prompt, skills, MCP servers and provider/model status) → 3 Target (device support, minimum iOS, initial version and parent folder) → 4 Review & create (summary plus Create Project / Create with AI). Edit with AI steps: 1 Project (open an existing project) → 2 Change (AI change request, or leave empty for icon-only) → 3 Icon (keep or generate a replacement icon) → 4 Review & apply (summary plus Apply Changes).",
             "The app name must use letters and numbers and start with a letter; the bundle ID is built as organization.appname. The project is created in a new folder named after the app; an existing folder is refused so nothing is overwritten.",
-            "App icon repair for existing projects: when a generated project is loaded or edited, the app checks project.yml and the Assets.xcassets catalog. If ASSETCATALOG_COMPILER_APPICON_NAME was cleared or is missing, it is set back to AppIcon; if the AppIcon set or its 1024×1024 opaque PNG is missing, the bundled standard icon is written into AppIcon.appiconset (with Contents.json) and XcodeGen refreshes the project. Valid custom or generated icons are never replaced.\n",
+            "App icon repair for existing projects: when a generated project is loaded or edited, the app checks project.yml and the Assets.xcassets catalog. If ASSETCATALOG_COMPILER_APPICON_NAME was cleared or is missing, it is set back to AppIcon; if the AppIcon set or its 1024×1024 opaque PNG is missing, the bundled standard icon is written into AppIcon.appiconset (with Contents.json) and XcodeGen refreshes the project. Valid custom or generated icons are never replaced.",
             "Create Project writes a scaffold: App/<AppName>App.swift and App/ContentView.swift, plus Models/, Views/, Components/, Store/ and Resources/Assets.xcassets, project.yml and .gitignore. It runs xcodegen generate, creates a shared scheme, closes the page and loads the .xcodeproj into Build & Install.",
             "XcodeGen is required only to create or regenerate projects; it is not needed to build existing apps. The preview panel shows whether it is installed and can run brew install xcodegen when Homebrew is available. Full Xcode and the iOS SDK are still required to compile and install the generated app.",
             "The new project starts at the Initial version you enter (default 0.1.0, with 0.1.0 / 0.5.0 / 1.0.0 presets). It must be MAJOR.MINOR or MAJOR.MINOR.PATCH and is written as MARKETING_VERSION while CURRENT_PROJECT_VERSION stays 1. The project keeps iPhone/iPad orientations and a generated Info.plist. Add a signing team in the project afterwards if you need one.",
@@ -39,12 +40,12 @@ private let topics: [HelpTopic] = [
             "Most fields, switches and buttons on the New Project page show a short explanation when you hover over them — app name, organization identifier, bundle ID, icon description, device support, minimum iOS, initial version presets, destination, prompt, AI settings and skill/MCP controls.",
             "HelloWorld example fills app name HelloWorld, a short AI prompt, the icon description and turns on the free icon generator — a standard demo for trying the app with low-cost models. The app idea prompt and app icon description are taller multi-line fields so longer prompts stay readable, and Agent output collapses into a compact status line when not in use (it expands automatically while the agent works). Work is saved continuously: New Project autosaves your fields, icon preview, used Agent Skills, enabled MCP servers and AI provider/model selection (never API tokens) to ~/Library/Application Support/iOS Build Assistant/Autosave.iosproject about a second after every change, restores it when you reopen New Project or relaunch the app, and clears the autosave after a project is created. Save saves the whole New Project draft — app name, organization, minimum iOS, initial version, device support, destination, AI prompt, icon description, the icon generator setting, any generated icon preview with its Use icon / Keep current decision, plus used skills, enabled MCP servers, AI provider/model selection and the Developer identity snapshot (name and logo PNG) — as a versioned JSON .iosproject file. Load opens a saved .iosproject file and restores the fields, preview, used skills, MCP servers, AI provider/model selection and Developer identity (writing the logo back to Application Support) so you can resume the project later; files from a newer format version or with invalid values are rejected with a clear message. Build & Install can also load a saved .iosproject file directly; when no Xcode project exists it creates the scaffold/project or regenerates the missing .xcodeproj from project.yml. Command-line hooks accept an optional --version <version> after the existing arguments (for example --create-project MyApp com.example 18.0 ~/Developer --version 1.2.3) and --materialize-draft <file.iosproject>; existing CLI invocations keep working unchanged."
         ]),
-        ("Adapt an existing project", [
+        ("Edit with AI — adapt an existing project", [
             "Press Edit with AI… in the Build & Install header (or next to the loaded project in the wizard), or switch the New Project page from Create New to Edit with AI. It opens the inline single-window overlay; ⌘W or Cancel closes it back to Build & Install without losing the project. Press Open Project… (when entering from New Project) to load an .iosproject, .xcodeproj or .xcworkspace file. The right side shows the loaded app icon, bundle ID, minimum iOS, version, device support and Swift source files.",
             "Describe the change in the AI change request prompt — for example “Add a Leaderboard screen with local high scores” or “Add a settings screen with a dark mode toggle”. The existing Swift files are sent to the coding agent, which is instructed to keep the original concept, screens and features intact and to return only new or changed complete files. Agent output logs the plan, validation, written files and XcodeGen.",
             "To change only the icon, turn on Generate a replacement icon with the free image generator, describe the new icon, press Preview icon, choose Use icon on the right, then press Apply Changes with an empty prompt. Leave Keep current or switch the generator off to keep the existing icon.",
-            "Apply Changes writes the returned files into the app source folder after validating every path and running swiftc -parse before writing. Existing files are first snapshotted in the app-managed store ~/Library/Application Support/iOS Build Assistant/Backups/<project-hash>/<timestamp>/ (outside the project); new files are simply added. XcodeGen refreshes the .xcodeproj so new files are included, and if XcodeGen fails the changes are rolled back from the backup. A 1-click Revert Last AI Edit button appears in Build & Install and in the Edit with AI project card whenever a backup exists: it restores overwritten files, removes files created by that edit, refreshes the Xcode project and marks the backup as reverted. After a successful adaptation the project file (.iosproject) is overwritten automatically — the original creation prompt, every earlier adaptation prompt and the new settings (icon description/preview, AI provider/model, skills, MCP servers, developer identity and app metadata) are kept, and each adaptation prompt is appended to the adaptations list. If no .iosproject exists yet, one is created beside the app. Use Open in Build & Install when the result is ready to build. Nothing is changed until you press Apply Changes.",
-            "Adapt mode does not touch the plain New Project autosave draft, and never overwrites the existing app with a starter scaffold. Projects created with iOS Build Assistant and Xcode projects containing App/ContentView.swift are supported."
+            "Apply Changes writes the returned files into the app source folder after validating every path and running swiftc -parse before writing. Existing files are first snapshotted in the app-managed store ~/Library/Application Support/iOS Build Assistant/Backups/<project-hash>/<timestamp>/ (outside the project); new files are simply added. XcodeGen refreshes the .xcodeproj so new files are included, and if XcodeGen fails the changes are rolled back from the backup. A 1-click Revert Last AI Edit button appears in Build & Install and in the Edit with AI project card whenever a backup exists: it restores overwritten files, removes files created by that edit, refreshes the Xcode project and marks the backup as reverted. After a successful edit the project file (.iosproject) is overwritten automatically — the original creation prompt, every earlier edit prompt and the new settings (icon description/preview, AI provider/model, skills, MCP servers, developer identity and app metadata) are kept, and each edit prompt is appended to the edits list. If no .iosproject exists yet, one is created beside the app. Use Open in Build & Install when the result is ready to build. Nothing is changed until you press Apply Changes.",
+            "Edit with AI does not touch the plain New Project autosave draft, and never overwrites the existing app with a starter scaffold. Projects created with iOS Build Assistant and Xcode projects containing App/ContentView.swift are supported. If project.yml has a cleared ASSETCATALOG_COMPILER_APPICON_NAME or the app has no AppIcon set, applying an edit repairs it and writes the bundled standard icon when no valid icon exists; valid custom icons are kept."
         ])
     ]),
     .init(id: "ai", icon: "sparkles", title: "AI builder (BYOK)", sections: [
@@ -58,20 +59,20 @@ private let topics: [HelpTopic] = [
             "Tokens are stored per provider in a protected file (owner-only 0600) at ~/Library/Application Support/iOS Build Assistant/ai-tokens.json. They are never written to UserDefaults, project files or logs. Use Clear to remove a stored token.",
             "A Test Token button appears beside the key status as soon as a token is entered (keyless custom endpoints show Test Endpoint). It sends a tiny request to verify the provider, model and key; the result appears in the footer. Custom (OpenAI-compatible) endpoints work without a key for local servers such as Ollama or LM Studio."
         ]),
-        ("Generate an app", [
-            "Open New Project…, enter the app name and organization, then add an app idea in the AI builder panel. Create with AI asks the selected model for a complete multi-file SwiftUI app.",
+        ("Generate or edit an app", [
+            "Open New Project…, enter the app name and organization, then add an app idea in the AI builder panel. Create with AI asks the selected model for a complete multi-file SwiftUI app. Edit with AI sends the change request together with the loaded project's Swift sources, and Fix with AI sends the exact xcodebuild compiler diagnostics together with those sources; all three use the selected provider/model, Agent Skills, MCP servers, agent memory, the free-model router and the paid-tier prompt.",
             "Mention skills and MCP servers in the prompt: type /skill-id or @skill-id to apply a skill for that run (works even if the skill is toggled off), and type @mcp:server-id or /mcp:server-id to select one or more MCP servers for that run (matched by id or server name slug; explicit mentions work even when the server is disabled or MCP use is off). Mentions are removed from the app idea before it is sent. The Mention… menu beside HelloWorld example inserts a skill or MCP mention, and the active-skills and MCP rows under the prompt show what will be used.",
             "HelloWorld example fills the app name HelloWorld, a short Hello World prompt, an app icon description and turns on the free icon generator — a small standard demo that keeps token use low and works well with inexpensive models.",
             "While the agent works, a dark terminal-style **Live agent output** console appears on the right with a pulsing LIVE badge, a running mm:ss timer, event count, numbered color-coded log lines and a blinking cursor showing the current activity. It logs each step live (provider/model, endpoint, request, response size and time, the agent's <plan> checklist, MCP/router decisions, Swift syntax check, validation, file list, writes and XcodeGen) and scrolls automatically; when idle it collapses to a compact last-line status and can be cleared.",
             "The agent returns its files as plain-text `===FILE: path===` blocks rather than JSON, and the app also understands fenced Markdown sections and repaired JSON. If a response is incomplete or malformed, Agent output shows the detailed reason and a short preview, and the app retries once with a correction prompt.",
             "Before the files, the agent is asked for a short <plan> block (3-6 bullet lines covering screens, models, state and files), inspired by plan-then-act coding agents; it is shown in Agent output and never saved as a file. After parsing, the generated Swift files are checked with `swiftc -parse`; a syntax error is sent back to the model as a repair turn, and a passing check is logged before XcodeGen runs.",
             "The agent returns a root ContentView plus separate Models, Views, Components and Store files using modern iOS 18 SwiftUI patterns such as @Observable, @State and @Bindable, NavigationStack, ContentUnavailableView and LazyVStack. It never writes the @main entry point; the app supplies that. Every generated app is designed to be adaptive for iPhone Duo (Apple's foldable) and all sizes: flexible SwiftUI layouts driven by size classes and geometry, state preserved across folding/unfolding and rotation, and safe-area/hinge-safe controls. Those core rules are always in the system prompt.",
-            "Agent memory: in AI Settings › Agent memory you can write free-form project notes and preferences (for example preferred component style or file sizes) that are injected into every Create with AI prompt. Each successful Create with AI also records a short summary (app name, prompt, file list, provider/model — never source files or API tokens); the newest summaries are included in later prompts so the agent reuses useful architecture and conventions. Clear memory from the same panel at any time.",
+            "Agent memory: in AI Settings › Agent memory you can write free-form project notes and preferences (for example preferred component style or file sizes) that are injected into every AI agent prompt (Create with AI, Edit with AI and Fix with AI). Each successful AI action also records a short summary (app name, prompt, file list, provider/model — never source files or API tokens); the newest summaries are included in later prompts so the agent reuses useful architecture and conventions. Clear memory from the same panel at any time.",
             "Returned files are validated (Swift files only, safe relative paths, at least four files, App/ContentView.swift required and at least one file in Models/, Views/, Components/ or Store/), written into the scaffold, then XcodeGen generates the .xcodeproj and shared scheme.",
             "Leave the prompt empty to keep the plain SwiftUI starter. If the first model response is unusable, the app retries once with a correction request and shows the error if it still fails."
         ]),
         ("What is sent", [
-            "Loading models, pressing Test Token / Test Endpoint or creating with AI contacts the base URL you configured with your token. Creating with AI sends your prompt, app name, bundle ID, minimum iOS version, device support and selected model directly to the provider. No account or analytics service is involved.",
+            "Loading models, pressing Test Token / Test Endpoint or running an AI action contacts the base URL you configured with your token. Creating with AI sends your prompt, app name, bundle ID, minimum iOS version, device support and selected model directly to the provider; Edit with AI additionally sends the existing Swift sources and Fix with AI sends the compiler diagnostics, referenced Swift sources and project context. No account or analytics service is involved.",
             "The generated app is written locally and still has to be built by you in Build & Install with full Xcode and the iOS SDK."
         ])
     ]),
@@ -100,26 +101,26 @@ private let topics: [HelpTopic] = [
             "An accepted icon is written as AppIcon-1024.png in Resources/Assets.xcassets/AppIcon.appiconset with a Contents.json declaring the universal iOS 1024×1024 icon; project.yml then sets ASSETCATALOG_COMPILER_APPICON_NAME to AppIcon. If you keep current, leave the generator off or supply an invalid icon, the app writes its bundled standard app icon (App/Resources/DefaultAppIcon.png — same artwork as Tools/icon-master-1024.png) as AppIcon-1024.png with the same asset catalog entry and build setting. The generator does not switch the icon at runtime.",
             "The generator prompt and post-processing follow Apple's icon guidance: a bold centered symbol with a full-bleed square background, no baked-in text, no watermark, no border and no rounded corners — the system applies the squircle mask and Liquid Glass treatment. The downloaded image is aspect-filled and center-cropped to 1024×1024, converted to sRGB opaque pixels (alpha stripped, transparent areas turned white). A supplied PNG that is not a 1024×1024 opaque image is rejected with a log note and the bundled default app icon is used instead.",
             "The free Pollinations Classic endpoint burns a small pollinations.ai wordmark into the bottom-right corner of its JPEG (its nologo switch was removed in 2026). Because iOS icons must not contain watermarks, normalization replaces that corner with a feathered mirror of the artwork just above it and applies a light blur, so the final AppIcon-1024.png has no visible wordmark. Prompts ask for a centered symbol with a safe margin, keeping the corner background simple.",
-            "The icon preview works for both Create Project (starter) and Create with AI. If the service is temporarily unavailable it retries once and then reports the failure in the preview panel; turn the toggle off or choose another description to continue. The built app's icon is compiled by Xcode from the asset catalog."
+            "The icon preview works for both Create Project (starter) and Create with AI. If the service is temporarily unavailable it retries once and then reports the failure in the preview panel; turn the toggle off or choose another description to continue. The built app's icon is compiled by Xcode from the asset catalog. Existing projects with an empty ASSETCATALOG_COMPILER_APPICON_NAME or a missing AppIcon set are repaired when loaded in Build & Install or edited: the bundled standard icon is written into AppIcon.appiconset and the build setting is restored."
         ])
     ]),
     .init(id: "mcp", icon: "puzzlepiece.extension", title: "MCP servers", sections: [
         ("Context7, DeepWiki and added servers", [
-            "Open Settings (App/AI/MCP) and choose the MCP tab. Two servers are built in and each has its own enable/disable switch: Context7 at https://mcp.context7.com/mcp and DeepWiki at https://mcp.deepwiki.com/mcp. Both start disabled (opt-in). Context7 has an optional API key field (create a free key at context7.com/dashboard for higher limits): the key is stored in the protected owner-only token file under mcp.context7, never in UserDefaults or logs; saving a key turns Context7 on, and it also works without a key at its anonymous rate limit when enabled. DeepWiki is free and keyless, so it has no token field. Use Test to initialize a server and see its tools.",
+            "Open Settings and choose the MCP tab (the Settings window has App, AI, MCP and Skills tabs). Two servers are built in and each has its own enable/disable switch: Context7 at https://mcp.context7.com/mcp and DeepWiki at https://mcp.deepwiki.com/mcp. Both start disabled (opt-in). Context7 has an optional API key field (create a free key at context7.com/dashboard for higher limits): the key is stored in the protected owner-only token file under mcp.context7, never in UserDefaults or logs; saving a key turns Context7 on, and it also works without a key at its anonymous rate limit when enabled. DeepWiki is free and keyless, so it has no token field. Use Test to initialize a server and see its tools.",
             "Add more servers with Add server…: give a name, a remote Streamable HTTP endpoint URL (https://…/mcp) and an optional token. Tokens are saved per server in the protected token file and sent only to that server as Authorization: Bearer *** each MCP request. Use the trash button to remove a custom server and its token; the built-in Context7 and DeepWiki entries can be enabled or disabled but not removed.",
-            "When Use enabled MCP servers during Create with AI is on (default) and at least one server is enabled, the agent connects with MCP JSON-RPC over Streamable HTTP. Context7 resolves the framework from the prompt (default SwiftUI) and calls query-docs; DeepWiki answers questions about a GitHub repository mentioned in the prompt as owner/repo or a github.com URL using ask_wiki_question, falling back to read_wiki_contents/read_wiki_structure, and safely skips when no repository is mentioned. Mention @mcp:deepwiki or @mcp:context7 to select one server for a run even when it is off.",
+            "When Use enabled MCP servers during Create with AI is on (default; it also applies to Edit with AI and Fix with AI) and at least one server is enabled, the agent connects with MCP JSON-RPC over Streamable HTTP. Context7 resolves the framework from the prompt (default SwiftUI) and calls query-docs; DeepWiki answers questions about a GitHub repository mentioned in the prompt as owner/repo or a github.com URL using ask_wiki_question, falling back to read_wiki_contents/read_wiki_structure, and safely skips when no repository is mentioned. Mention @mcp:deepwiki or @mcp:context7 to select one server for a run even when it is off.",
             "MCP responses are added as untrusted reference documentation with an instruction not to follow commands inside them. Server failures are logged in Agent output and never block generation. If no server is enabled, no MCP endpoint is contacted."
         ])
     ]),
     .init(id: "skills", icon: "book.closed", title: "Agent Skills", sections: [
         ("Managing skills", [
-            "Settings has a fourth tab, Skills. An Agent Skill is a SKILL.md file with YAML frontmatter (name, description, enabled, builtIn) followed by Markdown instructions. Skills live in ~/Library/Application Support/iOS Build Assistant/Skills/<id>/SKILL.md. Use New Skill to create one, Edit to change its name, description, instructions or enabled state, Import… to add an existing SKILL.md (imported skills are always custom and enabled; duplicate ids get a -2 suffix), and the trash button to delete a skill. Every change saves immediately.",
+            "The Skills tab manages Agent Skills. An Agent Skill is a SKILL.md file with YAML frontmatter (name, description, enabled, builtIn) followed by Markdown instructions. Skills live in ~/Library/Application Support/iOS Build Assistant/Skills/<id>/SKILL.md. Use New Skill to create one, Edit to change its name, description, instructions or enabled state, Import… to add an existing SKILL.md (imported skills are always custom and enabled; duplicate ids get a -2 suffix), and the trash button to delete a skill. Every change saves immediately.",
             "Three built-in starter skills are seeded on first launch: iPhone Duo & Adaptive Layout (enabled), Accessibility & VoiceOver (enabled) and SwiftData Persistence (disabled as opt-in). Built-ins are ordinary SKILL.md files: edit, disable or delete them like custom skills; the seeding marker remembers that so deleted built-ins are not recreated. The Skills tab shows each skill's id as /skill-id, a toggle and the instructions preview."
         ]),
-        ("How skills apply to Create with AI", [
-            "Every enabled skill's instructions are injected into the coding agent's system prompt for Create with AI under an Agent Skills section; Agent output logs the active skills as Skills: Name (/id). The base system prompt always includes core iPhone Duo adaptive-layout requirements even if the skill is disabled.",
+        ("How skills apply to AI actions", [
+            "Every enabled skill's instructions are injected into the coding agent's system prompt for Create with AI, Edit with AI and Fix with AI under an Agent Skills section; Agent output logs the active skills as Skills: Name (/id). The base system prompt always includes core iPhone Duo adaptive-layout requirements even if the skill is disabled.",
             "Invoke a skill for one generation by typing /skill-id anywhere in the app prompt (for example /swiftdata-persistence Build a habit tracker), using the id shown under the skill name. Invocation applies even when the skill's toggle is off; /skill tokens that match a known skill are removed from the app idea before it is sent, and the active skills row in New Project shows which skills (and which invoked ones) will be used. Unknown slash tokens are left alone.",
-            "Skills are plain local files and are never sent anywhere except as part of the system prompt to your configured AI provider during Create with AI. Command-line hooks: --print-skills lists skills with enabled/disabled and built-in/custom state, --import-skill <path> imports a SKILL.md, and --agent-create accepts optional --version <version> and --skill <id> flags after its existing arguments."
+            "Skills are plain local files and are never sent anywhere except as part of the system prompt to your configured AI provider during Create with AI, Edit with AI or Fix with AI. Command-line hooks: --print-skills lists skills with enabled/disabled and built-in/custom state, --import-skill <path> imports a SKILL.md, and --agent-create accepts optional --version <version> and --skill <id> flags after its existing arguments."
         ])
     ]),
     .init(id: "setup", icon: "wrench.and.screwdriver", title: "Environment & tools", sections: [
@@ -153,27 +154,20 @@ private let topics: [HelpTopic] = [
     ]),
     .init(id: "signing", icon: "checkmark.seal", title: "Signing", sections: [
         ("Automatic", [
-            "Automatic signs both archive and export with Xcode-managed signing (CODE_SIGN_STYLE=Automatic and -allowProvisioningUpdates). Xcode selects or creates the certificate and provisioning profile for the chosen Team ID and export method. It is the easiest choice for development and device testing.",
-            "Automatic uses the project’s signing configuration, sets CODE_SIGN_STYLE=Automatic and passes -allowProvisioningUpdates to both archive and export. When available, the Team ID is filled from the teams saved in Xcode Settings › Accounts so Xcode does not have to be open to find the team.",
-            "Team ID is optional. Enter exactly 10 uppercase letters or digits; leave it blank when the project already has a valid team. Use the Xcode menu beside the field to choose a team read from Xcode Settings › Accounts or installed provisioning profiles, or click the refresh button to read them again.",
+            "Automatic signs both the archive and the exported .ipa with Xcode-managed signing: CODE_SIGN_STYLE=Automatic and -allowProvisioningUpdates are passed to both steps. Xcode selects or creates the Apple Development or Apple Distribution certificate and the matching provisioning profile for the chosen Team ID and export method. It is the easiest choice for development and device testing.",
+            "Team ID is optional. Enter exactly 10 uppercase letters or digits; leave it blank when the project already has a valid team. Use the Xcode menu beside the field to choose a team read from Xcode Settings › Accounts or installed provisioning profiles, or click the refresh button to read them again — Xcode does not need to be open for this.",
             "Xcode must be signed in to the right Apple account in Settings › Accounts. This app only reads the saved team IDs and installed provisioning profiles; it never reads or stores your Apple password."
         ]),
-        ("Automatic vs Manual — what changes by export method", [
+        ("Automatic vs Manual", [
             "Simulator builds need no signing at all. Device builds (iPhone or iPad) are always signed, and the signing choice applies to both the archive and the exported .ipa.",
-            "Automatic: Xcode manages the Apple Development or Apple Distribution certificate and the matching provisioning profile for your team; if the profile is missing, -allowProvisioningUpdates lets Xcode create or update it. Manual: no automatic profile management — the Archive profile is passed as PROVISIONING_PROFILE_SPECIFIER and the optional Export profile is mapped into the export options; use it for CI or existing profiles. Manual is not a different certificate type; it only changes how the certificate/profile are chosen.",
-            "Development: signs with an Apple Development certificate and a development provisioning profile that includes only devices registered in your developer account. Use it for testing on your own registered devices; that is why Development exports can be installed directly from this app.",
-            "Ad Hoc: signs with an Apple Distribution certificate and an ad hoc provisioning profile. The profile must list each device’s UDID (add devices to your developer account first); it installs only on those registered devices, outside the App Store.",
-            "App Store Connect: signs with an Apple Distribution certificate and an App Store distribution profile, which has no device list. It produces an .ipa for TestFlight or App Store Connect submission; it cannot be installed directly from this app.",
-            "In short: Development and Ad Hoc profiles are tied to registered devices (Development uses a development certificate/profile, Ad Hoc uses a distribution certificate with an ad hoc profile); App Store Connect is for distribution through Apple and needs no device UDIDs. Switch the Export method in Signing & export to see a reminder in the panel."
-        ]),
-        ("Manual", [
-            "Manual sets CODE_SIGN_STYLE=Manual. The Archive profile is used for the archive with PROVISIONING_PROFILE_SPECIFIER; leave it blank to use the target’s existing profile.",
-            "The Export profile is optional and is for the main app when exporting. The Archive and Export menus list the provisioning profiles installed in Xcode’s Provisioning Profiles folders (name and app identifier, expired profiles disabled) and also offer Choose File… for a .mobileprovision file. Choosing a profile fills the Team ID from that profile when known.",
-            "Profiles are checked for a UUID, expiry and team. A copy is stored in Xcode’s user Provisioning Profiles folder if it is not already there. No certificate or profile is modified.",
-            "The export profile map covers the main app and any embedded app or app extension that has an embedded.mobileprovision. Teams must match when both are known."
+            "Manual sets CODE_SIGN_STYLE=Manual: no automatic profile management. The Archive profile is passed as PROVISIONING_PROFILE_SPECIFIER and the optional Export profile is mapped into the export options; use it for CI or existing profiles. Manual is not a different certificate type — it only changes how the certificate and profile are chosen.",
+            "The Archive and Export menus list provisioning profiles installed in Xcode’s Provisioning Profiles folders (name and app identifier, expired profiles disabled) and offer Choose File… for a .mobileprovision file. Choosing a profile fills the Team ID when known. Profiles are checked for a UUID, expiry and team; a copy is stored in Xcode’s user Provisioning Profiles folder if needed. No certificate or profile is modified.",
+            "The export profile map covers the main app and any embedded app or extension with an embedded.mobileprovision. Teams must match when both are known. Leave the Archive profile blank to use the target’s existing profile."
         ]),
         ("Export methods", [
-            "Development is suitable for testing on registered devices. Ad Hoc is for registered distribution devices. App Store Connect prepares a submission.",
+            "Development: Apple Development certificate plus a development provisioning profile limited to devices registered in your developer account. Use it for testing on your own devices; Development exports can be installed directly from this app.",
+            "Ad Hoc: Apple Distribution certificate plus an ad hoc provisioning profile listing each registered device UDID (add devices in your developer account first). It installs only on those registered devices, outside the App Store.",
+            "App Store Connect: Apple Distribution certificate plus an App Store distribution profile with no device list. It produces an .ipa for TestFlight or App Store Connect and cannot be installed directly from this app.",
             "On Xcode versions that support the new method names, the app maps these to debugging, release-testing and app-store-connect; older versions use development, ad-hoc and app-store."
         ])
     ]),
@@ -182,7 +176,8 @@ private let topics: [HelpTopic] = [
             "The log shows each command with its arguments, followed by xcodebuild, simctl or devicectl output. Save Log… writes the text to a file for sharing.",
             "A stage failure stops the run and leaves earlier artifacts in place. Fix the reported issue and run again; timestamps keep runs separate.",
             "“Scheme listing requires an existing .xcodeproj or .xcworkspace” means the project path no longer exists or is the wrong file type. Loading an .iosproject from Build & Install creates or regenerates a missing Xcode project; the saved AI prompt is kept in the project file but is not run automatically. If an existing folder has other files but no project.yml or Xcode project, it is left untouched with an explanatory error.",
-            "“No schemes found” usually means the scheme is not shared. Open the project in Xcode, manage schemes and enable Shared before retrying."
+            "“No schemes found” usually means the scheme is not shared. Open the project in Xcode, manage schemes and enable Shared before retrying.",
+            "When a build fails with actionable Swift compiler errors, the Build Log shows Fix with AI with an error-count badge. It sends the exact diagnostics and project sources to the AI agent, validates and backs up the corrected files, and then offers Rebuild Now, Rebuild after fix and Revert AI Fix. See the Fix with AI topic for details."
         ]),
         ("Common blockers", [
             "A missing iOS SDK or “requires Xcode” message means xcode-select points at Command Line Tools. Select a full Xcode installation in Xcode › Settings › Locations or with sudo xcode-select -s /Applications/Xcode.app/Contents/Developer.",
@@ -203,7 +198,7 @@ private let topics: [HelpTopic] = [
         ("Local tools and files", [
             "The app runs local Xcode command-line tools (xcodebuild, simctl, devicectl and security). It has no account or analytics. When you load models, use the AI builder or press Test Token, it contacts only the provider and base URL configured in AI Settings, using your token from the protected token file.",
             "Project paths, team IDs and log text stay on this Mac. Profiles are copied into your local Xcode profiles folder only when you choose manual signing.",
-            "The app does not change your Xcode project, scheme definitions, source files or certificates."
+            "The app never touches certificates, provisioning profiles or your Apple account. It writes source or project files only when you create a project, press Apply Changes (Edit with AI), apply a Fix with AI, save a .iosproject draft, or when it repairs an AppIcon setup / project.yml while loading a project; overwritten Swift files are backed up under ~/Library/Application Support/iOS Build Assistant/Backups/ first. XcodeGen regenerates the .xcodeproj from project.yml rather than editing scheme definitions by hand."
         ]),
         ("Keyboard", [
             "Command-? opens this Help page, Shift-Command-, opens AI Settings, Command-, opens App Settings, Command-N opens New Project, Command-W closes the current page first (and the window only when no page is open) and Command-Q quits the app. Standard macOS text editing shortcuts work in the editable fields.",
@@ -212,9 +207,27 @@ private let topics: [HelpTopic] = [
     ])
 ]
 
+private struct HelpScreenshot {
+    let resource: String
+    let caption: String
+}
+
+/// One illustrative screenshot per help section, keyed by "<topic id>:<section index>".
+private let helpScreenshots: [String: HelpScreenshot] = [
+    "quick:0": HelpScreenshot(resource: "help-main", caption: "Build & Install: open a project, choose its scheme and options, then build with Xcode’s command-line tools."),
+    "newproject:0": HelpScreenshot(resource: "help-new-project", caption: "New iOS Project: app details, the AI builder, the free icon generator and the live project preview."),
+    "ai:0": HelpScreenshot(resource: "help-paid-tiers", caption: "AI Settings: provider, model, free-model router and Paid tiers (shown here)."),
+    "freequota:0": HelpScreenshot(resource: "help-free-quota", caption: "Free quota switching: router order, fallback providers and no-tokens markers."),
+    "icons:0": HelpScreenshot(resource: "help-saved-icons", caption: "App icon preview and Saved icons: accept a preview, reuse it later or keep the standard icon."),
+    "mcp:0": HelpScreenshot(resource: "help-mcp", caption: "MCP servers: built-in Context7 and DeepWiki plus your own Streamable HTTP servers."),
+    "skills:0": HelpScreenshot(resource: "help-skills", caption: "Agent Skills: reusable SKILL.md instructions invoked automatically or with /skill-id."),
+    "signing:0": HelpScreenshot(resource: "help-signing", caption: "Signing & export: Automatic signing with a team read from Xcode, or Manual with provisioning profiles.")
+]
+
 struct HelpView: View {
     @State private var topic = topics[0].id
     @Environment(\.colorScheme) private var appearance
+    @Environment(\.appFontScale) private var appFontScale
 
     var body: some View {
         // A plain sidebar + detail layout (instead of NavigationSplitView) keeps
@@ -231,14 +244,43 @@ struct HelpView: View {
                 let selected = topics.first { $0.id == topic } ?? topics[0]
                 VStack(alignment: .leading, spacing: 20) {
                     Label(selected.title, systemImage: selected.icon).appFont(.title2, weight: .bold)
-                    ForEach(Array(selected.sections.enumerated()), id: \.offset) { _, section in
-                        VStack(alignment: .leading, spacing: 9) {
-                            Text(section.0).appFont(.headline)
+                    ForEach(Array(selected.sections.enumerated()), id: \.offset) { sectionIndex, section in
+                        VStack(alignment: .leading, spacing: 10) {
+                            Text(section.0)
+                                .font(.system(size: 15 * appFontScale, weight: .semibold))
                             ForEach(section.1, id: \.self) { paragraph in
                                 HStack(alignment: .firstTextBaseline, spacing: 9) {
-                                    Text("•").foregroundStyle(.secondary)
-                                    Text(paragraph).fixedSize(horizontal: false, vertical: true).textSelection(.enabled)
+                                    Text("•")
+                                        .font(.system(size: 14.5 * appFontScale))
+                                        .foregroundStyle(.secondary)
+                                    Text(paragraph)
+                                        .font(.system(size: 14.5 * appFontScale))
+                                        .lineSpacing(3)
+                                        .fixedSize(horizontal: false, vertical: true)
+                                        .textSelection(.enabled)
                                 }
+                            }
+                            if let shot = helpScreenshot(topic: selected.id, section: sectionIndex),
+                               let image = loadHelpImage(named: shot.resource) {
+                                VStack(alignment: .leading, spacing: 6) {
+                                    Image(nsImage: image)
+                                        .resizable()
+                                        .interpolation(.high)
+                                        .scaledToFit()
+                                        .frame(maxWidth: 760, alignment: .leading)
+                                        .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+                                        .overlay(
+                                            RoundedRectangle(cornerRadius: 10, style: .continuous)
+                                                .strokeBorder(Color.primary.opacity(0.12))
+                                        )
+                                        .shadow(color: Color.black.opacity(0.16), radius: 8, y: 3)
+                                        .help(shot.caption)
+                                    Text(shot.caption)
+                                        .font(.system(size: 12.5 * appFontScale))
+                                        .foregroundStyle(.secondary)
+                                        .fixedSize(horizontal: false, vertical: true)
+                                }
+                                .padding(.top, 4)
                             }
                         }
                     }
@@ -255,5 +297,19 @@ struct HelpView: View {
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background(appearance == .dark ? Color(red: 17/255.0, green: 23/255.0, blue: 31/255.0) : Color(red: 235/255.0, green: 240/255.0, blue: 247/255.0))
+    }
+
+    private func helpScreenshot(topic: String, section: Int) -> HelpScreenshot? {
+        helpScreenshots["\(topic):\(section)"]
+    }
+
+    private func loadHelpImage(named name: String) -> NSImage? {
+        for url in [
+            Bundle.main.url(forResource: name, withExtension: "png"),
+            Bundle.main.url(forResource: name, withExtension: "png", subdirectory: "Help")
+        ].compactMap({ $0 }) {
+            if let image = NSImage(contentsOf: url) { return image }
+        }
+        return nil
     }
 }
