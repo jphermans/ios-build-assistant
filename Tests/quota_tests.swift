@@ -1078,6 +1078,12 @@ struct QuotaTests {
             let encodedText = String(decoding: encodedDraft, as: UTF8.self)
             check(encodedText.contains("\"schemaVersion\" : 1") && encodedText.contains("\"iconChoice\" : \"accepted\"") && encodedText.contains("\"devices\" : \"iPhone + iPad\""), "project draft JSON is readable and versioned")
             check(decodedDraft.usedSkills?.first?.id == "iphone-duo-adaptive-layout" && decodedDraft.usedMCPServers?.first?.id == "context7" && decodedDraft.useMCPServers == true && decodedDraft.aiProvider == "OpenRouter" && decodedDraft.aiModel == "z-ai/glm-5.3:free", "project draft saves used skills, MCP servers and AI provider/model selection")
+            var adaptedDraft = decodedDraft
+            adaptedDraft.adaptations = [ProjectDraft.AdaptationSnapshot(prompt: "Add a Leaderboard", date: "2026-12-19T06:50:00Z", files: ["Views/LeaderboardView.swift"], iconChanged: false, iconDescription: nil, provider: "OpenRouter", model: "z-ai/glm-5.3:free", summary: "1 source file")]
+            let adaptedData = try adaptedDraft.encoded()
+            let decodedAdapted = try ProjectDraft.decode(adaptedData)
+            check(decodedAdapted.prompt == decodedDraft.prompt && decodedAdapted.adaptations?.first?.prompt == "Add a Leaderboard" && decodedAdapted.adaptations?.first?.files == ["Views/LeaderboardView.swift"], "project draft keeps the original prompt and adaptation prompts when overwritten")
+            check(decodedAdapted.aiProvider == "OpenRouter" && decodedAdapted.usedMCPServers?.first?.id == "context7", "overwritten project draft keeps new settings alongside adaptation history")
             check(!encodedText.contains("api-key") && !encodedText.contains("sk-or-") && !encodedText.lowercased().contains("token"), "project draft does not store AI tokens or MCP tokens")
             let minimalDraft = ProjectDraft(name: "", organization: "com.example", minimum: "18.0", devices: .phone, destinationPath: "/tmp")
             let minimalData = try minimalDraft.encoded()

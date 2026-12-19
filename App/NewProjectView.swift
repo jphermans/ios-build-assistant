@@ -59,6 +59,13 @@ extension Notification.Name {
     @State private var adaptError: String?
     @State private var adaptSuccess: String?
     @State private var adaptResultChanged: [String] = []
+    @State private var adaptBaseDraft: ProjectDraft?
+    @State private var adaptations: [ProjectDraft.AdaptationSnapshot] = []
+    @State private var createStep: CreateStep = .app
+    @State private var adaptStep: AdaptStep = .project
+
+    private enum CreateStep: Int, CaseIterable { case app, ai, target, review }
+    private enum AdaptStep: Int, CaseIterable { case project, change, icon, apply }
 
     private static let examplePrompt = "A cheerful Hello World app with a colorful gradient, a waving hand symbol and a friendly greeting that cycles through languages."
     private static let exampleIconDescription = "A joyful glossy sky-blue sun with a friendly waving hand and tiny sparkles, soft gradient, bold centered symbol"
@@ -124,6 +131,65 @@ extension Notification.Name {
             return approvedIconPNG != nil
         }
         return effectivePrompt.count >= 4 && aiReady
+    }
+
+    private var stepTitles: [String] {
+        adaptMode ? ["Project", "Change", "Icon", "Apply"] : ["App", "AI", "Target", "Review"]
+    }
+
+    private var currentStepIndex: Int { adaptMode ? adaptStep.rawValue : createStep.rawValue }
+    private var isLastStep: Bool { currentStepIndex >= stepTitles.count - 1 }
+
+    private var createFieldsValid: Bool {
+        let probe = NewProjectRequest(
+            name: name,
+            organization: organization,
+            minimum: minimum,
+            version: initialVersion,
+            devices: devices,
+            destination: URL(fileURLWithPath: "/ios-build-assistant-field-validation", isDirectory: true)
+        )
+        return probe.validationError() == nil
+    }
+
+    private var canContinueCreateStep: Bool {
+        switch createStep {
+        case .app: return createFieldsValid
+        case .ai: return !usingAI || (effectivePrompt.count >= 6 && aiReady)
+        case .target: return createFieldsValid
+        case .review: return canCreate
+        }
+    }
+
+    private var canContinueAdaptStep: Bool {
+        switch adaptStep {
+        case .project: return adaptedProject != nil && !adaptLoading
+        case .change:
+            if trimmedPrompt.isEmpty { return true }
+            return effectivePrompt.count >= 4 && aiReady
+        case .icon: return true
+        case .apply: return adaptCanApply
+        }
+    }
+
+    private var canContinueCurrentStep: Bool {
+        adaptMode ? canContinueAdaptStep : canContinueCreateStep
+    }
+
+    private func goNextStep() {
+        guard canContinueCurrentStep else { return }
+        withAnimation(.easeInOut(duration: 0.16)) {
+            if adaptMode, let next = AdaptStep(rawValue: adaptStep.rawValue + 1) { adaptStep = next }
+            else if !adaptMode, let next = CreateStep(rawValue: createStep.rawValue + 1) { createStep = next }
+        }
+    }
+
+    private func goBackStep() {
+        guard currentStepIndex > 0 else { return }
+        withAnimation(.easeInOut(duration: 0.16)) {
+            if adaptMode, let prev = AdaptStep(rawValue: adaptStep.rawValue - 1) { adaptStep = prev }
+            else if !adaptMode, let prev = CreateStep(rawValue: createStep.rawValue - 1) { createStep = prev }
+        }
     }
 
     private var canvas: Color {
@@ -222,21 +288,30 @@ extension Notification.Name {
         VStack(spacing: 0) {
             header
             Divider()
+            stepBar
+            Divider()
             HStack(alignment: .top, spacing: 0) {
                 ScrollView {
                     VStack(alignment: .leading, spacing: 14) {
                         if adaptMode {
-                            adaptProjectPanel
-                            aiPanel
-                            adaptIconPanel
+                            switch adaptStep {
+                            case .project: adaptProjectPanel
+                            case .change: aiPanel
+                            case .icon: adaptIconPanel
+                            case .apply: adaptReviewPanel
+                            }
                         } else {
-                            projectPanel
-                            aiPanel
-                            targetPanel
-                            locationPanel
+                            switch createStep {
+                            case .app: projectPanel
+                            case .ai: aiPanel
+                            case .target:
+                                targetPanel
+                                locationPanel
+                            case .review: createReviewPanel
+                            }
                         }
                     }.padding(16)
-                }.frame(width: 430).disabled(busy || xcodegenBusy)
+                }.frame(width: 450).disabled(busy || xcodegenBusy)
                 Divider()
                 ScrollView {
                     Group {
@@ -258,9 +333,11 @@ extension Notification.Name {
             if let pending = AppRouter.shared.adaptProjectURL {
                 AppRouter.shared.adaptProjectURL = nil
                 adaptMode = true
+                adaptStep = .project
                 loadAdaptProject(url: pending)
             } else {
                 restoreAutosavedDraftIfAny()
+                createStep = .app
             }
             focusedField = .name
         }
@@ -269,7 +346,10 @@ extension Notification.Name {
             adaptError = nil
             adaptSuccess = nil
             if adapting {
+                adaptStep = .project
                 focusedField = .prompt
+            } else {
+                createStep = .app
             }
         }
         .onReceive(NotificationCenter.default.publisher(for: NSApplication.willTerminateNotification)) { _ in
@@ -729,6 +809,123 @@ extension Notification.Name {
         }
     }
 
+    private var stepBar: some View {
+        HStack(spacing: 6) {
+            ForEach(Array(stepTitles.enumerated()), id: \.offset) { index, title in
+                HStack(spacing: 6) {
+                    ZStack {
+                        Circle()
+                            .fill(index == currentStepIndex ? Color.accentColor : (index < currentStepIndex ? Color.accentColor.opacity(0.22) : Color.primary.opacity(0.08)))
+                            .frame(width: 20, height: 20)
+                        if index < currentStepIndex {
+                            Image(systemName: "checkmark")
+                                .font(.system(size: 9 * appFontScale, weight: .bold))
+                                .foregroundStyle(Color.accentColor)
+                        } else {
+                            Text("\(index + 1)")
+                                .font(.system(size: 10 * appFontScale, weight: .bold))
+                                .foregroundStyle(index == currentStepIndex ? Color.white : Color.secondary)
+                        }
+                    }
+                    Text(title)
+                        .appFont(.caption, weight: index == currentStepIndex ? .semibold : .regular)
+                        .foregroundStyle(index == currentStepIndex ? Color.primary : Color.secondary)
+                }
+                .padding(.horizontal, 8)
+                .padding(.vertical, 4)
+                .background(index == currentStepIndex ? Color.accentColor.opacity(0.10) : Color.clear, in: Capsule())
+                .help("Step \(index + 1) of \(stepTitles.count): \(title)")
+                if index < stepTitles.count - 1 {
+                    Rectangle()
+                        .fill((index < currentStepIndex ? Color.accentColor : Color.primary).opacity(index < currentStepIndex ? 0.30 : 0.10))
+                        .frame(height: 1)
+                        .frame(maxWidth: .infinity)
+                }
+            }
+        }
+        .padding(.horizontal, 22)
+        .padding(.vertical, 8)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(.primary.opacity(0.018))
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel("Step \(currentStepIndex + 1) of \(stepTitles.count): \(stepTitles[min(currentStepIndex, stepTitles.count - 1)])")
+    }
+
+    private func reviewRow(_ label: String, _ value: String, help: String? = nil) -> some View {
+        HStack(alignment: .firstTextBaseline, spacing: 10) {
+            Text(label)
+                .appFont(.caption, weight: .semibold)
+                .foregroundStyle(.secondary)
+                .frame(width: 118, alignment: .leading)
+            Text(value)
+                .appFont(.callout)
+                .foregroundStyle(.primary.opacity(0.88))
+                .fixedSize(horizontal: false, vertical: true)
+                .textSelection(.enabled)
+            Spacer(minLength: 0)
+        }
+        .help(help ?? value)
+    }
+
+    private var createReviewPanel: some View {
+        panel("Review & create", icon: "checkmark.seal") {
+            VStack(alignment: .leading, spacing: 10) {
+                reviewRow("App", "\(previewName) · \(previewBundleID)", help: "App name and bundle ID that will be written into project.yml")
+                reviewRow("Version", "Version \(previewVersion) (build 1) · iOS \(previewMinimum)+ · \(devices.rawValue)", help: "Initial version, minimum iOS deployment target and supported device families")
+                reviewRow("Location", previewFolder.path, help: previewFolder.path)
+                reviewRow("App icon", approvedIconPNG != nil ? "Custom icon accepted — written as AppIcon-1024.png" : (generateIcon ? "Icon generator on — choose Use icon or Keep current on the previous step" : "Standard app icon — App/Resources/DefaultAppIcon.png (same artwork as Tools/icon-master-1024.png)"), help: "The app icon that will be written into the project")
+                reviewRow("AI", usingAI ? "\(aiSettings.provider.rawValue) · \(aiSettings.trimmedModel)" : "SwiftUI starter (no AI prompt)", help: "How the app code will be created")
+                if usingAI {
+                    VStack(alignment: .leading, spacing: 3) {
+                        Text("App idea prompt").appFont(.caption, weight: .semibold).foregroundStyle(.secondary)
+                        Text(prompt)
+                            .appFont(.caption)
+                            .foregroundStyle(.primary.opacity(0.80))
+                            .lineLimit(4)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                    .padding(10)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .background(.primary.opacity(0.035), in: RoundedRectangle(cornerRadius: 9, style: .continuous))
+                }
+                Text("Press \(usingAI ? "Create with AI" : "Create Project") to create the folder, write the SwiftUI files and generate \(previewName).xcodeproj. Use Back to change anything.")
+                    .appFont(.caption)
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+        }
+    }
+
+    private var adaptReviewPanel: some View {
+        panel("Review & apply", icon: "checkmark.seal") {
+            VStack(alignment: .leading, spacing: 10) {
+                if let adapted = adaptedProject {
+                    reviewRow("Project", "\(adapted.name) · \(adapted.folder.path)", help: adapted.folder.path)
+                    reviewRow("Change", trimmedPrompt.isEmpty ? "Icon-only update (no source changes)" : trimmedPrompt, help: trimmedPrompt.isEmpty ? "Only the app icon will be replaced." : trimmedPrompt)
+                    reviewRow("AI", trimmedPrompt.isEmpty ? "Not needed for an icon-only update" : "\(aiSettings.provider.rawValue) · \(aiSettings.trimmedModel)", help: "The provider and model that will apply the change")
+                    reviewRow("New icon", approvedIconPNG != nil ? "Replace AppIcon-1024.png with the accepted preview" : "Keep the current app icon", help: "The icon that will be used after applying")
+                    reviewRow("Project file", "Overwritten automatically: \(displayPath(adapted.projectFileURL))", help: "After Apply Changes this .iosproject file is overwritten automatically. The original prompt, all earlier adaptation prompts and the new settings are kept.")
+                    reviewRow("Safety", "Only new or changed Swift files are written. Overwritten files and the old icon are backed up under .iosbuildassistant-backups/<timestamp>/; XcodeGen refreshes the project or the change is rolled back.", help: "Backup and rollback behaviour")
+                    if let adaptSuccess {
+                        Label(adaptSuccess, systemImage: "checkmark.seal.fill")
+                            .appFont(.callout, weight: .semibold)
+                            .foregroundStyle(.green)
+                            .fixedSize(horizontal: false, vertical: true)
+                    } else {
+                        Text("Press Apply Changes to update the app and overwrite its project file. Use Back to edit the change or the icon first.")
+                            .appFont(.caption)
+                            .foregroundStyle(.secondary)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                } else {
+                    Text("Load a project first on the Project step.")
+                        .appFont(.callout)
+                        .foregroundStyle(.secondary)
+                }
+            }
+        }
+    }
+
     private var adaptProjectPanel: some View {
         panel("Existing project", icon: "folder.badge.gearshape") {
             VStack(alignment: .leading, spacing: 10) {
@@ -770,7 +967,16 @@ extension Notification.Name {
                         .truncationMode(.middle)
                         .textSelection(.enabled)
                         .help(adapted.folder.path)
-                    Text("The existing app concept, screens and features are kept. The agent returns only new or changed complete files; overwritten files are backed up in .iosbuildassistant-backups first.")
+                    HStack(spacing: 5) {
+                        Image(systemName: "doc.text.fill").appFont(.caption2).foregroundStyle(.secondary)
+                        Text("Project file: \(displayPath(adapted.projectFileURL))")
+                            .appFont(.caption2)
+                            .foregroundStyle(.secondary)
+                            .lineLimit(1)
+                            .truncationMode(.middle)
+                    }
+                    .help("After Apply Changes this .iosproject file is overwritten automatically — the original prompt, all earlier adaptation prompts and the new settings are kept.")
+                    Text("The existing app concept, screens and features are kept. The agent returns only new or changed complete files; overwritten files are backed up in .iosbuildassistant-backups first. The project file is updated automatically with the new prompts and settings.")
                         .appFont(.caption)
                         .foregroundStyle(.secondary)
                         .fixedSize(horizontal: false, vertical: true)
@@ -1251,77 +1457,183 @@ extension Notification.Name {
     }
 
     private var agentOutputPanel: some View {
-        VStack(alignment: .leading, spacing: 7) {
-            HStack(spacing: 6) {
+        VStack(alignment: .leading, spacing: 0) {
+            HStack(spacing: 7) {
                 Button {
                     withAnimation(.easeInOut(duration: 0.16)) { agentOutputExpanded.toggle() }
                 } label: {
-                    HStack(spacing: 5) {
+                    HStack(spacing: 6) {
                         Image(systemName: "chevron.right")
                             .font(.system(size: 9 * appFontScale, weight: .bold))
-                            .foregroundStyle(.secondary)
+                            .foregroundStyle(Color.white.opacity(0.55))
                             .rotationEffect(.degrees(agentOutputExpanded ? 90 : 0))
-                        AgentIcon(active: busy, size: 12)
-                        Text("Agent output").appFont(.caption, weight: .semibold).foregroundStyle(.secondary)
+                        AgentIcon(active: busy, size: 13)
+                        Text(busy ? "Live agent output" : "Agent output")
+                            .appFont(.caption, weight: .semibold)
+                            .foregroundStyle(Color.white.opacity(0.94))
                     }
                     .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
-                .accessibilityLabel("Agent output")
+                .accessibilityLabel(busy ? "Live agent output" : "Agent output")
                 .accessibilityHint(agentOutputExpanded ? "Collapse agent output" : "Expand agent output")
+                if busy {
+                    TimelineView(.periodic(from: Date(), by: 0.85)) { context in
+                        let on = Int(context.date.timeIntervalSinceReferenceDate / 0.85) % 2 == 0
+                        HStack(spacing: 4) {
+                            Circle()
+                                .fill(Color(red: 0.36, green: 0.95, blue: 0.60))
+                                .frame(width: 6, height: 6)
+                                .shadow(color: Color(red: 0.36, green: 0.95, blue: 0.60).opacity(on ? 0.9 : 0.15), radius: on ? 4 : 1)
+                                .opacity(on ? 1 : 0.45)
+                            Text("LIVE")
+                                .font(.system(size: 8.5 * appFontScale, weight: .heavy, design: .monospaced))
+                                .foregroundStyle(Color(red: 0.42, green: 0.96, blue: 0.64))
+                                .tracking(0.8)
+                        }
+                    }
+                    .padding(.horizontal, 6)
+                    .padding(.vertical, 2)
+                    .background(Color(red: 0.36, green: 0.95, blue: 0.60).opacity(0.12), in: Capsule())
+                    .overlay(Capsule().strokeBorder(Color(red: 0.36, green: 0.95, blue: 0.60).opacity(0.28)))
+                }
+                Spacer(minLength: 4)
                 if busy, let started = agentStartedAt {
                     TimelineView(.periodic(from: Date(), by: 1)) { context in
-                        Text("· working \(Int(max(0, context.date.timeIntervalSince(started))))s")
-                            .appFont(.caption, design: .monospaced)
-                            .foregroundStyle(.secondary)
+                        let elapsed = Int(max(0, context.date.timeIntervalSince(started)))
+                        Text(String(format: "%02d:%02d", elapsed / 60, elapsed % 60))
+                            .font(.system(size: 10.5 * appFontScale, weight: .semibold, design: .monospaced))
+                            .foregroundStyle(Color(red: 0.62, green: 0.80, blue: 0.98))
+                            .help("Elapsed time since the agent started")
                     }
                 }
-                Spacer(minLength: 6)
+                Text("\(agentOutput.count) event\(agentOutput.count == 1 ? "" : "s")")
+                    .font(.system(size: 9.5 * appFontScale, design: .monospaced))
+                    .foregroundStyle(Color.white.opacity(0.42))
                 if !busy {
-                    Button { agentOutput = [] } label: { Image(systemName: "xmark.circle") }
+                    Button { agentOutput = [] } label: { Image(systemName: "xmark.circle.fill") }
                         .buttonStyle(.borderless)
                         .controlSize(.small)
+                        .foregroundStyle(Color.white.opacity(0.48))
                         .help("Clear agent output")
                         .accessibilityLabel("Clear agent output")
                 }
             }
+            .padding(.horizontal, 11)
+            .padding(.vertical, 7)
+            .background(Color.white.opacity(0.045))
+            Rectangle().fill(Color.white.opacity(0.08)).frame(height: 1)
             if agentOutputExpanded {
                 ScrollViewReader { proxy in
                     ScrollView {
-                        LazyVStack(alignment: .leading, spacing: 2) {
+                        LazyVStack(alignment: .leading, spacing: 2.5) {
+                            if agentOutput.isEmpty && busy {
+                                HStack(spacing: 6) {
+                                    ProgressView().controlSize(.mini).tint(Color(red: 0.62, green: 0.80, blue: 0.98))
+                                    Text(activity ?? "Agent is starting…")
+                                        .font(.system(size: 10.5 * logFontScale, design: .monospaced))
+                                        .foregroundStyle(Color.white.opacity(0.72))
+                                }
+                                .id(-1)
+                            }
                             ForEach(Array(agentOutput.enumerated()), id: \.offset) { index, line in
-                                Text(line)
-                                    .font(.system(size: 10.5 * logFontScale, design: .monospaced))
-                                    .foregroundStyle(isProblemLogLine(line) ? Color.orange : Color.primary.opacity(0.86))
-                                    .textSelection(.enabled)
-                                    .frame(maxWidth: .infinity, alignment: .leading)
-                                    .id(index)
+                                HStack(alignment: .firstTextBaseline, spacing: 7) {
+                                    Text(String(format: "%02d", index + 1))
+                                        .font(.system(size: 9.5 * logFontScale, design: .monospaced))
+                                        .foregroundStyle(Color.white.opacity(0.22))
+                                        .frame(width: 18, alignment: .trailing)
+                                    Text(line)
+                                        .font(.system(size: 10.5 * logFontScale, design: .monospaced))
+                                        .foregroundStyle(agentLineColor(line))
+                                        .textSelection(.enabled)
+                                        .fixedSize(horizontal: false, vertical: true)
+                                        .frame(maxWidth: .infinity, alignment: .leading)
+                                }
+                                .id(index)
+                            }
+                            if busy {
+                                HStack(alignment: .firstTextBaseline, spacing: 7) {
+                                    Text("›")
+                                        .font(.system(size: 10.5 * logFontScale, weight: .bold, design: .monospaced))
+                                        .foregroundStyle(Color(red: 0.46, green: 0.95, blue: 0.68))
+                                        .frame(width: 18, alignment: .trailing)
+                                    TimelineView(.periodic(from: Date(), by: 0.55)) { context in
+                                        let on = Int(context.date.timeIntervalSinceReferenceDate / 0.55) % 2 == 0
+                                        HStack(spacing: 5) {
+                                            Text(activity ?? "Agent is working…")
+                                                .font(.system(size: 10.5 * logFontScale, design: .monospaced))
+                                                .foregroundStyle(Color(red: 0.66, green: 0.90, blue: 0.98).opacity(on ? 1 : 0.62))
+                                            Text("▌")
+                                                .font(.system(size: 10.5 * logFontScale, weight: .bold, design: .monospaced))
+                                                .foregroundStyle(Color(red: 0.46, green: 0.95, blue: 0.68).opacity(on ? 1 : 0.15))
+                                        }
+                                    }
+                                    Spacer(minLength: 0)
+                                }
+                                .id(Int.max)
                             }
                         }
-                        .padding(9)
+                        .padding(.horizontal, 9)
+                        .padding(.vertical, 9)
                     }
-                    .frame(height: 120)
-                    .background(.primary.opacity(0.035), in: RoundedRectangle(cornerRadius: 9, style: .continuous))
-                    .overlay(RoundedRectangle(cornerRadius: 9, style: .continuous).strokeBorder(.primary.opacity(0.09)))
+                    .frame(height: busy ? 196 : 138)
                     .onChange(of: agentOutput.count) { _, _ in
                         guard !agentOutput.isEmpty else { return }
                         withAnimation(.easeOut(duration: 0.15)) {
                             proxy.scrollTo(agentOutput.count - 1, anchor: .bottom)
                         }
                     }
+                    .onChange(of: busy) { _, working in
+                        if working {
+                            withAnimation(.easeOut(duration: 0.15)) { proxy.scrollTo(Int.max, anchor: .bottom) }
+                        }
+                    }
                 }
             } else if let last = agentOutput.last {
-                Text(last)
-                    .font(.system(size: 10.5 * logFontScale, design: .monospaced))
-                    .foregroundStyle(.secondary)
-                    .lineLimit(1)
-                    .truncationMode(.tail)
+                HStack(spacing: 7) {
+                    Text(last)
+                        .font(.system(size: 10.5 * logFontScale, design: .monospaced))
+                        .foregroundStyle(agentLineColor(last).opacity(0.86))
+                        .lineLimit(1)
+                        .truncationMode(.tail)
+                    Spacer(minLength: 0)
+                    if busy { ProgressView().controlSize(.mini).tint(Color(red: 0.62, green: 0.80, blue: 0.98)) }
+                }
+                .padding(.horizontal, 11)
+                .padding(.vertical, 8)
             }
         }
-        .padding(10)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .background(.primary.opacity(0.03), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
-        .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).strokeBorder(.primary.opacity(0.08)))
+        .background(Color(red: 10/255.0, green: 14/255.0, blue: 21/255.0), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+        .overlay(
+            RoundedRectangle(cornerRadius: 12, style: .continuous)
+                .strokeBorder(busy ? Color(red: 0.36, green: 0.95, blue: 0.60).opacity(0.32) : Color.white.opacity(0.09), lineWidth: 1)
+        )
+        .shadow(color: Color.black.opacity(0.22), radius: 10, y: 4)
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel("Live agent output console")
+    }
+
+    private func agentLineColor(_ line: String) -> Color {
+        let lower = line.lowercased()
+        if lower.contains("stopped:") || lower.contains("rejected") || lower.contains("error") || lower.contains("failed") || lower.contains("could not") {
+            return Color(red: 1.0, green: 0.55, blue: 0.44)
+        }
+        if lower.contains("validated") || lower.contains("syntax check passed") || lower.contains("done:") || lower.contains("project file updated") || lower.contains("applied") {
+            return Color(red: 0.47, green: 0.93, blue: 0.64)
+        }
+        if lower.contains("router:") || lower.contains("free quota:") || lower.contains("paid tier") {
+            return Color(red: 1.0, green: 0.82, blue: 0.48)
+        }
+        if lower.contains("mcp:") || lower.contains("deepwiki") || lower.contains("context7") {
+            return Color(red: 0.50, green: 0.88, blue: 0.96)
+        }
+        if line.hasPrefix("  •") || lower.contains("agent plan") {
+            return Color(red: 0.62, green: 0.84, blue: 1.0)
+        }
+        if lower.contains("provider:") || lower.contains("endpoint:") || lower.contains("prompt:") || lower.contains("task:") || lower.contains("request:") {
+            return Color(red: 0.66, green: 0.73, blue: 0.84)
+        }
+        return Color(red: 0.90, green: 0.93, blue: 0.97)
     }
 
     private func isProblemLogLine(_ line: String) -> Bool {
@@ -1433,18 +1745,29 @@ extension Notification.Name {
     }
 
     private var footer: some View {
-        HStack(spacing: 12) {
+        HStack(spacing: 10) {
             footerStatus
-            Spacer(minLength: 12)
+            Spacer(minLength: 10)
             Button("Cancel") { AppWindows.closeWindow("newProject") }
                 .keyboardShortcut(.cancelAction)
                 .disabled(busy)
-            if adaptMode {
+            if currentStepIndex > 0 {
+                Button("Back") { goBackStep() }
+                    .disabled(busy)
+                    .help("Go back to the previous step")
+            }
+            if !isLastStep {
+                Button("Continue") { goNextStep() }
+                    .buttonStyle(.borderedProminent)
+                    .keyboardShortcut(.defaultAction)
+                    .disabled(!canContinueCurrentStep || busy)
+                    .help("Go to step \(currentStepIndex + 2) of \(stepTitles.count): \(stepTitles[min(currentStepIndex + 1, stepTitles.count - 1)])")
+            } else if adaptMode {
                 Button(busy ? "Applying…" : "Apply Changes") { adaptProject() }
                     .buttonStyle(.borderedProminent)
                     .keyboardShortcut(.defaultAction)
                     .disabled(!adaptCanApply)
-                    .help("Apply the requested change (and any accepted replacement icon) to the loaded project. Overwritten files are backed up first.")
+                    .help("Apply the requested change (and any accepted replacement icon), back up overwritten files and automatically overwrite the project file with the new prompt and settings.")
             } else {
                 Button(busy ? "Creating…" : (usingAI ? "Create with AI" : "Create Project")) { createProject() }
                     .buttonStyle(.borderedProminent)
@@ -1826,7 +2149,8 @@ extension Notification.Name {
             aiBaseURL: aiSettings.baseURL,
             aiModel: aiSettings.model,
             developerName: DeveloperIdentityStore().loadName(),
-            developerLogoPNG: DeveloperIdentityStore().loadLogoPNG() ?? Data()
+            developerLogoPNG: DeveloperIdentityStore().loadLogoPNG() ?? Data(),
+            adaptations: adaptations.isEmpty ? nil : adaptations
         )
     }
 
@@ -1883,6 +2207,7 @@ extension Notification.Name {
         prompt = draft.prompt
         iconDescription = draft.iconDescription
         generateIcon = draft.generateIcon
+        adaptations = draft.adaptations ?? []
         restoreDraftEnvironment(draft)
         clearIconPreview()
         errorMessage = nil
@@ -2016,8 +2341,25 @@ extension Notification.Name {
                 }.value
                 adaptedProject = loaded
                 adaptLoading = false
+                let fileExists = FileManager.default.fileExists(atPath: loaded.projectFileURL.path)
+                let baseDraft: ProjectDraft
+                if fileExists, let existingDraft = try? ProjectDraft.decode(contentsOf: loaded.projectFileURL) {
+                    baseDraft = existingDraft
+                } else {
+                    baseDraft = ProjectDraft(
+                        name: loaded.name,
+                        organization: loaded.organization,
+                        minimum: loaded.minimum,
+                        version: loaded.version,
+                        devices: loaded.devices,
+                        destinationPath: loaded.folder.deletingLastPathComponent().path
+                    )
+                }
+                adaptBaseDraft = baseDraft
+                adaptations = baseDraft.adaptations ?? []
                 appendAgentOutput("Loaded \(loaded.name) — \(loaded.swiftFiles.count) Swift files, \(loaded.iconURL == nil ? "no custom icon" : "custom app icon").")
                 appendAgentOutput("Source folder: \(loaded.sourceRoot.path)")
+                appendAgentOutput("Project file: \(loaded.projectFileURL.path) — \(fileExists ? "existing prompts and settings will be kept and overwritten automatically after each adaptation" : "will be created and saved automatically after each adaptation").")
             } catch {
                 adaptLoading = false
                 adaptError = error.localizedDescription
@@ -2056,7 +2398,7 @@ extension Notification.Name {
                         try ProjectAdapter(project: adapted, log: { line in Task { @MainActor in appendAgentOutput(line) } })
                             .apply(files: [], appIconPNG: iconPNG)
                     }.value
-                    finishAdapt(result, project: adapted, iconOnly: true)
+                    finishAdapt(result, project: adapted, iconOnly: true, appliedPrompt: "", appliedIconPNG: iconPNG, appliedIconDescription: trimmedIconDescription, appliedIconVariation: iconPreviewVariation, provider: aiSettings.provider.rawValue, model: aiSettings.trimmedModel)
                 } catch {
                     busy = false
                     activity = nil
@@ -2123,7 +2465,7 @@ extension Notification.Name {
                         .apply(files: files, appIconPNG: iconPNG)
                 }.value
                 AgentMemoryStore().add(appName: adapted.name, prompt: idea, files: files, provider: settings.provider.rawValue, model: settings.trimmedModel)
-                finishAdapt(result, project: adapted, iconOnly: false)
+                finishAdapt(result, project: adapted, iconOnly: false, appliedPrompt: idea, appliedIconPNG: iconPNG, appliedIconDescription: iconPNG != nil ? trimmedIconDescription : "", appliedIconVariation: iconPreviewVariation, provider: settings.provider.rawValue, model: settings.trimmedModel)
             } catch {
                 busy = false
                 activity = nil
@@ -2134,16 +2476,80 @@ extension Notification.Name {
         }
     }
 
-    private func finishAdapt(_ result: AdaptApplyResult, project: AdaptableProject, iconOnly: Bool) {
+    private func finishAdapt(_ result: AdaptApplyResult, project: AdaptableProject, iconOnly: Bool, appliedPrompt: String, appliedIconPNG: Data?, appliedIconDescription: String, appliedIconVariation: Int, provider: String, model: String) {
         busy = false
         activity = nil
         agentStartedAt = nil
         adaptResultChanged = result.changedFiles
-        adaptSuccess = iconOnly ? "App icon replaced — \(result.summary)." : "Changes applied — \(result.summary)."
         if let backup = result.backupFolder {
             appendAgentOutput("Backup of overwritten files: \(backup.path)")
         }
         appendAgentOutput("Done: \(result.summary). Existing features were kept.")
+
+        // Save the adapted state back to the project's .iosproject file,
+        // overwriting it while keeping the original creation prompt, earlier
+        // adaptation prompts and the new settings.
+        let snapshot = ProjectDraft.AdaptationSnapshot(
+            prompt: appliedPrompt,
+            date: ISO8601DateFormatter().string(from: Date()),
+            files: result.changedFiles.filter { $0 != "AppIcon-1024.png" },
+            iconChanged: result.iconReplaced,
+            iconDescription: appliedIconDescription.isEmpty ? nil : appliedIconDescription,
+            provider: provider,
+            model: model,
+            summary: result.summary
+        )
+        var draft = adaptBaseDraft ?? ProjectDraft(
+            name: project.name,
+            organization: project.organization,
+            minimum: project.minimum,
+            version: project.version,
+            devices: project.devices,
+            destinationPath: project.folder.deletingLastPathComponent().path
+        )
+        draft.name = project.name
+        draft.organization = project.organization
+        draft.minimum = project.minimum
+        draft.version = project.version
+        draft.devices = project.devices
+        draft.destinationPath = project.folder.deletingLastPathComponent().path
+        draft.adaptations = (draft.adaptations ?? []) + [snapshot]
+        draft.usedSkills = activeSkills.map { ProjectDraft.SkillSnapshot(id: $0.id, name: $0.name, description: $0.description, instructions: $0.instructions, enabled: $0.enabled, builtIn: $0.builtIn) }
+        draft.usedMCPServers = draftMCPServers
+        draft.useMCPServers = MCPStore.useDuringGeneration
+        draft.aiProvider = aiSettings.provider.rawValue
+        draft.aiBaseURL = aiSettings.baseURL
+        draft.aiModel = aiSettings.model
+        draft.developerName = DeveloperIdentityStore().loadName()
+        draft.developerLogoPNG = DeveloperIdentityStore().loadLogoPNG() ?? Data()
+        if let appliedIconPNG, AppIconGenerator.isUsableIconPNG(appliedIconPNG) {
+            draft.generateIcon = true
+            if draft.iconDescription.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                draft.iconDescription = appliedIconDescription
+            }
+            draft.iconPreviewPNG = appliedIconPNG
+            draft.iconPreviewAppName = project.name
+            draft.iconPreviewDescription = appliedIconDescription
+            draft.iconPreviewVariation = max(0, appliedIconVariation)
+            draft.iconChoice = .accepted
+        } else if draft.iconPreviewPNG == nil, let currentIcon = project.currentIconData, AppIconGenerator.isUsableIconPNG(currentIcon) {
+            draft.generateIcon = true
+            draft.iconPreviewPNG = currentIcon
+            draft.iconPreviewAppName = project.name
+            draft.iconPreviewDescription = draft.iconDescription
+            draft.iconPreviewVariation = 0
+            draft.iconChoice = .accepted
+        }
+        do {
+            try draft.encoded().write(to: project.projectFileURL, options: .atomic)
+            adaptBaseDraft = draft
+            adaptations = draft.adaptations ?? []
+            appendAgentOutput("Project file updated automatically: \(project.projectFileURL.path) — kept the original prompt and \(draft.adaptations?.count ?? 0) adaptation prompt\(draft.adaptations?.count == 1 ? "" : "s").")
+        } catch {
+            adaptError = "Changes applied, but the project file could not be saved: \(error.localizedDescription)"
+            appendAgentOutput("Project file save failed: \(error.localizedDescription)")
+        }
+        adaptSuccess = iconOnly ? "App icon replaced — \(result.summary)." : "Changes applied — \(result.summary)."
         Task {
             if let refreshed = try? await Task.detached(priority: .userInitiated, operation: {
                 try ProjectAdapter.load(from: project.originURL)

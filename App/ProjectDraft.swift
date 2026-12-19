@@ -53,6 +53,20 @@ struct ProjectDraft: Codable, Equatable {
         var builtIn: Bool
     }
 
+    /// One in-place adaptation applied to an existing project. The original
+    /// creation prompt stays in `prompt`; every adaptation prompt is appended
+    /// here so overwriting the project file never loses earlier prompts.
+    struct AdaptationSnapshot: Codable, Equatable {
+        var prompt: String
+        var date: String
+        var files: [String]?
+        var iconChanged: Bool?
+        var iconDescription: String?
+        var provider: String?
+        var model: String?
+        var summary: String?
+    }
+
     var schemaVersion: Int
     var name: String
     var organization: String
@@ -76,6 +90,7 @@ struct ProjectDraft: Codable, Equatable {
     var aiModel: String?
     var developerName: String?
     var developerLogoPNG: Data?
+    var adaptations: [AdaptationSnapshot]?
 
     init(
         name: String,
@@ -99,7 +114,8 @@ struct ProjectDraft: Codable, Equatable {
         aiBaseURL: String? = nil,
         aiModel: String? = nil,
         developerName: String? = nil,
-        developerLogoPNG: Data? = nil
+        developerLogoPNG: Data? = nil,
+        adaptations: [AdaptationSnapshot]? = nil
     ) {
         self.schemaVersion = Self.currentSchemaVersion
         self.name = name
@@ -124,6 +140,7 @@ struct ProjectDraft: Codable, Equatable {
         self.aiModel = aiModel
         self.developerName = developerName
         self.developerLogoPNG = developerLogoPNG
+        self.adaptations = adaptations
     }
 
     private enum CodingKeys: String, CodingKey {
@@ -150,6 +167,7 @@ struct ProjectDraft: Codable, Equatable {
         case aiModel
         case developerName
         case developerLogoPNG
+        case adaptations
     }
 
     func encode(to encoder: Encoder) throws {
@@ -177,6 +195,7 @@ struct ProjectDraft: Codable, Equatable {
         try container.encodeIfPresent(aiModel, forKey: .aiModel)
         try container.encodeIfPresent(developerName, forKey: .developerName)
         try container.encodeIfPresent(developerLogoPNG, forKey: .developerLogoPNG)
+        try container.encodeIfPresent(adaptations, forKey: .adaptations)
     }
 
     func encoded() throws -> Data {
@@ -318,5 +337,6 @@ extension ProjectDraft {
         aiModel = try container.decodeIfPresent(String.self, forKey: .aiModel)
         developerName = try container.decodeIfPresent(String.self, forKey: .developerName)
         developerLogoPNG = try container.decodeIfPresent(Data.self, forKey: .developerLogoPNG)
+        adaptations = try container.decodeIfPresent([AdaptationSnapshot].self, forKey: .adaptations)
     }
 }

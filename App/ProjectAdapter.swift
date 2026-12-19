@@ -15,6 +15,9 @@ struct AdaptableProject {
     let bundleID: String
     let swiftFiles: [AgentFile]
     let iconURL: URL?
+    /// The project's `.iosproject` file. Existing files are overwritten after a
+    /// successful adaptation; when none exists one is created beside the app.
+    let projectFileURL: URL
 
     var projectRootDisplayPath: String { folder.path }
     var sourceRootDisplayPath: String { sourceRoot.path }
@@ -107,6 +110,7 @@ struct ProjectAdapter {
             throw BuildError("No Swift source files were found in \(sourceRoot.path) to adapt.")
         }
         let iconURL = findIcon(in: sourceRoot)
+        let projectFileURL = resolveProjectFileURL(originURL: file, folder: folder, appName: name)
 
         return AdaptableProject(
             originURL: file,
@@ -120,7 +124,8 @@ struct ProjectAdapter {
             devices: devices,
             bundleID: bundleID,
             swiftFiles: files,
-            iconURL: iconURL
+            iconURL: iconURL,
+            projectFileURL: projectFileURL
         )
     }
 
@@ -313,6 +318,28 @@ struct ProjectAdapter {
             }
         }
         return nil
+    }
+
+    private static func resolveProjectFileURL(originURL: URL, folder: URL, appName: String) -> URL {
+        let fm = FileManager.default
+        if originURL.pathExtension.lowercased() == ProjectDraft.fileExtension {
+            return originURL.standardizedFileURL
+        }
+        let directories = [folder, folder.deletingLastPathComponent()]
+        for dir in directories {
+            let entries = (try? fm.contentsOfDirectory(at: dir, includingPropertiesForKeys: nil, options: [.skipsHiddenFiles])) ?? []
+            let projects = entries.filter { $0.pathExtension.lowercased() == ProjectDraft.fileExtension }
+                .sorted { $0.lastPathComponent.localizedStandardCompare($1.lastPathComponent) == .orderedAscending }
+            for entry in projects {
+                guard let draft = try? ProjectDraft.decode(contentsOf: entry) else { continue }
+                if draft.name.caseInsensitiveCompare(appName) == .orderedSame { return entry.standardizedFileURL }
+                let draftFolder = URL(fileURLWithPath: draft.destinationPath, isDirectory: true)
+                    .appendingPathComponent(draft.name, isDirectory: true)
+                    .standardizedFileURL
+                if draftFolder.path == folder.standardizedFileURL.path { return entry.standardizedFileURL }
+            }
+        }
+        return folder.appendingPathComponent(ProjectDraft.fileName(for: appName)).standardizedFileURL
     }
 
     private static func firstMatch(in text: String, pattern: String) -> String? {

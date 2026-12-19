@@ -89,7 +89,7 @@ enum UpdateChecker {
             let alert = NSAlert()
             if info.isNewerThanCurrent {
                 alert.messageText = "iOS Build Assistant \(info.version) is available"
-                alert.informativeText = "You have version \(currentVersion) (build \(currentBuild)). Download the latest version to get the newest features and fixes."
+                alert.informativeText = "You have version \(currentVersion) (build \(currentBuild)). Download the latest version to get the newest features and fixes. Updating replaces only the app — your protected token file (ai-tokens.json), projects and settings in Application Support are never deleted."
                 alert.addButton(withTitle: "Download Update")
                 alert.addButton(withTitle: "Later")
                 if alert.runModal() == .alertFirstButtonReturn {
