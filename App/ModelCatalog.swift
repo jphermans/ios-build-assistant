@@ -14,7 +14,7 @@ enum ModelCategory: String, CaseIterable, Codable, Hashable {
     }
 }
 
-struct ProviderModel: Identifiable, Hashable {
+struct ProviderModel: Identifiable, Hashable, Codable {
     let id: String
     let name: String?
     /// true when the provider's metadata says this model is free (e.g. OpenRouter
@@ -270,7 +270,9 @@ enum ModelCatalog {
         } else {
             selected = models
         }
-        return sortedUnique(selected)
+        let result = sortedUnique(selected)
+        ModelCatalogCache.save(provider: provider, baseURL: base, models: result)
+        return result
     }
 
     /// Keeps the picker focused on models suitable for writing Swift code.

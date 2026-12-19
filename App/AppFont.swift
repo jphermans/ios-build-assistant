@@ -14,16 +14,16 @@ enum AppTextStyle {
 
     var pointSize: CGFloat {
         switch self {
-        case .title: return 22
-        case .title2: return 17
-        case .title3: return 15
-        case .headline: return 13
-        case .callout: return 12
-        case .subheadline: return 11
-        case .body: return 13
-        case .footnote: return 10
-        case .caption: return 10
-        case .caption2: return 10
+        case .title: return 24
+        case .title2: return 20
+        case .title3: return 18
+        case .headline: return 16
+        case .callout: return 14
+        case .subheadline: return 13
+        case .body: return 15
+        case .footnote: return 12
+        case .caption: return 12
+        case .caption2: return 12
         }
     }
 

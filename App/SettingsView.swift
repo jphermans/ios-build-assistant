@@ -58,6 +58,8 @@ enum SettingsTab: String, CaseIterable, Identifiable {
     @State private var showingPaidModels = false
     @State private var aiPaidTiers: [PaidTierConfig] = PaidTierStore.load()
     @State private var modelCategoryFilter: ModelCategory? = nil
+    @State private var syncingModels = false
+    @State private var modelCacheDate: Date?
     @State private var helperProvider: AIProviderKind?
     @State private var helperBaseURL = ""
     @State private var helperModelID = ""
@@ -541,8 +543,8 @@ enum SettingsTab: String, CaseIterable, Identifiable {
     private func aiCard<Content: View>(_ title: String, icon: String, tint: Color, @ViewBuilder content: () -> Content) -> some View {
         VStack(alignment: .leading, spacing: 12) {
             HStack(spacing: 8) {
-                Image(systemName: icon).foregroundStyle(tint).font(.system(size: 17 * appFontScale, weight: .semibold))
-                Text(title).font(.system(size: 16 * appFontScale, weight: .bold))
+                Image(systemName: icon).foregroundStyle(tint).font(.system(size: 20 * appFontScale, weight: .semibold))
+                Text(title).font(.system(size: 19 * appFontScale, weight: .bold))
             }
             content()
         }
@@ -554,13 +556,13 @@ enum SettingsTab: String, CaseIterable, Identifiable {
 
     private func aiLabel(_ text: String) -> some View {
         Text(text)
-            .font(.system(size: 12.5 * appFontScale, weight: .semibold))
+            .font(.system(size: 14.5 * appFontScale, weight: .semibold))
             .foregroundStyle(Color.primary.opacity(0.86))
     }
 
     private func aiBody(_ text: String) -> some View {
         Text(text)
-            .font(.system(size: 13 * appFontScale))
+            .font(.system(size: 15 * appFontScale))
             .foregroundStyle(Color.primary.opacity(0.86))
             .fixedSize(horizontal: false, vertical: true)
             .lineSpacing(2)
@@ -568,7 +570,7 @@ enum SettingsTab: String, CaseIterable, Identifiable {
 
     private func aiCaption(_ text: String) -> some View {
         Text(text)
-            .font(.system(size: 11.5 * appFontScale))
+            .font(.system(size: 13 * appFontScale))
             .foregroundStyle(Color.primary.opacity(0.68))
             .fixedSize(horizontal: false, vertical: true)
             .lineSpacing(1.5)
@@ -591,16 +593,16 @@ enum SettingsTab: String, CaseIterable, Identifiable {
                     aiLabel("Base URL")
                     TextField(provider.defaultBaseURL, text: $baseURL)
                         .textFieldStyle(.roundedBorder)
-                        .font(.system(size: 13 * appFontScale))
+                        .font(.system(size: 15 * appFontScale))
                         .accessibilityLabel("Base URL")
                         .focused($focusedField, equals: .baseURL)
-                        .onSubmit { loadModels(settings: currentSettings, token: trimmedKey, current: model) }
+                        .onSubmit { loadModels(settings: currentSettings, token: trimmedKey, current: model, forceRefresh: true) }
                 }
                 if let providerQuota = providerPoolQuota {
                     HStack(alignment: .top, spacing: 6) {
                         Image(systemName: providerQuota.symbolName).foregroundStyle(quotaColor(providerQuota))
                         Text("\(providerQuota.statusText()). \(provider.rawValue) free models are skipped until then; cross-provider fallback tries other free providers with saved keys.")
-                            .font(.system(size: 12 * appFontScale))
+                            .font(.system(size: 14 * appFontScale))
                             .foregroundStyle(.orange)
                             .fixedSize(horizontal: false, vertical: true)
                     }
@@ -615,7 +617,7 @@ enum SettingsTab: String, CaseIterable, Identifiable {
                     }
                     TextField(modelPlaceholder, text: $model)
                         .textFieldStyle(.roundedBorder)
-                        .font(.system(size: 13 * appFontScale, design: .monospaced))
+                        .font(.system(size: 15 * appFontScale, design: .monospaced))
                         .accessibilityLabel("Free model")
                         .focused($focusedField, equals: .model)
                     Button { showingModelPicker = true } label: {
@@ -630,6 +632,16 @@ enum SettingsTab: String, CaseIterable, Identifiable {
                 aiCaption(provider == .custom ? "Custom endpoints may be local/free. Use the Paid card for paid providers and models." : "Only free models are listed here — from the FreeLLMAPI free catalog or the provider's free pricing/flags. Code/Image/Other badges and the type filter are in Browse….")
                 Divider().opacity(0.45)
                 aiLabel("API key for \(provider.rawValue)")
+                if let keyURL = provider.apiKeyURL {
+                    Link(destination: keyURL) {
+                        Label("Get a \(provider.rawValue) API key here ↗", systemImage: "arrow.up.right.square")
+                            .font(.system(size: 14.5 * appFontScale, weight: .semibold))
+                    }
+                    .foregroundStyle(Color.accentColor)
+                    .help("Open the official \(provider.rawValue) page to create or copy your API key: \(keyURL.absoluteString)")
+                } else {
+                    aiCaption("Custom endpoint — no provider key page. Enter an optional key for your local/OpenAI-compatible server.")
+                }
                 HStack(spacing: 7) {
                     Group {
                         if showKey {
@@ -639,7 +651,7 @@ enum SettingsTab: String, CaseIterable, Identifiable {
                         }
                     }
                     .textFieldStyle(.roundedBorder)
-                    .font(.system(size: 13 * appFontScale))
+                    .font(.system(size: 15 * appFontScale))
                     .accessibilityLabel("API key")
                     .focused($focusedField, equals: .key)
                     Button { showKey.toggle() } label: { Image(systemName: showKey ? "eye.slash" : "eye") }
@@ -656,7 +668,7 @@ enum SettingsTab: String, CaseIterable, Identifiable {
                 HStack(alignment: .center, spacing: 7) {
                     Image(systemName: statusIconName).foregroundStyle(statusColor)
                     Text(keyStatus)
-                        .font(.system(size: 12 * appFontScale))
+                        .font(.system(size: 14 * appFontScale))
                         .foregroundStyle(Color.primary.opacity(0.76))
                         .fixedSize(horizontal: false, vertical: true)
                     Spacer(minLength: 8)
@@ -693,7 +705,7 @@ enum SettingsTab: String, CaseIterable, Identifiable {
 
     private var aiModelStatusRow: some View {
         HStack(alignment: .top, spacing: 8) {
-            if loadingModels {
+            if loadingModels || syncingModels {
                 ProgressView().controlSize(.small)
             } else {
                 Image(systemName: modelStatusIcon)
@@ -703,41 +715,41 @@ enum SettingsTab: String, CaseIterable, Identifiable {
             }
             VStack(alignment: .leading, spacing: 3) {
                 Text(modelStatusText)
-                    .font(.system(size: 12.5 * appFontScale))
+                    .font(.system(size: 14.5 * appFontScale))
                     .foregroundStyle(modelsError != nil ? Color.orange : Color.primary.opacity(0.78))
                     .fixedSize(horizontal: false, vertical: true)
                 if !models.isEmpty {
                     if visibleModels.isEmpty {
                         Text("No free models are currently listed by \(provider.rawValue).")
-                            .font(.system(size: 12 * appFontScale))
+                            .font(.system(size: 14 * appFontScale))
                             .foregroundStyle(.orange)
                             .fixedSize(horizontal: false, vertical: true)
                     } else if !trimmedModelInput.isEmpty, !visibleModels.contains(where: { $0.id == trimmedModelInput }) {
                         Text("Not in the loaded free list — choose a loaded free model or press Load Models.")
-                            .font(.system(size: 12 * appFontScale))
+                            .font(.system(size: 14 * appFontScale))
                             .foregroundStyle(.orange)
                             .fixedSize(horizontal: false, vertical: true)
                     } else if let note = modelSelectionNote {
                         Text(note)
-                            .font(.system(size: 12 * appFontScale))
+                            .font(.system(size: 14 * appFontScale))
                             .foregroundStyle(.orange)
                             .fixedSize(horizontal: false, vertical: true)
                     }
                 }
                 if let quota = selectedQuota, !trimmedModelInput.isEmpty {
                     Text("\(quota.statusText()). \(quota.reason) The agent switches to the next free model or free fallback provider.")
-                        .font(.system(size: 12 * appFontScale))
+                        .font(.system(size: 14 * appFontScale))
                         .foregroundStyle(.orange)
                         .fixedSize(horizontal: false, vertical: true)
                 }
             }
             Spacer(minLength: 6)
-            Button { loadModels(settings: currentSettings, token: trimmedKey, current: model) } label: {
-                Label(loadingModels ? "Loading…" : "Load Models", systemImage: "arrow.clockwise")
+            Button { loadModels(settings: currentSettings, token: trimmedKey, current: model, forceRefresh: true) } label: {
+                Label(loadingModels ? "Loading…" : (syncingModels ? "Syncing…" : "Refresh Models"), systemImage: "arrow.clockwise")
             }
             .controlSize(.regular)
-            .disabled(loadingModels || testing)
-            .help("Fetch the free model list from \(provider.rawValue)")
+            .disabled(loadingModels || syncingModels || testing)
+            .help("Sync the free model list from \(provider.rawValue). Model lists are cached on disk; just opening AI Settings reads the cache instantly.")
         }
     }
 
@@ -753,9 +765,9 @@ enum SettingsTab: String, CaseIterable, Identifiable {
                         aiLabel("Configured paid tiers (in order)")
                         ForEach(Array(tiers.enumerated()), id: \.element.id) { index, tier in
                             HStack(spacing: 7) {
-                                Text("\(index + 1).").font(.system(size: 12.5 * appFontScale, weight: .semibold)).foregroundStyle(.secondary).frame(width: 22, alignment: .trailing)
-                                Image(systemName: "creditcard.fill").foregroundStyle(.orange).font(.system(size: 12 * appFontScale))
-                                Text(tier.label).font(.system(size: 13 * appFontScale, weight: .medium))
+                                Text("\(index + 1).").font(.system(size: 14.5 * appFontScale, weight: .semibold)).foregroundStyle(.secondary).frame(width: 22, alignment: .trailing)
+                                Image(systemName: "creditcard.fill").foregroundStyle(.orange).font(.system(size: 14 * appFontScale))
+                                Text(tier.label).font(.system(size: 15 * appFontScale, weight: .medium))
                                 Spacer()
                             }
                             .padding(.horizontal, 8).padding(.vertical, 5)
@@ -800,6 +812,7 @@ enum SettingsTab: String, CaseIterable, Identifiable {
 
     private var modelStatusText: String {
         if loadingModels { return "Loading models from \(provider.rawValue)…" }
+        if syncingModels { return "Syncing models from \(provider.rawValue)… showing cached list." }
         if let modelsError {
             return modelsError.lowercased().hasPrefix("could not load models") ? modelsError : "Could not load models: \(modelsError)"
         }
@@ -812,10 +825,11 @@ enum SettingsTab: String, CaseIterable, Identifiable {
         let isCustom = provider == .custom
         let exhausted = exhaustedVisibleCount
         let exhaustedNote = exhausted > 0 ? " · \(exhausted) with no free tokens" : ""
+        let cacheNote = modelCacheDate.map { " · cached \($0.formatted(date: .omitted, time: .shortened))" } ?? ""
         if freeFilterActive {
-            return "Loaded \(models.count) \(isCustom ? "models" : "coding models") from \(provider.rawValue) · \(visibleModels.count) free\(exhaustedNote)."
+            return "Loaded \(models.count) \(isCustom ? "models" : "coding models") from \(provider.rawValue) · \(visibleModels.count) free\(exhaustedNote)\(cacheNote)."
         }
-        return "Loaded \(models.count) \(isCustom ? "models" : "coding models") from \(provider.rawValue)\(exhaustedNote)."
+        return "Loaded \(models.count) \(isCustom ? "models" : "coding models") from \(provider.rawValue)\(exhaustedNote)\(cacheNote)."
     }
 
     private func quotaEntry(provider: AIProviderKind, model: String, isFree: Bool?) -> QuotaExhaustion? {
@@ -921,7 +935,7 @@ enum SettingsTab: String, CaseIterable, Identifiable {
                 Image(systemName: "magnifyingglass").foregroundStyle(.secondary)
                 TextField("Search \(visibleModels.count) free models", text: $modelSearch)
                     .textFieldStyle(.roundedBorder)
-                    .font(.system(size: 13 * appFontScale))
+                    .font(.system(size: 15 * appFontScale))
                     .accessibilityLabel("Search models")
                 if !modelSearch.isEmpty {
                     Button("Clear") { modelSearch = "" }.controlSize(.small)
@@ -971,11 +985,11 @@ enum SettingsTab: String, CaseIterable, Identifiable {
                         .help(selectedQuota.detailText())
                 } else {
                     Text("\(filteredModels.count) of \(visibleModels.count) free models")
-                        .font(.system(size: 12 * appFontScale))
+                        .font(.system(size: 14 * appFontScale))
                         .foregroundStyle(.secondary)
                 }
                 Spacer()
-                Button("Refresh") { loadModels(settings: currentSettings, token: trimmedKey, current: model) }
+                Button("Refresh") { loadModels(settings: currentSettings, token: trimmedKey, current: model, forceRefresh: true) }
                     .controlSize(.small)
                     .disabled(loadingModels)
                 Button("Close") { showingModelPicker = false }
@@ -1003,11 +1017,11 @@ enum SettingsTab: String, CaseIterable, Identifiable {
                 }
                 VStack(alignment: .leading, spacing: 1) {
                     HStack(spacing: 4) {
-                        Text(item.id).font(.system(size: 13 * appFontScale, weight: .medium, design: .monospaced))
+                        Text(item.id).font(.system(size: 15 * appFontScale, weight: .medium, design: .monospaced))
                         modelCategoryBadge(item.category)
                     }
                     if let name = item.name, !name.isEmpty, name.caseInsensitiveCompare(item.id) != .orderedSame {
-                        Text(name).font(.system(size: 12 * appFontScale)).foregroundStyle(.secondary).lineLimit(1)
+                        Text(name).font(.system(size: 14 * appFontScale)).foregroundStyle(.secondary).lineLimit(1)
                     }
                 }
                 Spacer(minLength: 0)
@@ -1332,57 +1346,93 @@ enum SettingsTab: String, CaseIterable, Identifiable {
         loadModels(settings: settings, token: key, current: "")
     }
 
-    private func loadModels(settings override: AISettings? = nil, token overrideToken: String? = nil, current: String? = nil) {
+    /// Applies the free-model selection rules to a loaded or cached list.
+    private func applyModelSelection(fetched: [ProviderModel], requestedProvider: AIProviderKind, desired: String) {
+        let freeActive = requestedProvider != .custom
+        let pool = requestedProvider == .custom ? fetched : fetched.filter { $0.isFree == true }
+        if pool.isEmpty {
+            if freeActive { modelSelectionNote = "No free models are currently listed by \(requestedProvider.rawValue)." }
+            return
+        }
+        let chosen = ModelCatalog.preferredModel(for: requestedProvider, from: pool, current: desired)
+        if let chosen { model = chosen }
+        if !desired.isEmpty, let chosen, chosen != desired {
+            let offered = fetched.contains(where: { $0.id == desired })
+            if freeActive && offered {
+                modelSelectionNote = "Saved model \(desired) is not free; selected \(chosen) from \(requestedProvider.rawValue)'s free models."
+            } else if !offered {
+                modelSelectionNote = "Saved model \(desired) is not offered by \(requestedProvider.rawValue); selected \(chosen) from the loaded list."
+            }
+        }
+    }
+
+    /// Reads the persistent model-list cache immediately (no network) and only
+    /// syncs with the provider in the background when the cache is missing or
+    /// stale, or when the user presses Load Models / Refresh (forceRefresh).
+    private func loadModels(settings override: AISettings? = nil, token overrideToken: String? = nil, current: String? = nil, forceRefresh: Bool = false) {
         let settings = override ?? currentSettings
         let requestedProvider = settings.provider
         let key = (overrideToken ?? trimmedKey).trimmingCharacters(in: .whitespacesAndNewlines)
         let desired = (current ?? model).trimmingCharacters(in: .whitespacesAndNewlines)
         let requestID = UUID()
         modelLoadID = requestID
-        loadingModels = true
         modelsError = nil
         modelSelectionNote = nil
-        models = []
         showingModelPicker = false
         modelSearch = ""
+
+        let cached = ModelCatalogCache.load(provider: requestedProvider, baseURL: settings.trimmedBaseURL)
+        if let cached {
+            models = cached.models
+            modelCacheDate = cached.fetchedAt
+            loadingModels = false
+            syncingModels = false
+            applyModelSelection(fetched: cached.models, requestedProvider: requestedProvider, desired: desired)
+            modelsLoadedOnce = true
+            if !forceRefresh && !cached.isStale {
+                return
+            }
+        } else {
+            models = []
+            modelCacheDate = nil
+            loadingModels = true
+        }
         if requestedProvider.requiresKey && key.isEmpty {
             loadingModels = false
+            syncingModels = false
             return
         }
         modelsLoadedOnce = true
+        if cached != nil {
+            syncingModels = true
+        } else {
+            loadingModels = true
+        }
         Task {
             do {
-                _ = try? await FreeLLMCatalogStore.refreshIfNeeded()
+                _ = try? await FreeLLMCatalogStore.refreshIfNeeded(force: forceRefresh)
                 let fetched = try await ModelCatalog.fetchModels(settings: settings, token: key)
                 guard modelLoadID == requestID else { return }
                 models = fetched
+                modelCacheDate = Date()
                 loadingModels = false
+                syncingModels = false
                 if fetched.isEmpty {
                     modelsError = "\(requestedProvider.rawValue) returned no models."
                     return
                 }
-                let freeSupported = requestedProvider == .custom || fetched.contains(where: { $0.isFree != nil })
-                let freeActive = requestedProvider != .custom
-                let pool = requestedProvider == .custom ? fetched : fetched.filter { $0.isFree == true }
-                if pool.isEmpty {
-                    if freeActive { modelSelectionNote = "No free models are currently listed by \(requestedProvider.rawValue). Turn off Free models only or reload later." }
-                    return
-                }
-                let chosen = ModelCatalog.preferredModel(for: requestedProvider, from: pool, current: desired)
-                if let chosen { model = chosen }
-                if !desired.isEmpty, let chosen, chosen != desired {
-                    let offered = fetched.contains(where: { $0.id == desired })
-                    if freeActive && offered {
-                        modelSelectionNote = "Saved model \(desired) is not free; selected \(chosen) from \(requestedProvider.rawValue)'s free models."
-                    } else if !offered {
-                        modelSelectionNote = "Saved model \(desired) is not offered by \(requestedProvider.rawValue); selected \(chosen) from the loaded list."
-                    }
-                }
+                applyModelSelection(fetched: fetched, requestedProvider: requestedProvider, desired: desired)
             } catch {
                 guard modelLoadID == requestID else { return }
-                models = []
                 loadingModels = false
-                modelsError = error.localizedDescription
+                syncingModels = false
+                if models.isEmpty {
+                    modelsError = error.localizedDescription
+                } else {
+                    // Keep showing cached models when a background sync fails.
+                    modelsError = nil
+                    modelSelectionNote = "Showing cached models — sync failed: \(error.localizedDescription)"
+                }
             }
         }
     }

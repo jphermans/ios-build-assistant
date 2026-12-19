@@ -461,7 +461,7 @@ The built app is at `.build/Build/Products/Release/iOS Build Assistant.app`. You
 The script regenerates the project, builds an Apple Silicon (arm64) Release app (`ARCHS=arm64`, verified arm64-only with `lipo`), verifies the ad-hoc signature, stages the app with an Applications symlink and volume icon, and creates and verifies:
 
 ```text
-dist/iOS-Build-Assistant-0.32.0.dmg
+dist/iOS-Build-Assistant-0.33.0.dmg
 ```
 
 ### Build an Intel (x86_64) or universal version
@@ -541,7 +541,7 @@ The quota/router test is a standalone Swift executable with a mock HTTP layer; i
 
 ```bash
 swiftc -swift-version 5 -O -o "$TMPDIR/quota_tests" \
-  Tests/quota_tests.swift App/AIProvider.swift App/FreeModelRouter.swift App/FreeSmartRouter.swift App/FreeLLMCatalog.swift App/FreeQuota.swift App/ModelCatalog.swift App/CodingAgent.swift App/MCPServers.swift App/PaidTier.swift App/AppIconGenerator.swift App/SkillsStore.swift App/ProjectDraft.swift App/SavedIconStore.swift App/AgentMemoryStore.swift App/DeveloperIdentityStore.swift App/UpdateChecker.swift App/ProjectBackupStore.swift App/Pipeline.swift App/BinaryInspector.swift
+  Tests/quota_tests.swift App/AIProvider.swift App/FreeModelRouter.swift App/FreeSmartRouter.swift App/FreeLLMCatalog.swift App/ModelCatalogCache.swift App/FreeQuota.swift App/ModelCatalog.swift App/CodingAgent.swift App/MCPServers.swift App/PaidTier.swift App/AppIconGenerator.swift App/SkillsStore.swift App/ProjectDraft.swift App/SavedIconStore.swift App/AgentMemoryStore.swift App/DeveloperIdentityStore.swift App/UpdateChecker.swift App/ProjectBackupStore.swift App/Pipeline.swift App/BinaryInspector.swift
 "$TMPDIR/quota_tests"
 ```
 

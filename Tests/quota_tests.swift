@@ -491,6 +491,7 @@ struct QuotaTests {
             PaidTierStore.clear()
             PaidTierStore.setAutoAfterFreeEnabled(false)
             FreeModelRouterStore.setFreeFirstEnabled(true)
+            ModelCatalogCache.resetAll()
             for key in ["ai.freeModelRouter.v1", "ai.autoSwitchFreeModels.v1", "ai.crossProviderFreeModels.v1", "ai.freeModelsOnly.v1", "ai.freeFirstPool.v1", "ai.autoPaidAfterFree.v1", "ai.freeModelHealth.v1", "ai.freeUsage.v1", "ai.freeLLMCatalog.v1", "ai.freeRouterLastTask.v1"] {
                 defaults.removeObject(forKey: key)
             }
@@ -528,6 +529,38 @@ struct QuotaTests {
             FreeRouterTaskStore.record(task: .fixBuild, prompt: "Fix the compile error in ItemView.swift\nplease", provider: .groq, model: "deepseek-r1", fit: 1.32, fitReason: "reasoning", score: 0.91)
             let recorded = FreeRouterTaskStore.last
             check(recorded?.task == .fixBuild && recorded?.provider == "Groq" && recorded?.model == "deepseek-r1" && recorded?.promptSummary == "Fix the compile error in ItemView.swift please", "router task selection records task, model and prompt summary for the Router view")
+        }
+
+        // Persistent model-list cache + per-provider API key links.
+        do {
+            ModelCatalogCache.resetAll()
+            defer { ModelCatalogCache.resetAll() }
+            let cacheModel = ProviderModel(id: "z-ai/free-a:free", name: "Free A", isFree: true, category: .code)
+            let nowCache = Date()
+            ModelCatalogCache.save(provider: .openRouter, baseURL: "https://openrouter.ai/api/v1/", models: [cacheModel], fetchedAt: nowCache, now: nowCache)
+            let cacheURL = ModelCatalogCache.fileURL
+            let cachePerms = (try? FileManager.default.attributesOfItem(atPath: cacheURL.path)[.posixPermissions] as? NSNumber)?.intValue
+            check(FileManager.default.fileExists(atPath: cacheURL.path) && cachePerms == 0o600, "model cache is persisted owner-only (0600) in the isolated cache file")
+            check(cacheURL.path.contains("iosba-model-cache-tests"), "command-line tests use a throwaway model cache file")
+            let fresh = ModelCatalogCache.load(provider: .openRouter, baseURL: "https://openrouter.ai/api/v1", now: nowCache.addingTimeInterval(60))
+            check(fresh?.models == [cacheModel] && fresh?.isStale == false, "model cache reads back provider models with category and free flag")
+            let stale = ModelCatalogCache.load(provider: .openRouter, baseURL: "https://openrouter.ai/api/v1", now: nowCache.addingTimeInterval(ModelCatalogCache.maxAge + 60))
+            check(stale?.isStale == true, "model cache marks entries stale after the sync age")
+            check(ModelCatalogCache.load(provider: .groq, baseURL: AIProviderKind.groq.defaultBaseURL) == nil, "model cache is keyed by provider and base URL")
+            check(ModelCatalogCache.entryCount() == 1, "model cache stores one entry per provider/base URL")
+            ModelCatalogCache.resetAll()
+            check(ModelCatalogCache.entryCount() == 0, "model cache reset clears persisted entries")
+        }
+
+        do {
+            let linkedProviders = AIProviderKind.allCases.filter { $0 != .custom }
+            check(linkedProviders.allSatisfy { $0.apiKeyURL != nil }, "every provider has an API key page link")
+            check(AIProviderKind.custom.apiKeyURL == nil, "Custom endpoint has no provider key page")
+            check(AIProviderKind.openRouter.apiKeyURL?.absoluteString == "https://openrouter.ai/keys", "OpenRouter key link points to the official keys page")
+            check(AIProviderKind.zro.apiKeyURL?.absoluteString == "https://zro.moonmath.ai/api-keys", "Zro key link points to its API keys page")
+            check(AIProviderKind.ollamaCloud.apiKeyURL?.absoluteString == "https://ollama.com/settings/keys", "Ollama Cloud key link points to its settings keys page")
+            check(AIProviderKind.modelScope.apiKeyURL?.absoluteString == "https://modelscope.cn/my/myaccesstoken", "ModelScope key link points to its access-token page")
+            check(linkedProviders.allSatisfy { ($0.apiKeyURL?.scheme ?? "") == "https" && ($0.apiKeyURL?.host ?? "").isEmpty == false }, "all provider key links are valid https URLs")
         }
 
         // Model purpose labels: Code, Image and Other.

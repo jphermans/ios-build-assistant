@@ -155,6 +155,13 @@ struct PaidModelsView: View {
                     paidModels = []
                     paidError = nil
                 }
+                if let keyURL = newPaidProvider.apiKeyURL {
+                    Link(destination: keyURL) {
+                        Label("Get a \(newPaidProvider.rawValue) API key here ↗", systemImage: "arrow.up.right.square")
+                            .font(.system(size: 13, weight: .semibold))
+                    }
+                    .help("Open the official \(newPaidProvider.rawValue) key page: \(keyURL.absoluteString)")
+                }
             }
             HStack(spacing: 6) {
                 TextField("Paid model ID", text: $newPaidModel)

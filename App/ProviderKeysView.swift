@@ -183,6 +183,13 @@ struct ProviderKeysView: View {
                         .fixedSize(horizontal: false, vertical: true)
                 }
                 Spacer(minLength: 6)
+                if let keyURL = provider.apiKeyURL {
+                    Link(destination: keyURL) {
+                        Label("Get key ↗", systemImage: "arrow.up.right.square")
+                            .font(.system(size: 11.5))
+                    }
+                    .help("Open the official \(raw) page to create or copy an API key: \(keyURL.absoluteString)")
+                }
                 SecureField(hasStored ? "Replace key (saved · ends in \(fingerprint ?? "••••"))" : provider.keyPlaceholder, text: draft)
                     .textFieldStyle(.roundedBorder)
                     .frame(width: 250)
