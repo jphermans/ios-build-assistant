@@ -464,6 +464,11 @@ struct FreeRouterView: View {
         let daily = FreeUsageStore.dailyTotals(days: 7)
         let maxDaily = max(1, daily.map(\.tokens).max() ?? 0)
         let readyCount = rankedPoolModels.filter { quotaEntry($0) == nil }.count
+        let lifetimeTotal = FreeUsageStore.lifetimeTotalTokens()
+        let lifetimeRequests = FreeUsageStore.lifetimeRequests()
+        let monthlyHistory = FreeUsageStore.monthlyTotals(months: 6)
+        let firstUsed = FreeUsageStore.firstUsedAt()
+        let lastUpdated = FreeUsageStore.lastUpdatedAt()
         return card("Token usage dashboard", icon: "chart.bar.xaxis") {
             VStack(alignment: .leading, spacing: 11) {
                 HStack(alignment: .firstTextBaseline, spacing: 8) {
@@ -490,6 +495,12 @@ struct FreeRouterView: View {
                 }
                 if budget > 0 {
                     UsageBar(fraction: fraction).frame(height: 8)
+                }
+                HStack(spacing: 8) {
+                    dashboardMetric("All-time tokens", formatTokens(lifetimeTotal), "persisted across restarts", "internaldrive.fill")
+                    dashboardMetric("All-time requests", "\(lifetimeRequests)", "lifetime completed AI calls", "clock.arrow.circlepath")
+                    dashboardMetric("Usage ledger", "Saved", firstUsed.map { "tracked since \($0.formatted(date: .abbreviated, time: .omitted))" } ?? "loaded on launch & app creation", "lock.doc.fill")
+                    dashboardMetric("Last saved", lastUpdated.map { $0.formatted(date: .omitted, time: .shortened) } ?? "—", "usage-ledger.json · mode 0600", "checkmark.seal.fill")
                 }
                 HStack(spacing: 8) {
                     dashboardMetric("Requests", "\(totalRequests)", "successful AI completions this month", "arrow.up.right.circle")
@@ -521,6 +532,22 @@ struct FreeRouterView: View {
                 }
                 .padding(10)
                 .background(Color.primary.opacity(0.05), in: RoundedRectangle(cornerRadius: 9, style: .continuous))
+                if monthlyHistory.count > 1 || monthlyHistory.contains(where: { $0.tokens > 0 }) {
+                    VStack(alignment: .leading, spacing: 5) {
+                        Text("Monthly history · saved in usage-ledger.json").appFont(.caption, weight: .semibold)
+                        ForEach(Array(monthlyHistory.reversed()), id: \.key) { month in
+                            HStack(spacing: 8) {
+                                Text(month.key).font(.system(size: 11, design: .monospaced)).frame(width: 70, alignment: .leading)
+                                UsageBar(fraction: lifetimeTotal > 0 ? min(1, Double(month.tokens) / Double(max(1, lifetimeTotal))) : 0).frame(width: 130)
+                                Text("\(formatTokens(month.tokens)) tokens").font(.system(size: 11, design: .monospaced)).frame(width: 110, alignment: .leading)
+                                Spacer()
+                                Text("\(month.requests) request\(month.requests == 1 ? "" : "s")").font(.system(size: 11, design: .monospaced)).foregroundStyle(.secondary)
+                            }
+                            .padding(.horizontal, 7).padding(.vertical, 4)
+                            .background(Color.primary.opacity(0.045), in: RoundedRectangle(cornerRadius: 7, style: .continuous))
+                        }
+                    }
+                }
                 if connected.isEmpty {
                     caption("No free-tier provider has a saved key yet. Add a key in AI Settings to start building the free pool; the dashboard updates live after every completed request.")
                 } else {
@@ -554,7 +581,7 @@ struct FreeRouterView: View {
                         }
                     }
                 }
-                caption("Updates live when each request completes. Tokens are estimated locally as (prompt + response characters) ÷ 4; monthly figures reset at the start of each UTC month. Free capacity uses conservative soft budgets for connected providers — estimates, not provider guarantees.")
+                caption("Updates live when each request completes and is saved immediately to the durable owner-only usage ledger ~/Library/Application Support/iOS Build Assistant/usage-ledger.json (mode 0600). The ledger is loaded when the app restarts and before every AI app creation, keeps all-time totals and monthly history across month changes, and migrates any old preferences-based usage once. Tokens are estimated locally as (prompt + response characters) ÷ 4; monthly figures reset at the start of each UTC month while all-time totals continue. Free capacity uses conservative soft budgets for connected providers — estimates, not provider guarantees.")
             }
         }
     }

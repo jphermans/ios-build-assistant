@@ -490,9 +490,21 @@ enum AITokenStore {
     private static let fileName = "ai-tokens.json"
 
     static var fileURL: URL {
+        if let override = ProcessInfo.processInfo.environment["IOSBA_TOKEN_FILE_PATH"], !override.isEmpty {
+            return URL(fileURLWithPath: override)
+        }
+        // Command-line unit tests must never read, rewrite or delete the user's
+        // real protected token file: isolate them in a throwaway temp file.
+        if Bundle.main.bundleIdentifier == nil {
+            return FileManager.default.temporaryDirectory.appendingPathComponent("iosba-tokens-tests-\(ProcessInfo.processInfo.processIdentifier).json")
+        }
         let base = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first
             ?? FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Library/Application Support", isDirectory: true)
         return base.appendingPathComponent(folderName, isDirectory: true).appendingPathComponent(fileName, isDirectory: false)
+    }
+
+    private static var isIsolatedTestProcess: Bool {
+        Bundle.main.bundleIdentifier == nil && ProcessInfo.processInfo.environment["IOSBA_TOKEN_FILE_PATH"] == nil
     }
 
     static func read(account: String) -> String? {
@@ -557,7 +569,9 @@ enum AITokenStore {
         let directory = fileURL.deletingLastPathComponent()
         do {
             try fm.createDirectory(at: directory, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
-            try? fm.setAttributes([.posixPermissions: 0o700], ofItemAtPath: directory.path)
+            if !isIsolatedTestProcess {
+                try? fm.setAttributes([.posixPermissions: 0o700], ofItemAtPath: directory.path)
+            }
             let data = try JSONEncoder().encode(tokens)
             try data.write(to: fileURL, options: .atomic)
             try fm.setAttributes([.posixPermissions: 0o600], ofItemAtPath: fileURL.path)

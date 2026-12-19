@@ -234,6 +234,7 @@ import SwiftUI
 struct IOSBuildAssistant: App {
     init() {
         AppearanceStore.applyCurrent()
+        FreeUsageStore.bootstrap()
         // Screenshot/automation hooks: open Help or About at launch without
         // driving the menu bar (used by the release screenshot capture).
         let args = CommandLine.arguments

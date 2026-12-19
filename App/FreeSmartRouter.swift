@@ -62,7 +62,20 @@ enum FreeTierBudget {
 
 enum FreeUsageStore {
     private static let storageKey = "ai.freeUsage.v1"
+    private static let legacyDefaultsKey = "ai.freeUsage.v1"
     private static let lock = NSLock()
+
+    private struct MonthArchive: Codable, Equatable {
+        var providers: [String: Int] = [:]
+        var models: [String: Int] = [:]
+        var promptTokens: [String: Int] = [:]
+        var completionTokens: [String: Int] = [:]
+        var requests: [String: Int] = [:]
+        var daily: [String: Int] = [:]
+
+        var totalTokens: Int { providers.values.reduce(0, +) }
+        var totalRequests: Int { requests.values.reduce(0, +) }
+    }
 
     private struct Ledger: Codable {
         var month: String = ""
@@ -72,11 +85,21 @@ enum FreeUsageStore {
         var completionTokens: [String: Int] = [:]
         var requests: [String: Int] = [:]
         var daily: [String: Int] = [:]
+        // Durable all-time counters (never reset by month rollover)
+        var lifetimeTokens: [String: Int] = [:]
+        var lifetimePromptTokens: [String: Int] = [:]
+        var lifetimeCompletionTokens: [String: Int] = [:]
+        var lifetimeRequests: [String: Int] = [:]
+        var monthly: [String: MonthArchive] = [:]
+        var firstUsedAt: Date? = nil
+        var lastUpdatedAt: Date? = nil
 
         init(month: String = "") { self.month = month }
 
         private enum CodingKeys: String, CodingKey {
             case month, providers, models, promptTokens, completionTokens, requests, daily
+            case lifetimeTokens, lifetimePromptTokens, lifetimeCompletionTokens, lifetimeRequests
+            case monthly, firstUsedAt, lastUpdatedAt
         }
 
         init(from decoder: Decoder) throws {
@@ -88,7 +111,43 @@ enum FreeUsageStore {
             completionTokens = try c.decodeIfPresent([String: Int].self, forKey: .completionTokens) ?? [:]
             requests = try c.decodeIfPresent([String: Int].self, forKey: .requests) ?? [:]
             daily = try c.decodeIfPresent([String: Int].self, forKey: .daily) ?? [:]
+            lifetimeTokens = try c.decodeIfPresent([String: Int].self, forKey: .lifetimeTokens) ?? [:]
+            lifetimePromptTokens = try c.decodeIfPresent([String: Int].self, forKey: .lifetimePromptTokens) ?? [:]
+            lifetimeCompletionTokens = try c.decodeIfPresent([String: Int].self, forKey: .lifetimeCompletionTokens) ?? [:]
+            lifetimeRequests = try c.decodeIfPresent([String: Int].self, forKey: .lifetimeRequests) ?? [:]
+            monthly = try c.decodeIfPresent([String: MonthArchive].self, forKey: .monthly) ?? [:]
+            firstUsedAt = try c.decodeIfPresent(Date.self, forKey: .firstUsedAt)
+            lastUpdatedAt = try c.decodeIfPresent(Date.self, forKey: .lastUpdatedAt)
         }
+
+        var currentArchive: MonthArchive {
+            MonthArchive(providers: providers, models: models, promptTokens: promptTokens, completionTokens: completionTokens, requests: requests, daily: daily)
+        }
+
+        mutating func applyCurrentArchive() {
+            monthly[month] = currentArchive
+        }
+    }
+
+    /// Durable usage ledger stored next to the app's protected data as an
+    /// owner-only JSON file (mode 0600) so usage survives app restarts,
+    /// updates and new iOS app creations. Unit-test command-line binaries use
+    /// a throwaway temp file so tests never touch the real ledger; an explicit
+    /// IOSBA_USAGE_LEDGER_PATH environment variable overrides the path.
+    static var ledgerFileURL: URL {
+        if let override = ProcessInfo.processInfo.environment["IOSBA_USAGE_LEDGER_PATH"], !override.isEmpty {
+            return URL(fileURLWithPath: override)
+        }
+        if Bundle.main.bundleIdentifier == nil {
+            return FileManager.default.temporaryDirectory.appendingPathComponent("iosba-usage-ledger-\(ProcessInfo.processInfo.processIdentifier).json")
+        }
+        let base = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first
+            ?? FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Library/Application Support", isDirectory: true)
+        return base.appendingPathComponent("iOS Build Assistant", isDirectory: true).appendingPathComponent("usage-ledger.json")
+    }
+
+    private static var isIsolatedTestProcess: Bool {
+        Bundle.main.bundleIdentifier == nil && ProcessInfo.processInfo.environment["IOSBA_USAGE_LEDGER_PATH"] == nil
     }
 
     private static func monthKey(_ date: Date) -> String {
@@ -109,20 +168,105 @@ enum FreeUsageStore {
         return String(format: "%04d-%02d-%02d", comps.year ?? 0, comps.month ?? 0, comps.day ?? 0)
     }
 
-    private static func loadRaw(now: Date) -> Ledger {
-        guard let data = UserDefaults.standard.data(forKey: storageKey),
-              let ledger = try? JSONDecoder().decode(Ledger.self, from: data) else {
-            return Ledger(month: monthKey(now))
-        }
-        let current = monthKey(now)
-        if ledger.month != current { return Ledger(month: current) }
+    private static func decodeFile() -> Ledger? {
+        guard let data = try? Data(contentsOf: ledgerFileURL),
+              let ledger = try? JSONDecoder().decode(Ledger.self, from: data) else { return nil }
         return ledger
     }
 
-    private static func saveRaw(_ ledger: Ledger) {
-        if let data = try? JSONEncoder().encode(ledger) {
-            UserDefaults.standard.set(data, forKey: storageKey)
+    /// Loads the ledger from disk, migrating the legacy UserDefaults ledger
+    /// once when no usage file exists yet. Archives a finished month and
+    /// preserves lifetime totals when the UTC month changes.
+    private static func loadRaw(now: Date, persistMigrations: Bool = true) -> Ledger {
+        var ledger: Ledger
+        if let fromFile = decodeFile() {
+            ledger = fromFile
+        } else if !isIsolatedTestProcess,
+                  let legacyData = UserDefaults.standard.data(forKey: legacyDefaultsKey),
+                  let legacy = try? JSONDecoder().decode(Ledger.self, from: legacyData) {
+            ledger = legacy
+            // An older ledger has no lifetime/monthly fields: seed them from
+            // its current-month totals so existing usage is not lost.
+            if legacy.lifetimeTokens.isEmpty && legacy.month == monthKey(now) {
+                ledger.lifetimeTokens = legacy.providers
+                ledger.lifetimePromptTokens = legacy.promptTokens
+                ledger.lifetimeCompletionTokens = legacy.completionTokens
+                ledger.lifetimeRequests = legacy.requests
+            }
+            if ledger.month.isEmpty { ledger.month = monthKey(now) }
+            ledger.applyCurrentArchive()
+            if ledger.firstUsedAt == nil, ledger.lifetimeTokens.values.reduce(0, +) > 0 { ledger.firstUsedAt = now }
+            ledger.lastUpdatedAt = ledger.lastUpdatedAt ?? now
+            if persistMigrations {
+                if saveRaw(ledger) { UserDefaults.standard.removeObject(forKey: legacyDefaultsKey) }
+            }
+        } else {
+            ledger = Ledger(month: monthKey(now))
         }
+        let current = monthKey(now)
+        if ledger.month != current {
+            if !ledger.month.isEmpty {
+                let old = ledger.currentArchive
+                if old.totalTokens > 0 || old.totalRequests > 0 {
+                    // Merge into any already-synced monthly snapshot for that month.
+                    var merged = ledger.monthly[ledger.month] ?? MonthArchive()
+                    for (k, v) in old.providers { merged.providers[k, default: 0] = max(merged.providers[k] ?? 0, v) }
+                    for (k, v) in old.models { merged.models[k, default: 0] = max(merged.models[k] ?? 0, v) }
+                    for (k, v) in old.promptTokens { merged.promptTokens[k, default: 0] = max(merged.promptTokens[k] ?? 0, v) }
+                    for (k, v) in old.completionTokens { merged.completionTokens[k, default: 0] = max(merged.completionTokens[k] ?? 0, v) }
+                    for (k, v) in old.requests { merged.requests[k, default: 0] = max(merged.requests[k] ?? 0, v) }
+                    for (k, v) in old.daily { merged.daily[k, default: 0] = max(merged.daily[k] ?? 0, v) }
+                    ledger.monthly[ledger.month] = merged
+                }
+            }
+            ledger.month = current
+            ledger.providers = [:]
+            ledger.models = [:]
+            ledger.promptTokens = [:]
+            ledger.completionTokens = [:]
+            ledger.requests = [:]
+            ledger.daily = [:]
+            if persistMigrations { _ = saveRaw(ledger) }
+        }
+        return ledger
+    }
+
+    @discardableResult
+    private static func saveRaw(_ ledger: Ledger) -> Bool {
+        let fm = FileManager.default
+        let directory = ledgerFileURL.deletingLastPathComponent()
+        do {
+            try fm.createDirectory(at: directory, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
+            if !isIsolatedTestProcess {
+                try? fm.setAttributes([.posixPermissions: 0o700], ofItemAtPath: directory.path)
+            }
+            let data = try JSONEncoder().encode(ledger)
+            try data.write(to: ledgerFileURL, options: .atomic)
+            try fm.setAttributes([.posixPermissions: 0o600], ofItemAtPath: ledgerFileURL.path)
+            return true
+        } catch {
+            // Last-resort fallback so usage is not lost if the file cannot be written.
+            if !isIsolatedTestProcess, let data = try? JSONEncoder().encode(ledger) {
+                UserDefaults.standard.set(data, forKey: legacyDefaultsKey)
+            }
+            return false
+        }
+    }
+
+    /// Loads the persisted usage ledger at app launch/restart and before AI app
+    /// creation. Safe to call repeatedly; posts `.freeUsageChanged` when data
+    /// was rolled over or migrated.
+    @discardableResult
+    static func bootstrap(now: Date = Date()) -> Int {
+        lock.lock()
+        let before = decodeFile()?.month
+        let ledger = loadRaw(now: now)
+        let lifetime = ledger.lifetimeTokens.values.reduce(0, +)
+        let changed = before != ledger.month || before == nil
+        lock.unlock()
+        NotificationCenter.default.post(name: .freeUsageChanged, object: nil)
+        _ = changed
+        return lifetime
     }
 
     static func estimateTokens(characters: Int) -> Int {
@@ -130,8 +274,8 @@ enum FreeUsageStore {
     }
 
     /// Records estimated input/output tokens and a request count after a
-    /// successful completion. Posts `.freeUsageChanged` so an open dashboard
-    /// updates live.
+    /// successful completion. Persists immediately to the durable ledger file
+    /// and updates lifetime + monthly history so nothing is lost on restart.
     @discardableResult
     static func recordUsage(provider: AIProviderKind, model: String, promptChars: Int, responseChars: Int, now: Date = Date()) -> Int {
         let promptTokens = estimateTokens(characters: max(0, promptChars))
@@ -146,10 +290,17 @@ enum FreeUsageStore {
         ledger.completionTokens[providerRaw, default: 0] += completionTokens
         ledger.requests[providerRaw, default: 0] += 1
         ledger.daily[dayKey(now), default: 0] += tokens
+        ledger.lifetimeTokens[providerRaw, default: 0] += tokens
+        ledger.lifetimePromptTokens[providerRaw, default: 0] += promptTokens
+        ledger.lifetimeCompletionTokens[providerRaw, default: 0] += completionTokens
+        ledger.lifetimeRequests[providerRaw, default: 0] += 1
+        ledger.firstUsedAt = ledger.firstUsedAt ?? now
+        ledger.lastUpdatedAt = now
         // Keep only the last ~90 days of dashboard buckets.
         let cutoff = dayKey(now.addingTimeInterval(-90 * 86_400))
         ledger.daily = ledger.daily.filter { $0.key >= cutoff }
-        saveRaw(ledger)
+        ledger.applyCurrentArchive()
+        _ = saveRaw(ledger)
         lock.unlock()
         NotificationCenter.default.post(name: .freeUsageChanged, object: nil)
         return tokens
@@ -197,11 +348,73 @@ enum FreeUsageStore {
         return loadRaw(now: now).requests.values.reduce(0, +)
     }
 
+    // MARK: Durable lifetime + monthly history
+
+    static func lifetimeTokens(provider: AIProviderKind, now: Date = Date()) -> Int {
+        lock.lock()
+        defer { lock.unlock() }
+        return loadRaw(now: now, persistMigrations: false).lifetimeTokens[provider.rawValue] ?? 0
+    }
+
+    static func lifetimeTotalTokens(now: Date = Date()) -> Int {
+        lock.lock()
+        defer { lock.unlock() }
+        return loadRaw(now: now, persistMigrations: false).lifetimeTokens.values.reduce(0, +)
+    }
+
+    static func lifetimeRequests(now: Date = Date()) -> Int {
+        lock.lock()
+        defer { lock.unlock() }
+        return loadRaw(now: now, persistMigrations: false).lifetimeRequests.values.reduce(0, +)
+    }
+
+    static func lifetimeRequests(provider: AIProviderKind, now: Date = Date()) -> Int {
+        lock.lock()
+        defer { lock.unlock() }
+        return loadRaw(now: now, persistMigrations: false).lifetimeRequests[provider.rawValue] ?? 0
+    }
+
+    static func firstUsedAt(now: Date = Date()) -> Date? {
+        lock.lock()
+        defer { lock.unlock() }
+        return loadRaw(now: now, persistMigrations: false).firstUsedAt
+    }
+
+    static func lastUpdatedAt(now: Date = Date()) -> Date? {
+        lock.lock()
+        defer { lock.unlock() }
+        return loadRaw(now: now, persistMigrations: false).lastUpdatedAt
+    }
+
+    /// Monthly totals oldest first, including the current month and archived
+    /// previous months stored in the durable ledger.
+    static func monthlyTotals(months: Int = 6, now: Date = Date()) -> [(key: String, tokens: Int, requests: Int)] {
+        lock.lock()
+        defer { lock.unlock() }
+        let ledger = loadRaw(now: now, persistMigrations: false)
+        var cal = Calendar(identifier: .gregorian)
+        cal.timeZone = TimeZone(secondsFromGMT: 0) ?? .current
+        var keys: [String] = []
+        for offset in stride(from: max(0, months - 1), through: 0, by: -1) {
+            if let date = cal.date(byAdding: .month, value: -offset, to: now) {
+                let key = monthKey(date)
+                if !keys.contains(key) { keys.append(key) }
+            }
+        }
+        for key in ledger.monthly.keys.sorted() where !keys.contains(key) && keys.count < months {
+            keys.append(key)
+        }
+        return keys.sorted().map { key in
+            let archive = key == ledger.month ? ledger.currentArchive : (ledger.monthly[key] ?? MonthArchive())
+            return (key, archive.totalTokens, archive.totalRequests)
+        }
+    }
+
     /// Daily estimated token totals for the last `days` days, oldest first.
     static func dailyTotals(days: Int = 7, now: Date = Date()) -> [(key: String, tokens: Int)] {
         lock.lock()
         defer { lock.unlock() }
-        let ledger = loadRaw(now: now)
+        let ledger = loadRaw(now: now, persistMigrations: false)
         var cal = Calendar(identifier: .gregorian)
         cal.timeZone = TimeZone(secondsFromGMT: 0) ?? .current
         var result: [(String, Int)] = []
@@ -228,8 +441,12 @@ enum FreeUsageStore {
 
     static func resetAll() {
         lock.lock()
-        saveRaw(Ledger(month: monthKey(Date())))
+        try? FileManager.default.removeItem(at: ledgerFileURL)
+        if !isIsolatedTestProcess {
+            UserDefaults.standard.removeObject(forKey: legacyDefaultsKey)
+        }
         lock.unlock()
+        NotificationCenter.default.post(name: .freeUsageChanged, object: nil)
     }
 }
 

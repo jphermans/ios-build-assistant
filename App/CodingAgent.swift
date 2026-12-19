@@ -117,6 +117,9 @@ enum CodingAgent {
                 ? "Describe the app you want in a sentence or two (or add a description after any /skill-name or @mcp:server-id)."
                 : "Describe the change you want in a few words (or add a description after any /skill-name or @mcp:server-id).")
         }
+        // Load the durable usage ledger from disk on every AI app creation so
+        // counters continue from where they left off after an app restart.
+        FreeUsageStore.bootstrap()
         let appName = adaptContext?.appName ?? request.name
         await onOutput?("Provider: \(settings.provider.rawValue) · model: \(settings.trimmedModel)")
         await onOutput?("Endpoint: \(settings.trimmedBaseURL)")
@@ -656,7 +659,7 @@ enum CodingAgent {
                     FreeModelHealthStore.recordSuccess(provider: activeSettings.provider, model: activeSettings.trimmedModel, latencySeconds: elapsed)
                     let promptChars = messages.reduce(0) { $0 + $1.content.count }
                     let usedTokens = FreeUsageStore.recordUsage(provider: activeSettings.provider, model: activeSettings.trimmedModel, promptChars: promptChars, responseChars: raw.count)
-                    await onOutput?("Router: recorded success for \(activeSettings.provider.rawValue)/\(activeSettings.trimmedModel) — est. \(usedTokens) tokens this request; \(FreeUsageStore.usedTokens(provider: activeSettings.provider)) this month on \(activeSettings.provider.rawValue).")
+                    await onOutput?("Router: recorded success for \(activeSettings.provider.rawValue)/\(activeSettings.trimmedModel) — est. \(usedTokens) tokens this request; \(FreeUsageStore.usedTokens(provider: activeSettings.provider)) this month and \(FreeUsageStore.lifetimeTokens(provider: activeSettings.provider)) all-time on \(activeSettings.provider.rawValue) — saved to usage-ledger.json.")
                     if activeSettings.provider != settings.provider || activeSettings.trimmedModel != settings.trimmedModel {
                         await onOutput?("Router: completed with \(activeSettings.provider.rawValue) · \(activeSettings.trimmedModel) instead of \(settings.provider.rawValue) · \(settings.trimmedModel).")
                     }

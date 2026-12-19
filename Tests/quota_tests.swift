@@ -586,6 +586,34 @@ struct QuotaTests {
             check(!HelperModelResolver.looksFree(provider: .electronHub, model: "other/model", routing: AgentRoutingPlan(enabled: true, routerModels: [], crossProviderEnabled: true)), "models outside the free catalog are not treated as free")
         }
 
+        // Durable usage ledger: persisted file, lifetime totals and monthly history across month rollover/restart.
+        do {
+            FreeUsageStore.resetAll()
+            defer { FreeUsageStore.resetAll() }
+            var ucal = Calendar(identifier: .gregorian)
+            ucal.timeZone = TimeZone(secondsFromGMT: 0) ?? .current
+            let novDate = ucal.date(from: DateComponents(year: 2026, month: 11, day: 15)) ?? Date()
+            let decDate = ucal.date(from: DateComponents(year: 2026, month: 12, day: 15)) ?? Date()
+            _ = FreeUsageStore.recordUsage(provider: .google, model: "gemini-2.5-flash", promptChars: 400, responseChars: 400, now: novDate)
+            _ = FreeUsageStore.recordUsage(provider: .groq, model: "llama-3.3-70b", promptChars: 400, responseChars: 0, now: novDate)
+            let usageURL = FreeUsageStore.ledgerFileURL
+            let perms = (try? FileManager.default.attributesOfItem(atPath: usageURL.path)[.posixPermissions] as? NSNumber)?.intValue
+            check(FileManager.default.fileExists(atPath: usageURL.path), "usage ledger is persisted to its JSON file")
+            check(perms == 0o600, "usage ledger file is owner-only (0600)")
+            check(FreeUsageStore.usedTokens(provider: .google, now: novDate) == 200 && FreeUsageStore.lifetimeTokens(provider: .google, now: novDate) == 200, "usage is tracked per provider and in lifetime totals")
+            check(FreeUsageStore.usedTokens(provider: .google, now: decDate) == 0, "monthly usage resets after the UTC month rolls over")
+            check(FreeUsageStore.lifetimeTokens(provider: .google, now: decDate) == 200 && FreeUsageStore.lifetimeTotalTokens(now: decDate) == 301, "lifetime usage survives month rollover")
+            _ = FreeUsageStore.recordUsage(provider: .google, model: "gemini-2.5-flash", promptChars: 800, responseChars: 0, now: decDate)
+            let monthly = FreeUsageStore.monthlyTotals(months: 3, now: decDate)
+            let nov = monthly.first(where: { $0.key == "2026-11" })
+            let dec = monthly.first(where: { $0.key == "2026-12" })
+            check(nov?.tokens == 301 && nov?.requests == 2 && dec?.tokens == 201 && dec?.requests == 1, "monthly history archives the finished month and includes the current month")
+            check(FreeUsageStore.lifetimeTotalTokens(now: decDate) == 502 && FreeUsageStore.lifetimeRequests(now: decDate) == 3, "all-time tokens and requests accumulate across months")
+            check(FreeUsageStore.bootstrap(now: decDate) == 502, "bootstrap loads persisted lifetime usage from disk (app restart / app creation)")
+            check(FreeUsageStore.lastUpdatedAt(now: decDate) == decDate && FreeUsageStore.firstUsedAt(now: decDate) == novDate, "ledger records first-used and last-updated timestamps")
+            check(FreeUsageStore.lifetimeRequests(provider: .google, now: decDate) == 2 && FreeUsageStore.lifetimeRequests(provider: .groq, now: decDate) == 1, "per-provider lifetime request counts persist")
+        }
+
         // Free-first smart router: health scores, penalties, decay, monthly usage headroom and priority tie-break.
         do {
             FreeModelHealthStore.resetAll()
