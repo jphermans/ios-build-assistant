@@ -491,9 +491,43 @@ struct QuotaTests {
             PaidTierStore.clear()
             PaidTierStore.setAutoAfterFreeEnabled(false)
             FreeModelRouterStore.setFreeFirstEnabled(true)
-            for key in ["ai.freeModelRouter.v1", "ai.autoSwitchFreeModels.v1", "ai.crossProviderFreeModels.v1", "ai.freeModelsOnly.v1", "ai.freeFirstPool.v1", "ai.autoPaidAfterFree.v1", "ai.freeModelHealth.v1", "ai.freeUsage.v1", "ai.freeLLMCatalog.v1"] {
+            for key in ["ai.freeModelRouter.v1", "ai.autoSwitchFreeModels.v1", "ai.crossProviderFreeModels.v1", "ai.freeModelsOnly.v1", "ai.freeFirstPool.v1", "ai.autoPaidAfterFree.v1", "ai.freeModelHealth.v1", "ai.freeUsage.v1", "ai.freeLLMCatalog.v1", "ai.freeRouterLastTask.v1"] {
                 defaults.removeObject(forKey: key)
             }
+        }
+
+        // Task/prompt aware routing + speak selection store.
+        do {
+            check(AgentTaskClassifier.classify(prompt: "Build a habit tracker app", isEdit: false, isRepair: false) == .createApp, "new app prompt classifies as Create app")
+            check(AgentTaskClassifier.classify(prompt: "Fix the compiler error in ContentView.swift", isEdit: true, isRepair: false) == .fixBuild, "edit prompt about compiler errors classifies as Fix build errors")
+            check(AgentTaskClassifier.classify(prompt: "Add a dark mode switch", isEdit: true, isRepair: false) == .editApp, "ordinary edit prompt classifies as Edit app")
+            check(AgentTaskClassifier.classify(prompt: "Rename the title label", isEdit: true, isRepair: false, isSmallEdit: true) == .helperPlan, "small localized edit classifies as Plan / small edit")
+            check(AgentTaskClassifier.classify(prompt: "anything", isEdit: false, isRepair: true) == .fixBuild, "repair context classifies as Fix build errors")
+            check(AgentTaskClassifier.classifyPrompt("Fix the build error in my app") == .fixBuild && AgentTaskClassifier.classifyPrompt("Build a SwiftUI weather app") == .createApp, "prompt-only classifier detects fix vs create")
+            let fixCoder = FreeModelHealthStore.taskFit(provider: .openRouter, model: "deepseek/deepseek-r1:free", task: .fixBuild)
+            let fixLight = FreeModelHealthStore.taskFit(provider: .openRouter, model: "some-flash:free", task: .fixBuild)
+            check(fixCoder.fit > fixLight.fit, "fix-build task prefers reasoning/coding models over lightweight models")
+            let helperLight = FreeModelHealthStore.taskFit(provider: .openRouter, model: "google/gemini-2.5-flash:free", task: .helperPlan)
+            let helperHeavy = FreeModelHealthStore.taskFit(provider: .openRouter, model: "some/frontier-large:free", task: .helperPlan)
+            check(helperLight.fit > helperHeavy.fit, "plan/small-edit task prefers fast lightweight models over heavy models")
+            let imageFit = FreeModelHealthStore.taskFit(provider: .openRouter, model: "black-forest-labs/flux-1.1-pro", task: .createApp)
+            check(imageFit.fit < 0.2 && imageFit.reason.contains("image-generation"), "image models are strongly demoted for coding tasks")
+            let taskNow = Date()
+            FreeModelHealthStore.resetAll()
+            defer { FreeModelHealthStore.resetAll() }
+            let taskFlash = FreeModelHealthStore.score(provider: .groq, model: "gemini-2.5-flash", task: .helperPlan, now: taskNow)
+            let taskHeavy = FreeModelHealthStore.score(provider: .groq, model: "frontier-large", task: .helperPlan, now: taskNow)
+            check(taskFlash.score > taskHeavy.score && taskFlash.taskFit > taskHeavy.taskFit, "task-aware score ranks a lightweight model above a heavy model for helper planning")
+            let taskCoder = FreeModelHealthStore.score(provider: .groq, model: "deepseek-r1", task: .fixBuild, now: taskNow)
+            let taskPlain = FreeModelHealthStore.score(provider: .groq, model: "random-model", task: .fixBuild, now: taskNow)
+            check(taskCoder.score > taskPlain.score && taskCoder.taskFit > taskPlain.taskFit, "task-aware score ranks a reasoning/coding model above a generic model for build fixes")
+            let neutral = FreeModelHealthStore.score(provider: .groq, model: "anything", now: taskNow)
+            check(neutral.taskFit == 1.0, "general task keeps neutral task fit 1.0 for backwards-compatible scoring")
+            FreeRouterTaskStore.resetAll()
+            defer { FreeRouterTaskStore.resetAll() }
+            FreeRouterTaskStore.record(task: .fixBuild, prompt: "Fix the compile error in ItemView.swift\nplease", provider: .groq, model: "deepseek-r1", fit: 1.32, fitReason: "reasoning", score: 0.91)
+            let recorded = FreeRouterTaskStore.last
+            check(recorded?.task == .fixBuild && recorded?.provider == "Groq" && recorded?.model == "deepseek-r1" && recorded?.promptSummary == "Fix the compile error in ItemView.swift please", "router task selection records task, model and prompt summary for the Router view")
         }
 
         // Model purpose labels: Code, Image and Other.

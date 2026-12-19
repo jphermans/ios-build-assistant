@@ -5,6 +5,7 @@ import SwiftUI
 /// explicit approval prompt during an AI run.
 struct PaidModelsView: View {
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.colorScheme) private var appearance
 
     @State private var paidTiers: [PaidTierConfig] = PaidTierStore.load()
     @State private var newPaidProvider: AIProviderKind = .openRouter
@@ -18,6 +19,10 @@ struct PaidModelsView: View {
 
     private var paidProviderChoices: [AIProviderKind] {
         AIProviderKind.allCases.filter { $0 != .custom }
+    }
+
+    private var canvas: Color {
+        appearance == .dark ? Color(red: 17/255.0, green: 23/255.0, blue: 31/255.0) : Color(red: 235/255.0, green: 240/255.0, blue: 247/255.0)
     }
 
     var body: some View {
@@ -35,6 +40,7 @@ struct PaidModelsView: View {
             Divider()
             footer
         }
+        .background(canvas)
         .frame(width: 1040, height: 700)
         .onAppear {
             paidTiers = PaidTierStore.load()

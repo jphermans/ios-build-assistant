@@ -248,6 +248,96 @@ struct FreeModelHealth: Codable, Equatable {
     var consecutiveFailures: Int = 0
 }
 
+// MARK: - Task/prompt aware routing
+
+enum AgentTaskKind: String, Codable, CaseIterable, Identifiable {
+    case general = "General"
+    case createApp = "Create app"
+    case editApp = "Edit app"
+    case fixBuild = "Fix build errors"
+    case helperPlan = "Plan / small edit"
+
+    var id: String { rawValue }
+
+    var symbolName: String {
+        switch self {
+        case .general: return "circle.grid.2x2"
+        case .createApp: return "plus.app.fill"
+        case .editApp: return "square.and.pencil"
+        case .fixBuild: return "wrench.and.screwdriver.fill"
+        case .helperPlan: return "bolt.fill"
+        }
+    }
+
+    var shortLabel: String {
+        switch self {
+        case .general: return "general"
+        case .createApp: return "create"
+        case .editApp: return "edit"
+        case .fixBuild: return "fix"
+        case .helperPlan: return "helper"
+        }
+    }
+
+    var explanation: String {
+        switch self {
+        case .general:
+            return "No specific task context — balanced routing."
+        case .createApp:
+            return "New app generation: prefers free CODE models with the strongest coding signals and catalog intelligence rank, plus reliable/speedier providers."
+        case .editApp:
+            return "Existing-app changes: prefers free CODE models with strong coding/reasoning signals and good catalog intelligence rank."
+        case .fixBuild:
+            return "Compiler/build repair: prefers free reasoning + coding models (R1/reasoning/DeepSeek/Claude/GPT/Gemini Pro/Pro/QwQ/coder families) with the best intelligence rank."
+        case .helperPlan:
+            return "Planning outline and small localized edits: prefers fast, lightweight free models (flash/mini/small/lite/nano/haiku/instant/fast/8b/7b…) with good catalog speed rank."
+        }
+    }
+}
+
+enum AgentTaskClassifier {
+    static func looksLikeFixPrompt(_ prompt: String) -> Bool {
+        let lower = prompt.lowercased()
+        let fixWords = ["fix", "error", "errors", "crash", "crashes", "bug", "broken", "compile", "compiler", "build fail", "failed to build", "doesn't work", "does not work", "not working", "repair", "warning", "warnings"]
+        return fixWords.contains(where: { lower.contains($0) })
+    }
+
+    static func looksLikeHelperPrompt(_ prompt: String) -> Bool {
+        let lower = prompt.lowercased()
+        let helperWords = ["plan", "outline", "rename", "small change", "quick change", "minor", "tiny change", "one line", "typo", "change the title", "change the color", "change the label"]
+        return helperWords.contains(where: { lower.contains($0) })
+    }
+
+    /// Classifies a task from the workflow context first, then prompt wording.
+    static func classify(prompt: String, isEdit: Bool, isRepair: Bool, isHelper: Bool = false, isSmallEdit: Bool = false) -> AgentTaskKind {
+        if isHelper { return .helperPlan }
+        if isRepair { return .fixBuild }
+        if isEdit {
+            if looksLikeFixPrompt(prompt) { return .fixBuild }
+            if isSmallEdit { return .helperPlan }
+            return .editApp
+        }
+        return .createApp
+    }
+
+    /// Classifies a prompt typed into the router's Task & Prompt page when no
+    /// workflow context is known. Defaults to Create app for build/create asks.
+    static func classifyPrompt(_ prompt: String) -> AgentTaskKind {
+        let trimmed = prompt.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return .createApp }
+        let lower = trimmed.lowercased()
+        if looksLikeFixPrompt(trimmed) && !(lower.contains("new app") || lower.contains("create an app") || lower.contains("build an app")) {
+            return .fixBuild
+        }
+        let editWords = ["edit", "change", "update", "modify", "adjust", "add a ", "remove ", "rename", "replace", "existing app", "refactor"]
+        if editWords.contains(where: { lower.contains($0) }) && !(lower.contains("build a") || lower.contains("create an app") || lower.contains("new app")) {
+            return looksLikeHelperPrompt(trimmed) ? .helperPlan : .editApp
+        }
+        if looksLikeHelperPrompt(trimmed) { return .helperPlan }
+        return .createApp
+    }
+}
+
 struct FreePoolScore: Equatable {
     let score: Double
     let reliability: Double
@@ -257,6 +347,10 @@ struct FreePoolScore: Equatable {
     let averageLatency: Double?
     let samples: Int
     let penalty: Double
+    /// Task/prompt-specific fitness multiplier applied to the overall score
+    /// (1.0 for the neutral General task). Values > 1 mean the model fits the
+    /// task's category/purpose; < 1 means it is a poor fit.
+    let taskFit: Double
 }
 
 enum FreeModelHealthStore {
@@ -371,7 +465,74 @@ enum FreeModelHealthStore {
         return penaltyPerFail
     }
 
-    static func score(provider: AIProviderKind, model: String, now: Date = Date()) -> FreePoolScore {
+    /// Task/prompt-specific fitness for a model (category + coding/reasoning
+    /// or fast/lightweight signals + FreeLLMAPI catalog intelligence/speed ranks).
+    /// Returns the multiplier applied to the health score and a short reason.
+    static func taskFit(provider: AIProviderKind, model: String, task: AgentTaskKind) -> (fit: Double, reason: String) {
+        guard task != .general else { return (1.0, "balanced general routing") }
+        let category = ModelCatalog.classifyCategory(id: model, name: nil)
+        if category == .image {
+            return (0.05, "image-generation model — not suitable for coding tasks")
+        }
+        let lower = model.lowercased()
+        let reasoningHints = ["r1", "reason", "thinking", "qwq", "deepseek", "claude", "sonnet", "opus", "gpt-5", "gpt-4.1", "gemini-2.5-pro", "gemini-3", "o3", "o4", "coder", "codestral", "devstral"]
+        let codingHints = ["coder", "code", "codestral", "devstral", "starcoder", "codex", "deepseek", "qwen", "glm", "kimi", "claude", "gpt", "gemini", "llama", "mistral", "grok"]
+        let lightHints = ["flash", "mini", "small", "lite", "nano", "haiku", "instant", "fast", "scout", "8b", "7b", "4b", "3b", "1b", "12b", "14b"]
+        let catalog = FreeLLMCatalogStore.catalogModel(for: provider, model: model)
+        var fit = category == .code ? 1.0 : 0.82
+        var reason = category == .code ? "code model" : "general text model"
+        switch task {
+        case .general:
+            break
+        case .createApp, .editApp, .fixBuild:
+            if lightHints.contains(where: { lower.contains($0) }) && task != .fixBuild {
+                fit += 0.12
+                reason += " + fast/lightweight variant"
+            }
+            if reasoningHints.contains(where: { lower.contains($0) }) {
+                fit += task == .fixBuild ? 0.28 : 0.10
+                reason += " + reasoning/coding family"
+            } else if codingHints.contains(where: { lower.contains($0) }) {
+                fit += task == .fixBuild ? 0.18 : 0.12
+                reason += " + coding family"
+            }
+            if let rank = catalog?.intelligenceRank {
+                let bonus = Double(max(0, min(100, 100 - rank))) / 100.0 * (task == .fixBuild ? 0.25 : 0.18)
+                fit += bonus
+                reason += " + catalog intelligence rank \(rank)"
+            }
+            if let speed = catalog?.speedRank, speed <= 4 {
+                fit += 0.05
+                reason += " + fast catalog rank \(speed)"
+            }
+            if task == .fixBuild, lightHints.contains(where: { lower.contains($0) }) {
+                fit -= 0.08
+                reason += " − lightweight (less suited to complex build fixes)"
+            }
+        case .helperPlan:
+            if lightHints.contains(where: { lower.contains($0) }) {
+                fit += 0.35
+                reason += " + fast/lightweight model for planning & small edits"
+            } else if let size = catalog?.sizeLabel?.lowercased(), size.contains("small") || size.contains("medium") {
+                fit += 0.15
+                reason += " + small/medium catalog size"
+            } else {
+                fit -= 0.08
+                reason += " − heavier model for quick planning"
+            }
+            if let speed = catalog?.speedRank {
+                fit += Double(max(0, min(15, 15 - speed))) / 15.0 * 0.25
+                reason += " + catalog speed rank \(speed)"
+            }
+            if let rank = catalog?.intelligenceRank, rank > 90 {
+                fit -= 0.10
+            }
+        }
+        let clamped = max(0.25, min(1.40, fit))
+        return (clamped, reason)
+    }
+
+    static func score(provider: AIProviderKind, model: String, task: AgentTaskKind = .general, now: Date = Date()) -> FreePoolScore {
         let entry = health(provider: provider, model: model, now: now)
         let reliability = Double(entry.successes + 1) / Double(entry.successes + entry.failures + 2)
         let averageLatency = entry.successes > 0 ? entry.totalLatency / Double(entry.successes) : nil
@@ -383,8 +544,18 @@ enum FreeModelHealthStore {
         }
         let rateLimit = max(0.25, 1.0 - entry.penalty * 0.08)
         let headroom = FreeUsageStore.headroomFactor(provider: provider, now: now)
-        let base = 0.65 * reliability + 0.35 * speed
-        let total = base * headroom * rateLimit
+        let base: Double
+        let fit: Double
+        if task == .general {
+            fit = 1.0
+            base = 0.65 * reliability + 0.35 * speed
+        } else {
+            let fitness = taskFit(provider: provider, model: model, task: task)
+            fit = fitness.fit
+            let taskSpeedWeight: Double = task == .helperPlan ? 0.45 : 0.30
+            base = (1.0 - taskSpeedWeight) * reliability + taskSpeedWeight * speed
+        }
+        let total = base * headroom * rateLimit * (task == .general ? 1.0 : fit)
         return FreePoolScore(
             score: total,
             reliability: reliability,
@@ -393,16 +564,17 @@ enum FreeModelHealthStore {
             rateLimit: rateLimit,
             averageLatency: averageLatency,
             samples: entry.samples,
-            penalty: entry.penalty
+            penalty: entry.penalty,
+            taskFit: fit
         )
     }
 
     /// Orders candidates by descending smart score; the manual/discovery
     /// priority breaks ties so the user's preferred order is respected until
     /// real health data differentiates models.
-    static func sortCandidates<T>(_ items: [T], provider: (T) -> AIProviderKind, model: (T) -> String, priority: (T) -> Int, now: Date = Date()) -> [T] {
+    static func sortCandidates<T>(_ items: [T], provider: (T) -> AIProviderKind, model: (T) -> String, priority: (T) -> Int, task: AgentTaskKind = .general, now: Date = Date()) -> [T] {
         let scored = items.enumerated().map { index, item -> (item: T, score: Double, priority: Int, index: Int) in
-            let s = score(provider: provider(item), model: model(item), now: now)
+            let s = score(provider: provider(item), model: model(item), task: task, now: now)
             return (item, s.score, priority(item), index)
         }
         return scored.sorted { lhs, rhs in
@@ -417,4 +589,55 @@ enum FreeModelHealthStore {
         saveAll([:])
         lock.unlock()
     }
+}
+
+
+// MARK: - Last task/prompt selection (router view "speak")
+
+struct FreeRouterTaskSelection: Codable, Equatable {
+    var task: AgentTaskKind
+    var promptSummary: String
+    var provider: String
+    var model: String
+    var fit: Double
+    var fitReason: String
+    var score: Double
+    var timestamp: Date
+    var label: String { "\(provider) · \(model)" }
+}
+
+enum FreeRouterTaskStore {
+    private static let storageKey = "ai.freeRouterLastTask.v1"
+
+    static var last: FreeRouterTaskSelection? {
+        guard let data = UserDefaults.standard.data(forKey: storageKey) else { return nil }
+        return try? JSONDecoder().decode(FreeRouterTaskSelection.self, from: data)
+    }
+
+    static func record(task: AgentTaskKind, prompt: String, provider: AIProviderKind, model: String, fit: Double, fitReason: String, score: Double, now: Date = Date()) {
+        let summary = prompt.replacingOccurrences(of: "\n", with: " ").trimmingCharacters(in: .whitespacesAndNewlines)
+        let selection = FreeRouterTaskSelection(
+            task: task,
+            promptSummary: String(summary.prefix(180)),
+            provider: provider.rawValue,
+            model: model,
+            fit: fit,
+            fitReason: fitReason,
+            score: score,
+            timestamp: now
+        )
+        if let data = try? JSONEncoder().encode(selection) {
+            UserDefaults.standard.set(data, forKey: storageKey)
+            NotificationCenter.default.post(name: .freeRouterTaskChanged, object: nil)
+        }
+    }
+
+    static func resetAll() {
+        UserDefaults.standard.removeObject(forKey: storageKey)
+        NotificationCenter.default.post(name: .freeRouterTaskChanged, object: nil)
+    }
+}
+
+extension Notification.Name {
+    static let freeRouterTaskChanged = Notification.Name("io.jphsystems.freeRouterTaskChanged")
 }

@@ -140,6 +140,15 @@ enum CodingAgent {
         let isEdit = adaptContext != nil && repairContext == nil
         let editClassification = isEdit ? HelperTaskRouting.classifyEdit(prompt: effectivePrompt, fileCount: adaptContext?.files.count ?? 0) : nil
         let smallEdit = isEdit && settings.usesHelperForSmallEdits && (editClassification?.isSmall ?? false)
+        let taskKind: AgentTaskKind
+        if repairContext != nil {
+            taskKind = .fixBuild
+        } else if isEdit {
+            taskKind = AgentTaskClassifier.classify(prompt: effectivePrompt, isEdit: true, isRepair: false, isSmallEdit: editClassification?.isSmall ?? false)
+        } else {
+            taskKind = .createApp
+        }
+        await onOutput?("Task analysis: \(taskKind.rawValue) — \(taskKind.explanation)")
         let singleFileRepair = repairContext != nil && (repairContext?.referencedFileCount ?? 0) <= 1
         var helperPlanText: String?
         if let helper = helperRoute, adaptContext == nil, repairContext == nil {
@@ -351,11 +360,20 @@ enum CodingAgent {
                 }
             }
             let indexedFree = result.enumerated().filter { $0.element.isFree }.map { (element: $0.element, offset: $0.offset) }
-            let rankedFree = FreeModelHealthStore.sortCandidates(indexedFree, provider: { $0.element.provider }, model: { $0.element.model }, priority: { $0.offset }).map(\.element)
+            // Keep the selected provider's free models ahead of cross-provider
+            // candidates (the existing configured-priority contract), but rank
+            // within each group using the task/prompt-aware smart score.
+            let indexedSame = indexedFree.filter { $0.element.provider == settings.provider }
+            let indexedCross = indexedFree.filter { $0.element.provider != settings.provider }
+            let rankedSame = FreeModelHealthStore.sortCandidates(indexedSame, provider: { $0.element.provider }, model: { $0.element.model }, priority: { $0.offset }, task: taskKind).map(\.element)
+            let rankedCross = FreeModelHealthStore.sortCandidates(indexedCross, provider: { $0.element.provider }, model: { $0.element.model }, priority: { $0.offset }, task: taskKind).map(\.element)
+            let rankedFree = rankedSame + rankedCross
             let ranked = rankedFree
             if !rankedFree.isEmpty, let top = rankedFree.first {
-                let topScore = FreeModelHealthStore.score(provider: top.provider, model: top.model)
-                await onOutput?(String(format: "Router: smart free pool ranked %d free candidate%@ — #1 %@ (score %.2f, reliability %.2f, speed %.2f, headroom %.2f).", rankedFree.count, rankedFree.count == 1 ? "" : "s", top.label, topScore.score, topScore.reliability, topScore.speed, topScore.headroom))
+                let topScore = FreeModelHealthStore.score(provider: top.provider, model: top.model, task: taskKind)
+                let topFit = FreeModelHealthStore.taskFit(provider: top.provider, model: top.model, task: taskKind)
+                await onOutput?(String(format: "Router: smart free pool ranked %d free candidate%@ — #1 %@ (score %.2f, fit %.2f for task %@ — %@, reliability %.2f, speed %.2f, headroom %.2f).", rankedFree.count, rankedFree.count == 1 ? "" : "s", top.label, topScore.score, topFit.fit, taskKind.rawValue, topFit.reason, topScore.reliability, topScore.speed, topScore.headroom))
+                FreeRouterTaskStore.record(task: taskKind, prompt: effectivePrompt, provider: top.provider, model: top.model, fit: topFit.fit, fitReason: topFit.reason, score: topScore.score)
             }
             routeCandidates = ranked
             return ranked

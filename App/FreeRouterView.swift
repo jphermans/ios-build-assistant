@@ -5,6 +5,7 @@ import SwiftUI
 /// free usage estimates, and the ordered paid-tier fallback chain.
 struct FreeRouterView: View {
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.colorScheme) private var appearance
 
     @State private var freeFirstEnabled = FreeModelRouterStore.freeFirstEnabled
     @State private var crossProviderEnabled = FreeModelRouterStore.crossProviderEnabled
@@ -29,6 +30,17 @@ struct FreeRouterView: View {
     @State private var paidLoading = false
     @State private var paidError: String?
     @State private var paidLoadToken = UUID()
+
+    // Task/prompt-aware selection + "speak with the selected model"
+    @State private var taskPrompt = ""
+    @State private var taskOverrideRaw = "Auto"
+    @State private var speaking = false
+    @State private var speakReply = ""
+    @State private var speakError: String?
+    @State private var spokeLabel = ""
+    @State private var spokeTask: AgentTaskKind = .createApp
+    @State private var speakLog: [String] = []
+    @State private var lastTaskSelection: FreeRouterTaskSelection? = FreeRouterTaskStore.last
 
     private struct PoolModel: Identifiable, Equatable {
         let provider: AIProviderKind
@@ -61,6 +73,7 @@ struct FreeRouterView: View {
             ScrollView {
                 VStack(alignment: .leading, spacing: 14) {
                     routingControls
+                    taskPromptSection
                     usageDashboardSection
                     providerPoolSection
                     rankedModelsSection
@@ -72,6 +85,7 @@ struct FreeRouterView: View {
             Divider()
             footer
         }
+        .background(canvas)
         .frame(width: 1040, height: 760)
         .sheet(isPresented: $showingProviderKeys, onDismiss: { refreshPool(forceCatalog: true) }) {
             ProviderKeysView()
@@ -89,9 +103,18 @@ struct FreeRouterView: View {
         .onReceive(NotificationCenter.default.publisher(for: .freeUsageChanged)) { _ in
             usageRevision += 1
         }
+        .onReceive(NotificationCenter.default.publisher(for: .freeRouterTaskChanged)) { _ in
+            lastTaskSelection = FreeRouterTaskStore.last
+        }
     }
 
     private var currentAISettings: AISettings { AISettingsStore.load() }
+
+    /// Same macOS appearance canvas as AI Settings so the dark mode background
+    /// (#11171F slate) and light mode background match every other view.
+    private var canvas: Color {
+        appearance == .dark ? Color(red: 17/255.0, green: 23/255.0, blue: 31/255.0) : Color(red: 235/255.0, green: 240/255.0, blue: 247/255.0)
+    }
 
     private var header: some View {
         HStack(spacing: 10) {
@@ -214,6 +237,220 @@ struct FreeRouterView: View {
         return "Free providers with saved keys: \(providers.map(\.rawValue).joined(separator: ", "))."
     }
 
+    // MARK: - Task/prompt-aware selection
+
+    private var routedTaskKind: AgentTaskKind {
+        if taskOverrideRaw != "Auto", let kind = AgentTaskKind(rawValue: taskOverrideRaw), kind != .general {
+            return kind
+        }
+        let prompt = taskPrompt.trimmingCharacters(in: .whitespacesAndNewlines)
+        if prompt.isEmpty { return .createApp }
+        return AgentTaskClassifier.classifyPrompt(prompt)
+    }
+
+    private var taskDetectionExplain: String {
+        let task = routedTaskKind
+        if taskOverrideRaw != "Auto" {
+            return "Task set manually to \(task.rawValue). \(task.explanation)"
+        }
+        if taskPrompt.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            return "No prompt entered yet — ranking for Create app. Type a prompt and the task is detected automatically. \(task.explanation)"
+        }
+        return "Detected from the prompt: \(task.rawValue). \(task.explanation)"
+    }
+
+    private func taskScore(for item: PoolModel) -> FreePoolScore {
+        FreeModelHealthStore.score(provider: item.provider, model: item.model, task: routedTaskKind)
+    }
+
+    private func taskFit(for item: PoolModel) -> (fit: Double, reason: String) {
+        FreeModelHealthStore.taskFit(provider: item.provider, model: item.model, task: routedTaskKind)
+    }
+
+    private var selectedForTask: PoolModel? {
+        let sorted = rankedPoolModels
+        return sorted.first(where: { quotaEntry($0) == nil }) ?? sorted.first
+    }
+
+    private var taskPromptSection: some View {
+        let task = routedTaskKind
+        let selected = selectedForTask
+        let selectedFit = selected.map { taskFit(for: $0) }
+        let selectedScore = selected.map { taskScore(for: $0) }
+        return card("Task & prompt — select and speak with a model", icon: "text.bubble.fill") {
+            VStack(alignment: .leading, spacing: 9) {
+                caption("Type or paste a task/prompt. The router detects the task and selects free models for it using model type (Code/Image/Other), coding/reasoning or fast/lightweight signals, FreeLLMAPI catalog intelligence/speed ranks and learned health. App creation, editing and build fixes always stay on free providers/models automatically.")
+                TextField("Describe the task or prompt — e.g. “Build a SwiftUI habit tracker” or “Fix the compiler error in ContentView.swift”…", text: $taskPrompt, axis: .vertical)
+                    .textFieldStyle(.roundedBorder)
+                    .lineLimit(2...4)
+                    .appFont(.callout)
+                    .accessibilityLabel("Task prompt for router model selection")
+                HStack(alignment: .center, spacing: 8) {
+                    Picker("Task", selection: $taskOverrideRaw) {
+                        Text("Auto-detect").tag("Auto")
+                        ForEach(AgentTaskKind.allCases.filter { $0 != .general }) { kind in
+                            Text(kind.rawValue).tag(kind.rawValue)
+                        }
+                    }
+                    .frame(width: 190)
+                    .controlSize(.small)
+                    Label(task.rawValue, systemImage: task.symbolName)
+                        .appFont(.caption, weight: .semibold)
+                        .padding(.horizontal, 8).padding(.vertical, 3)
+                        .background(Color.accentColor.opacity(0.14), in: Capsule())
+                        .foregroundStyle(Color.accentColor)
+                    Spacer(minLength: 6)
+                    Button { speakWithSelectedModel() } label: {
+                        Label(speaking ? "Speaking…" : "Select & Speak", systemImage: speaking ? "waveform" : "play.circle.fill")
+                    }
+                    .controlSize(.regular)
+                    .disabled(speaking || selected == nil || taskPrompt.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                    .help("Select the best free model for this task/prompt, send the prompt to it, and show its reply")
+                }
+                Text(taskDetectionExplain)
+                    .appFont(.caption)
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+                if let selected, let selectedFit, let selectedScore {
+                    VStack(alignment: .leading, spacing: 4) {
+                        HStack(spacing: 6) {
+                            Image(systemName: "scope").foregroundStyle(Color.accentColor)
+                            Text("Selected for \(task.rawValue): \(selected.label)")
+                                .appFont(.callout, weight: .semibold)
+                                .lineLimit(1)
+                            modelCategoryBadge(ModelCatalog.classifyCategory(id: selected.model, name: nil, description: nil))
+                            Spacer(minLength: 6)
+                            Text(String(format: "fit %.2f · score %.2f", selectedFit.fit, selectedScore.score))
+                                .appFont(.caption, weight: .semibold, monospacedDigit: true)
+                                .foregroundStyle(.secondary)
+                        }
+                        Text("Why this model: \(selectedFit.reason).")
+                            .appFont(.caption)
+                            .foregroundStyle(.secondary)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                    .padding(9)
+                    .background(Color.accentColor.opacity(0.10), in: RoundedRectangle(cornerRadius: 9, style: .continuous))
+                    .overlay(RoundedRectangle(cornerRadius: 9, style: .continuous).strokeBorder(Color.accentColor.opacity(0.28)))
+                } else {
+                    caption(loading ? "Loading free models from providers with saved keys…" : "No free model in the pool yet. Save a free-tier provider key in All Providers & API Keys and press Refresh.")
+                }
+                if let lastTaskSelection {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Label("Last agent run: \(lastTaskSelection.task.rawValue) → \(lastTaskSelection.label) (fit \(String(format: "%.2f", lastTaskSelection.fit)) — \(lastTaskSelection.fitReason))", systemImage: "waveform.path.ecg")
+                            .appFont(.caption, weight: .semibold)
+                            .fixedSize(horizontal: false, vertical: true)
+                        if !lastTaskSelection.promptSummary.isEmpty {
+                            Text("Prompt: “\(lastTaskSelection.promptSummary)” · \(lastTaskSelection.timestamp.formatted(date: .omitted, time: .shortened))")
+                                .appFont(.caption2)
+                                .foregroundStyle(.secondary)
+                                .lineLimit(2)
+                        }
+                    }
+                    .padding(8)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .background(Color.primary.opacity(0.045), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+                }
+                if let latestLog = speakLog.first {
+                    Label(latestLog, systemImage: "speaker.wave.2.fill")
+                        .appFont(.caption)
+                        .foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                if let speakError {
+                    Label(speakError, systemImage: "exclamationmark.triangle.fill")
+                        .appFont(.caption)
+                        .foregroundStyle(.orange)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                if !speakReply.isEmpty {
+                    VStack(alignment: .leading, spacing: 5) {
+                        HStack(spacing: 6) {
+                            Image(systemName: "quote.bubble.fill").foregroundStyle(Color.accentColor)
+                            Text("Reply from \(spokeLabel) for \(spokeTask.rawValue)")
+                                .appFont(.caption, weight: .semibold)
+                                .lineLimit(1)
+                            Spacer()
+                            Button("Clear") { speakReply = ""; speakError = nil }
+                                .controlSize(.small)
+                        }
+                        ScrollView {
+                            Text(speakReply)
+                                .appFont(.callout)
+                                .textSelection(.enabled)
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                                .padding(9)
+                        }
+                        .frame(maxHeight: 170)
+                        .background(Color.primary.opacity(0.05), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+                    }
+                    .padding(9)
+                    .background(Color.primary.opacity(0.035), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                    .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).strokeBorder(Color.primary.opacity(0.12)))
+                }
+                caption("“Select & Speak” sends your prompt to the selected free model and shows its reply; the same task-aware ranking is used by the coding agent for Create app, Edit with AI and Fix with AI. Fast Helper turn selection also prefers fast/lightweight free models for plans and small edits.")
+            }
+        }
+    }
+
+    private func speakWithSelectedModel() {
+        guard !speaking else { return }
+        let prompt = taskPrompt.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !prompt.isEmpty else { speakError = "Type a task or prompt first."; return }
+        guard let chosen = selectedForTask else { speakError = "No free pool model is ready. Add a free-tier provider key and press Refresh."; return }
+        let task = routedTaskKind
+        let provider = chosen.provider
+        let token = (AITokenStore.read(account: provider.rawValue) ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        if provider.requiresKey && token.isEmpty {
+            speakError = "No saved API key for \(provider.rawValue). Add it in All Providers & API Keys."
+            return
+        }
+        let fit = taskFit(for: chosen)
+        let score = taskScore(for: chosen)
+        let settings = AISettings(provider: provider, baseURL: provider.defaultBaseURL, model: chosen.model)
+        let line = "Selected \(chosen.label) for \(task.rawValue) (fit \(String(format: "%.2f", fit.fit)) — \(fit.reason)). Sending prompt…"
+        speaking = true
+        speakError = nil
+        speakReply = ""
+        spokeLabel = chosen.label
+        spokeTask = task
+        speakLog.insert(line, at: 0)
+        let started = Date()
+        Task {
+            do {
+                let reply = try await AgentClient().complete(
+                    messages: [
+                        AgentMessage(role: .system, content: "You are a free coding/text model chosen by iOS Build Assistant's free-first router for the task: \(task.rawValue). Reply concisely and helpfully to the user's prompt."),
+                        AgentMessage(role: .user, content: prompt),
+                    ],
+                    settings: settings,
+                    token: token,
+                    maxOutputTokens: 700
+                )
+                let latency = Date().timeIntervalSince(started)
+                await MainActor.run {
+                    FreeModelHealthStore.recordSuccess(provider: provider, model: chosen.model, latencySeconds: latency)
+                    FreeQuotaStore.recordSuccess(provider: provider, model: chosen.model, isFreeModel: true)
+                    _ = FreeUsageStore.recordUsage(provider: provider, model: chosen.model, promptChars: prompt.count, responseChars: reply.count)
+                    speakReply = reply.trimmingCharacters(in: .whitespacesAndNewlines)
+                    speakLog.insert(String(format: "Selected %@ for %@ — reply received in %.1fs.", chosen.label, task.rawValue, latency), at: 0)
+                    speaking = false
+                    quotaRevision += 1
+                    usageRevision += 1
+                }
+            } catch {
+                await MainActor.run {
+                    FreeModelHealthStore.recordFailure(provider: provider, model: chosen.model, error: error)
+                    _ = FreeQuotaStore.recordFailure(error, provider: provider, model: chosen.model, isFreeModel: true)
+                    speakError = "Free request to \(chosen.label) failed: \(error.localizedDescription)"
+                    speakLog.insert("Selected \(chosen.label) for \(task.rawValue) — request failed: \(error.localizedDescription)", at: 0)
+                    speaking = false
+                    quotaRevision += 1
+                }
+            }
+        }
+    }
+
     private var usageDashboardSection: some View {
         let connected = providerSummaries.filter { $0.hasKey }
         let freeUsed = connected.reduce(0) { $0 + liveUsed(provider: $1.provider) }
@@ -271,11 +508,11 @@ struct FreeRouterView: View {
                     HStack(alignment: .bottom, spacing: 10) {
                         ForEach(Array(daily.enumerated()), id: \.offset) { _, day in
                             VStack(spacing: 3) {
-                                Text(day.tokens > 0 ? formatTokens(day.tokens) : "0").font(.system(size: 8.5, design: .monospaced)).foregroundStyle(.secondary)
+                                Text(day.tokens > 0 ? formatTokens(day.tokens) : "0").font(.system(size: 10, design: .monospaced)).foregroundStyle(.secondary)
                                 RoundedRectangle(cornerRadius: 3, style: .continuous)
                                     .fill(day.tokens > 0 ? Color.accentColor.opacity(0.85) : Color.primary.opacity(0.09))
                                     .frame(width: 34, height: max(4, CGFloat(Double(day.tokens) / Double(maxDaily)) * 48))
-                                Text(String(day.key.suffix(5))).font(.system(size: 8.5, design: .monospaced)).foregroundStyle(.secondary)
+                                Text(String(day.key.suffix(5))).font(.system(size: 10, design: .monospaced)).foregroundStyle(.secondary)
                             }
                             .frame(maxWidth: .infinity)
                         }
@@ -283,7 +520,7 @@ struct FreeRouterView: View {
                     .padding(.vertical, 4)
                 }
                 .padding(10)
-                .background(Color.primary.opacity(0.03), in: RoundedRectangle(cornerRadius: 9, style: .continuous))
+                .background(Color.primary.opacity(0.05), in: RoundedRectangle(cornerRadius: 9, style: .continuous))
                 if connected.isEmpty {
                     caption("No free-tier provider has a saved key yet. Add a key in AI Settings to start building the free pool; the dashboard updates live after every completed request.")
                 } else {
@@ -296,24 +533,24 @@ struct FreeRouterView: View {
                                 Text(item.provider.rawValue).appFont(.caption, weight: .semibold).frame(width: 170, alignment: .leading).lineLimit(1)
                                 if let b = item.budgetTokens, b > 0 {
                                     UsageBar(fraction: min(1, Double(used) / Double(b))).frame(width: 120)
-                                    Text("\(formatTokens(used)) / ~\(formatTokens(b))").font(.system(size: 9.5, design: .monospaced)).foregroundStyle(.secondary).frame(width: 125, alignment: .leading)
+                                    Text("\(formatTokens(used)) / ~\(formatTokens(b))").font(.system(size: 11, design: .monospaced)).foregroundStyle(.secondary).frame(width: 125, alignment: .leading)
                                 } else {
-                                    Text(formatTokens(used)).font(.system(size: 9.5, design: .monospaced)).foregroundStyle(.secondary).frame(width: 125, alignment: .leading)
+                                    Text(formatTokens(used)).font(.system(size: 11, design: .monospaced)).foregroundStyle(.secondary).frame(width: 125, alignment: .leading)
                                 }
-                                Text("\(FreeUsageStore.requests(provider: item.provider)) req").font(.system(size: 9.5, design: .monospaced)).foregroundStyle(.secondary).frame(width: 56, alignment: .trailing)
+                                Text("\(FreeUsageStore.requests(provider: item.provider)) req").font(.system(size: 11, design: .monospaced)).foregroundStyle(.secondary).frame(width: 56, alignment: .trailing)
                                 if let rate = pstat.successRate {
-                                    Text("\(Int((rate * 100).rounded()))% ok").font(.system(size: 9.5, design: .monospaced)).foregroundStyle(rate < 0.6 ? Color.orange : Color.secondary).frame(width: 58, alignment: .trailing)
+                                    Text("\(Int((rate * 100).rounded()))% ok").font(.system(size: 11, design: .monospaced)).foregroundStyle(rate < 0.6 ? Color.orange : Color.secondary).frame(width: 58, alignment: .trailing)
                                 } else {
-                                    Text("—").font(.system(size: 9.5, design: .monospaced)).foregroundStyle(.secondary).frame(width: 58, alignment: .trailing)
+                                    Text("—").font(.system(size: 11, design: .monospaced)).foregroundStyle(.secondary).frame(width: 58, alignment: .trailing)
                                 }
                                 if let lat = pstat.averageLatency {
-                                    Text(String(format: "%.1fs", lat)).font(.system(size: 9.5, design: .monospaced)).foregroundStyle(.secondary).frame(width: 42, alignment: .trailing)
+                                    Text(String(format: "%.1fs", lat)).font(.system(size: 11, design: .monospaced)).foregroundStyle(.secondary).frame(width: 42, alignment: .trailing)
                                 } else {
-                                    Text("—").font(.system(size: 9.5, design: .monospaced)).foregroundStyle(.secondary).frame(width: 42, alignment: .trailing)
+                                    Text("—").font(.system(size: 11, design: .monospaced)).foregroundStyle(.secondary).frame(width: 42, alignment: .trailing)
                                 }
                             }
                             .padding(.horizontal, 7).padding(.vertical, 3)
-                            .background(Color.primary.opacity(0.025), in: RoundedRectangle(cornerRadius: 6, style: .continuous))
+                            .background(Color.primary.opacity(0.045), in: RoundedRectangle(cornerRadius: 6, style: .continuous))
                         }
                     }
                 }
@@ -325,16 +562,16 @@ struct FreeRouterView: View {
     private func dashboardMetric(_ title: String, _ value: String, _ detail: String, _ icon: String) -> some View {
         VStack(alignment: .leading, spacing: 3) {
             HStack(spacing: 4) {
-                Image(systemName: icon).foregroundStyle(Color.accentColor).font(.system(size: 9, weight: .semibold))
-                Text(title).font(.system(size: 9.5, weight: .semibold)).foregroundStyle(.secondary).lineLimit(1)
+                Image(systemName: icon).foregroundStyle(Color.accentColor).font(.system(size: 11, weight: .semibold))
+                Text(title).font(.system(size: 11, weight: .semibold)).foregroundStyle(.secondary).lineLimit(1)
             }
             Text(value).appFont(.callout, weight: .bold).lineLimit(1).minimumScaleFactor(0.75)
-            Text(detail).font(.system(size: 8.5)).foregroundStyle(.secondary).lineLimit(1)
+            Text(detail).font(.system(size: 10)).foregroundStyle(.secondary).lineLimit(1)
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .padding(8)
         .background(Color.primary.opacity(0.035), in: RoundedRectangle(cornerRadius: 9, style: .continuous))
-        .overlay(RoundedRectangle(cornerRadius: 9, style: .continuous).strokeBorder(Color.primary.opacity(0.07)))
+        .overlay(RoundedRectangle(cornerRadius: 9, style: .continuous).strokeBorder(Color.primary.opacity(0.12)))
     }
 
     private func liveUsed(provider: AIProviderKind) -> Int {
@@ -398,7 +635,7 @@ struct FreeRouterView: View {
         .frame(maxWidth: .infinity, alignment: .leading)
         .padding(11)
         .background(Color.primary.opacity(0.045), in: RoundedRectangle(cornerRadius: 11, style: .continuous))
-        .overlay(RoundedRectangle(cornerRadius: 11, style: .continuous).strokeBorder(Color.primary.opacity(0.08)))
+        .overlay(RoundedRectangle(cornerRadius: 11, style: .continuous).strokeBorder(Color.primary.opacity(0.14)))
     }
 
     private var providerPoolSection: some View {
@@ -451,7 +688,7 @@ struct FreeRouterView: View {
                 HStack(spacing: 5) {
                     Text(item.provider.rawValue).appFont(.caption, weight: .semibold)
                     if item.isCurrent {
-                        Text("CURRENT").font(.system(size: 8, weight: .bold)).padding(.horizontal, 4).padding(.vertical, 1)
+                        Text("CURRENT").font(.system(size: 9, weight: .bold)).padding(.horizontal, 4).padding(.vertical, 1)
                             .background(Color.accentColor.opacity(0.15), in: Capsule())
                             .foregroundStyle(Color.accentColor)
                     }
@@ -481,17 +718,17 @@ struct FreeRouterView: View {
         }
         .padding(.horizontal, 9)
         .padding(.vertical, 6)
-        .background(Color.primary.opacity(0.028), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+        .background(Color.primary.opacity(0.05), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
     }
 
     private var rankedModelsSection: some View {
         let sorted = rankedPoolModels
-        return card("Ranked free models", icon: "list.number") {
+        return card("Ranked free models for \(routedTaskKind.rawValue)", icon: "list.number") {
             if sorted.isEmpty {
                 caption(loading ? "Loading free models from providers with saved keys…" : "No free models discovered yet. Add a saved API key for a free-tier provider (Google Gemini, Groq, Cerebras, Mistral, NVIDIA NIM, OpenRouter, Qwen, Zhipu, Cloudflare, Cohere, Hugging Face or SiliconFlow) and press Refresh.")
             } else {
                 VStack(alignment: .leading, spacing: 5) {
-                    caption("Highest smart score first. Reliability is learned from successes/failures; speed from average response time; headroom is the estimated monthly free budget left; rate-limit/failure penalties recover over time.")
+                    caption("Highest task-aware score first for \(routedTaskKind.rawValue). Score combines reliability/speed, recent failures/rate limits, estimated monthly headroom and task fit (type + coding/reasoning or fast/lightweight signals + catalog ranks). The #1 ready model is selected for this task/prompt.")
                     ForEach(Array(sorted.enumerated()), id: \.element.id) { index, item in
                         modelRow(index: index, item: item)
                     }
@@ -502,8 +739,12 @@ struct FreeRouterView: View {
 
     private var rankedPoolModels: [PoolModel] {
         _ = quotaRevision
+        _ = taskPrompt
+        _ = taskOverrideRaw
         return poolModels.sorted { lhs, rhs in
-            if abs(lhs.score.score - rhs.score.score) > 0.0001 { return lhs.score.score > rhs.score.score }
+            let l = taskScore(for: lhs).score
+            let r = taskScore(for: rhs).score
+            if abs(l - r) > 0.0001 { return l > r }
             if lhs.priority != rhs.priority { return lhs.priority < rhs.priority }
             return lhs.label.localizedCaseInsensitiveCompare(rhs.label) == .orderedAscending
         }
@@ -511,26 +752,41 @@ struct FreeRouterView: View {
 
     private func modelRow(index: Int, item: PoolModel) -> some View {
         let quota = quotaEntry(item)
+        let score = taskScore(for: item)
+        let fit = taskFit(for: item)
+        let isSelected = index == 0 && quota == nil
         return HStack(spacing: 8) {
             Text("#\(index + 1)")
-                .appFont(.caption2, weight: .bold)
+                .appFont(.caption, weight: .bold, monospacedDigit: true)
                 .foregroundStyle(index == 0 ? Color.accentColor : Color.secondary)
-                .frame(width: 26, alignment: .trailing)
-            VStack(alignment: .leading, spacing: 1) {
-                HStack(spacing: 4) {
-                    Text(item.label).appFont(.caption, weight: .semibold).lineLimit(1)
+                .frame(width: 28, alignment: .trailing)
+            VStack(alignment: .leading, spacing: 2) {
+                HStack(spacing: 5) {
+                    Text(item.label).appFont(.callout, weight: .semibold).lineLimit(1)
                     modelCategoryBadge(ModelCatalog.classifyCategory(id: item.model, name: nil, description: nil))
+                    if isSelected {
+                        Text("SELECTED")
+                            .font(.system(size: 9, weight: .bold))
+                            .padding(.horizontal, 5).padding(.vertical, 2)
+                            .background(Color.accentColor.opacity(0.18), in: Capsule())
+                            .foregroundStyle(Color.accentColor)
+                    }
                 }
-                HStack(spacing: 8) {
-                    metric("score", String(format: "%.2f", item.score.score))
-                    metric("reliability", String(format: "%.2f", item.score.reliability))
-                    metric("speed", String(format: "%.2f", item.score.speed))
-                    if let latency = item.score.averageLatency {
+                HStack(spacing: 10) {
+                    metric("task fit", String(format: "%.2f", fit.fit))
+                    metric("score", String(format: "%.2f", score.score))
+                    metric("reliability", String(format: "%.2f", score.reliability))
+                    metric("speed", String(format: "%.2f", score.speed))
+                    if let latency = score.averageLatency {
                         metric("avg", String(format: "%.1fs", latency))
                     }
-                    metric("samples", "\(item.score.samples)")
+                    metric("samples", "\(score.samples)")
                     metric("month", formatTokens(liveUsed(provider: item.provider, model: item.model)))
                 }
+                Text(fit.reason)
+                    .appFont(.caption2)
+                    .foregroundStyle(.secondary)
+                    .lineLimit(2)
             }
             Spacer(minLength: 6)
             if let quota {
@@ -540,18 +796,19 @@ struct FreeRouterView: View {
                 }
                 .help(quota.detailText())
             } else {
-                Text("ready").appFont(.caption2, weight: .semibold).foregroundStyle(.green)
+                Text("ready").appFont(.caption, weight: .semibold).foregroundStyle(.green)
             }
         }
-        .padding(.horizontal, 9)
-        .padding(.vertical, 5)
-        .background(Color.primary.opacity(0.028), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+        .padding(.horizontal, 10)
+        .padding(.vertical, 7)
+        .background(isSelected ? Color.accentColor.opacity(0.11) : Color.primary.opacity(0.05), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: 8, style: .continuous).strokeBorder(isSelected ? Color.accentColor.opacity(0.32) : Color.primary.opacity(0.10)))
     }
 
     private func modelCategoryBadge(_ category: ModelCategory) -> some View {
         let color: Color = category == .code ? Color.accentColor : (category == .image ? Color.purple : Color.secondary)
         return Text(category.rawValue.uppercased())
-            .font(.system(size: 7.5, weight: .bold))
+            .font(.system(size: 9, weight: .bold))
             .padding(.horizontal, 4).padding(.vertical, 1)
             .background(color.opacity(0.14), in: Capsule())
             .foregroundStyle(color)
@@ -559,9 +816,9 @@ struct FreeRouterView: View {
     }
 
     private func metric(_ label: String, _ value: String) -> some View {
-        HStack(spacing: 2) {
-            Text(label).font(.system(size: 9)).foregroundStyle(.secondary)
-            Text(value).font(.system(size: 9, weight: .semibold, design: .monospaced)).foregroundStyle(.primary.opacity(0.82))
+        HStack(spacing: 3) {
+            Text(label).appFont(.caption2).foregroundStyle(.secondary)
+            Text(value).appFont(.caption2, weight: .semibold, monospacedDigit: true).foregroundStyle(.primary)
         }
     }
 
@@ -652,12 +909,12 @@ struct FreeRouterView: View {
         }
         .padding(.horizontal, 7)
         .padding(.vertical, 3)
-        .background(Color.primary.opacity(0.028), in: RoundedRectangle(cornerRadius: 7, style: .continuous))
+        .background(Color.primary.opacity(0.05), in: RoundedRectangle(cornerRadius: 7, style: .continuous))
     }
 
     private var footnote: some View {
         VStack(alignment: .leading, spacing: 3) {
-            Text("Inspired by FreeLLMAPI's free-first routing: ranked free pool, per-model health, cooldowns and failover, monthly token headroom guardrail, and paid fallback only after the free tiers are spent.")
+            Text("Inspired by FreeLLMAPI's free-first routing: ranked free pool, per-model health, cooldowns and failover, monthly token headroom guardrail, task/prompt-aware selection (Create app, Edit app, Fix build errors, Plan/small edit), and paid fallback with mandatory approval only after the free tiers are spent.")
                 .appFont(.caption2).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
             Text("FreeLLMAPI's 10.1 billion tokens/month figure is the sum of roughly 87 providers and 1,313 free endpoints. iOS Build Assistant includes all of FreeLLMAPI's OpenAI-compatible chat providers (91 providers total) and syncs FreeLLMAPI's signed monthly free catalog — only catalog-listed free models are used, with their conservative token budgets and limits. Media, search, speech and vision-only providers and non-OpenAI-protocol adapters are outside this coding agent. Monthly capacity figures here are conservative soft estimates, not provider guarantees.")
                 .appFont(.caption2).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
@@ -674,8 +931,8 @@ struct FreeRouterView: View {
         }
         .padding(13)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(Color.primary.opacity(0.035), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
-        .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).strokeBorder(Color.primary.opacity(0.08)))
+        .background(Color.primary.opacity(0.06), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).strokeBorder(Color.primary.opacity(0.14)))
     }
 
     private func caption(_ text: String) -> some View {

@@ -6,6 +6,7 @@ import SwiftUI
 /// never read into the UI — only a short fingerprint is shown.
 struct ProviderKeysView: View {
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.colorScheme) private var appearance
 
     @State private var searchText = ""
     @State private var drafts: [String: String] = [:]
@@ -47,6 +48,10 @@ struct ProviderKeysView: View {
         filteredProviders.filter { !$0.supportsFreeTierFallback }
     }
 
+    private var canvas: Color {
+        appearance == .dark ? Color(red: 17/255.0, green: 23/255.0, blue: 31/255.0) : Color(red: 235/255.0, green: 240/255.0, blue: 247/255.0)
+    }
+
     var body: some View {
         VStack(spacing: 0) {
             header
@@ -68,6 +73,7 @@ struct ProviderKeysView: View {
             Divider()
             footer
         }
+        .background(canvas)
         .frame(width: 1040, height: 760)
         .onAppear { revision += 1 }
         .task {
