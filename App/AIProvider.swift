@@ -448,6 +448,7 @@ struct AgentClient {
     }
 
     func complete(messages: [AgentMessage], settings: AISettings, token: String, maxOutputTokens: Int? = nil) async throws -> String {
+        try Task.checkCancellation()
         let key = token.trimmingCharacters(in: .whitespacesAndNewlines)
         if let issue = settings.validationError(token: key) {
             throw AgentError.configuration(issue)
@@ -478,7 +479,16 @@ struct AgentClient {
         return ns.domain == NSURLErrorDomain && ns.code == NSURLErrorTimedOut
     }
 
+    /// True when a request was cancelled (Task cancellation or URLSession cancel).
+    static func isCancellationError(_ error: Error) -> Bool {
+        if error is CancellationError { return true }
+        if let urlError = error as? URLError, urlError.code == .cancelled { return true }
+        let ns = error as NSError
+        return ns.domain == NSURLErrorDomain && ns.code == NSURLErrorCancelled
+    }
+
     private func send(_ request: URLRequest, settings: AISettings) async throws -> Data {
+        try Task.checkCancellation()
         do {
             let (data, response) = try await session.data(for: request)
             guard let http = response as? HTTPURLResponse else {
@@ -491,6 +501,9 @@ struct AgentClient {
         } catch let error as AgentError {
             throw error
         } catch {
+            if Self.isCancellationError(error) || Task.isCancelled {
+                throw CancellationError()
+            }
             if Self.isTimeoutError(error) {
                 let seconds = request.timeoutInterval > 0 ? request.timeoutInterval : session.configuration.timeoutIntervalForRequest
                 throw AgentError.timeout(RequestTimeoutInfo(provider: settings.provider.rawValue, model: settings.trimmedModel, seconds: seconds))

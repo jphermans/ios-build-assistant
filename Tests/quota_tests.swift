@@ -452,6 +452,9 @@ struct QuotaTests {
                     if recorder.scenario == "timeoutProvider", model.contains(":free") {
                         throw URLError(.timedOut)
                     }
+                    if recorder.scenario == "cancelled", model == "z-ai/free-a:free" {
+                        throw URLError(.cancelled)
+                    }
                     if recorder.scenario == "providerFallback", model.contains(":free") {
                         let resetMS = Int((Date().addingTimeInterval(6 * 3600).timeIntervalSince1970 * 1000).rounded())
                         return response(429, [
@@ -574,6 +577,36 @@ struct QuotaTests {
         check(FreeQuotaStore.exhaustion(provider: .openRouter, model: "z-ai/free-a:free", isFree: true)?.kind == .timeout, "first timed-out model stays on temporary cooldown")
         check(FreeQuotaStore.exhaustion(provider: .openRouter, model: "google/free-b:free", isFree: true)?.kind == .timeout, "second timed-out model stays on temporary cooldown")
         check(FreeQuotaStore.providerExhaustion(provider: .openRouter) == nil, "repeated timeouts remain model-level, not provider-wide")
+
+        // T3) User Stop/cancellation: a cancelled request stops immediately without quota switching/failover.
+        FreeQuotaStore.resetAll()
+        FreeModelRouterStore.setEnabled(true)
+        FreeModelRouterStore.setCrossProviderEnabled(true)
+        FreeModelRouterStore.saveRoutes(["z-ai/free-a:free", "google/free-b:free"], for: .openRouter)
+        AITokenStore.save("synthetic-test-key-openrouter", account: AIProviderKind.openRouter.rawValue)
+        AITokenStore.save("synthetic-test-key-google", account: AIProviderKind.google.rawValue)
+        recorder.scenario = "cancelled"
+        recorder.chatRequests = []
+        let stopCancelLog = TestLog()
+        do {
+            _ = try await CodingAgent.generate(
+                request: NewProjectRequest(name: "QuotaTest"),
+                prompt: "Build a tiny test app",
+                settings: modelSettings,
+                token: "synthetic-test-key-openrouter",
+                skills: [],
+                session: mockSession,
+                onOutput: { line in stopCancelLog.append(line) }
+            )
+            check(false, "cancelled request should throw CancellationError")
+        } catch is CancellationError {
+            check(true, "cancelled request throws CancellationError")
+        } catch {
+            check(false, "cancelled request threw unexpected error: \(error)")
+        }
+        check(recorder.chatRequests == ["openrouter:z-ai/free-a:free"], "cancelled request stops immediately without switching to another free or cross-provider model")
+        check(stopCancelLog.contains("Stopped by user"), "cancelled request logs that it was stopped by the user")
+        check(FreeQuotaStore.exhaustion(provider: .openRouter, model: "z-ai/free-a:free", isFree: true) == nil, "cancelled request does not mark a timeout/quota cooldown")
 
         // D) With no router configured, a free model failure discovers the next free model automatically.
         FreeQuotaStore.resetAll()

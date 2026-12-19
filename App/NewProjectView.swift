@@ -63,6 +63,7 @@ extension Notification.Name {
     @State private var adaptations: [ProjectDraft.AdaptationSnapshot] = []
     @State private var revertibleBackup: ProjectEditBackup?
     @State private var confirmCleanProject = false
+    @State private var agentTask: Task<Void, Never>?
     @State private var referenceAnalysisContext: String?
     @State private var referenceAnalysisSummary: String?
     @State private var referenceInspectionError: String?
@@ -1635,6 +1636,17 @@ extension Notification.Name {
                             .help("Elapsed time since the agent started")
                     }
                 }
+                if busy {
+                    Button { stopAgent() } label: {
+                        Label("Stop", systemImage: "stop.fill")
+                            .appFont(.caption2, weight: .semibold)
+                    }
+                    .buttonStyle(.borderless)
+                    .controlSize(.small)
+                    .foregroundStyle(Color(red: 1.0, green: 0.58, blue: 0.50))
+                    .help("Stop the running AI request and cancel automatic model retries/failover")
+                    .accessibilityLabel("Stop AI agent")
+                }
                 Text("\(agentOutput.count) event\(agentOutput.count == 1 ? "" : "s")")
                     .font(.system(size: 9.5 * appFontScale, design: .monospaced))
                     .foregroundStyle(Color.white.opacity(0.42))
@@ -1876,9 +1888,16 @@ extension Notification.Name {
         HStack(spacing: 10) {
             footerStatus
             Spacer(minLength: 10)
-            Button("Cancel") { AppWindows.closeWindow("newProject") }
-                .keyboardShortcut(.cancelAction)
-                .disabled(busy)
+            if busy {
+                Button("Stop") { stopAgent() }
+                    .keyboardShortcut(.cancelAction)
+                    .tint(.red)
+                    .help("Cancel the running AI request and stop automatic model retries/failover. Anything already written is kept; no partial AI edit is applied.")
+                    .accessibilityLabel("Stop")
+            } else {
+                Button("Cancel") { AppWindows.closeWindow("newProject") }
+                    .keyboardShortcut(.cancelAction)
+            }
             if currentStepIndex > 0 {
                 Button("Back") { goBackStep() }
                     .disabled(busy)
@@ -2034,6 +2053,37 @@ extension Notification.Name {
         return path
     }
 
+    private func isStopError(_ error: Error) -> Bool {
+        if error is CancellationError { return true }
+        return AgentClient.isCancellationError(error)
+    }
+
+    private func stopAgent() {
+        guard busy || agentTask != nil else { return }
+        appendAgentOutput("Stop requested — cancelling the in-flight request and stopping model retries/failover…")
+        agentTask?.cancel()
+        agentTask = nil
+        if paidTierContinuation != nil || showingPaidTierAlert || showingPaidTierPicker {
+            showingPaidTierAlert = false
+            showingPaidTierPicker = false
+            resolvePaidTier(nil)
+        }
+        handleAgentStopped(adapt: adaptMode)
+    }
+
+    private func handleAgentStopped(adapt: Bool) {
+        agentTask = nil
+        busy = false
+        activity = nil
+        agentStartedAt = nil
+        if adapt {
+            adaptError = "Stopped by user."
+        } else {
+            errorMessage = "Stopped by user."
+        }
+        appendAgentOutput("Stopped by user — no further models will be tried.")
+    }
+
     private func chooseReferenceApp() {
         let panel = NSOpenPanel()
         panel.message = "Choose an .ipa, .app bundle, .framework or Mach-O binary to inspect read-only"
@@ -2143,6 +2193,8 @@ extension Notification.Name {
     }
 
     private func cleanProjectForFreshStart() {
+        agentTask?.cancel()
+        agentTask = nil
         autosaveTask?.cancel()
         autosaveReady = false
         ProjectDataCleaner.cleanProjectData { line in appendAgentOutput(line) }
@@ -2646,14 +2698,19 @@ extension Notification.Name {
             agentStartedAt = Date()
             activity = "Replacing the app icon of \(adapted.name)…"
             appendAgentOutput("Starting app icon replacement for \(adapted.name)…")
-            Task {
+            agentTask = Task {
                 do {
                     let result = try await Task.detached(priority: .userInitiated) {
                         try ProjectAdapter(project: adapted, log: { line in Task { @MainActor in appendAgentOutput(line) } })
                             .apply(files: [], appIconPNG: iconPNG, versionBump: .minor)
                     }.value
+                    try Task.checkCancellation()
                     finishAdapt(result, project: adapted, iconOnly: true, appliedPrompt: "", appliedIconPNG: iconPNG, appliedIconDescription: trimmedIconDescription, appliedIconVariation: iconPreviewVariation, provider: aiSettings.provider.rawValue, model: aiSettings.trimmedModel)
                 } catch {
+                    if isStopError(error) || Task.isCancelled {
+                        handleAgentStopped(adapt: true)
+                        return
+                    }
                     busy = false
                     activity = nil
                     agentStartedAt = nil
@@ -2699,7 +2756,7 @@ extension Notification.Name {
             appendAgentOutput("The current app icon stays unchanged.")
         }
         activity = "Asking \(settings.provider.rawValue) to adapt \(adapted.name)…"
-        Task {
+        agentTask = Task {
             do {
                 let files = try await CodingAgent.generate(
                     request: request,
@@ -2717,6 +2774,7 @@ extension Notification.Name {
                         appendAgentOutput(line)
                     }
                 )
+                try Task.checkCancellation()
                 activity = "Applying \(files.count) file change\(files.count == 1 ? "" : "s") to \(adapted.name)…"
                 let result = try await Task.detached(priority: .userInitiated) {
                     try ProjectAdapter(project: adapted, log: { line in Task { @MainActor in appendAgentOutput(line) } })
@@ -2725,6 +2783,10 @@ extension Notification.Name {
                 AgentMemoryStore().add(appName: adapted.name, prompt: idea, files: files, provider: settings.provider.rawValue, model: settings.trimmedModel)
                 finishAdapt(result, project: adapted, iconOnly: false, appliedPrompt: idea, appliedIconPNG: iconPNG, appliedIconDescription: iconPNG != nil ? trimmedIconDescription : "", appliedIconVariation: iconPreviewVariation, provider: settings.provider.rawValue, model: settings.trimmedModel)
             } catch {
+                if isStopError(error) || Task.isCancelled {
+                    handleAgentStopped(adapt: true)
+                    return
+                }
                 busy = false
                 activity = nil
                 agentStartedAt = nil
@@ -2735,6 +2797,7 @@ extension Notification.Name {
     }
 
     private func finishAdapt(_ result: AdaptApplyResult, project: AdaptableProject, iconOnly: Bool, appliedPrompt: String, appliedIconPNG: Data?, appliedIconDescription: String, appliedIconVariation: Int, provider: String, model: String) {
+        agentTask = nil
         busy = false
         activity = nil
         agentStartedAt = nil
@@ -2890,7 +2953,7 @@ extension Notification.Name {
             focusedField = nil
             agentOutput = []
             agentStartedAt = Date()
-            Task {
+            agentTask = Task {
                 do {
                     if iconPNG != nil {
                         appendAgentOutput("Using the accepted app icon preview (AppIcon-1024.png).")
@@ -2903,6 +2966,10 @@ extension Notification.Name {
                     }.value
                     finish(.success(created))
                 } catch {
+                    if isStopError(error) || Task.isCancelled {
+                        handleAgentStopped(adapt: false)
+                        return
+                    }
                     appendAgentOutput("Stopped: \(error.localizedDescription)")
                     finish(.failure(error))
                 }
@@ -2931,7 +2998,7 @@ extension Notification.Name {
         }
         activity = "Preparing \(previewName)…"
         focusedField = nil
-        Task {
+        agentTask = Task {
             do {
                 activity = "Asking \(settings.provider.rawValue) to design your app…"
                 let files = try await CodingAgent.generate(
@@ -2950,6 +3017,7 @@ extension Notification.Name {
                         appendAgentOutput(line)
                     }
                 )
+                try Task.checkCancellation()
                 appendAgentOutput("Writing \(files.count) Swift files into the scaffold folders…")
                 activity = "Writing \(files.count) Swift files and generating \(previewName).xcodeproj…"
                 let created = try await Task.detached(priority: .userInitiated) {
@@ -2959,6 +3027,10 @@ extension Notification.Name {
                 appendAgentOutput("XcodeGen created \(created.project.lastPathComponent) · scheme \(created.scheme).")
                 finish(.success(created))
             } catch {
+                if isStopError(error) || Task.isCancelled {
+                    handleAgentStopped(adapt: false)
+                    return
+                }
                 appendAgentOutput("Stopped: \(error.localizedDescription)")
                 finish(.failure(error))
             }
@@ -3048,6 +3120,7 @@ extension Notification.Name {
     }
 
     private func finish(_ outcome: Result<CreatedProject, Error>) {
+        agentTask = nil
         busy = false
         activity = nil
         agentStartedAt = nil

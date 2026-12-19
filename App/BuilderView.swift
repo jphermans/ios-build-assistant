@@ -47,6 +47,7 @@ import AppKit
     @State private var revertibleBackup: ProjectEditBackup?
     @State private var buildErrors: [BuildCompilerError] = []
     @State private var fixingWithAI = false
+    @State private var fixTask: Task<Void, Never>?
     @State private var fixOutput: [String] = []
     @State private var fixStartedAt: Date?
     @State private var fixActivity: String?
@@ -499,6 +500,11 @@ import AppKit
                             Text("Fixing with AI…")
                                 .appFont(.caption, weight: .semibold)
                                 .foregroundStyle(.orange)
+                            Button("Stop") { stopFixWithAI() }
+                                .controlSize(.small)
+                                .tint(.red)
+                                .help("Cancel the running AI fix request and stop automatic model retries/failover")
+                                .accessibilityLabel("Stop Fix with AI")
                         }
                         .help("The AI agent is repairing the compiler errors and streaming its progress in the console below.")
                     }
@@ -607,7 +613,7 @@ import AppKit
             appendFixOutput("  • \(error.locationLabel): \(error.message)")
         }
         appendFixOutput("Provider: \(settings.provider.rawValue) · model: \(settings.trimmedModel)")
-        Task {
+        fixTask = Task {
             do {
                 let loaded = try await Task.detached(priority: .userInitiated) {
                     try ProjectAdapter.load(from: project, log: { line in Task { @MainActor in appendFixOutput(line) } })
@@ -643,6 +649,7 @@ import AppKit
                         appendFixOutput(line)
                     }
                 )
+                try Task.checkCancellation()
                 fixActivity = "Validating and applying \(repaired.count) corrected Swift file\(repaired.count == 1 ? "" : "s")…"
                 let result = try await Task.detached(priority: .userInitiated) {
                     try ProjectAdapter(project: loaded, log: { line in Task { @MainActor in appendFixOutput(line) } })
@@ -656,6 +663,7 @@ import AppKit
                     model: settings.trimmedModel
                 )
                 fixingWithAI = false
+                fixTask = nil
                 fixActivity = nil
                 fixStartedAt = nil
                 appendFixOutput("AI fix applied: \(result.summary). Existing features and architecture were kept.")
@@ -669,13 +677,32 @@ import AppKit
                 }
             } catch {
                 fixingWithAI = false
+                fixTask = nil
                 fixActivity = nil
                 fixStartedAt = nil
+                if error is CancellationError || Task.isCancelled || AgentClient.isCancellationError(error) {
+                    fixError = "Stopped by user."
+                    status = "AI fix stopped by user."
+                    appendFixOutput("Stopped by user — no further models tried; corrected files were not applied.")
+                    return
+                }
                 fixError = error.localizedDescription
                 status = "AI fix failed — \(error.localizedDescription)"
                 appendFixOutput("Fix failed: \(error.localizedDescription)")
             }
         }
+    }
+
+    private func stopFixWithAI() {
+        guard fixingWithAI || fixTask != nil else { return }
+        appendFixOutput("Stop requested — cancelling the in-flight AI fix request and stopping model retries/failover…")
+        fixTask?.cancel()
+        fixTask = nil
+        fixingWithAI = false
+        fixActivity = nil
+        fixStartedAt = nil
+        fixError = "Stopped by user."
+        status = "AI fix stopped by user."
     }
 
     private func revertAIFix() {

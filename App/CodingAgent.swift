@@ -72,6 +72,12 @@ enum CodingAgent {
     private static let maxTotalBytes = 200_000
     private static let maxModelsPerFallbackProvider = 3
 
+    private static func isCancellation(_ error: Error) -> Bool {
+        if error is CancellationError { return true }
+        if Task.isCancelled { return true }
+        return AgentClient.isCancellationError(error)
+    }
+
     private struct AgentRoute {
         let provider: AIProviderKind
         let model: String
@@ -105,6 +111,7 @@ enum CodingAgent {
         let skillStrippedPrompt = skillsStore.promptByStrippingInvocations(from: trimmedPrompt, skills: skills ?? allSkills)
         let effectivePrompt = MCPStore.strippingMentions(from: skillStrippedPrompt)
         let minimumPrompt = adaptContext == nil ? 6 : 4
+        try Task.checkCancellation()
         guard effectivePrompt.count >= minimumPrompt else {
             throw AgentError.invalidPrompt(adaptContext == nil
                 ? "Describe the app you want in a sentence or two (or add a description after any /skill-name or @mcp:server-id)."
@@ -138,6 +145,7 @@ enum CodingAgent {
         if let helper = helperRoute, adaptContext == nil, repairContext == nil {
             await onOutput?("Routing: <plan> via Fast Helper (\(helper.provider.rawValue)/\(helper.model))")
             helperPlanText = await generatePlanWithHelper(helper: helper, request: request, appName: appName, prompt: effectivePrompt, adaptContext: adaptContext, skills: activeSkills, memoryNotes: memoryNotes, session: session, onOutput: onOutput)
+            if Task.isCancelled { throw CancellationError() }
             if let plan = helperPlanText {
                 await onOutput?("Fast Helper plan ready (\(plan.split(whereSeparator: { $0.isNewline }).count) lines).")
             } else {
@@ -146,6 +154,7 @@ enum CodingAgent {
         } else if settings.helperProvider != nil, adaptContext == nil, repairContext == nil {
             await onOutput?("Fast Helper model skipped: \(helperResolution.reason ?? "unavailable") — falling back to the primary model for planning.")
         }
+        if Task.isCancelled { throw CancellationError() }
         let helperPlanSection = helperPlanText.map { "\n\nPlanning outline from the Fast Helper model (follow it where sensible):\n\($0)" } ?? ""
         let referenceText = (referenceAnalysisContext ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
         var referenceSection = ""
@@ -179,6 +188,7 @@ enum CodingAgent {
                     await onOutput?("Fast Helper completed the small edit — \(helperFiles.count) Swift file\(helperFiles.count == 1 ? "" : "s") validated.")
                     return helperFiles
                 }
+                if Task.isCancelled { throw CancellationError() }
                 await onOutput?("Routing: Small edit fallback via Primary (\(primaryKey))")
             } else if settings.helperProvider != nil, editClassification?.isSmall == true, !settings.usesHelperForSmallEdits {
                 await onOutput?("Routing: Small edit via Primary (\(primaryKey)) — helper routing for small edits is turned off.")
@@ -195,6 +205,7 @@ enum CodingAgent {
                     await onOutput?("Fast Helper completed the single-file repair — \(helperFiles.count) Swift file\(helperFiles.count == 1 ? "" : "s") validated.")
                     return helperFiles
                 }
+                if Task.isCancelled { throw CancellationError() }
                 await onOutput?("Routing: Single-file repair fallback via Primary (\(primaryKey))")
             } else {
                 await onOutput?("Routing: \(singleFileRepair ? "Single-file" : "Multi-file") repair via Primary (\(primaryKey))")
@@ -415,6 +426,7 @@ enum CodingAgent {
         }
 
         outer: while true {
+            try Task.checkCancellation()
             let currentModel = activeSettings.trimmedModel
             let currentLabel = "\(activeSettings.provider.rawValue) · \(currentModel)"
             visited.insert(routeKey(provider: activeSettings.provider, model: currentModel))
@@ -428,6 +440,10 @@ enum CodingAgent {
                 do {
                     raw = try await client.complete(messages: messages, settings: activeSettings, token: activeToken)
                 } catch {
+                    if isCancellation(error) {
+                        await onOutput?("Stopped by user — cancelling the in-flight request and stopping retries.")
+                        throw CancellationError()
+                    }
                     lastFailure = error.localizedDescription
                     await onOutput?("Request failed: \(lastFailure)")
                     let timeoutInfo = (error as? AgentError)?.timeoutInfo
@@ -470,6 +486,7 @@ enum CodingAgent {
                     }
                     throw error
                 }
+                try Task.checkCancellation()
                 let elapsed = Date().timeIntervalSince(started)
                 let sizeKB = Double(raw.utf8.count) / 1024.0
                 await onOutput?(String(format: "Model responded — %.1f KB in %.1fs. Parsing and validating files…", sizeKB, elapsed))
@@ -492,7 +509,9 @@ enum CodingAgent {
                         await onOutput?("Swift syntax check failed — sending the error back to the model for repair.")
                         if let helper = helperRoute {
                             await onOutput?("Routing: swiftc -parse repair via Fast Helper (\(helper.provider.rawValue)/\(helper.model))")
-                            if let repaired = await repairSyntaxWithHelper(helper: helper, files: files, issue: syntaxIssue, appName: appName, session: session, onOutput: onOutput) {
+                            let repairedResult = await repairSyntaxWithHelper(helper: helper, files: files, issue: syntaxIssue, appName: appName, session: session, onOutput: onOutput)
+                            if Task.isCancelled { throw CancellationError() }
+                            if let repaired = repairedResult {
                                 files = repaired
                                 if let remaining = await swiftSyntaxIssue(for: files) {
                                     await onOutput?("Swift syntax check still failing after Fast Helper repair: \(remaining)")
@@ -835,6 +854,10 @@ enum CodingAgent {
             }
             return files
         } catch {
+            if isCancellation(error) || Task.isCancelled {
+                await onOutput?("Stopped by user — Fast Helper request cancelled.")
+                return nil
+            }
             let message = error.localizedDescription
             await onOutput?("Fast Helper request failed: \(message)")
             let exhausted = FreeQuotaStore.recordFailure(error, provider: helper.provider, model: helper.model, isFreeModel: helper.isFree)
@@ -889,6 +912,10 @@ enum CodingAgent {
             let lines = plan.prefix(8).map { "- \($0)" }.joined(separator: "\n")
             return "<plan>\n\(lines)\n</plan>"
         } catch {
+            if isCancellation(error) || Task.isCancelled {
+                await onOutput?("Stopped by user — Fast Helper request cancelled.")
+                return nil
+            }
             let message = error.localizedDescription
             await onOutput?("Fast Helper request failed: \(message)")
             let exhausted = FreeQuotaStore.recordFailure(error, provider: helper.provider, model: helper.model, isFreeModel: helper.isFree)
@@ -945,6 +972,10 @@ enum CodingAgent {
             FreeQuotaStore.recordSuccess(provider: helper.provider, model: helper.model, isFreeModel: helper.isFree)
             return merged
         } catch {
+            if isCancellation(error) || Task.isCancelled {
+                await onOutput?("Stopped by user — Fast Helper syntax repair cancelled.")
+                return nil
+            }
             let message = error.localizedDescription
             await onOutput?("Fast Helper syntax repair failed: \(message)")
             let exhausted = FreeQuotaStore.recordFailure(error, provider: helper.provider, model: helper.model, isFreeModel: helper.isFree)
