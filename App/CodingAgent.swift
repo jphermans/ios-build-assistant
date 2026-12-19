@@ -90,6 +90,7 @@ enum CodingAgent {
         token: String,
         skills: [AgentSkill]? = nil,
         session: URLSession? = nil,
+        referenceAnalysisContext: String? = nil,
         memoryNotes: String = "",
         projectMemory: [AgentMemoryEntry] = [],
         adaptContext: ProjectAdaptContext? = nil,
@@ -146,7 +147,13 @@ enum CodingAgent {
             await onOutput?("Fast Helper model skipped: \(helperResolution.reason ?? "unavailable") — falling back to the primary model for planning.")
         }
         let helperPlanSection = helperPlanText.map { "\n\nPlanning outline from the Fast Helper model (follow it where sensible):\n\($0)" } ?? ""
-        let systemMessage: AgentMessage
+        let referenceText = (referenceAnalysisContext ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        var referenceSection = ""
+        if !referenceText.isEmpty {
+            referenceSection = "\n\n=== REFERENCE BINARY ANALYSIS — FUNCTIONAL REFERENCE ONLY ===\nUse the analyzed reference architecture, screens, data models and API structure as a functional reference to build a clean, original iOS 18 SwiftUI app using @Observable, NavigationStack and iPhone Duo adaptive layout. Do not copy protected assets, branding, credentials or literal source code from the reference; write fresh code that fits the requested app.\n\(referenceText)"
+            await onOutput?("Reference app analysis: \(referenceText.count) characters included in the prompt as architectural reference context.")
+        }
+        var systemMessage: AgentMessage
         let userMessage: AgentMessage
         if let adaptContext {
             systemMessage = AgentMessage(role: .system, content: adaptSystemPrompt(for: request, context: adaptContext, mcpContext: mcpContext, skills: activeSkills, memoryNotes: memoryNotes, projectMemory: projectMemory, repair: repairContext))
@@ -160,6 +167,9 @@ enum CodingAgent {
         } else {
             systemMessage = AgentMessage(role: .system, content: systemPrompt(for: request, mcpContext: mcpContext, skills: activeSkills, memoryNotes: memoryNotes, projectMemory: projectMemory))
             userMessage = AgentMessage(role: .user, content: "App idea:\n\(effectivePrompt)\(helperPlanSection)")
+        }
+        if !referenceSection.isEmpty {
+            systemMessage = AgentMessage(role: .system, content: systemMessage.content + referenceSection)
         }
         if isEdit {
             let primaryKey = "\(settings.provider.rawValue)/\(settings.trimmedModel)"
@@ -714,6 +724,7 @@ enum CodingAgent {
         adaptContext: ProjectAdaptContext,
         skills: [AgentSkill]? = nil,
         session: URLSession? = nil,
+        referenceAnalysisContext: String? = nil,
         memoryNotes: String = "",
         projectMemory: [AgentMemoryEntry] = [],
         paidTierConsent: (@MainActor (PaidTierPrompt) async -> PaidTierOption?)? = nil,
@@ -726,6 +737,7 @@ enum CodingAgent {
             token: token,
             skills: skills,
             session: session,
+            referenceAnalysisContext: referenceAnalysisContext,
             memoryNotes: memoryNotes,
             projectMemory: projectMemory,
             adaptContext: adaptContext,
@@ -747,6 +759,7 @@ enum CodingAgent {
         token: String,
         skills: [AgentSkill]? = nil,
         session: URLSession? = nil,
+        referenceAnalysisContext: String? = nil,
         memoryNotes: String = "",
         projectMemory: [AgentMemoryEntry] = [],
         paidTierConsent: (@MainActor (PaidTierPrompt) async -> PaidTierOption?)? = nil,
@@ -775,6 +788,7 @@ enum CodingAgent {
             token: token,
             skills: skills,
             session: session,
+            referenceAnalysisContext: referenceAnalysisContext,
             memoryNotes: memoryNotes,
             projectMemory: projectMemory,
             adaptContext: adaptContext,

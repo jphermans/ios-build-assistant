@@ -543,7 +543,7 @@ struct QuotaTests {
         check(timeoutLog.contains("switching from OpenRouter · z-ai/free-a:free to OpenRouter · google/free-b:free"), "switch to the next free model after timeout is logged")
         let timeoutCooldown = FreeQuotaStore.exhaustion(provider: .openRouter, model: "z-ai/free-a:free", isFree: true)
         check(timeoutCooldown?.kind == .timeout && timeoutCooldown?.scope == .model, "timed-out free model gets a temporary model-level cooldown")
-        check(timeoutCooldown.map { abs($0.until.timeIntervalSinceNow - 300) < 5 } ?? false, "timeout cooldown is about 5 minutes")
+        check(timeoutCooldown.map { abs($0.until.timeIntervalSince($0.detectedAt) - 300) < 1 } ?? false, "timeout cooldown is about 5 minutes")
         check(FreeQuotaStore.providerExhaustion(provider: .openRouter) == nil, "timeout does not exhaust the whole OpenRouter free pool")
 
         // T2) Timeout on every same-provider free model rolls over to cross-provider free fallback (Google Gemini).
@@ -1923,6 +1923,148 @@ struct QuotaTests {
             check(helperTimeoutLog.contains("Timeout from Groq/\(helperModel) — marking 5m cooldown and falling back to the primary model…"), "Fast Helper timeout is logged clearly in Live agent output")
             check(helperTimeoutLog.contains("Routing: Small edit fallback via Primary (Groq/\(primaryModel))"), "Fast Helper timeout falls back to Primary routing")
             check(FreeQuotaStore.exhaustion(provider: .groq, model: helperModel, isFree: true)?.kind == .timeout, "Fast Helper timeout records a temporary model cooldown")
+        }
+
+        // CodingAgent injects the reference binary analysis into the system prompt with clean-room instructions.
+        do {
+            let wasRouterEnabled = FreeModelRouterStore.isEnabled
+            FreeModelRouterStore.setEnabled(false)
+            FreeQuotaStore.resetAll()
+            defer { FreeModelRouterStore.setEnabled(wasRouterEnabled); FreeQuotaStore.resetAll() }
+            let refFiles = """
+            ===FILE: App/ContentView.swift===
+            import SwiftUI
+            struct ContentView: View { var body: some View { Text("Ref test") } }
+            ===END FILE===
+            ===FILE: Models/Item.swift===
+            import Foundation
+            struct Item { let id: Int }
+            ===END FILE===
+            ===FILE: Views/ItemView.swift===
+            import SwiftUI
+            struct ItemView: View { var body: some View { Text("Item") } }
+            ===END FILE===
+            ===FILE: Store/ItemStore.swift===
+            import Foundation
+            import Observation
+            @Observable final class ItemStore { var items: [Item] = [] }
+            ===END FILE===
+            """
+            var capturedMessages: [String] = []
+            let refConfig = URLSessionConfiguration.ephemeral
+            refConfig.protocolClasses = [MockURLProtocol.self]
+            let refSession = URLSession(configuration: refConfig)
+            MockURLProtocol.handler = { request in
+                let json = (try? JSONSerialization.jsonObject(with: MockURLProtocol.body(of: request) ?? Data())) as? [String: Any] ?? [:]
+                capturedMessages = (json["messages"] as? [[String: Any]] ?? []).compactMap { $0["content"] as? String }
+                let responseBody = try! JSONSerialization.data(withJSONObject: ["choices": [["message": ["role": "assistant", "content": refFiles]]]])
+                let response = HTTPURLResponse(url: request.url!, statusCode: 200, httpVersion: nil, headerFields: ["Content-Type": "application/json"])!
+                return (response, responseBody)
+            }
+            let refLog = TestLog()
+            let refOutput = try await CodingAgent.generate(
+                request: NewProjectRequest(name: "RefTest"),
+                prompt: "Build a small original notes app",
+                settings: AISettings(provider: .deepSeek, baseURL: AIProviderKind.deepSeek.defaultBaseURL, model: "deepseek-flash"),
+                token: "synthetic-deepseek-key",
+                skills: [],
+                session: refSession,
+                referenceAnalysisContext: "=== REFERENCE BINARY ANALYSIS ===\nBundle ID: com.example.Reference\nViews: LoginView",
+                onOutput: { line in refLog.append(line) }
+            )
+            check(refOutput.count == 4, "reference-analysis generation returns files")
+            let systemText = capturedMessages.joined(separator: "\n---\n")
+            check(systemText.contains("=== REFERENCE BINARY ANALYSIS — FUNCTIONAL REFERENCE ONLY ===") && systemText.contains("Bundle ID: com.example.Reference"), "reference analysis block is injected into the prompt")
+            check(systemText.contains("@Observable, NavigationStack and iPhone Duo") && systemText.contains("Do not copy protected assets"), "reference prompt includes clean-room and iOS 18 SwiftUI instructions")
+            check(refLog.contains("Reference app analysis:") && refLog.contains("characters included in the prompt"), "reference analysis injection is logged in Live agent output")
+        }
+
+        // BinaryInspector reference context, bundle analysis, link/Swift demangle and FairPlay detection.
+        do {
+            let sample = BinaryInspectionReport(
+                inputKind: .appBundle,
+                inputPath: "/tmp/RefDemo.app",
+                appName: "RefDemo",
+                bundleID: "com.example.RefDemo",
+                displayName: "Ref Demo",
+                version: "1.2.3",
+                build: "7",
+                minimumOSVersion: "18.0",
+                appTransportSecurity: "NSAllowsArbitraryLoads=true",
+                privacyUsageDescriptions: ["NSCameraUsageDescription"],
+                urlSchemes: ["refdemo"],
+                embeddedFrameworks: ["Firebase"],
+                linkedLibraries: ["/usr/lib/libSystem.B.dylib", "@rpath/Firebase.framework/Firebase"],
+                thirdPartyLibraries: ["@rpath/Firebase.framework/Firebase"],
+                cryptid: 0,
+                exportedSymbols: ["RefDemo.AccountStore", "RefDemo.LoginView.body.getter"],
+                urls: ["https://api.example.com/v1"],
+                apiPaths: ["/api/v1/login"],
+                jsonKeys: ["accessToken", "refreshToken"],
+                viewNames: ["LoginView", "Main.storyboard"],
+                errorMessages: ["Login failed: invalid password"],
+                notes: []
+            )
+            let fullContext = sample.formattedContext()
+            check(fullContext.hasPrefix("=== REFERENCE BINARY ANALYSIS ==="), "formattedContext starts with the REFERENCE BINARY ANALYSIS header")
+            check(fullContext.contains("Bundle ID: com.example.RefDemo") && fullContext.contains("FairPlay DRM: not encrypted (cryptid 0)"), "formattedContext includes bundle ID and FairPlay status")
+            check(fullContext.contains("Third-party linked libraries (1)") && fullContext.contains("API paths (1)") && fullContext.contains("/api/v1/login"), "formattedContext includes linked libraries and API paths")
+            check(fullContext.contains("Views / storyboards (2)") && fullContext.contains("LoginView"), "formattedContext includes detected views")
+            check(fullContext.count <= 7000, "formattedContext default budget stays within 7000 characters")
+            let tight = sample.formattedContext(maxCharacters: 220)
+            check(tight.count <= 220, "formattedContext enforces a strict maxCharacters limit")
+            check(tight.hasPrefix("=== REFERENCE BINARY ANALYSIS ==="), "formattedContext keeps the header even when truncated")
+            let tiny = sample.formattedContext(maxCharacters: 40)
+            check(tiny.count <= 40, "formattedContext enforces very small limits")
+        }
+
+        do {
+            // Build a tiny .app bundle around /usr/bin/true and inspect it with the real Apple CLI tools.
+            let fm = FileManager.default
+            let scratch = fm.temporaryDirectory.appendingPathComponent("binary-inspector-test-\(UUID().uuidString)", isDirectory: true)
+            try fm.createDirectory(at: scratch, withIntermediateDirectories: true)
+            defer { try? fm.removeItem(at: scratch) }
+            let app = scratch.appendingPathComponent("RefDemo.app", isDirectory: true)
+            try fm.createDirectory(at: app, withIntermediateDirectories: true)
+            let binarySource = fm.fileExists(atPath: "/usr/bin/true") ? "/usr/bin/true" : "/bin/ls"
+            let binaryDest = app.appendingPathComponent("RefDemo")
+            try fm.copyItem(atPath: binarySource, toPath: binaryDest.path)
+            try fm.setAttributes([.posixPermissions: 0o755], ofItemAtPath: binaryDest.path)
+            let infoPlist: [String: Any] = [
+                "CFBundleIdentifier": "com.example.RefDemo",
+                "CFBundleDisplayName": "Ref Demo",
+                "CFBundleName": "RefDemo",
+                "CFBundleExecutable": "RefDemo",
+                "CFBundleShortVersionString": "1.2.3",
+                "CFBundleVersion": "7",
+                "MinimumOSVersion": "18.0",
+                "NSAppTransportSecurity": ["NSAllowsArbitraryLoads": true],
+                "NSCameraUsageDescription": "Camera is used to scan codes in the reference demo.",
+                "CFBundleURLTypes": [["CFBundleURLSchemes": ["refdemo"]]],
+            ]
+            let plistData = try PropertyListSerialization.data(fromPropertyList: infoPlist, format: .xml, options: 0)
+            try plistData.write(to: app.appendingPathComponent("Info.plist"))
+            let linkedFrameworks = app.appendingPathComponent("Frameworks", isDirectory: true)
+            try fm.createDirectory(at: linkedFrameworks.appendingPathComponent("FakeSDK.framework", isDirectory: true), withIntermediateDirectories: true)
+            let inspectorLog = TestLog()
+            let report = try await BinaryInspector(log: { line in inspectorLog.append(line) }).inspect(url: app)
+            check(report.inputKind == .appBundle && report.appName == "RefDemo" && report.bundleID == "com.example.RefDemo", "BinaryInspector reads Info.plist name and bundle ID from a .app bundle")
+            check(report.version == "1.2.3" && report.build == "7" && report.minimumOSVersion == "18.0", "BinaryInspector reads version, build and minimum OS from Info.plist")
+            check(report.privacyUsageDescriptions.contains("NSCameraUsageDescription") && report.urlSchemes == ["refdemo"], "BinaryInspector reads privacy usage descriptions and URL schemes")
+            check(report.appTransportSecurity?.contains("NSAllowsArbitraryLoads=true") == true, "BinaryInspector summarizes App Transport Security from Info.plist")
+            check(report.embeddedFrameworks == ["FakeSDK"], "BinaryInspector lists embedded Frameworks/*.framework bundles")
+            check(report.cryptid == 0 && !report.isFairPlayEncrypted, "BinaryInspector FairPlay check reports cryptid 0 for an unencrypted local build")
+            check(!report.linkedLibraries.isEmpty, "BinaryInspector lists linked libraries via otool -L")
+            check(inspectorLog.contains("Reading Info.plist…") && inspectorLog.contains("Checking FairPlay encryption…") && inspectorLog.contains("Running otool -L") && inspectorLog.contains("Running nm") && inspectorLog.contains("Running strings"), "BinaryInspector streams step logs to the live console callback")
+            check(report.formattedContext(maxCharacters: 2500).contains("Bundle ID: com.example.RefDemo"), "BinaryInspector report formats a compact reference context")
+            check(BinaryInspector.parseCryptid(fromLoadCommands: "Load command 1\n      cmd LC_ENCRYPTION_INFO_64\n    cryptid 1\n    cryptoff 16384\n") == 1, "parseCryptid detects cryptid 1 (FairPlay encrypted)")
+            check(BinaryInspector.parseCryptid(fromLoadCommands: "Load command 1\n      cmd LC_ENCRYPTION_INFO_64\n    cryptid 0\n    cryptoff 0\n") == 0, "parseCryptid detects cryptid 0 (unencrypted)")
+            do {
+                _ = try await BinaryInspector().inspect(url: app.appendingPathComponent("missing-binary"))
+                check(false, "missing binary should fail inspection")
+            } catch {
+                check(!error.localizedDescription.isEmpty, "missing reference input fails with a clear error")
+            }
         }
 
         // Five new free-tier-capable providers: metadata, base URLs, token accounts, free routing and live model catalogs.

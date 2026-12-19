@@ -63,6 +63,10 @@ extension Notification.Name {
     @State private var adaptations: [ProjectDraft.AdaptationSnapshot] = []
     @State private var revertibleBackup: ProjectEditBackup?
     @State private var confirmCleanProject = false
+    @State private var referenceAnalysisContext: String?
+    @State private var referenceAnalysisSummary: String?
+    @State private var referenceInspectionError: String?
+    @State private var inspectingReference = false
     @State private var useDeveloperIdentityInAbout = false
     @State private var developerIdentityName = ""
     @State private var developerIdentityHasLogo = false
@@ -699,6 +703,51 @@ extension Notification.Name {
                     Spacer(minLength: 4)
                     Button("Manage MCP…") { AppWindows.showSettings(tab: .mcp) }
                         .controlSize(.small)
+                }
+                if !adaptMode {
+                    Divider().opacity(0.6).padding(.vertical, 1)
+                    VStack(alignment: .leading, spacing: 6) {
+                        HStack(spacing: 8) {
+                            Image(systemName: "doc.viewfinder")
+                                .appFont(.caption2, weight: .semibold)
+                                .foregroundStyle(.secondary)
+                            Text("Reference app (optional)").appFont(.caption, weight: .semibold)
+                            Spacer(minLength: 4)
+                            Button { chooseReferenceApp() } label: {
+                                Label("Inspect Reference App (.app / .ipa)…", systemImage: "doc.viewfinder")
+                            }
+                            .controlSize(.small)
+                            .disabled(busy || inspectingReference)
+                            .help("Inspect an .ipa, .app bundle, .framework or Mach-O binary read-only: Info.plist, FairPlay check, linked libraries, symbols, endpoints and views are added to the AI prompt as architectural reference context.")
+                        }
+                        if inspectingReference {
+                            HStack(spacing: 6) {
+                                ProgressView().controlSize(.small)
+                                Text("Inspecting reference app — see Agent output…").appFont(.caption).foregroundStyle(.secondary)
+                            }
+                        } else if let summary = referenceAnalysisSummary {
+                            HStack(spacing: 6) {
+                                Image(systemName: "checkmark.circle.fill").foregroundStyle(.green).appFont(.caption)
+                                Text(summary).appFont(.caption).foregroundStyle(.secondary).lineLimit(2).fixedSize(horizontal: false, vertical: true)
+                                Spacer(minLength: 4)
+                                Button("Clear") { clearReferenceAnalysis() }
+                                    .controlSize(.small)
+                                    .disabled(busy)
+                                    .help("Remove the reference app analysis from the prompt")
+                            }
+                        } else {
+                            Text("Optional: inspect an existing .ipa, .app, .framework or Mach-O binary. Only an unencrypted (simulator, ad-hoc or local) build can be inspected; the compact analysis (Info.plist, libraries, symbols, endpoints, views) is used as a functional reference — never to copy assets or code.")
+                                .appFont(.caption)
+                                .foregroundStyle(.secondary)
+                                .fixedSize(horizontal: false, vertical: true)
+                        }
+                        if let referenceInspectionError {
+                            Label(referenceInspectionError, systemImage: "exclamationmark.triangle.fill")
+                                .appFont(.caption)
+                                .foregroundStyle(.orange)
+                                .fixedSize(horizontal: false, vertical: true)
+                        }
+                    }
                 }
             }
         }
@@ -1979,6 +2028,56 @@ extension Notification.Name {
         return path
     }
 
+    private func chooseReferenceApp() {
+        let panel = NSOpenPanel()
+        panel.message = "Choose an .ipa, .app bundle, .framework or Mach-O binary to inspect read-only"
+        panel.prompt = "Inspect"
+        panel.canChooseFiles = true
+        panel.canChooseDirectories = true
+        panel.allowsMultipleSelection = false
+        panel.treatsFilePackagesAsDirectories = false
+        if panel.runModal() == .OK, let url = panel.url {
+            inspectReferenceApp(url: url)
+        }
+    }
+
+    private func inspectReferenceApp(url: URL) {
+        inspectingReference = true
+        referenceInspectionError = nil
+        appendAgentOutput("Inspecting reference app: \(url.lastPathComponent)…")
+        Task {
+            let inspector = BinaryInspector(log: { line in
+                Task { @MainActor in appendAgentOutput(line) }
+            })
+            do {
+                let report = try await inspector.inspect(url: url)
+                await MainActor.run {
+                    referenceAnalysisContext = report.formattedContext(maxCharacters: 7000)
+                    referenceAnalysisSummary = "\(report.appName) · \(report.bundleID) · \(report.inputKind.rawValue)"
+                    referenceInspectionError = nil
+                    inspectingReference = false
+                    appendAgentOutput("Reference ready: \(report.appName) (\(report.bundleID)) — \(report.linkedLibraries.count) linked libraries, \(report.exportedSymbols.count) symbols, \(report.urls.count) URLs, \(report.apiPaths.count) API paths. Context: \(referenceAnalysisContext?.count ?? 0) characters.")
+                }
+            } catch {
+                await MainActor.run {
+                    referenceInspectionError = error.localizedDescription
+                    referenceAnalysisContext = nil
+                    referenceAnalysisSummary = nil
+                    inspectingReference = false
+                    appendAgentOutput("Reference inspection stopped: \(error.localizedDescription)")
+                }
+            }
+        }
+    }
+
+    private func clearReferenceAnalysis() {
+        referenceAnalysisContext = nil
+        referenceAnalysisSummary = nil
+        referenceInspectionError = nil
+        inspectingReference = false
+        appendAgentOutput("Reference app analysis cleared.")
+    }
+
     private func chooseDestination() {
         let panel = NSOpenPanel()
         panel.message = "Choose where to create the project folder"
@@ -2066,6 +2165,10 @@ extension Notification.Name {
         iconPreviewError = nil
         iconGenerating = false
         useDeveloperIdentityInAbout = false
+        referenceAnalysisContext = nil
+        referenceAnalysisSummary = nil
+        referenceInspectionError = nil
+        inspectingReference = false
         agentOutput = []
         activity = nil
         agentStartedAt = nil
@@ -2597,6 +2700,7 @@ extension Notification.Name {
                     settings: settings,
                     token: key,
                     skills: active,
+                    referenceAnalysisContext: referenceAnalysisContext,
                     memoryNotes: AgentMemoryStore.notes,
                     projectMemory: AgentMemoryStore().load(),
                     adaptContext: adapted.adaptContext,
@@ -2830,6 +2934,7 @@ extension Notification.Name {
                     settings: settings,
                     token: key,
                     skills: active,
+                    referenceAnalysisContext: referenceAnalysisContext,
                     memoryNotes: AgentMemoryStore.notes,
                     projectMemory: AgentMemoryStore().load(),
                     paidTierConsent: { prompt in
