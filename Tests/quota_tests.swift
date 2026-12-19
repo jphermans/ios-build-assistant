@@ -1014,7 +1014,7 @@ struct QuotaTests {
             let minimalDraft = ProjectDraft(name: "", organization: "com.example", minimum: "18.0", devices: .phone, destinationPath: "/tmp")
             let minimalData = try minimalDraft.encoded()
             let minimalDecoded = try ProjectDraft.decode(minimalData)
-            check(minimalDecoded == minimalDraft && minimalDecoded.iconPreviewPNG == nil, "minimal project draft round-trips without icon preview")
+            check(minimalDecoded == minimalDraft && minimalDecoded.iconPreviewPNG == nil && minimalDecoded.developerName == nil && minimalDecoded.developerLogoPNG == nil, "minimal project draft round-trips without icon preview or developer identity")
             check(ProjectDraft.fileName(for: "Game2048") == "Game2048.iosproject", "draft file name uses the app name and .iosproject extension")
             check(ProjectDraft.baseName(for: "Game2048") == "Game2048" && ProjectDraft.fileName(for: "") == "MyApp.iosproject" && ProjectDraft.fileName(for: "My App/1") == "My-App-1.iosproject", "draft file names are sanitized")
             let futureDraft = encodedText.replacingOccurrences(of: "\"schemaVersion\" : 1", with: "\"schemaVersion\" : 99")
@@ -1046,6 +1046,57 @@ struct QuotaTests {
             }
         } catch {
             check(false, "project draft test failed: \(error)")
+        }
+
+        // Developer identity: name in UserDefaults, logo PNG in Application Support, both in drafts.
+        let developerRoot = FileManager.default.temporaryDirectory.appendingPathComponent("ios-builder-developer-\(UUID().uuidString)", isDirectory: true)
+        let developerSuite = "ios-builder-developer-defaults-\(UUID().uuidString)"
+        let developerDefaults = UserDefaults(suiteName: developerSuite)!
+        defer {
+            developerDefaults.removePersistentDomain(forName: developerSuite)
+            try? FileManager.default.removeItem(at: developerRoot)
+        }
+        let developerStore = DeveloperIdentityStore(rootDirectory: developerRoot, defaults: developerDefaults)
+        check(developerStore.loadName().isEmpty && developerStore.loadLogoPNG() == nil, "developer identity starts empty")
+        developerStore.saveName("JPHsystems Studio")
+        check(developerStore.loadName() == "JPHsystems Studio", "developer name persists in preferences")
+        if let logoSource = QuotaTests.makeTestPNG(width: 1400, height: 700, transparent: true) {
+            do {
+                let savedLogo = try developerStore.setLogo(data: logoSource)
+                check(savedLogo.prefix(8) == Data([0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A]), "developer logo is normalized to PNG")
+                check(developerStore.logoFileURL.path.hasPrefix(developerRoot.path) && developerStore.logoFileURL.lastPathComponent == "DeveloperLogo.png" && developerStore.developerDirectory.lastPathComponent == "Developer", "developer logo is stored in Application Support/Developer")
+                check(developerStore.loadLogoPNG() == savedLogo, "developer logo is readable from Application Support")
+                let reopenedStore = DeveloperIdentityStore(rootDirectory: developerRoot, defaults: developerDefaults)
+                check(reopenedStore.loadIdentity() == DeveloperIdentity(name: "JPHsystems Studio", logoPNG: savedLogo), "developer name and logo persist across store instances")
+                let domain = developerDefaults.persistentDomain(forName: developerSuite) ?? [:]
+                check(!domain.values.contains(where: { ($0 as? Data) == savedLogo }) && developerDefaults.data(forKey: "developerLogoPNG") == nil, "developer logo image is not stored in UserDefaults")
+                if let source = CGImageSourceCreateWithData(savedLogo as CFData, nil), let image = CGImageSourceCreateImageAtIndex(source, 0, nil) {
+                    check(image.width == 1024 && image.height == 512, "developer logo is scaled to at most 1024 px on its longest side")
+                } else {
+                    check(false, "normalized developer logo could not be decoded")
+                }
+                let devDraft = ProjectDraft(name: "DevApp", organization: "com.example", minimum: "18.0", devices: .phone, destinationPath: "/tmp", developerName: "JPHsystems Studio", developerLogoPNG: savedLogo)
+                let devDecoded = try ProjectDraft.decode(devDraft.encoded())
+                check(devDecoded.developerName == "JPHsystems Studio" && devDecoded.developerLogoPNG == savedLogo, "project draft includes developer name and logo snapshot")
+                developerStore.removeLogo()
+                check(developerStore.loadLogoPNG() == nil && !FileManager.default.fileExists(atPath: developerStore.logoFileURL.path), "removing developer logo deletes the stored image")
+            } catch {
+                check(false, "developer identity test failed: \(error)")
+            }
+        } else {
+            check(false, "could not build a test image for the developer logo test")
+        }
+        do {
+            try developerStore.setLogo(data: Data("not an image".utf8))
+            check(false, "invalid developer logo should be rejected")
+        } catch {
+            check(error.localizedDescription.contains("not a valid PNG or JPG"), "invalid developer logo is rejected with a clear message")
+        }
+        do {
+            try developerStore.setLogo(data: Data(repeating: 0x41, count: DeveloperIdentityStore.maxInputBytes + 1))
+            check(false, "oversized developer logo should be rejected")
+        } catch {
+            check(error.localizedDescription.contains("too large"), "oversized developer logo is rejected with a clear message")
         }
 
         // Saved app icon library: Use icon stores the PNG + metadata for later reuse without regenerating.

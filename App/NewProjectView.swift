@@ -28,6 +28,7 @@ extension Notification.Name {
     @State private var aiKey = ""
     @State private var activity: String?
     @State private var agentOutput: [String] = []
+    @State private var agentOutputExpanded = false
     @State private var agentStartedAt: Date?
     @State private var iconDescription = ""
     @State private var generateIcon = false
@@ -247,6 +248,12 @@ extension Notification.Name {
         .onReceive(NotificationCenter.default.publisher(for: .skillsChanged)) { _ in
             refreshSkills()
         }
+        .onChange(of: busy) { _, working in
+            if working && usingAI { agentOutputExpanded = true }
+        }
+        .onReceive(NotificationCenter.default.publisher(for: .developerIdentityChanged)) { _ in
+            if autosaveReady { scheduleAutosave(currentDraft) }
+        }
         .onChange(of: name) {
             errorMessage = nil
             // An accepted icon is saved for later use and is intentionally kept
@@ -360,11 +367,13 @@ extension Notification.Name {
                     .help("Use the free, keyless Pollinations image generator to create an iOS 26+ app icon from your description")
                 if generateIcon {
                     fieldLabel("App icon description")
-                    TextField("e.g. a warm orange calculator with a white percent sign, minimal, no text", text: $iconDescription)
+                    TextField("e.g. a warm orange calculator with a white percent sign, minimal, no text", text: $iconDescription, axis: .vertical)
                         .textFieldStyle(.roundedBorder)
+                        .lineLimit(3...5)
+                        .frame(minHeight: 60)
                         .accessibilityLabel("App icon description")
                         .focused($focusedField, equals: .iconDescription)
-                    Text("Free image generator (Pollinations.ai, no account). Produces a 1024×1024 square, full-bleed, sRGB, opaque PNG: no text, no rounded corners, no transparency — iOS applies the squircle mask and Liquid Glass treatment. Preview first; nothing is saved until you choose Use icon. Without a custom icon the bundled default app icon is used.")
+                    Text("Free image generator (Pollinations.ai, no account). Produces a 1024×1024 opaque PNG. Preview first; nothing is saved until you choose Use icon. Without a custom icon the bundled default app icon is used.")
                         .appFont(.caption)
                         .foregroundStyle(.secondary)
                         .fixedSize(horizontal: false, vertical: true)
@@ -445,7 +454,7 @@ extension Notification.Name {
                         .accessibilityLabel("App idea prompt")
                         .focused($focusedField, equals: .prompt)
                 }
-                .frame(height: 88)
+                .frame(height: 148)
                 .background(.primary.opacity(0.04), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
                 .overlay(RoundedRectangle(cornerRadius: 8, style: .continuous).strokeBorder(.primary.opacity(0.10)))
 
@@ -808,8 +817,8 @@ extension Notification.Name {
             Image(nsImage: image)
                 .resizable()
                 .interpolation(.high)
-                .frame(width: 100, height: 100)
-                .clipShape(RoundedRectangle(cornerRadius: 23, style: .continuous))
+                .frame(width: 82, height: 82)
+                .clipShape(RoundedRectangle(cornerRadius: 19, style: .continuous))
             Text(dark ? "Dark" : "Light")
                 .appFont(.caption2)
                 .foregroundStyle(.secondary)
@@ -844,9 +853,9 @@ extension Notification.Name {
         case .pending:
             return "Choose Use icon to apply this squircle-masked 1024×1024 opaque icon and save it to your icon library, Regenerate for a new variation, or Keep current to use the bundled default app icon."
         case .accepted:
-            return "This icon is saved in your icon library. Change the app name, icon description or other settings freely — it stays selected. Use Saved icons to reuse it later or Regenerate for a new variation. When the project is created, the icon is written to Resources/Assets.xcassets/AppIcon.appiconset and ASSETCATALOG_COMPILER_APPICON_NAME is set to AppIcon."
+            return "Saved in your icon library and kept through other changes. Written as AppIcon-1024.png when the project is created."
         case .keepCurrent:
-            return "No custom icon will be used: the bundled default app icon (DefaultAppIcon.png) is written to AppIcon.appiconset when the project is created. Preview or regenerate any time to change your mind."
+            return "No custom icon: the bundled default app icon is written when the project is created. Preview or regenerate any time."
         }
     }
 
@@ -956,10 +965,22 @@ extension Notification.Name {
     private var agentOutputPanel: some View {
         VStack(alignment: .leading, spacing: 7) {
             HStack(spacing: 6) {
-                HStack(spacing: 5) {
-                    AgentIcon(active: busy, size: 12)
-                    Text("Agent output").appFont(.caption, weight: .semibold).foregroundStyle(.secondary)
+                Button {
+                    withAnimation(.easeInOut(duration: 0.16)) { agentOutputExpanded.toggle() }
+                } label: {
+                    HStack(spacing: 5) {
+                        Image(systemName: "chevron.right")
+                            .font(.system(size: 9 * appFontScale, weight: .bold))
+                            .foregroundStyle(.secondary)
+                            .rotationEffect(.degrees(agentOutputExpanded ? 90 : 0))
+                        AgentIcon(active: busy, size: 12)
+                        Text("Agent output").appFont(.caption, weight: .semibold).foregroundStyle(.secondary)
+                    }
+                    .contentShape(Rectangle())
                 }
+                .buttonStyle(.plain)
+                .accessibilityLabel("Agent output")
+                .accessibilityHint(agentOutputExpanded ? "Collapse agent output" : "Expand agent output")
                 if busy, let started = agentStartedAt {
                     TimelineView(.periodic(from: Date(), by: 1)) { context in
                         Text("· working \(Int(max(0, context.date.timeIntervalSince(started))))s")
@@ -976,31 +997,43 @@ extension Notification.Name {
                         .accessibilityLabel("Clear agent output")
                 }
             }
-            ScrollViewReader { proxy in
-                ScrollView {
-                    LazyVStack(alignment: .leading, spacing: 2) {
-                        ForEach(Array(agentOutput.enumerated()), id: \.offset) { index, line in
-                            Text(line)
-                                .font(.system(size: 10.5 * logFontScale, design: .monospaced))
-                                .foregroundStyle(isProblemLogLine(line) ? Color.orange : Color.primary.opacity(0.86))
-                                .textSelection(.enabled)
-                                .frame(maxWidth: .infinity, alignment: .leading)
-                                .id(index)
+            if agentOutputExpanded {
+                ScrollViewReader { proxy in
+                    ScrollView {
+                        LazyVStack(alignment: .leading, spacing: 2) {
+                            ForEach(Array(agentOutput.enumerated()), id: \.offset) { index, line in
+                                Text(line)
+                                    .font(.system(size: 10.5 * logFontScale, design: .monospaced))
+                                    .foregroundStyle(isProblemLogLine(line) ? Color.orange : Color.primary.opacity(0.86))
+                                    .textSelection(.enabled)
+                                    .frame(maxWidth: .infinity, alignment: .leading)
+                                    .id(index)
+                            }
+                        }
+                        .padding(9)
+                    }
+                    .frame(height: 120)
+                    .background(.primary.opacity(0.035), in: RoundedRectangle(cornerRadius: 9, style: .continuous))
+                    .overlay(RoundedRectangle(cornerRadius: 9, style: .continuous).strokeBorder(.primary.opacity(0.09)))
+                    .onChange(of: agentOutput.count) { _, _ in
+                        guard !agentOutput.isEmpty else { return }
+                        withAnimation(.easeOut(duration: 0.15)) {
+                            proxy.scrollTo(agentOutput.count - 1, anchor: .bottom)
                         }
                     }
-                    .padding(9)
                 }
-                .frame(height: 140)
-                .background(.primary.opacity(0.035), in: RoundedRectangle(cornerRadius: 9, style: .continuous))
-                .overlay(RoundedRectangle(cornerRadius: 9, style: .continuous).strokeBorder(.primary.opacity(0.09)))
-                .onChange(of: agentOutput.count) { _, _ in
-                    guard !agentOutput.isEmpty else { return }
-                    withAnimation(.easeOut(duration: 0.15)) {
-                        proxy.scrollTo(agentOutput.count - 1, anchor: .bottom)
-                    }
-                }
+            } else if let last = agentOutput.last {
+                Text(last)
+                    .font(.system(size: 10.5 * logFontScale, design: .monospaced))
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
+                    .truncationMode(.tail)
             }
         }
+        .padding(10)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(.primary.opacity(0.03), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).strokeBorder(.primary.opacity(0.08)))
     }
 
     private func isProblemLogLine(_ line: String) -> Bool {
@@ -1457,7 +1490,9 @@ extension Notification.Name {
             useMCPServers: MCPStore.useDuringGeneration,
             aiProvider: aiSettings.provider.rawValue,
             aiBaseURL: aiSettings.baseURL,
-            aiModel: aiSettings.model
+            aiModel: aiSettings.model,
+            developerName: DeveloperIdentityStore().loadName(),
+            developerLogoPNG: DeveloperIdentityStore().loadLogoPNG() ?? Data()
         )
     }
 
@@ -1576,6 +1611,28 @@ extension Notification.Name {
             if !mcpSnapshots.isEmpty {
                 appendAgentOutput("Restored MCP server selection: \(mcpSnapshots.map(\.name).joined(separator: ", ")).")
             }
+        }
+        // Developer identity: snapshot in the draft. The logo is stored in
+        // Application Support (never UserDefaults); the draft carries a PNG
+        // snapshot so loading it restores both fields. Older drafts without
+        // these fields leave the current identity untouched.
+        if draft.developerName != nil || draft.developerLogoPNG != nil {
+            let store = DeveloperIdentityStore()
+            if let name = draft.developerName {
+                store.saveName(name)
+            }
+            if let logo = draft.developerLogoPNG {
+                if logo.isEmpty {
+                    store.removeLogo()
+                } else {
+                    do {
+                        _ = try store.setLogo(data: logo)
+                    } catch {
+                        appendAgentOutput("Developer logo in the draft is not a usable PNG or JPG — \(error.localizedDescription)")
+                    }
+                }
+            }
+            appendAgentOutput("Restored developer identity from the draft — logo stored in Application Support.")
         }
         // AI provider/model selection (never the API token).
         if let providerRaw = draft.aiProvider, let provider = AIProviderKind(rawValue: providerRaw) {

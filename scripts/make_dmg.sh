@@ -27,11 +27,16 @@ xcodebuild -project IOSBuildAssistant.xcodeproj \
   -configuration Release \
   -destination 'generic/platform=macOS' \
   -derivedDataPath "$DERIVED" \
+  ARCHS=arm64 \
+  ONLY_ACTIVE_ARCH=NO \
   CODE_SIGN_IDENTITY=- \
   build
 
 APP="$DERIVED/Build/Products/Release/$APP_NAME.app"
 [[ -d "$APP" ]] || { echo "error: built app not found at $APP" >&2; exit 1; }
+
+ARCHS_BUILT="$(lipo -archs "$APP/Contents/MacOS/$APP_NAME")"
+[[ "$ARCHS_BUILT" == "arm64" ]] || { echo "error: expected an Apple Silicon (arm64) only build, got: $ARCHS_BUILT" >&2; exit 1; }
 
 VERSION="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$APP/Contents/Info.plist")"
 BUILD="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleVersion' "$APP/Contents/Info.plist")"

@@ -41,9 +41,48 @@ import AppKit
     @State private var materializingProjectFile = false
     @State private var log = ""
     @State private var confirm = false
+    @State private var showingWizard = true
+    @State private var wizardStep: WizardStep = .project
+
+    private enum WizardStep: Int, CaseIterable, Hashable {
+        case project = 0, settings, signing, review
+    }
 
     private var defaultOutput: URL? { project?.deletingLastPathComponent().appendingPathComponent("build") }
     private var allowsInstall: Bool { target == .simulator || export != .appStore }
+    private var selectedDeviceLabel: String {
+        if let selected = devices.first(where: { $0.id == device }) { return selected.label }
+        return loadingDevices ? "Looking for devices…" : "Choose a device"
+    }
+
+    private var projectSummary: String {
+        guard let project else { return "Choose a project" }
+        let name = project.deletingPathExtension().lastPathComponent
+        return scheme.isEmpty ? name : "\(name) · \(scheme)"
+    }
+
+    private var buildSummary: String {
+        "\(configuration.trimmingCharacters(in: .whitespacesAndNewlines)) · \(target.rawValue) · iOS \(minimum.trimmingCharacters(in: .whitespacesAndNewlines))+"
+    }
+
+    private var signingSummary: String {
+        "\(signing.rawValue) · \(export.rawValue)"
+    }
+
+    private var outputSummary: String {
+        if allowsInstall && install { return "Install on \(selectedDeviceLabel)" }
+        if allowsInstall { return output == nil ? "build/ next to project · Install off" : "\(output?.lastPathComponent ?? "build") · Install off" }
+        return "Save build · App Store export"
+    }
+
+    private var exportSummary: String {
+        switch export {
+        case .development: return "Test on your own registered devices."
+        case .adHoc: return "Install on registered devices outside the App Store."
+        case .appStore: return "IPA for TestFlight / App Store; cannot install directly."
+        }
+    }
+
     private var exportExplanation: String {
         switch export {
         case .development:
@@ -83,124 +122,10 @@ import AppKit
                 Button { AppWindows.showHelp() } label: { Label("Help", systemImage: "questionmark.circle") }
             }.padding(.horizontal, 22).padding(.vertical, 16)
             Divider()
-            HStack(alignment: .top, spacing: 0) {
-                ScrollView {
-                    VStack(alignment: .leading, spacing: 14) {
-                        setupPanel
-                        panel("1. Project", icon: "folder") {
-                            HStack {
-                                Button("Open Project…") { openProject() }
-                                    .help("Open an .iosproject project file, an .xcodeproj or an .xcworkspace. A project file without an Xcode project creates one so you can continue building.")
-                                    .disabled(materializingProjectFile)
-                                Button("Scan Folder…") { scanFolder() }
-                                    .disabled(materializingProjectFile)
-                            }
-                            if materializingProjectFile {
-                                HStack(spacing: 8) { ProgressView().controlSize(.small); Text("Opening project file…") }
-                            }
-                            if let project {
-                                Text(project.path).appFont(.caption).foregroundStyle(.secondary).textSelection(.enabled)
-                                if loadingSchemes {
-                                    HStack { ProgressView().controlSize(.small); Text("Reading schemes…") }
-                                } else {
-                                    HStack {
-                                        Picker("Scheme", selection: $scheme) {
-                                            if schemes.isEmpty { Text("No schemes").tag("") }
-                                            ForEach(schemes, id: \.self) { Text($0).tag($0) }
-                                        }
-                                        Button { loadSchemes(project) } label: { Image(systemName: "arrow.clockwise") }
-                                            .accessibilityLabel("Reload schemes").help("Reload schemes")
-                                    }
-                                }
-                            } else {
-                                Text("Choose an .iosproject, .xcodeproj or .xcworkspace. Loading an .iosproject creates the Xcode project when it is missing.")
-                                    .appFont(.caption).foregroundStyle(.secondary)
-                                    .fixedSize(horizontal: false, vertical: true)
-                            }
-                        }
-                        panel("2. Build settings", icon: "hammer") {
-                            row("Configuration") {
-                                HStack {
-                                    TextField("Release", text: $configuration).accessibilityLabel("Configuration")
-                                    Menu { Button("Release") { configuration = "Release" }; Button("Debug") { configuration = "Debug" } } label: { Image(systemName: "chevron.down") }
-                                        .menuStyle(.borderlessButton).fixedSize().accessibilityLabel("Common configurations")
-                                }
-                            }
-                            row("Minimum iOS") { TextField("18.0", text: $minimum).accessibilityLabel("Minimum iOS version") }
-                            Picker("Destination", selection: $target) {
-                                Text("iPhone").tag(Destination.phone)
-                                Text("iPad").tag(Destination.pad)
-                                Text("Simulator").tag(Destination.simulator)
-                            }
-                                .pickerStyle(.segmented)
-                        }
-                        if target != .simulator {
-                            panel("3. Signing & export", icon: "signature") {
-                                Picker("Signing", selection: $signing) {
-                                    Text("Automatic").tag(Signing.automatic)
-                                    Text("Manual").tag(Signing.manual)
-                                }
-                                    .pickerStyle(.segmented)
-                                row("Team ID") {
-                                    HStack(spacing: 6) {
-                                        TextField("Use project team if blank", text: $team).accessibilityLabel("Team ID")
-                                        if !xcodeTeams.isEmpty { teamMenu }
-                                    }
-                                }
-                                xcodeSigningNote
-                                if signing == .manual {
-                                    profileRow("Archive", url: $profile)
-                                    profileRow("Export", url: $exportProfile)
-                                    Text("Choose an installed Xcode profile or a .mobileprovision file. Expired profiles are marked.")
-                                        .appFont(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
-                                }
-                                Picker("Export method", selection: $export) { ForEach(Export.allCases) { Text($0.rawValue).tag($0) } }
-                                Text(exportExplanation)
-                                    .appFont(.caption)
-                                    .foregroundStyle(.secondary)
-                                    .fixedSize(horizontal: false, vertical: true)
-                            }
-                        }
-                        panel(target == .simulator ? "3. Output & install" : "4. Output & install", icon: "arrow.down.to.line") {
-                            HStack {
-                                Text(output?.path ?? defaultOutput?.path ?? "build/ next to your project")
-                                    .appFont(.caption).lineLimit(1).truncationMode(.middle).help(output?.path ?? defaultOutput?.path ?? "Default output folder")
-                                Spacer(minLength: 4)
-                                Button("Change…") { output = folderPanel(message: "Choose where to save build runs") ?? output }
-                                if output != nil { Button("Reset") { output = nil } }
-                            }
-                            if allowsInstall {
-                                Toggle("Install after build", isOn: $install)
-                                if install {
-                                    HStack {
-                                        Picker("Device", selection: $device) {
-                                            Text(loadingDevices ? "Looking for devices…" : devices.isEmpty ? "No available devices" : "Choose a device").tag("")
-                                            ForEach(devices) { Text($0.label).tag($0.id) }
-                                        }
-                                        Button { loadDevices() } label: { Image(systemName: "arrow.clockwise") }
-                                            .disabled(loadingDevices).accessibilityLabel("Refresh devices")
-                                    }
-                                }
-                            } else {
-                                Text("App Store Connect exports cannot be installed directly.").appFont(.caption).foregroundStyle(.secondary)
-                            }
-                        }
-                    }.padding(16)
-                }.frame(width: 416).disabled(busy || materializingProjectFile)
-                Divider()
-                VStack(alignment: .leading, spacing: 10) {
-                    HStack {
-                        Label("Build Log", systemImage: "terminal").appFont(.headline)
-                        Spacer()
-                        Button("Save Log…") { saveLog() }.disabled(log.isEmpty)
-                    }
-                    if log.isEmpty {
-                        ContentUnavailableView("No build output yet", systemImage: "text.alignleft", description: Text("Commands, progress and errors appear here."))
-                            .frame(maxWidth: .infinity, maxHeight: .infinity)
-                    } else {
-                        LogView(text: log, fontScale: logFontScale)
-                    }
-                }.padding(16).frame(maxWidth: .infinity, maxHeight: .infinity)
+            if showingWizard {
+                wizardView
+            } else {
+                logView
             }
             Divider()
             HStack(spacing: 12) {
@@ -209,9 +134,6 @@ import AppKit
                 Text(status).lineLimit(2).help(status)
                 Spacer()
                 if let folder = result { Button("Show Output") { NSWorkspace.shared.open(folder) } }
-                Button(confirmBeforeBuild ? "Review Build…" : "Start Build") {
-                    if confirmBeforeBuild { confirm = true } else { startBuild() }
-                }.buttonStyle(.borderedProminent).disabled(!canStart)
             }.padding(.horizontal, 17).padding(.vertical, 12)
         }.frame(maxWidth: .infinity, maxHeight: .infinity)
             .background(canvas)
@@ -219,7 +141,10 @@ import AppKit
                 checkSetup()
                 loadXcodeSigning()
             }
-            .onChange(of: target) { if install { loadDevices() } }
+            .onChange(of: target) {
+                if wizardStep == .signing && target == .simulator { wizardStep = .review }
+                if install { loadDevices() }
+            }
             .onChange(of: install) { if install { loadDevices() } }
             .onChange(of: export) { if !allowsInstall { install = false } }
             .onReceive(NotificationCenter.default.publisher(for: .openCreatedProject)) { notification in
@@ -249,6 +174,387 @@ import AppKit
             }
     }
 
+    private var wizardSteps: [WizardStep] {
+        target == .simulator ? [.project, .settings, .review] : [.project, .settings, .signing, .review]
+    }
+
+    private var wizardIndex: Int {
+        wizardSteps.firstIndex(of: wizardStep) ?? 0
+    }
+
+    private var canContinue: Bool {
+        switch wizardStep {
+        case .project:
+            return project != nil && !materializingProjectFile && !loadingSchemes && schemes.contains(scheme)
+        case .settings:
+            return !configuration.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty &&
+                !minimum.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        case .signing:
+            return true
+        case .review:
+            return canStart
+        }
+    }
+
+    private func stepTitle(_ step: WizardStep) -> String {
+        switch step {
+        case .project: return "Open your project"
+        case .settings: return "Choose the build"
+        case .signing: return "Sign and export"
+        case .review: return "Output, install and build"
+        }
+    }
+
+    private func stepQuestion(_ step: WizardStep) -> String {
+        switch step {
+        case .project: return "Pick an .xcodeproj, .xcworkspace or .iosproject, and choose its shared scheme."
+        case .settings: return "Choose configuration, minimum iOS version and where the app will run."
+        case .signing: return "Automatic signing or manual profiles, team and export method."
+        case .review: return "Choose the output folder and whether to install after building, then start the build."
+        }
+    }
+
+    private func stepIcon(_ step: WizardStep) -> String {
+        switch step {
+        case .project: return "folder"
+        case .settings: return "hammer"
+        case .signing: return "signature"
+        case .review: return "arrow.down.to.line"
+        }
+    }
+
+    private var wizardView: some View {
+        GeometryReader { geometry in
+            ScrollView {
+                VStack(spacing: 14) {
+                    setupPanel
+                    wizardProgress
+                    wizardCard
+                }
+                .frame(maxWidth: 1000)
+                .frame(maxWidth: .infinity)
+                .padding(.horizontal, 24)
+                .padding(.vertical, 16)
+                .frame(minHeight: geometry.size.height, alignment: .center)
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+        }
+    }
+
+    private var wizardProgress: some View {
+        HStack(spacing: 6) {
+            ForEach(Array(wizardSteps.enumerated()), id: \.element) { index, step in
+                let done = index < wizardIndex
+                let current = index == wizardIndex
+                HStack(spacing: 6) {
+                    ZStack {
+                        Circle()
+                            .fill(done ? Color.accentColor : (current ? Color.accentColor.opacity(0.22) : Color.primary.opacity(0.08)))
+                            .frame(width: 22, height: 22)
+                        if done {
+                            Image(systemName: "checkmark").font(.system(size: 9 * appFontScale, weight: .bold)).foregroundStyle(.white)
+                        } else {
+                            Text("\(index + 1)")
+                                .appFont(.caption2, weight: .semibold)
+                                .foregroundStyle(current ? Color.accentColor : Color.secondary)
+                        }
+                    }
+                    Text(wizardProgressLabel(step))
+                        .appFont(.caption, weight: current ? .semibold : .regular)
+                        .foregroundStyle(current ? Color.primary : Color.secondary)
+                        .lineLimit(1)
+                }
+                if index < wizardSteps.count - 1 {
+                    Rectangle()
+                        .fill(done ? Color.accentColor.opacity(0.6) : Color.primary.opacity(0.12))
+                        .frame(height: 1)
+                        .frame(maxWidth: .infinity)
+                }
+            }
+        }
+        .padding(.horizontal, 4)
+        .accessibilityElement(children: .combine)
+        .accessibilityLabel("Step \(wizardIndex + 1) of \(wizardSteps.count): \(stepTitle(wizardStep))")
+    }
+
+    private func wizardProgressLabel(_ step: WizardStep) -> String {
+        switch step {
+        case .project: return "Project"
+        case .settings: return "Build"
+        case .signing: return "Signing"
+        case .review: return "Review"
+        }
+    }
+
+    private var wizardCard: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            HStack(alignment: .top, spacing: 12) {
+                VStack(alignment: .leading, spacing: 4) {
+                    Text("STEP \(wizardIndex + 1) OF \(wizardSteps.count)")
+                        .appFont(.caption2, weight: .semibold)
+                        .foregroundStyle(Color.accentColor)
+                    Text(stepTitle(wizardStep))
+                        .appFont(.title3, weight: .bold)
+                    Text(stepQuestion(wizardStep))
+                        .appFont(.callout)
+                        .foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                Spacer(minLength: 8)
+                Image(systemName: stepIcon(wizardStep))
+                    .font(.system(size: 20 * appFontScale, weight: .semibold))
+                    .foregroundStyle(Color.accentColor)
+                    .frame(width: 42, height: 42)
+                    .background(Color.accentColor.opacity(0.12), in: RoundedRectangle(cornerRadius: 11, style: .continuous))
+            }
+            Divider().opacity(0.6)
+            switch wizardStep {
+            case .project:
+                projectContent
+            case .settings:
+                buildSettingsContent
+            case .signing:
+                signingExportContent
+            case .review:
+                reviewStepContent
+            }
+            Divider().opacity(0.6)
+            HStack(spacing: 10) {
+                if wizardIndex > 0 {
+                    Button("Back") { goBack() }
+                        .disabled(busy)
+                }
+                Spacer()
+                if wizardStep == .review {
+                    if install && allowsInstall && device.isEmpty && !loadingDevices {
+                        Text("Choose a device to install on, or turn Install after build off.")
+                            .appFont(.caption)
+                            .foregroundStyle(.orange)
+                    }
+                    Button(confirmBeforeBuild ? "Review Build…" : "Build") {
+                        if confirmBeforeBuild { confirm = true } else { startBuild() }
+                    }
+                    .buttonStyle(.borderedProminent)
+                    .controlSize(.large)
+                    .disabled(!canStart)
+                } else {
+                    Button("Continue") { goNext() }
+                        .buttonStyle(.borderedProminent)
+                        .keyboardShortcut(.defaultAction)
+                        .disabled(!canContinue)
+                }
+            }
+        }
+        .padding(20)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(.primary.opacity(0.045), in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: 16, style: .continuous).strokeBorder(.primary.opacity(0.09)))
+    }
+
+    private var reviewStepContent: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            outputInstallContent
+            VStack(alignment: .leading, spacing: 7) {
+                Text("YOUR CHOICES")
+                    .appFont(.caption2, weight: .semibold)
+                    .foregroundStyle(.tertiary)
+                summaryFact("Project", projectSummary)
+                summaryFact("Build", buildSummary)
+                if target != .simulator {
+                    summaryFact("Signing", signingSummary)
+                }
+                summaryFact("Output", outputSummary)
+            }
+            .padding(12)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(.primary.opacity(0.035), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+        }
+    }
+
+    private func summaryFact(_ label: String, _ value: String) -> some View {
+        HStack(alignment: .firstTextBaseline, spacing: 8) {
+            Text(label)
+                .appFont(.caption, weight: .semibold)
+                .foregroundStyle(.secondary)
+                .frame(width: 62, alignment: .leading)
+            Text(value)
+                .appFont(.caption)
+                .lineLimit(2)
+                .fixedSize(horizontal: false, vertical: true)
+            Spacer(minLength: 0)
+        }
+    }
+
+    private var logView: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            HStack(spacing: 10) {
+                Label("Build Log", systemImage: "terminal").appFont(.headline)
+                Text(logSummary)
+                    .appFont(.caption)
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
+                    .truncationMode(.middle)
+                Spacer(minLength: 6)
+                if !busy {
+                    Button("Change setup") {
+                        withAnimation(.easeInOut(duration: 0.16)) {
+                            wizardStep = .review
+                            showingWizard = true
+                        }
+                    }
+                    .controlSize(.small)
+                    .keyboardShortcut("b", modifiers: [.command, .shift])
+                    .help("Go back to the last setup step to change choices and build again")
+                }
+                Button("Save Log…") { saveLog() }.disabled(log.isEmpty)
+            }
+            if log.isEmpty {
+                ContentUnavailableView("No build output yet", systemImage: "text.alignleft", description: Text("Commands, progress and errors appear here."))
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+            } else {
+                LogView(text: log, fontScale: logFontScale)
+            }
+        }
+        .padding(16)
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+    }
+
+    private var logSummary: String {
+        var parts = [projectSummary, buildSummary]
+        if target != .simulator { parts.append(signingSummary) }
+        if install && allowsInstall { parts.append("Install: \(selectedDeviceLabel)") }
+        return parts.joined(separator: " · ")
+    }
+
+    private func goBack() {
+        guard wizardIndex > 0 else { return }
+        withAnimation(.easeInOut(duration: 0.16)) {
+            wizardStep = wizardSteps[wizardIndex - 1]
+        }
+    }
+
+    private func goNext() {
+        guard canContinue, wizardIndex + 1 < wizardSteps.count else { return }
+        withAnimation(.easeInOut(duration: 0.16)) {
+            wizardStep = wizardSteps[wizardIndex + 1]
+        }
+    }
+
+    private var projectContent: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack {
+                Button("Open Project…") { openProject() }
+                    .help("Open an .iosproject project file, an .xcodeproj or an .xcworkspace. A project file without an Xcode project creates one so you can continue building.")
+                    .disabled(materializingProjectFile)
+                Button("Scan Folder…") { scanFolder() }
+                    .disabled(materializingProjectFile)
+            }
+            if materializingProjectFile {
+                HStack(spacing: 8) { ProgressView().controlSize(.small); Text("Opening project file…") }
+            }
+            if let project {
+                Text(project.path)
+                    .appFont(.caption)
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
+                    .truncationMode(.middle)
+                    .textSelection(.enabled)
+                    .help(project.path)
+                if loadingSchemes {
+                    HStack { ProgressView().controlSize(.small); Text("Reading schemes…") }
+                } else {
+                    HStack {
+                        Picker("Scheme", selection: $scheme) {
+                            if schemes.isEmpty { Text("No schemes").tag("") }
+                            ForEach(schemes, id: \.self) { Text($0).tag($0) }
+                        }
+                        Button { loadSchemes(project) } label: { Image(systemName: "arrow.clockwise") }
+                            .accessibilityLabel("Reload schemes").help("Reload schemes")
+                    }
+                }
+            } else {
+                Text("Open an .xcodeproj, .xcworkspace or .iosproject file.")
+                    .appFont(.caption).foregroundStyle(.secondary)
+            }
+        }
+    }
+
+    private var buildSettingsContent: some View {
+        VStack(alignment: .leading, spacing: 9) {
+            row("Configuration") {
+                HStack {
+                    TextField("Release", text: $configuration).accessibilityLabel("Configuration")
+                    Menu { Button("Release") { configuration = "Release" }; Button("Debug") { configuration = "Debug" } } label: { Image(systemName: "chevron.down") }
+                        .menuStyle(.borderlessButton).fixedSize().accessibilityLabel("Common configurations")
+                }
+            }
+            row("Minimum iOS") { TextField("18.0", text: $minimum).accessibilityLabel("Minimum iOS version") }
+            Picker("Destination", selection: $target) {
+                Text("iPhone").tag(Destination.phone)
+                Text("iPad").tag(Destination.pad)
+                Text("Simulator").tag(Destination.simulator)
+            }
+            .pickerStyle(.segmented)
+        }
+    }
+
+    private var signingExportContent: some View {
+        VStack(alignment: .leading, spacing: 9) {
+            Picker("Signing", selection: $signing) {
+                Text("Automatic").tag(Signing.automatic)
+                Text("Manual").tag(Signing.manual)
+            }
+            .pickerStyle(.segmented)
+            row("Team ID") {
+                HStack(spacing: 6) {
+                    TextField("Use project team if blank", text: $team).accessibilityLabel("Team ID")
+                    if !xcodeTeams.isEmpty { teamMenu }
+                }
+            }
+            xcodeSigningNote
+            if signing == .manual {
+                profileRow("Archive", url: $profile)
+                profileRow("Export", url: $exportProfile)
+                Text("Choose an installed or external .mobileprovision file; expired profiles are marked.")
+                    .appFont(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+            }
+            Picker("Export method", selection: $export) { ForEach(Export.allCases) { Text($0.rawValue).tag($0) } }
+            Text(exportSummary)
+                .appFont(.caption)
+                .foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+                .help(exportExplanation)
+        }
+    }
+
+    private var outputInstallContent: some View {
+        VStack(alignment: .leading, spacing: 9) {
+            HStack(spacing: 6) {
+                Text(output?.path ?? defaultOutput?.path ?? "build/ next to your project")
+                    .appFont(.caption).lineLimit(1).truncationMode(.middle).help(output?.path ?? defaultOutput?.path ?? "Default output folder")
+                Spacer(minLength: 4)
+                Button("Change…") { output = folderPanel(message: "Choose where to save build runs") ?? output }
+                    .controlSize(.small)
+                if output != nil { Button("Reset") { output = nil }.controlSize(.small) }
+            }
+            if allowsInstall {
+                Toggle("Install after build", isOn: $install)
+                if install {
+                    HStack {
+                        Picker("Device", selection: $device) {
+                            Text(loadingDevices ? "Looking for devices…" : devices.isEmpty ? "No available devices" : "Choose a device").tag("")
+                            ForEach(devices) { Text($0.label).tag($0.id) }
+                        }
+                        Button { loadDevices() } label: { Image(systemName: "arrow.clockwise") }
+                            .disabled(loadingDevices).accessibilityLabel("Refresh devices")
+                    }
+                }
+            } else {
+                Text("App Store Connect exports cannot be installed directly.").appFont(.caption).foregroundStyle(.secondary)
+            }
+        }
+    }
+
     private var reviewText: String {
         var lines = [project?.lastPathComponent ?? "", "Scheme: \(scheme) • \(configuration)", "Destination: \(target.rawValue) • iOS \(minimum)+"]
         if target != .simulator { lines += ["Signing: \(signing.rawValue) • Export: \(export.rawValue)"] }
@@ -257,58 +563,61 @@ import AppKit
     }
 
     private var setupPanel: some View {
-        panel("Environment", icon: "wrench.and.screwdriver") {
-            VStack(alignment: .leading, spacing: 8) {
-                HStack(spacing: 8) {
-                    if checkingSetup {
-                        ProgressView().controlSize(.small)
-                        Text("Checking tools…").appFont(.callout).foregroundStyle(.secondary)
-                    } else if let setup {
-                        Image(systemName: setup.requiredReady ? "checkmark.circle.fill" : "exclamationmark.triangle.fill")
-                            .foregroundStyle(setup.requiredReady ? Color.green : Color.orange)
-                        Text(setup.requiredReady ? "Ready to build" : "Install required tools to start")
-                            .appFont(.callout, weight: .semibold)
-                    } else {
-                        Text("Could not check tools.").appFont(.callout).foregroundStyle(.secondary)
-                    }
-                    Spacer(minLength: 4)
-                    Button { checkSetup() } label: { Image(systemName: "arrow.clockwise") }
+        VStack(alignment: .leading, spacing: 8) {
+            HStack(spacing: 8) {
+                Image(systemName: "wrench.and.screwdriver")
+                    .font(.system(size: 12 * appFontScale, weight: .semibold))
+                    .foregroundStyle(.secondary)
+                    .frame(width: 16)
+                if checkingSetup {
+                    ProgressView().controlSize(.small)
+                    Text("Checking environment…").appFont(.callout).foregroundStyle(.secondary)
+                } else if let setup {
+                    Image(systemName: setup.requiredReady ? "checkmark.circle.fill" : "exclamationmark.triangle.fill")
+                        .foregroundStyle(setup.requiredReady ? Color.green : Color.orange)
+                    Text(setup.requiredReady ? "Environment ready" : "Setup needed")
+                        .appFont(.callout, weight: .semibold)
+                } else {
+                    Text("Could not check tools").appFont(.callout).foregroundStyle(.secondary)
+                }
+                Spacer(minLength: 4)
+                Button { checkSetup() } label: { Image(systemName: "arrow.clockwise") }
+                    .buttonStyle(.borderless)
+                    .disabled(checkingSetup || setupBusy != nil || busy)
+                    .help("Recheck tools")
+                    .accessibilityLabel("Recheck tools")
+                if setup != nil {
+                    Button {
+                        withAnimation(.easeInOut(duration: 0.15)) { setupExpanded.toggle() }
+                    } label: { Image(systemName: setupExpanded ? "chevron.up" : "chevron.down") }
                         .buttonStyle(.borderless)
                         .disabled(checkingSetup || setupBusy != nil || busy)
-                        .help("Recheck tools")
-                        .accessibilityLabel("Recheck tools")
-                    if setup != nil {
-                        Button {
-                            withAnimation(.easeInOut(duration: 0.15)) { setupExpanded.toggle() }
-                        } label: { Image(systemName: setupExpanded ? "chevron.up" : "chevron.down") }
-                            .buttonStyle(.borderless)
-                            .disabled(checkingSetup || setupBusy != nil || busy)
-                            .help(setupExpanded ? "Hide tool details" : "Show tool details")
-                            .accessibilityLabel(setupExpanded ? "Hide tool details" : "Show tool details")
-                    }
-                }
-                if let setup {
-                    if setupExpanded {
-                        Text("REQUIRED TO BUILD").appFont(.caption2, weight: .semibold).foregroundStyle(.tertiary)
-                        ForEach(setup.required) { setupRow($0) }
-                        Divider().padding(.vertical, 1)
-                        Text("OPTIONAL · NOT NEEDED TO BUILD").appFont(.caption2, weight: .semibold).foregroundStyle(.tertiary)
-                        ForEach(setup.optional) { setupRow($0) }
-                    } else {
-                        Text(compactSetupSummary(setup)).appFont(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
-                    }
-                }
-                if let setupBusy {
-                    HStack(spacing: 6) {
-                        ProgressView().controlSize(.small)
-                        Text(setupBusy).appFont(.caption).foregroundStyle(.secondary)
-                    }
-                }
-                if let setupError {
-                    Text(setupError).appFont(.caption).foregroundStyle(.red).fixedSize(horizontal: false, vertical: true)
+                        .help(setupExpanded ? "Hide tool details" : "Show tool details")
+                        .accessibilityLabel(setupExpanded ? "Hide tool details" : "Show tool details")
                 }
             }
+            if let setup, setupExpanded {
+                Divider().opacity(0.6)
+                Text("REQUIRED TO BUILD").appFont(.caption2, weight: .semibold).foregroundStyle(.tertiary)
+                ForEach(setup.required) { setupRow($0) }
+                Divider().padding(.vertical, 1)
+                Text("OPTIONAL · NOT NEEDED TO BUILD").appFont(.caption2, weight: .semibold).foregroundStyle(.tertiary)
+                ForEach(setup.optional) { setupRow($0) }
+            }
+            if let setupBusy {
+                HStack(spacing: 6) {
+                    ProgressView().controlSize(.small)
+                    Text(setupBusy).appFont(.caption).foregroundStyle(.secondary)
+                }
+            }
+            if let setupError {
+                Text(setupError).appFont(.caption).foregroundStyle(.red).fixedSize(horizontal: false, vertical: true)
+            }
         }
+        .padding(12)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(.primary.opacity(0.032), in: RoundedRectangle(cornerRadius: 11, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: 11, style: .continuous).strokeBorder(.primary.opacity(0.08)))
     }
 
     private func setupRow(_ item: SetupItem) -> some View {
@@ -460,7 +769,7 @@ import AppKit
     }
 
     private func row<V: View>(_ label: String, @ViewBuilder content: () -> V) -> some View {
-        HStack { Text(label).frame(width: 89, alignment: .leading); content() }
+        HStack(spacing: 10) { Text(label).frame(width: 104, alignment: .leading).lineLimit(1); content() }
     }
 
     private var teamMenu: some View {
@@ -678,7 +987,11 @@ import AppKit
                 switch details {
                 case .success(let list):
                     schemes = list; scheme = list.first ?? ""
-                    if list.isEmpty { setError("No schemes found. Make sure the scheme is shared.") } else { setIdleStatus() }
+                    if list.isEmpty { setError("No schemes found. Make sure the scheme is shared.") } else {
+                        setIdleStatus()
+                        if wizardStep == .project { wizardStep = .settings }
+                        showingWizard = true
+                    }
                 case .failure(let error): setError(error.localizedDescription)
                 }
             }
@@ -709,6 +1022,7 @@ import AppKit
 
     private func startBuild() {
         guard canStart, let project, let output = output ?? defaultOutput else { return }
+        showingWizard = false
         let request = BuildRequest(project: project, scheme: scheme, configuration: configuration.trimmingCharacters(in: .whitespacesAndNewlines), minimum: minimum.trimmingCharacters(in: .whitespacesAndNewlines), target: target, signing: signing, team: target == .simulator ? "" : team.trimmingCharacters(in: .whitespacesAndNewlines), profile: profile, exportProfile: exportProfile, export: export, installID: allowsInstall && install ? device : nil, output: output)
         busy = true; failure = false; result = nil; log = ""; status = "Checking build tools…"
         DispatchQueue.global(qos: .userInitiated).async {

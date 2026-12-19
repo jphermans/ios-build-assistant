@@ -181,7 +181,7 @@ extension Notification.Name {
             TextEditor(text: $editorInstructions)
                 .appFont(.callout)
                 .font(.system(size: 12 * appFontScale, design: .monospaced))
-                .frame(minHeight: 220)
+                .frame(minHeight: 260)
                 .padding(4)
                 .background(.primary.opacity(0.04), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
                 .overlay(RoundedRectangle(cornerRadius: 8, style: .continuous).strokeBorder(.primary.opacity(0.12)))

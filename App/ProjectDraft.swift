@@ -74,6 +74,8 @@ struct ProjectDraft: Codable, Equatable {
     var aiProvider: String?
     var aiBaseURL: String?
     var aiModel: String?
+    var developerName: String?
+    var developerLogoPNG: Data?
 
     init(
         name: String,
@@ -95,7 +97,9 @@ struct ProjectDraft: Codable, Equatable {
         useMCPServers: Bool? = nil,
         aiProvider: String? = nil,
         aiBaseURL: String? = nil,
-        aiModel: String? = nil
+        aiModel: String? = nil,
+        developerName: String? = nil,
+        developerLogoPNG: Data? = nil
     ) {
         self.schemaVersion = Self.currentSchemaVersion
         self.name = name
@@ -118,6 +122,8 @@ struct ProjectDraft: Codable, Equatable {
         self.aiProvider = aiProvider
         self.aiBaseURL = aiBaseURL
         self.aiModel = aiModel
+        self.developerName = developerName
+        self.developerLogoPNG = developerLogoPNG
     }
 
     private enum CodingKeys: String, CodingKey {
@@ -142,6 +148,8 @@ struct ProjectDraft: Codable, Equatable {
         case aiProvider
         case aiBaseURL
         case aiModel
+        case developerName
+        case developerLogoPNG
     }
 
     func encode(to encoder: Encoder) throws {
@@ -167,6 +175,8 @@ struct ProjectDraft: Codable, Equatable {
         try container.encodeIfPresent(aiProvider, forKey: .aiProvider)
         try container.encodeIfPresent(aiBaseURL, forKey: .aiBaseURL)
         try container.encodeIfPresent(aiModel, forKey: .aiModel)
+        try container.encodeIfPresent(developerName, forKey: .developerName)
+        try container.encodeIfPresent(developerLogoPNG, forKey: .developerLogoPNG)
     }
 
     func encoded() throws -> Data {
@@ -306,5 +316,7 @@ extension ProjectDraft {
         aiProvider = try container.decodeIfPresent(String.self, forKey: .aiProvider)
         aiBaseURL = try container.decodeIfPresent(String.self, forKey: .aiBaseURL)
         aiModel = try container.decodeIfPresent(String.self, forKey: .aiModel)
+        developerName = try container.decodeIfPresent(String.self, forKey: .developerName)
+        developerLogoPNG = try container.decodeIfPresent(Data.self, forKey: .developerLogoPNG)
     }
 }

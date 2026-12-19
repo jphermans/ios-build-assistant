@@ -55,6 +55,9 @@ enum SettingsTab: String, CaseIterable, Identifiable {
     @State private var paidTierModelLoadID = UUID()
     @State private var agentMemoryNotes = ""
     @State private var agentMemoryRuns: [AgentMemoryEntry] = []
+    @State private var developerName = DeveloperIdentityStore().loadName()
+    @State private var developerLogoPNG: Data? = DeveloperIdentityStore().loadLogoPNG()
+    @State private var showMoreOptions = false
 
     private static let freeModelsKey = "ai.freeModelsOnly.v1"
 
@@ -102,9 +105,9 @@ enum SettingsTab: String, CaseIterable, Identifiable {
                 VStack(alignment: .leading, spacing: 14) {
                     if selectedTab == .app {
                         appearancePanel
-                        textPanel
+                        developerPanel
                         behaviorPanel
-                        resetPanel
+                        moreOptionsPanel
                     } else if selectedTab == .ai {
                         providerPanel
                         keyPanel
@@ -118,7 +121,7 @@ enum SettingsTab: String, CaseIterable, Identifiable {
                     }
                 }
                 .padding(18)
-                .frame(maxWidth: 760, alignment: .leading)
+                .frame(maxWidth: selectedTab == .app ? 1000 : 760, alignment: .leading)
                 .frame(maxWidth: .infinity)
             }
             Divider()
@@ -191,7 +194,7 @@ enum SettingsTab: String, CaseIterable, Identifiable {
 
     private var settingsSubtitle: String {
         switch selectedTab {
-        case .app: return "Application appearance and preferences."
+        case .app: return "Application appearance, developer identity and preferences."
         case .ai: return "AI provider, live coding models, free quota switching and bring-your-own-key controls."
         case .mcp: return "Model Context Protocol servers that supply current docs to the coding agent."
         case .skills: return "Reusable SKILL.md instructions injected into the coding agent during Create with AI."
@@ -293,10 +296,7 @@ enum SettingsTab: String, CaseIterable, Identifiable {
                 .pickerStyle(.segmented)
                 .labelsHidden()
                 .frame(width: 430)
-                Text("Scales the interface text across every window immediately. Default follows the system text size.")
-                    .appFont(.caption)
-                    .foregroundStyle(.secondary)
-                    .fixedSize(horizontal: false, vertical: true)
+                .help("Scales the interface text across every window immediately. Default follows the system text size.")
 
                 fieldLabel("Build log & Agent output")
                 Picker("Build log and Agent output font size", selection: logFontSizeBinding) {
@@ -307,10 +307,7 @@ enum SettingsTab: String, CaseIterable, Identifiable {
                 .pickerStyle(.segmented)
                 .labelsHidden()
                 .frame(width: 330)
-                Text("Changes the monospaced text in Build Log and the New Project Agent output panel.")
-                    .appFont(.caption)
-                    .foregroundStyle(.secondary)
-                    .fixedSize(horizontal: false, vertical: true)
+                .help("Changes the monospaced text in Build Log and the New Project Agent output panel.")
             }
         }
     }
@@ -321,27 +318,51 @@ enum SettingsTab: String, CaseIterable, Identifiable {
                 Toggle("Confirm before starting a build", isOn: confirmBeforeBuildBinding)
                     .toggleStyle(.switch)
                     .controlSize(.small)
-                Text("Show the Review Build summary alert before a build starts. When off, the button becomes Start Build and starts immediately.")
-                    .appFont(.caption)
-                    .foregroundStyle(.secondary)
-                    .fixedSize(horizontal: false, vertical: true)
-
+                    .help("Show the Review Build summary alert before a build starts. When off, the button becomes Start Build and starts immediately.")
                 Toggle("Reveal output folder after a successful build", isOn: autoOpenOutputBinding)
                     .toggleStyle(.switch)
                     .controlSize(.small)
-                Text("Open the timestamped run folder in Finder automatically when a build completes.")
-                    .appFont(.caption)
-                    .foregroundStyle(.secondary)
-                    .fixedSize(horizontal: false, vertical: true)
+                    .help("Open the timestamped run folder in Finder automatically when a build completes.")
             }
         }
+    }
+
+    private var moreOptionsPanel: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Button {
+                withAnimation(.easeInOut(duration: 0.16)) { showMoreOptions.toggle() }
+            } label: {
+                HStack(spacing: 8) {
+                    Label("Text, display & reset", systemImage: "slider.horizontal.3").appFont(.headline)
+                    Spacer()
+                    Text(showMoreOptions ? "Hide" : "Show").appFont(.caption).foregroundStyle(.secondary)
+                    Image(systemName: "chevron.down")
+                        .font(.system(size: 10 * appFontScale, weight: .semibold))
+                        .foregroundStyle(.secondary)
+                        .rotationEffect(.degrees(showMoreOptions ? 180 : 0))
+                }
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel("Text, display and reset options")
+            .accessibilityHint(showMoreOptions ? "Collapse" : "Expand")
+            if showMoreOptions {
+                Divider().opacity(0.6)
+                textPanel
+                resetPanel
+            }
+        }
+        .padding(14)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(.primary.opacity(0.042), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).strokeBorder(.primary.opacity(0.09)))
     }
 
     private var resetPanel: some View {
         panel("Reset", icon: "arrow.counterclockwise") {
             HStack(spacing: 12) {
                 Button("Reset App Settings") { resetAppSettings() }
-                Text("Restore appearance, font sizes and build behavior to defaults. AI provider, models, router and keys are not changed.")
+                Text("Appearance, fonts and build behavior only. Developer identity and AI settings are kept.")
                     .appFont(.caption)
                     .foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
@@ -356,6 +377,93 @@ enum SettingsTab: String, CaseIterable, Identifiable {
         AppearanceStore.apply(.system)
         preferences.update { $0 = AppPreferences() }
         status = SettingsStatus(message: "App settings reset to defaults.", isError: false)
+    }
+
+    private var developerPanel: some View {
+        panel("Developer identity", icon: "person.crop.circle") {
+            VStack(alignment: .leading, spacing: 11) {
+                fieldLabel("Developer")
+                TextField("Developer or studio name", text: $developerName)
+                    .textFieldStyle(.roundedBorder)
+                    .frame(maxWidth: 420)
+                    .accessibilityLabel("Developer")
+                    .onChange(of: developerName) { _, newValue in
+                        let store = DeveloperIdentityStore()
+                        guard newValue != store.loadName() else { return }
+                        store.saveName(newValue)
+                        status = SettingsStatus(
+                            message: newValue.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? "Developer name cleared." : "Developer name saved.",
+                            isError: false
+                        )
+                    }
+                Text("Saved immediately · included in .iosproject drafts and auto-save.")
+                    .appFont(.caption)
+                    .foregroundStyle(.secondary)
+
+                fieldLabel("Developer logo")
+                HStack(alignment: .center, spacing: 14) {
+                    ZStack {
+                        RoundedRectangle(cornerRadius: 12, style: .continuous)
+                            .fill(Color.primary.opacity(0.06))
+                        if let data = developerLogoPNG, let image = NSImage(data: data) {
+                            Image(nsImage: image)
+                                .resizable()
+                                .interpolation(.high)
+                                .scaledToFit()
+                                .padding(8)
+                        } else {
+                            Image(systemName: "photo")
+                                .font(.system(size: 24 * appFontScale, weight: .medium))
+                                .foregroundStyle(.secondary)
+                        }
+                    }
+                    .frame(width: 70, height: 70)
+                    .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+                    .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).strokeBorder(.primary.opacity(0.12)))
+                    .accessibilityLabel(developerLogoPNG == nil ? "No developer logo selected" : "Developer logo preview")
+
+                    VStack(alignment: .leading, spacing: 8) {
+                        HStack(spacing: 8) {
+                            Button(developerLogoPNG == nil ? "Choose Logo…" : "Replace…") { chooseDeveloperLogo() }
+                            Button("Remove") { removeDeveloperLogo() }
+                                .disabled(developerLogoPNG == nil)
+                        }
+                        Text(developerLogoPNG == nil
+                             ? "PNG or JPG · saved in Application Support, not UserDefaults or logs."
+                             : "Saved in Application Support/Developer/DeveloperLogo.png · not in UserDefaults or logs.")
+                            .appFont(.caption)
+                            .foregroundStyle(.secondary)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                    Spacer(minLength: 0)
+                }
+            }
+        }
+    }
+
+    private func chooseDeveloperLogo() {
+        let panel = NSOpenPanel()
+        panel.title = "Choose Developer Logo"
+        panel.message = "Choose a PNG or JPG logo. It is stored in Application Support, not in generated project files or logs."
+        panel.prompt = "Use Logo"
+        panel.allowedContentTypes = DeveloperIdentityStore.allowedLogoTypes()
+        panel.allowsMultipleSelection = false
+        panel.canChooseDirectories = false
+        panel.canChooseFiles = true
+        guard panel.runModal() == .OK, let url = panel.url else { return }
+        do {
+            let png = try DeveloperIdentityStore().setLogo(from: url)
+            developerLogoPNG = png
+            status = SettingsStatus(message: "Developer logo saved to Application Support.", isError: false)
+        } catch {
+            status = SettingsStatus(message: "Could not use developer logo: \(error.localizedDescription)", isError: true)
+        }
+    }
+
+    private func removeDeveloperLogo() {
+        DeveloperIdentityStore().removeLogo()
+        developerLogoPNG = nil
+        status = SettingsStatus(message: "Developer logo removed.", isError: false)
     }
 
     private var appearancePanel: some View {
@@ -1156,7 +1264,7 @@ enum SettingsTab: String, CaseIterable, Identifiable {
                 fieldLabel("Preferences & project notes")
                 TextEditor(text: $agentMemoryNotes)
                     .font(.system(size: 12 * appFontScale))
-                    .frame(minHeight: 78)
+                    .frame(minHeight: 112)
                     .padding(5)
                     .background(.primary.opacity(0.035), in: RoundedRectangle(cornerRadius: 7, style: .continuous))
                     .overlay(RoundedRectangle(cornerRadius: 7, style: .continuous).strokeBorder(.primary.opacity(0.09)))
@@ -1362,6 +1470,8 @@ enum SettingsTab: String, CaseIterable, Identifiable {
         baseURL = settings.baseURL
         model = settings.model
         appearanceMode = AppearanceStore.load()
+        developerName = DeveloperIdentityStore().loadName()
+        developerLogoPNG = DeveloperIdentityStore().loadLogoPNG()
         let key = AITokenStore.read(account: settings.provider.rawValue) ?? ""
         apiKey = key
         loadedKey = key.trimmingCharacters(in: .whitespacesAndNewlines)

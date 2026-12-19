@@ -1,0 +1,166 @@
+import Foundation
+import AppKit
+import ImageIO
+import UniformTypeIdentifiers
+
+extension Notification.Name {
+    static let developerIdentityChanged = Notification.Name("io.jphsystems.IOSBuildAssistant.developerIdentityChanged")
+}
+
+enum DeveloperLogoError: LocalizedError {
+    case unreadable
+    case invalidImage
+    case tooLarge(Int)
+
+    var errorDescription: String? {
+        switch self {
+        case .unreadable:
+            return "The selected logo file could not be read."
+        case .invalidImage:
+            return "The selected file is not a valid PNG or JPG image."
+        case .tooLarge(let bytes):
+            return "The selected logo is too large (\(bytes) bytes; the limit is \(DeveloperIdentityStore.maxInputBytes) bytes)."
+        }
+    }
+}
+
+struct DeveloperIdentity: Equatable {
+    var name: String
+    var logoPNG: Data?
+}
+
+/// Persists the developer / studio name and logo chosen in App Settings.
+///
+/// The name is a small preference in UserDefaults (`app.developerName.v1`). The
+/// logo image itself is never put in UserDefaults, generated project files or
+/// logs: it is normalized to PNG (max 1024 px, transparency preserved) and stored
+/// in `~/Library/Application Support/iOS Build Assistant/Developer/DeveloperLogo.png`.
+/// Saved `.iosproject` drafts embed a snapshot of both values so a draft can be
+/// restored on another Mac; loading a draft writes the logo back to Application
+/// Support.
+struct DeveloperIdentityStore {
+    static let nameKey = "app.developerName.v1"
+    static let logoFileName = "DeveloperLogo.png"
+    static let developerDirectoryName = "Developer"
+    static let defaultApplicationSupportFolder = "iOS Build Assistant"
+    static let maxLogoDimension: CGFloat = 1024
+    static let maxInputBytes = 12 * 1024 * 1024
+
+    let rootDirectory: URL
+    let defaults: UserDefaults
+
+    init(rootDirectory: URL? = nil, defaults: UserDefaults = .standard) {
+        if let rootDirectory {
+            self.rootDirectory = rootDirectory.standardizedFileURL
+        } else {
+            let base = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first
+                ?? URL(fileURLWithPath: NSHomeDirectory()).appendingPathComponent("Library/Application Support", isDirectory: true)
+            self.rootDirectory = base.appendingPathComponent(Self.defaultApplicationSupportFolder, isDirectory: true)
+        }
+        self.defaults = defaults
+    }
+
+    var developerDirectory: URL {
+        rootDirectory.appendingPathComponent(Self.developerDirectoryName, isDirectory: true)
+    }
+
+    var logoFileURL: URL {
+        developerDirectory.appendingPathComponent(Self.logoFileName)
+    }
+
+    func loadName() -> String {
+        defaults.string(forKey: Self.nameKey) ?? ""
+    }
+
+    func loadLogoPNG() -> Data? {
+        guard let data = try? Data(contentsOf: logoFileURL), !data.isEmpty else { return nil }
+        return data
+    }
+
+    func loadIdentity() -> DeveloperIdentity {
+        DeveloperIdentity(name: loadName(), logoPNG: loadLogoPNG())
+    }
+
+    func saveName(_ name: String) {
+        defaults.set(name, forKey: Self.nameKey)
+        NotificationCenter.default.post(name: .developerIdentityChanged, object: nil)
+    }
+
+    /// Validates, normalizes and stores logo bytes as PNG in Application Support.
+    @discardableResult
+    func setLogo(data: Data) throws -> Data {
+        let png = try Self.normalizedLogoPNG(from: data)
+        try FileManager.default.createDirectory(at: developerDirectory, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
+        try png.write(to: logoFileURL, options: .atomic)
+        try? FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: logoFileURL.path)
+        NotificationCenter.default.post(name: .developerIdentityChanged, object: nil)
+        return png
+    }
+
+    @discardableResult
+    func setLogo(from url: URL) throws -> Data {
+        let accessed = url.startAccessingSecurityScopedResource()
+        defer { if accessed { url.stopAccessingSecurityScopedResource() } }
+        let data: Data
+        do {
+            data = try Data(contentsOf: url)
+        } catch {
+            throw DeveloperLogoError.unreadable
+        }
+        return try setLogo(data: data)
+    }
+
+    func removeLogo() {
+        try? FileManager.default.removeItem(at: logoFileURL)
+        NotificationCenter.default.post(name: .developerIdentityChanged, object: nil)
+    }
+
+    static func allowedLogoTypes() -> [UTType] {
+        [.png, .jpeg]
+    }
+
+    /// Converts PNG/JPEG data into an opaque-or-transparent sRGB PNG no larger
+    /// than 1024 px on its longest side. This keeps drafts and Application
+    /// Support compact regardless of the source image.
+    static func normalizedLogoPNG(from data: Data) throws -> Data {
+        guard data.count <= maxInputBytes else { throw DeveloperLogoError.tooLarge(data.count) }
+        guard let source = CGImageSourceCreateWithData(data as CFData, nil),
+              CGImageSourceGetCount(source) > 0,
+              let type = CGImageSourceGetType(source) as String?,
+              let utType = UTType(type), utType.conforms(to: .image) else {
+            throw DeveloperLogoError.invalidImage
+        }
+        // Only raster PNG or JPEG is supported (HEIC/SVG/PDF etc. are rejected).
+        guard utType.conforms(to: .png) || utType.conforms(to: .jpeg) || utType.identifier == "public.jpeg" else {
+            throw DeveloperLogoError.invalidImage
+        }
+        guard let image = CGImageSourceCreateImageAtIndex(source, 0, nil), image.width > 0, image.height > 0 else {
+            throw DeveloperLogoError.invalidImage
+        }
+        let longest = CGFloat(max(image.width, image.height))
+        let scale = min(1, maxLogoDimension / longest)
+        let width = max(1, Int((CGFloat(image.width) * scale).rounded()))
+        let height = max(1, Int((CGFloat(image.height) * scale).rounded()))
+        let colorSpace = CGColorSpace(name: CGColorSpace.sRGB) ?? CGColorSpaceCreateDeviceRGB()
+        guard let context = CGContext(
+            data: nil,
+            width: width,
+            height: height,
+            bitsPerComponent: 8,
+            bytesPerRow: 0,
+            space: colorSpace,
+            bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+        ) else {
+            throw DeveloperLogoError.invalidImage
+        }
+        context.interpolationQuality = .high
+        context.clear(CGRect(x: 0, y: 0, width: width, height: height))
+        context.draw(image, in: CGRect(x: 0, y: 0, width: width, height: height))
+        guard let composed = context.makeImage() else { throw DeveloperLogoError.invalidImage }
+        let representation = NSBitmapImageRep(cgImage: composed)
+        guard let png = representation.representation(using: .png, properties: [:]) else {
+            throw DeveloperLogoError.invalidImage
+        }
+        return png
+    }
+}

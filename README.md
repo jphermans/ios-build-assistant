@@ -8,7 +8,7 @@
   </a>
   <img src="https://img.shields.io/badge/macOS-14%2B-111827?style=for-the-badge&logo=apple&logoColor=white" alt="macOS 14 or newer">
   <img src="https://img.shields.io/badge/SwiftUI-native-14b8a6?style=for-the-badge&logo=swift&logoColor=white" alt="Native SwiftUI app">
-  <img src="https://img.shields.io/badge/universal-arm64%20%2B%20x86__64-8b5cf6?style=for-the-badge&logo=apple&logoColor=white" alt="Universal binary">
+  <img src="https://img.shields.io/badge/Apple%20Silicon-arm64-8b5cf6?style=for-the-badge&logo=apple&logoColor=white" alt="Apple Silicon arm64">
   <a href="LICENSE"><img src="https://img.shields.io/badge/License-MIT-f59e0b?style=for-the-badge" alt="MIT License"></a>
 </p>
 
@@ -27,7 +27,7 @@
 
 > The DMG is ad-hoc signed but not notarized, so macOS may block the first launch. See **If macOS blocks the app** below for exact steps.
 
-> **Requirements:** macOS 14+ and full **Xcode 16+** selected with `xcode-select`. The standalone Command Line Tools do not include the iOS SDK.
+> **Requirements:** Apple Silicon Mac (arm64 — releases are Apple Silicon only), macOS 14+ and full **Xcode 16+** selected with `xcode-select`. The standalone Command Line Tools do not include the iOS SDK.
 
 ---
 
@@ -82,15 +82,17 @@ That is macOS quarantine, not a corrupted app. After dragging **iOS Build Assist
 - **iPhone Duo ready generated apps:** every generated app is instructed to use adaptive SwiftUI layouts for Apple's foldable iPhone Duo and all iPhone/iPad sizes — no hard-coded screen dimensions, size-class/geometry-driven compact and multi-column layouts, preserved state across folding/unfolding/resizing/rotation, safe-area and hinge-safe controls, and adaptive navigation. The core rules are always in the system prompt; the **iPhone Duo & Adaptive Layout** skill adds the detailed checklist.
 - **Free iOS 26 app icon generator with preview & approval:** New Project has an **App icon description** field and **Generate app icon with free image generator** toggle. Press **Preview icon** to generate a 1024×1024 opaque sRGB PNG with the free, keyless Pollinations image service and inspect it with the iOS squircle mask on dark and light backgrounds. If Pollinations is unavailable, fails or is rate-limited, the app automatically falls back to the free anonymous **AI Horde** image service — still no account, no provider key and no AI tokens; Agent output names the service used. Nothing is saved until you explicitly choose **Use icon**; choose **Regenerate** for a new variation or **Keep current** to skip the custom icon. **When no icon is selected, generated or supplied (Keep current, generator off, or an invalid icon file), the app bundles and writes the default app icon `App/Resources/DefaultAppIcon.png` as `AppIcon-1024.png` with `ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon`** — so every created project still gets a proper iOS 26 icon. The clean asset catalog fallback is kept only if that bundled resource is missing.
 - **Saved app icons for later use:** choosing **Use icon** also saves the accepted icon (PNG + app name, description, variation, date) under `~/Library/Application Support/iOS Build Assistant/SavedIcons/<id>/`. Press **Saved icons** in the App icon preview header to browse, apply, or delete saved icons without regenerating them. Once an icon is accepted it stays selected when the app name, icon description, or any other setting changes; press **Preview icon** or **Regenerate** only when you want a fresh icon.
-- **Continuous autosave of New Project work:** the New Project page autosaves to `~/Library/Application Support/iOS Build Assistant/Autosave.iosproject` about a second after every change (header shows the autosave time). It restores fields, destination, debug devices, AI prompt, icon description, generated icon preview/decision, used Agent Skills (full skill snapshots), enabled MCP servers and MCP master switch, and the AI provider/model selection (never API tokens) when you reopen New Project or relaunch the app. The autosave clears after a project is created successfully; named `.iosproject` Save/Load files remain available.
+- **Continuous autosave of New Project work:** the New Project page autosaves to `~/Library/Application Support/iOS Build Assistant/Autosave.iosproject` about a second after every change (header shows the autosave time). It restores fields, destination, debug devices, AI prompt, icon description, generated icon preview/decision, used Agent Skills (full skill snapshots), enabled MCP servers and MCP master switch, the AI provider/model selection and the Developer identity snapshot (name + logo PNG; never API tokens) when you reopen New Project or relaunch the app. The autosave clears after a project is created successfully; named `.iosproject` Save/Load files remain available.
 - **Configurable initial version:** New Project has an **Initial version** field (default `0.1.0`, with `0.1.0` / `0.5.0` / `1.0.0` presets). It validates `MAJOR.MINOR` or `MAJOR.MINOR.PATCH`, writes `MARKETING_VERSION` in `project.yml` and keeps `CURRENT_PROJECT_VERSION: 1`; CLI create hooks accept an optional `--version` while staying backward compatible.
-- **Save / Load project drafts (`.iosproject`):** **Save** in the New Project header writes the whole draft — app name, organization, minimum iOS, initial version, device support, destination, AI prompt, icon description, icon generator setting, any generated icon preview with its Use icon / Keep current decision, used Agent Skills snapshots, enabled MCP servers, the MCP master switch, and the AI provider/model selection (never API tokens) — to a versioned JSON `.iosproject` file. **Load** restores every field, the embedded preview, used skills, MCP servers and AI provider/model selection so you can resume the project later. Files from a newer format version or with invalid values are rejected with a clear message.
+- **Save / Load project drafts (`.iosproject`):** **Save** in the New Project header writes the whole draft — app name, organization, minimum iOS, initial version, device support, destination, AI prompt, icon description, icon generator setting, any generated icon preview with its Use icon / Keep current decision, used Agent Skills snapshots, enabled MCP servers, the MCP master switch, the AI provider/model selection (never API tokens) and Developer identity (name + logo PNG snapshot) — to a versioned JSON `.iosproject` file. **Load** restores every field, the embedded preview, used skills, MCP servers, AI provider/model selection and Developer identity (writing the logo back to Application Support) so you can resume the project later. Files from a newer format version or with invalid values are rejected with a clear message.
 - **Icon-preview persistence and safe fallback:** accepted icons are saved for later use and are never cleared just because another field changed; changing the app name, icon description or other settings keeps the accepted icon selected, and **Saved icons** lets you reuse a previous icon in later drafts without regenerating it.
 - **Appearance:** System, Light or Dark from App Settings, applied immediately to every page and remembered.
-- **Font size &amp; app preferences:** App Settings includes **Font size** (Small, Default, Large, Extra Large) for all interface text, a separate **Build log &amp; Agent output** font size, **Confirm before starting a build**, **Reveal output folder after a successful build** and **Reset App Settings** — all applied immediately and remembered.
+- **Developer identity:** App Settings has a compact **Developer** name field and **Developer logo** picker (PNG/JPG) with preview, Replace and Remove. Both persist across launches; the logo is normalized to PNG (max 1024 px) and stored in `~/Library/Application Support/iOS Build Assistant/Developer/DeveloperLogo.png` — never in UserDefaults, generated project files or logs. Both are included in named `.iosproject` drafts and the New Project auto-save.
+- **Step-by-step Build setup:** Build & Install opens with a calm **progress wizard**: Environment status at the top, then Project → Build → Signing & export (skipped for Simulator) → Output, install and build. One large card asks only the current step, Back/Continue moves through the flow, the last card shows your choices and the Build button, and the Build Log takes over after starting with a **Change setup** button.
+- **Font size &amp; app preferences:** App Settings keeps **Build behavior** visible and folds **Font size** (Small, Default, Large, Extra Large), **Build log &amp; Agent output** font size and **Reset App Settings** into a collapsible **Text, display & reset** section — all applied immediately and remembered.
 - **Signing from Xcode settings:** Team IDs are read from Xcode’s saved Accounts teams and installed provisioning profiles when available, and Manual signing lists installed Xcode profiles — so signing can be configured without opening Xcode.
 - **One-click HelloWorld example:** **HelloWorld example** fills the app name `HelloWorld`, a short Hello World prompt, the app icon description and turns on the free icon generator — a standard low-token demo ready for the AI builder.
-- **Live agent output:** while the agent works, an animated sparkle icon and an **Agent output** log show each step — provider/model, request, response size and time, validation results, file list, writes and XcodeGen — with a running timer.
+- **Live agent output:** while the agent works, an animated sparkle icon and an **Agent output** log show each step — provider/model, request, response size and time, validation results, file list, writes and XcodeGen — with a running timer. Agent output collapses to a compact last-line status when idle and expands automatically while working; the app idea prompt (148 pt) and app icon description (3–5 lines) are larger multi-line fields.
 - **Compiler + AI in About:** the About page states that the app is both a compiler workbench and an AI app builder, with the futuristic robot-and-Xcode artwork (`App/Resources/AboutHero.png`) fitted under the credits text.
 - Opens `.xcodeproj` or `.xcworkspace`, or loads an `.iosproject` project file — creating the scaffold and Xcode project (or regenerating only a missing `.xcodeproj` from `project.yml`) when no Xcode project exists — or scans a folder for projects and `.iosproject` files.
 - Lists shared schemes with `xcodebuild -list -json`.
@@ -104,10 +106,10 @@ That is macOS quarantine, not a corrupted app. After dragging **iOS Build Assist
 ## 📸 Screenshots
 
 <p align="center">
-  <img src="docs/screenshots/main.png" alt="iOS Build Assistant main window with Environment ready, project, build settings, signing auto-filled from Xcode and separate New Project…, App Settings…, AI Settings… and Help buttons" width="900">
+  <img src="docs/screenshots/main.png" alt="iOS Build Assistant Build & Install progress wizard with Environment ready, step indicator Project, Build, Signing, Review and Open Project controls" width="900">
 </p>
 
-<p align="center"><sub><b>One window, ready to build.</b> Environment check, project, build settings, signing from Xcode and output in a single window — with separate <b>App Settings…</b> and <b>AI Settings…</b> pages and everything else opening in place.</sub></p>
+<p align="center"><sub><b>One window, one simple flow.</b> Build & Install asks one thing at a time — Project → Build → Signing → Review — with a progress indicator and a summary before building. <b>App Settings…</b>, <b>AI Settings…</b> and everything else open in place.</sub></p>
 
 ### 🆕 New iOS Project
 
@@ -150,10 +152,10 @@ The demo app uses five SwiftUI files — `App/ContentView.swift`, `Models/Greeti
 ### ⚙️ App Settings &amp; AI Settings (BYOK)
 
 <p align="center">
-  <img src="docs/screenshots/app-settings.png" alt="App Settings page in the single main window showing Appearance, Text & display font sizes, Build behavior toggles and Reset" width="520">
+  <img src="docs/screenshots/app-settings.png" alt="App Settings page in the single main window showing Appearance, Developer identity with developer name and logo preview, Build behavior toggles and a collapsed Text, display and reset section" width="520">
 </p>
 
-<p align="center"><sub><b>App Settings.</b> Appearance, a font-size scale for the whole interface, a separate Build log &amp; Agent output font size, build confirmation and reveal-output behaviour, plus Reset. Changes apply immediately and stay out of the way.</sub></p>
+<p align="center"><sub><b>App Settings.</b> Appearance, Developer identity (name and logo), Build behavior, and a collapsible Text, display &amp; reset section. Changes apply immediately and stay out of the way.</sub></p>
 
 <p align="center">
   <img src="docs/screenshots/settings.png" alt="AI Settings page in dark mode with App, AI, MCP and Skills tabs, loaded coding models from OpenRouter, Free models only enabled, the Free model router list and the API key panel" width="388">
@@ -226,10 +228,9 @@ All pages open in the **same single fixed-size main window** (1100 × 880): New 
 **App Settings** — applied immediately and remembered; nothing is sent over the network:
 
 - **Appearance** — System, Light or Dark.
-- **Font size** — Small, Default, Large or Extra Large; scales interface text across the whole app.
-- **Build log &amp; Agent output** — Small, Default or Large for the monospaced Build Log and Agent output panels.
-- **Build behavior** — **Confirm before starting a build** (show the Review Build summary alert; when off, Review Build/Start Build starts immediately) and **Reveal output folder after a successful build** (open the timestamped run folder in Finder).
-- **Reset App Settings** — restore appearance, font sizes and build behaviour to defaults; AI provider, models, router and keys are not changed.
+- **Developer identity** — a **Developer** name field and a **Developer logo** image picker (PNG/JPG) with a square preview plus **Replace…** and **Remove** buttons. The name saves immediately in preferences; the logo is normalized to PNG (max 1024 px, transparency preserved) and stored at `~/Library/Application Support/iOS Build Assistant/Developer/DeveloperLogo.png`, never in UserDefaults, generated project files or logs. Both survive relaunch and are included in `.iosproject` drafts and the New Project auto-save.
+- **Build behavior** — **Confirm before starting a build** (show the Review Build summary alert; when off, the last-step Build button starts immediately) and **Reveal output folder after a successful build** (open the timestamped run folder in Finder). Explanations live in hover tooltips instead of extra paragraphs.
+- **Text, display &amp; reset** (collapsed by default) — **Font size** (Small, Default, Large, Extra Large) scales interface text; **Build log &amp; Agent output** sets Small/Default/Large for monospaced logs; **Reset App Settings** restores appearance, font sizes and build behaviour only — Developer identity and AI provider/models/router/keys are kept.
 
 **AI Settings:**
 
@@ -289,60 +290,29 @@ The plain starter begins at version `0.1.0` (build 1). **Create Project** writes
 
 XcodeGen is required only to create or regenerate projects — it is not needed to build existing apps. If it is missing, the preview panel shows an **Install** action when Homebrew is available. Full Xcode and the iOS SDK are still required to compile the generated app.
 
-### 3. Check the Environment panel
+### 3. Build setup wizard
 
-The first panel at the top lists what your Mac has:
+Build & Install opens with a calm, single-card **progress wizard**. The Environment status line at the top shows **Environment ready** (green check) or **Setup needed**; use the chevron to expand required/optional tool details and the refresh button to recheck. Below it a progress indicator shows the steps: **Project → Build → Signing → Review** (Simulator skips Signing and shows three steps). Only the current step is shown; **Back** and **Continue** move through the flow.
 
-- **REQUIRED TO BUILD:** full Xcode 16+ and its iOS SDK.
-- **OPTIONAL · NOT NEEDED TO BUILD:** XcodeGen and Homebrew.
+1. **Project** — **Open Project…** chooses an `.iosproject`, `.xcodeproj` or `.xcworkspace`; **Scan Folder…** finds projects and `.iosproject` files in a folder and lets you pick one when there are several. Loading an `.iosproject` when no Xcode project exists creates the scaffold/approved icon and Xcode project, regenerates only a missing `.xcodeproj` when `project.yml` and sources exist, and refuses an unrelated folder untouched. The saved AI prompt is never run automatically. Pick the shared scheme; once schemes load the wizard continues to Build.
+2. **Build** — **Configuration** (Release default, or Debug), **Minimum iOS** (passed as `IPHONEOS_DEPLOYMENT_TARGET`, default `18.0`) and **Destination**: iPhone or iPad (`generic/platform=iOS`) or Simulator (`generic/platform=iOS Simulator`, no signing).
+3. **Signing & export** (device builds only; skipped for Simulator) — **Automatic** uses the project team and adds `-allowProvisioningUpdates`; when Team ID is blank it fills from teams saved in **Xcode Settings › Accounts** and installed profiles, and the **Xcode** menu lets you choose another team. **Manual** lists installed profiles and offers **Choose File…** for an external `.mobileprovision`; choosing a profile fills the Team ID. **Export method** is Development, Ad Hoc or App Store Connect with a one-line reminder under the picker.
 
-When everything required is ready, the panel collapses to a short summary. Click the chevron to see versions and optional-tool status. If Xcode is missing, use **Open App Store**; if Xcode is installed but the command-line tools are selected, **Use Xcode** asks macOS for administrator approval and switches it with `xcode-select`. **Review Build…** stays disabled until the required tools are ready.
+   **What signing changes with the export method.** Simulator builds need no signing; iPhone/iPad builds are always signed, and the same signing choice is used for the archive and the exported `.ipa`. **Automatic** is not a certificate type — it lets Xcode pick and, with `-allowProvisioningUpdates`, create or update the certificate and provisioning profile for your Team ID and the chosen export method. **Manual** only changes how they are selected: your Archive profile is passed as `PROVISIONING_PROFILE_SPECIFIER` and your Export profile is mapped into the export options.
 
-### 4. Open a project
+   | Export method | Certificate | Provisioning profile | Device list | Use it for |
+   | :--- | :--- | :--- | :--- | :--- |
+   | **Development** | Apple Development | Development profile | Only devices registered in your developer account | Testing directly on your own registered devices (installs directly from this app) |
+   | **Ad Hoc** | Apple Distribution | Ad hoc profile | Must include each device's UDID | Distributing to a limited set of registered devices outside the App Store |
+   | **App Store Connect** | Apple Distribution | App Store distribution profile | None | TestFlight / App Store submission; produces an `.ipa` and cannot be installed directly from this app |
+4. **Output, install and build** — choose the **output folder** (default `build/` next to the project), toggle **Install after build** and pick the device/simulator, then review the **YOUR CHOICES** summary (Project, Build, Signing, Output) and press **Review Build…** (or **Build** when Confirm before starting a build is off).
+   - **Simulator:** pick an available simulator; after building the app boots the chosen simulator first, opens Simulator (Xcode 26 and earlier) or Device Hub focused on that device via `devices://device/open?id=<udid>` (Xcode 27+), installs with `simctl` and launches the app.
+   - **iPhone / iPad:** pick a paired device detected by `devicectl`; after exporting the `.ipa`, the app installs its app bundle with `devicectl`.
+   - **App Store Connect** exports do not offer direct installation.
 
-- **Open Project…** — choose an `.iosproject` project file, a `.xcodeproj` or a `.xcworkspace`.
-- **Loading an `.iosproject`** — if the destination already has an Xcode project, it opens that project. If no Xcode project exists:
-  - a new folder (or one holding only the `.iosproject` file) gets the scaffold, approved icon (when the draft has one) and an Xcode project from XcodeGen — the saved AI prompt stays in the project file and is not run automatically;
-  - a folder with `project.yml` and sources gets only the missing `.xcodeproj` regenerated, leaving existing source files untouched;
-  - an existing folder with unrelated files and no `project.yml` is refused with a message and left untouched.
-- **Scan Folder…** — choose a folder; if it contains several projects or `.iosproject` files, pick one from the sheet.
-- Pick a shared scheme once the scheme list loads.
+### 4. Build log and results
 
-### 5. Set up the build
-
-- **Configuration:** Release (default) or Debug.
-- **Minimum iOS:** passed as `IPHONEOS_DEPLOYMENT_TARGET` (default `18.0`).
-- **Destination:** iPhone, iPad or Simulator.
-  - iPhone and iPad use `generic/platform=iOS`.
-  - Simulator uses `generic/platform=iOS Simulator` and needs no signing.
-
-### 6. Choose signing and export options (device builds)
-
-- **Automatic:** uses the project team, adds `-allowProvisioningUpdates`. When the Team ID field is empty, it is filled from the teams saved in **Xcode Settings › Accounts** (the last used team when available) so Xcode does not need to be open to get the team. Use the **Xcode** menu beside the field to choose another team read from Xcode or installed profiles, or the refresh button to re-read. You can always type or clear it.
-- **Manual:** The Archive and Export menus list the provisioning profiles installed in Xcode’s `Provisioning Profiles` folders (name, app ID, expired profiles disabled) as well as **Choose File…** for an external `.mobileprovision`. Choosing a profile also fills the Team ID from the profile. Profiles are validated for UUID, expiry and team, and copied into Xcode's user profiles folder if needed.
-- **Export method:** Development, Ad Hoc or App Store Connect. The app maps these to the export methods supported by your Xcode version and shows a reminder under the picker for the selected method.
-
-**What signing changes with the export method.** Simulator builds need no signing; iPhone/iPad builds are always signed, and the same signing choice is used for the archive and the exported `.ipa`. **Automatic** is not a certificate type — it lets Xcode pick and, with `-allowProvisioningUpdates`, create or update the certificate and provisioning profile for your Team ID and the chosen export method. **Manual** only changes how they are selected: your Archive profile is passed as `PROVISIONING_PROFILE_SPECIFIER` and your Export profile is mapped into the export options.
-
-| Export method | Certificate | Provisioning profile | Device list | Use it for |
-| :--- | :--- | :--- | :--- | :--- |
-| **Development** | Apple Development | Development profile | Only devices registered in your developer account | Testing directly on your own registered devices (installs directly from this app) |
-| **Ad Hoc** | Apple Distribution | Ad hoc profile | Must include each device’s UDID | Distributing to a limited set of registered devices outside the App Store |
-| **App Store Connect** | Apple Distribution | App Store distribution profile | None | TestFlight / App Store submission; produces an `.ipa` and cannot be installed directly from this app |
-
-### 7. Optionally install after build
-
-- **Simulator:** pick an available simulator; the app boots the chosen simulator first, opens Simulator (Xcode 26 and earlier) or Device Hub focused on that device via `devices://device/open?id=<udid>` (Xcode 27+), installs with `simctl` and launches the app on the simulator.
-- **iPhone / iPad:** pick a paired device detected by `devicectl`; after exporting the `.ipa`, the app installs its app bundle with `devicectl`.
-- **App Store Connect** exports do not offer direct installation.
-
-### 8. Review and build
-
-Click **Review Build…**, confirm the summary, and watch the **Build Log**:
-
-- Every `xcodebuild`, `simctl` and `devicectl` command is shown with its arguments.
-- **Save Log…** exports the log text.
-- **Show Output** opens the run folder in Finder.
+After starting, the window switches to the **Build Log** (with your choices in the header and a **Change setup** button to return to the wizard). Every `xcodebuild`, `simctl` and `devicectl` command is shown with its arguments; **Save Log…** exports the text and **Show Output** opens the run folder in Finder.
 
 Each run creates a folder next to your project by default:
 
@@ -418,10 +388,10 @@ The built app is at `.build/Build/Products/Release/iOS Build Assistant.app`. You
 ./scripts/make_dmg.sh
 ```
 
-The script regenerates the project, builds a universal Release app, verifies the ad-hoc signature, stages the app with an Applications symlink and volume icon, and creates and verifies:
+The script regenerates the project, builds an Apple Silicon (arm64) Release app (`ARCHS=arm64`, verified arm64-only with `lipo`), verifies the ad-hoc signature, stages the app with an Applications symlink and volume icon, and creates and verifies:
 
 ```text
-dist/iOS-Build-Assistant-0.14.0.dmg
+dist/iOS-Build-Assistant-0.15.0.dmg
 ```
 
 ### Regenerate artwork
@@ -463,7 +433,7 @@ The quota/router test is a standalone Swift executable with a mock HTTP layer; i
 
 ```bash
 swiftc -swift-version 5 -O -o "$TMPDIR/quota_tests" \
-  Tests/quota_tests.swift App/AIProvider.swift App/FreeModelRouter.swift App/FreeQuota.swift App/ModelCatalog.swift App/CodingAgent.swift App/MCPServers.swift App/PaidTier.swift App/AppIconGenerator.swift App/SkillsStore.swift App/ProjectDraft.swift App/SavedIconStore.swift App/AgentMemoryStore.swift
+  Tests/quota_tests.swift App/AIProvider.swift App/FreeModelRouter.swift App/FreeQuota.swift App/ModelCatalog.swift App/CodingAgent.swift App/MCPServers.swift App/PaidTier.swift App/AppIconGenerator.swift App/SkillsStore.swift App/ProjectDraft.swift App/SavedIconStore.swift App/AgentMemoryStore.swift App/DeveloperIdentityStore.swift
 "$TMPDIR/quota_tests"
 ```
 
@@ -555,6 +525,7 @@ App/
   AppIconGenerator.swift free Pollinations icon generation, AI Horde free fallback, iOS 26 opaque 1024 PNG normalization, AppIcon validation, Contents.json
   SavedIconStore.swift used app icons saved for later reuse (browse/apply/delete)
   AgentMemoryStore.swift user notes/preferences + recent successful app summaries for the coding agent
+  DeveloperIdentityStore.swift developer name (preferences) + Developer logo (Application Support/Developer/DeveloperLogo.png) and draft snapshots
   CodingAgent.swift   system prompt (incl. iPhone Duo adaptive rules + skills), file-block/JSON parsing, validation, multi-file output
   SettingsView.swift  App/AI/MCP/Skills settings page (appearance, fonts, behaviour, provider, model, BYOK key)
   Pipeline.swift      BuildTools: schemes, devices, archive, export, install
@@ -567,7 +538,7 @@ App/
   Resources/          AppIcon, AccentColor
 Tests/
   smoke.py            real-Xcode pipeline smoke test
-  quota_tests.swift   quota/router/cooldown + mock cross-provider failover + MCP + paid-tier + icon + Agent Skills + project draft tests
+  quota_tests.swift   quota/router/cooldown + mock cross-provider failover + MCP + paid-tier + icon + Agent Skills + project draft + developer identity tests
   new_project.py      project creation + standard-icon fallback + generated starter/icon build + custom --version test
   Fixture/            minimal SwiftUI project used by the smoke test
 Tools/
