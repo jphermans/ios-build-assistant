@@ -10,6 +10,7 @@ struct MCPServerConfig: Codable, Equatable, Identifiable {
     var builtIn: Bool
 
     var isContext7: Bool { id == MCPStore.context7ID }
+    var isDeepWiki: Bool { id == MCPStore.deepWikiID }
     var tokenAccount: String { "mcp.\(id)" }
 }
 
@@ -22,10 +23,13 @@ enum MCPStore {
     static let useKey = "ai.useMCPServers.v1"
     static let context7ID = "context7"
     static let context7URL = "https://mcp.context7.com/mcp"
+    static let deepWikiID = "deepwiki"
+    static let deepWikiURL = "https://mcp.deepwiki.com/mcp"
 
     static var defaultServers: [MCPServerConfig] {
         [
             MCPServerConfig(id: context7ID, name: "Context7", url: context7URL, enabled: false, builtIn: true),
+            MCPServerConfig(id: deepWikiID, name: "DeepWiki", url: deepWikiURL, enabled: false, builtIn: true),
         ]
     }
 
@@ -46,8 +50,10 @@ enum MCPStore {
         } else {
             servers = defaultServers
         }
-        if !servers.contains(where: { $0.id == context7ID }) {
-            servers.insert(contentsOf: defaultServers, at: 0)
+        // Keep built-ins in their canonical order even for older saved lists
+        // that predate DeepWiki; user-enabled state is preserved.
+        for (index, builtIn) in defaultServers.enumerated() where !servers.contains(where: { $0.id == builtIn.id }) {
+            servers.insert(builtIn, at: min(index, servers.count))
         }
         return servers
     }
@@ -507,6 +513,8 @@ enum MCPContextProvider {
                 let text: String
                 if server.isContext7 {
                     text = try await context7Docs(client: client, tools: tools, prompt: queryPrompt, requestName: requestName, onOutput: onOutput)
+                } else if server.isDeepWiki {
+                    text = try await deepWikiContext(client: client, tools: tools, prompt: queryPrompt, requestName: requestName, onOutput: onOutput)
                 } else {
                     text = try await genericContext(client: client, tools: tools, prompt: queryPrompt, serverName: server.name, onOutput: onOutput)
                 }
@@ -568,6 +576,94 @@ enum MCPContextProvider {
         if cleaned.isEmpty { return "Context7 returned no documentation for \(libraryID)." }
         await onOutput?("MCP: Context7 documentation ready for \(libraryID) (\(min(cleaned.count, 4_500)) characters).")
         return String(cleaned.prefix(4_500))
+    }
+
+    /// DeepWiki answers questions about GitHub repositories. It needs an
+    /// owner/repo mention (or github.com URL) in the prompt; otherwise it is
+    /// skipped without blocking other servers or generation.
+    private static func deepWikiContext(
+        client: MCPHTTPClient,
+        tools: [MCPToolInfo],
+        prompt: String,
+        requestName: String,
+        onOutput: (@MainActor (String) -> Void)? = nil
+    ) async throws -> String {
+        guard let repo = detectGitHubRepo(in: prompt) else {
+            await onOutput?("MCP: DeepWiki needs a GitHub repository as owner/repo (or a github.com URL) in the prompt — skipped.")
+            return ""
+        }
+        await onOutput?("MCP: DeepWiki asking about \(repo).")
+        let question = "For an iOS SwiftUI app named \(requestName): \(String(prompt.prefix(600)))"
+        let askTool = tools.first(where: { $0.name == "ask_wiki_question" || $0.name == "ask_question" }) ?? tools.first(where: { tool in
+            let keys = Set(tool.properties.keys.map { $0.lowercased() })
+            let hasQuestion = keys.contains("question") || keys.contains("query") || keys.contains("prompt")
+            let hasRepo = keys.contains("reponame") || keys.contains("repo_name") || keys.contains("repo") || keys.contains("repository")
+            return hasQuestion && hasRepo
+        })
+        if let askTool {
+            var args: [String: Any] = [:]
+            for key in askTool.properties.keys {
+                switch key.lowercased() {
+                case "reponame", "repo_name", "repo", "repository":
+                    args[key] = repo
+                case "question", "query", "prompt", "q":
+                    args[key] = question
+                default:
+                    if askTool.requiredKeys.contains(key) { args[key] = question }
+                }
+            }
+            if args.isEmpty { args = ["repoName": repo, "question": question] }
+            let answer = try await client.callTool(askTool.name, arguments: args)
+            let cleaned = answer.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !cleaned.isEmpty else { return "DeepWiki returned no answer for \(repo)." }
+            await onOutput?("MCP: DeepWiki answer ready for \(repo) (\(min(cleaned.count, 4_500)) characters).")
+            return String(cleaned.prefix(4_500))
+        }
+        let readTool = tools.first(where: { ["read_wiki_contents", "read_wiki_structure"].contains($0.name) })
+        if let readTool {
+            var args: [String: Any] = ["repoName": repo]
+            for key in readTool.properties.keys {
+                if ["reponame", "repo_name", "repo", "repository"].contains(key.lowercased()) { args[key] = repo }
+            }
+            let text = try await client.callTool(readTool.name, arguments: args).trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !text.isEmpty else { return "DeepWiki returned no wiki content for \(repo)." }
+            await onOutput?("MCP: DeepWiki wiki content ready for \(repo) (\(min(text.count, 4_000)) characters).")
+            return String(text.prefix(4_000))
+        }
+        await onOutput?("MCP: DeepWiki reported no question or wiki tool.")
+        return ""
+    }
+
+    private static func detectGitHubRepo(in text: String) -> String? {
+        if let regex = try? NSRegularExpression(pattern: #"(?i)github\.com/([A-Za-z0-9_.-]+)/([A-Za-z0-9_.-]+)"#),
+           let match = regex.firstMatch(in: text, range: NSRange(text.startIndex..., in: text)),
+           match.numberOfRanges >= 3,
+           let ownerRange = Range(match.range(at: 1), in: text),
+           let repoRange = Range(match.range(at: 2), in: text) {
+            let owner = String(text[ownerRange])
+            let repo = cleanupRepoName(String(text[repoRange]))
+            if isValidRepoPart(owner) && isValidRepoPart(repo) { return "\(owner)/\(repo)" }
+        }
+        for raw in text.split(whereSeparator: { $0.isWhitespace }) {
+            let cleaned = raw.trimmingCharacters(in: CharacterSet(charactersIn: ".,;:!?()[]{}\"'`"))
+            var parts = cleaned.split(separator: "/", omittingEmptySubsequences: false).map(String.init)
+            if parts.first == "" { parts.removeFirst() }
+            guard parts.count == 2 else { continue }
+            let owner = parts[0]
+            let repo = cleanupRepoName(parts[1])
+            guard isValidRepoPart(owner), isValidRepoPart(repo) else { continue }
+            return "\(owner)/\(repo)"
+        }
+        return nil
+    }
+
+    private static func cleanupRepoName(_ value: String) -> String {
+        value.hasSuffix(".git") ? String(value.dropLast(4)) : value
+    }
+
+    private static func isValidRepoPart(_ value: String) -> Bool {
+        guard !value.isEmpty, !value.hasPrefix("."), !value.hasPrefix("@") else { return false }
+        return value.range(of: #"^[A-Za-z0-9_.-]+$"#, options: .regularExpression) != nil
     }
 
     private static func genericContext(

@@ -659,6 +659,13 @@ struct QuotaTests {
         let initialServers = MCPStore.load()
         check(initialServers.contains(where: { $0.id == MCPStore.context7ID && $0.builtIn && $0.url == MCPStore.context7URL }), "Context7 built-in MCP server is present by default")
         check(initialServers.first(where: { $0.isContext7 })?.enabled == false, "Context7 is opt-in until enabled or a key is saved")
+        check(initialServers.contains(where: { $0.isDeepWiki && $0.builtIn && $0.url == MCPStore.deepWikiURL && $0.name == "DeepWiki" }), "DeepWiki built-in MCP server is present by default")
+        check(initialServers.first(where: { $0.isDeepWiki })?.enabled == false, "DeepWiki is opt-in until enabled")
+        if let context7Only = initialServers.first(where: { $0.isContext7 }) {
+            MCPStore.save([context7Only])
+            let migrated = MCPStore.load()
+            check(migrated.prefix(2).map(\.id) == [MCPStore.context7ID, MCPStore.deepWikiID] && migrated[1].builtIn && !migrated[1].enabled, "older MCP settings gain the DeepWiki built-in after Context7 without changing its enabled state")
+        }
         check(MCPStore.useDuringGeneration, "MCP generation use defaults on")
         let customServer = MCPStore.makeCustomServer(name: "Docs Server", url: "https://docs.example.com/mcp")
         check(customServer != nil, "custom MCP server config accepts name + http(s) URL")
@@ -685,6 +692,8 @@ struct QuotaTests {
         check(MCPStore.strippingMentions(from: "Build app @mcp:context7 for charts") == "Build app for charts", "MCP mention tokens are stripped from the app idea")
         let mention = MCPStore.mentionedServers(in: "Build app @mcp:docs-server")
         check(mention.servers.map(\.name) == ["Docs Server"] && mention.strippedPrompt == "Build app", "MCP mention matches a server by name slug")
+        let deepWikiMention = MCPStore.mentionedServers(in: "Build app @mcp:deepwiki for facebook/react")
+        check(deepWikiMention.servers.map(\.id) == [MCPStore.deepWikiID] && deepWikiMention.strippedPrompt == "Build app for facebook/react", "MCP mention selects the built-in DeepWiki server")
         let unknownMention = MCPStore.mentionedServers(in: "Build app @mcp:nope")
         check(unknownMention.servers.isEmpty && unknownMention.unknown == ["nope"], "unknown MCP mentions are reported")
         check(SkillsStore.invocationTokens(in: "Build app @swiftdata-persistence") == ["swiftdata-persistence"], "@skill-id mention is recognized as a skill invocation")
@@ -705,6 +714,30 @@ struct QuotaTests {
                 var fields = ["Content-Type": "application/json"]
                 headers.forEach { fields[$0.key] = $0.value }
                 return (HTTPURLResponse(url: url, statusCode: status, httpVersion: nil, headerFields: fields)!, try! JSONSerialization.data(withJSONObject: object))
+            }
+            if url.host == "mcp.deepwiki.com" {
+                if method == "initialize" {
+                    return reply(["jsonrpc": "2.0", "id": id ?? 1, "result": ["protocolVersion": "2025-03-26", "capabilities": [String: Any](), "serverInfo": ["name": "mock-deepwiki", "version": "4.0"]]])
+                }
+                if method == "notifications/initialized" {
+                    return (HTTPURLResponse(url: url, statusCode: 202, httpVersion: nil, headerFields: [:])!, Data())
+                }
+                if method == "tools/list" {
+                    let tools: [[String: Any]] = [
+                        ["name": "ask_wiki_question", "description": "Ask about a GitHub repository", "inputSchema": ["type": "object", "properties": ["repoName": ["type": "string"], "question": ["type": "string"]], "required": ["repoName", "question"]]],
+                        ["name": "read_wiki_contents", "description": "Read repository wiki", "inputSchema": ["type": "object", "properties": ["repoName": ["type": "string"]], "required": ["repoName"]]],
+                    ]
+                    return reply(["jsonrpc": "2.0", "id": id ?? 2, "result": ["tools": tools]])
+                }
+                if method == "tools/call" {
+                    let params = json["params"] as? [String: Any]
+                    let args = params?["arguments"] as? [String: Any]
+                    let repo = args?["repoName"] as? String ?? "unknown/repo"
+                    let toolName = params?["name"] as? String ?? ""
+                    let text = toolName == "ask_wiki_question" ? "DeepWiki answer for \(repo): use the Repository and Store patterns from React Native." : "DeepWiki contents for \(repo)."
+                    return reply(["jsonrpc": "2.0", "id": id ?? 3, "result": ["content": [["type": "text", "text": text]]]])
+                }
+                return reply(["jsonrpc": "2.0", "id": id ?? 0, "error": ["code": -32601, "message": "Method not found"]])
             }
             if method == "initialize" {
                 return reply(
@@ -763,6 +796,41 @@ struct QuotaTests {
         check(!mcpRequests.contains(where: { $0.host == "mcp.context7.com" && $0.auth.contains("custom") }), "custom server token is never sent to Context7")
         check(mcpRequests.contains(where: { $0.host == "docs.example.com" && $0.auth == "Bearer synthetic-custom-token" }), "custom MCP server requests carry their own token")
         check(mcpMethods.contains("initialize") && mcpMethods.contains("tools/list") && mcpMethods.contains("tools/call"), "MCP handshake, tools/list and tools/call are used")
+        // DeepWiki built-in: enabled opt-in, answers questions about a GitHub owner/repo, keyless.
+        var withDeepWiki = MCPStore.load()
+        if let deepWikiIndex = withDeepWiki.firstIndex(where: { $0.isDeepWiki }) {
+            withDeepWiki[deepWikiIndex].enabled = true
+        }
+        MCPStore.save(withDeepWiki)
+        check(MCPStore.load().first(where: { $0.isDeepWiki })?.enabled == true, "DeepWiki enabled state persists")
+        let deepWikiLog = TestLog()
+        let deepWikiContext = await MCPContextProvider.gather(
+            prompt: "Build a SwiftUI app inspired by https://github.com/facebook/react",
+            requestName: "DeepWikiDemo",
+            onOutput: { line in deepWikiLog.append(line) },
+            session: mockSession
+        )
+        check(deepWikiContext.contains("### DeepWiki") && deepWikiContext.contains("DeepWiki answer for facebook/react"), "DeepWiki ask_wiki_question result is injected into agent context")
+        check(deepWikiLog.contains("MCP: DeepWiki asking about facebook/react"), "DeepWiki detects a GitHub repository from a URL in the prompt")
+        check(mcpRequests.contains(where: { $0.host == "mcp.deepwiki.com" && $0.auth.isEmpty }) && !mcpRequests.contains(where: { $0.host == "mcp.deepwiki.com" && !$0.auth.isEmpty }), "DeepWiki requests are keyless and carry no token")
+        let deepWikiMentionLog = TestLog()
+        let deepWikiMentionContext = await MCPContextProvider.gather(
+            prompt: "Build a SwiftUI bridge for facebook/react @mcp:deepwiki",
+            requestName: "DeepWikiMentionDemo",
+            onOutput: { line in deepWikiMentionLog.append(line) },
+            session: mockSession
+        )
+        check(deepWikiMentionContext.contains("### DeepWiki") && deepWikiMentionLog.contains("MCP: DeepWiki asking about facebook/react"), "DeepWiki mention accepts a bare owner/repo in the prompt")
+        MCPStore.setUseDuringGeneration(false)
+        let deepWikiSkipLog = TestLog()
+        let deepWikiSkipContext = await MCPContextProvider.gather(
+            prompt: "Build a SwiftUI app @mcp:deepwiki",
+            requestName: "DeepWikiSkipDemo",
+            onOutput: { line in deepWikiSkipLog.append(line) },
+            session: mockSession
+        )
+        check(deepWikiSkipContext.isEmpty && deepWikiSkipLog.contains("DeepWiki needs a GitHub repository"), "DeepWiki skips safely when the prompt has no GitHub repository")
+        MCPStore.setUseDuringGeneration(true)
         let sseData = "event: message\ndata: {\"jsonrpc\":\"2.0\",\"id\":7,\"result\":{\"ok\":true}}\n\n".data(using: .utf8)!
         check(MCPHTTPClient.parseBody(sseData, expectedID: 7)?["result"] != nil, "MCP client parses SSE data replies")
 

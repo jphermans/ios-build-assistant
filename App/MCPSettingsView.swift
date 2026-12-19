@@ -1,7 +1,7 @@
 import SwiftUI
 
-/// MCP Servers settings tab: Context7 preset with an API-key field, plus
-/// user-added remote Streamable HTTP MCP servers.
+/// MCP Servers settings tab: built-in Context7 (optional API key) and
+/// DeepWiki (keyless) presets, plus user-added remote Streamable HTTP servers.
 @MainActor struct MCPSettingsView: View {
     @Environment(\.appFontScale) private var appFontScale
     @State private var servers: [MCPServerConfig] = MCPStore.load()
@@ -42,7 +42,7 @@ import SwiftUI
     private var serversPanel: some View {
         panel("MCP servers", icon: "puzzlepiece.extension.fill") {
             VStack(alignment: .leading, spacing: 11) {
-                Text("MCP (Model Context Protocol) servers give the coding agent up-to-date library documentation. Enabled servers are queried automatically during Create with AI when useful — Context7 resolves the framework (SwiftUI, SwiftData, Charts, MapKit…) and adds its current docs to the agent prompt. Tokens are stored in the protected owner-only token file, never in UserDefaults or logs.")
+                Text("MCP (Model Context Protocol) servers give the coding agent up-to-date documentation. Enabled servers are queried automatically during Create with AI when useful — Context7 resolves the framework (SwiftUI, SwiftData, Charts, MapKit…) and DeepWiki answers questions about a GitHub repository mentioned as owner/repo. Each server can be enabled or disabled independently. Tokens are stored in the protected owner-only token file, never in UserDefaults or logs.")
                     .appFont(.caption)
                     .foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
@@ -115,31 +115,38 @@ import SwiftUI
                     .accessibilityLabel("Remove \(server.name)")
                 }
             }
-            HStack(spacing: 6) {
-                if showTokens.contains(server.id) {
-                    TextField(tokenPlaceholder(server), text: tokenBinding(for: server))
-                        .textFieldStyle(.roundedBorder)
-                        .font(.system(size: 11 * appFontScale, design: .monospaced))
-                        .accessibilityLabel("\(server.name) API token")
-                } else {
-                    SecureField(tokenPlaceholder(server), text: tokenBinding(for: server))
-                        .textFieldStyle(.roundedBorder)
-                        .font(.system(size: 11 * appFontScale, design: .monospaced))
-                        .accessibilityLabel("\(server.name) API token")
-                }
-                Button { toggleTokenVisibility(server.id) } label: {
-                    Image(systemName: showTokens.contains(server.id) ? "eye.slash" : "eye")
-                }
-                .buttonStyle(.borderless)
-                .controlSize(.small)
-                .help(showTokens.contains(server.id) ? "Hide token" : "Show token")
-                .accessibilityLabel(showTokens.contains(server.id) ? "Hide token" : "Show token")
-                Button("Save") { saveServer(server) }
+            if !server.isDeepWiki {
+                HStack(spacing: 6) {
+                    if showTokens.contains(server.id) {
+                        TextField(tokenPlaceholder(server), text: tokenBinding(for: server))
+                            .textFieldStyle(.roundedBorder)
+                            .font(.system(size: 11 * appFontScale, design: .monospaced))
+                            .accessibilityLabel("\(server.name) API token")
+                    } else {
+                        SecureField(tokenPlaceholder(server), text: tokenBinding(for: server))
+                            .textFieldStyle(.roundedBorder)
+                            .font(.system(size: 11 * appFontScale, design: .monospaced))
+                            .accessibilityLabel("\(server.name) API token")
+                    }
+                    Button { toggleTokenVisibility(server.id) } label: {
+                        Image(systemName: showTokens.contains(server.id) ? "eye.slash" : "eye")
+                    }
+                    .buttonStyle(.borderless)
                     .controlSize(.small)
-                    .help("Store \(server.name)'s token in the protected file and save server settings")
+                    .help(showTokens.contains(server.id) ? "Hide token" : "Show token")
+                    .accessibilityLabel(showTokens.contains(server.id) ? "Hide token" : "Show token")
+                    Button("Save") { saveServer(server) }
+                        .controlSize(.small)
+                        .help("Store \(server.name)'s token in the protected file and save server settings")
+                }
             }
             if server.isContext7 {
                 Text("Context7 API key is optional — create a free key at context7.com/dashboard for higher rate limits. Saving a key turns Context7 on. Without a key Context7 still works at its anonymous rate limit when enabled.")
+                    .appFont(.caption)
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            } else if server.isDeepWiki {
+                Text("DeepWiki is free and needs no API key. Enable it to ask about a GitHub repository mentioned as owner/repo (or a github.com URL) in your prompt — for example facebook/react. Mention @mcp:deepwiki to use it for one run, or press Test to see its wiki tools.")
                     .appFont(.caption)
                     .foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
@@ -211,10 +218,10 @@ import SwiftUI
         panel("How MCP is used", icon: "wand.and.stars") {
             VStack(alignment: .leading, spacing: 6) {
                 bullet("When every enabled server is disabled, no MCP server is contacted.")
-                bullet("During Create with AI the app connects with MCP initialize, calls tools/list and asks the server for relevant docs. Context7 uses resolve-library-id followed by query-docs (or the older get-library-docs tool) for the framework mentioned in your prompt, defaulting to SwiftUI.")
+                bullet("During Create with AI the app connects with MCP initialize, calls tools/list and asks the server for relevant docs. Context7 uses resolve-library-id followed by query-docs (or the older get-library-docs tool) for the framework mentioned in your prompt, defaulting to SwiftUI. DeepWiki uses ask_wiki_question (or read_wiki_contents as fallback) for a GitHub owner/repo mentioned in your prompt.")
                 bullet("Other servers are queried through the first search/docs/context/query tool that accepts a prompt; servers without such a tool are initialized and listed but not called automatically.")
                 bullet("MCP context is added to the system prompt as untrusted reference documentation. Failures are logged in Agent output and never block generation; tokens are sent only to the server they belong to.")
-                bullet("Use Test to verify a server and see its tool list. Remove custom servers with the trash button; the built-in Context7 entry can be disabled.")
+                bullet("Use Test to verify a server and see its tool list. Remove custom servers with the trash button; the built-in Context7 and DeepWiki entries can each be enabled or disabled.")
             }
         }
     }
