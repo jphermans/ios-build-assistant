@@ -688,7 +688,7 @@ enum SettingsTab: String, CaseIterable, Identifiable {
     private func quotaColor(_ quota: QuotaExhaustion) -> Color {
         switch quota.kind {
         case .tokensExhausted: return .orange
-        case .rateLimited: return .secondary
+        case .rateLimited, .timeout: return .secondary
         case .modelUnavailable: return .red
         }
     }
@@ -1876,7 +1876,10 @@ enum SettingsTab: String, CaseIterable, Identifiable {
         status = nil
         Task {
             do {
-                _ = try await AgentClient().complete(
+                _ = try await AgentClient(
+                    timeoutIntervalForRequest: AgentClient.shortResourceTimeout,
+                    timeoutIntervalForResource: AgentClient.shortResourceTimeout
+                ).complete(
                     messages: [
                         AgentMessage(role: .system, content: "You are a connection test. Reply with the single word OK."),
                         AgentMessage(role: .user, content: "Reply with OK."),

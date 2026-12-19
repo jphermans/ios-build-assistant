@@ -73,7 +73,7 @@ def main():
         draw.text((px + 21, py + 12), label, font=f, fill=fg + (255,))
         px += width + 14
 
-    draw.text((1500, 458), "JPHsystems  ·  0.23.0", font=font(22, "demi"), fill=(193, 222, 244, 190), anchor="ra")
+    draw.text((1500, 458), "JPHsystems  ·  0.24.0", font=font(22, "demi"), fill=(193, 222, 244, 190), anchor="ra")
 
     OUT.parent.mkdir(parents=True, exist_ok=True)
     canvas.convert("RGB").save(OUT, "PNG", optimize=True)

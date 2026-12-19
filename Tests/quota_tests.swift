@@ -244,6 +244,28 @@ struct QuotaTests {
         let auth403 = ProviderHTTPError(status: 403, message: "Provider error (403): Forbidden: invalid API key", retryAfter: nil, rateLimitReset: nil, hasRateLimitHeaders: false, errorType: nil, providerCode: nil, bodyText: "forbidden invalid api key")
         check(!auth403.isRoutable, "403 authentication error stops for a settings fix")
 
+        // Network timeouts and HTTP 408/504 become short model-level cooldowns (clock indicator), not 24h exhaustion.
+        let timeoutNow = Date(timeIntervalSince1970: 1_800_000_000)
+        FreeQuotaStore.resetAll()
+        let urlerrTimeout = FreeQuotaStore.recordFailure(URLError(.timedOut), provider: .nvidia, model: "nvidia/nemotron-3.5-decision-8b", isFreeModel: true, now: timeoutNow)
+        check(urlerrTimeout?.scope == .model && urlerrTimeout?.kind == .timeout && urlerrTimeout?.symbolName == "clock.fill", "URLError.timedOut records a temporary model cooldown with the clock icon")
+        check(urlerrTimeout.map { abs($0.until.timeIntervalSince(timeoutNow) - FreeQuotaStore.timeoutCooldownSeconds) < 1 } ?? false, "timeout cooldown is 5 minutes (300s), not 24 hours")
+        check(urlerrTimeout?.provider == "NVIDIA NIM" && urlerrTimeout?.model == "nvidia/nemotron-3.5-decision-8b", "timeout cooldown is model-level on the timed-out provider")
+        check(FreeQuotaStore.providerExhaustion(provider: .nvidia, now: timeoutNow.addingTimeInterval(1)) == nil, "timeout does not mark the whole provider as out of free tokens")
+        check(FreeQuotaStore.exhaustion(provider: .nvidia, model: "nvidia/nemotron-3.5-decision-8b", isFree: true, now: timeoutNow.addingTimeInterval(301)) == nil, "timeout cooldown expires after 5 minutes")
+        let nsTimeout = NSError(domain: NSURLErrorDomain, code: NSURLErrorTimedOut, userInfo: [NSLocalizedDescriptionKey: "The request timed out."])
+        let nseTimeoutEntry = FreeQuotaStore.recordFailure(nsTimeout, provider: .groq, model: "llama-3.3-70b-versatile", isFreeModel: true, now: timeoutNow)
+        check(nseTimeoutEntry?.kind == .timeout && nseTimeoutEntry?.scope == .model, "NSURLErrorTimedOut NSError records a short model cooldown")
+        let structuredTimeout = AgentError.timeout(RequestTimeoutInfo(provider: "NVIDIA NIM", model: "moonshotai/kimi-k3.1-pro", seconds: 180))
+        let structuredEntry = FreeQuotaStore.recordFailure(structuredTimeout, provider: .nvidia, model: "moonshotai/kimi-k3.1-pro", isFreeModel: true, now: timeoutNow)
+        check(structuredEntry?.kind == .timeout && structuredEntry?.reason.contains("180s") == true, "AgentError.timeout records a 5m cooldown with the timeout duration in its reason")
+        let gateway504 = ProviderHTTPError(status: 504, message: "Provider error (504): gateway timeout", retryAfter: nil, rateLimitReset: nil, hasRateLimitHeaders: false, errorType: nil, providerCode: nil, bodyText: "gateway timeout")
+        let entry504 = FreeQuotaStore.recordFailure(AgentError.providerHTTP(gateway504), provider: .nvidia, model: "qwen/qwen4-35b-a3b", isFreeModel: true, now: timeoutNow)
+        check(entry504?.scope == .model && entry504?.kind == .timeout && abs((entry504?.until.timeIntervalSince(timeoutNow) ?? 0) - 300) < 1, "HTTP 504 gateway timeout records a 5m model cooldown")
+        let gateway408 = gateway504.with(status: 408)
+        let entry408 = FreeQuotaStore.recordFailure(AgentError.providerHTTP(gateway408), provider: .nvidia, model: "z-ai/glm-5.3-flash", isFreeModel: true, now: timeoutNow)
+        check(entry408?.scope == .model && entry408?.kind == .timeout && abs((entry408?.until.timeIntervalSince(timeoutNow) ?? 0) - 300) < 1, "HTTP 408 request timeout records a 5m model cooldown")
+
         // Persistence and success clearing.
         FreeQuotaStore.resetAll()
         _ = FreeQuotaStore.recordFailure(AgentError.providerHTTP(platform429), provider: .openRouter, model: "z-ai/glm-5.3:free", isFreeModel: true, now: Date())
@@ -311,6 +333,58 @@ struct QuotaTests {
             check(false, "mock Gemini 429 threw unexpected error: \(error)")
         }
 
+        // NVIDIA NIM uses streaming SSE so its edge proxy never drops long reasoning requests.
+        var nvidiaBody: [String: Any] = [:]
+        var nvidiaAccept = ""
+        MockURLProtocol.handler = { request in
+            nvidiaBody = (try? JSONSerialization.jsonObject(with: MockURLProtocol.body(of: request) ?? Data()) as? [String: Any]) ?? [:]
+            nvidiaAccept = request.value(forHTTPHeaderField: "Accept") ?? ""
+            let sse = [
+                "data: {\"choices\":[{\"delta\":{\"role\":\"assistant\"}}]}",
+                "data: {\"choices\":[{\"delta\":{\"content\":\"===FILE: App/A.swift===\\n\"}}]}",
+                "data: {\"choices\":[{\"delta\":{\"content\":\"struct A {}\\n\"}}]}",
+                "data: {\"choices\":[{\"delta\":{\"content\":\"===END FILE===\\n\"}}]}",
+                "data: [DONE]",
+                ""
+            ].joined(separator: "\n\n").data(using: .utf8)!
+            let response = HTTPURLResponse(url: request.url!, statusCode: 200, httpVersion: nil, headerFields: ["Content-Type": "text/event-stream"])!
+            return (response, sse)
+        }
+        let nvidiaSettings = AISettings(provider: .nvidia, baseURL: "https://integrate.api.nvidia.com/v1", model: "nvidia/nemotron-3.5-decision-8b")
+        let nvidiaOutput = try await client.complete(messages: [AgentMessage(role: .user, content: "hello")], settings: nvidiaSettings, token: "test-only-not-a-real-token")
+        check(nvidiaOutput == "===FILE: App/A.swift===\nstruct A {}\n===END FILE===\n", "AgentClient parses NVIDIA streaming SSE deltas into the final response")
+        check((nvidiaBody["stream"] as? Bool) == true, "NVIDIA NIM requests enable stream:true")
+        check(nvidiaAccept == "text/event-stream", "NVIDIA NIM requests ask for text/event-stream")
+
+        // Non-NVIDIA providers keep the normal non-streaming JSON path.
+        var deepSeekBody: [String: Any] = [:]
+        MockURLProtocol.handler = { request in
+            deepSeekBody = (try? JSONSerialization.jsonObject(with: MockURLProtocol.body(of: request) ?? Data()) as? [String: Any]) ?? [:]
+            let json = "{\"choices\":[{\"message\":{\"role\":\"assistant\",\"content\":\"OK\"}}]}".data(using: .utf8)!
+            let response = HTTPURLResponse(url: request.url!, statusCode: 200, httpVersion: nil, headerFields: ["Content-Type": "application/json"])!
+            return (response, json)
+        }
+        let deepSeekSettings = AISettings(provider: .deepSeek, baseURL: "https://api.deepseek.com", model: "deepseek-flash")
+        let deepSeekOutput = try await client.complete(messages: [AgentMessage(role: .user, content: "hello")], settings: deepSeekSettings, token: "test-only-not-a-real-token")
+        check(deepSeekOutput == "OK", "AgentClient keeps normal JSON chat completions for non-NVIDIA providers")
+        check(deepSeekBody["stream"] == nil, "non-NVIDIA providers are not forced to stream")
+
+        // Timeout errors surface as a structured AgentError.timeout with provider/model/seconds.
+        MockURLProtocol.handler = { _ in throw URLError(.timedOut) }
+        do {
+            _ = try await client.complete(messages: [AgentMessage(role: .user, content: "hello")], settings: deepSeekSettings, token: "test-only-not-a-real-token")
+            check(false, "mock timeout throws")
+        } catch let error as AgentError {
+            if case .timeout(let info) = error {
+                check(info.provider == "DeepSeek" && info.model == "deepseek-flash" && info.seconds > 0, "URLError.timedOut becomes AgentError.timeout with provider, model and timeout seconds")
+                check(error.localizedDescription.contains("timed out") && error.localizedDescription.contains("DeepSeek/deepseek-flash"), "AgentError.timeout has a recognizable timeout message")
+            } else {
+                check(false, "URLError.timedOut throws AgentError.timeout")
+            }
+        } catch {
+            check(false, "URLError.timedOut threw unexpected error: \(error)")
+        }
+
         // End-to-end routing with a mock HTTP layer: same-provider quota failover,
         // cross-provider failover, and preflight skip of an already exhausted model.
         let sampleFiles = """
@@ -372,6 +446,12 @@ struct QuotaTests {
                     let json = (try? JSONSerialization.jsonObject(with: MockURLProtocol.body(of: request) ?? Data())) as? [String: Any]
                     let model = json?["model"] as? String ?? ""
                     recorder.chatRequests.append("openrouter:\(model)")
+                    if recorder.scenario == "timeoutModel", model == "z-ai/free-a:free" {
+                        throw URLError(.timedOut)
+                    }
+                    if recorder.scenario == "timeoutProvider", model.contains(":free") {
+                        throw URLError(.timedOut)
+                    }
                     if recorder.scenario == "providerFallback", model.contains(":free") {
                         let resetMS = Int((Date().addingTimeInterval(6 * 3600).timeIntervalSince1970 * 1000).rounded())
                         return response(429, [
@@ -438,6 +518,62 @@ struct QuotaTests {
         check(modelLog.contains("completed with OpenRouter · google/free-b:free"), "successful fallback model is reported")
         check(FreeQuotaStore.exhaustion(provider: .openRouter, model: "z-ai/free-a:free", isFree: true) != nil, "failed free model stays marked with no free tokens icon")
         check(FreeQuotaStore.exhaustion(provider: .openRouter, model: "google/free-b:free", isFree: true) == nil, "working free model is not marked")
+
+        // T1) Network timeout: mark the timed-out model with a 5m cooldown and retry the next free model in the router.
+        FreeQuotaStore.resetAll()
+        FreeModelRouterStore.setEnabled(true)
+        FreeModelRouterStore.setCrossProviderEnabled(false)
+        FreeModelRouterStore.saveRoutes(["z-ai/free-a:free", "google/free-b:free"], for: .openRouter)
+        AITokenStore.save("synthetic-test-key-openrouter", account: AIProviderKind.openRouter.rawValue)
+        recorder.scenario = "timeoutModel"
+        recorder.chatRequests = []
+        let timeoutLog = TestLog()
+        let timeoutFiles = try await CodingAgent.generate(
+            request: NewProjectRequest(name: "QuotaTest"),
+            prompt: "Build a tiny test app",
+            settings: modelSettings,
+            token: "synthetic-test-key-openrouter",
+            skills: [],
+            session: mockSession,
+            onOutput: { line in timeoutLog.append(line) }
+        )
+        check(timeoutFiles.count == 4, "timeout failover returns files from the next free model")
+        check(recorder.chatRequests == ["openrouter:z-ai/free-a:free", "openrouter:google/free-b:free"], "timeout automatically retries the next free model in the router")
+        check(timeoutLog.contains("Timeout from OpenRouter/z-ai/free-a:free — marking 5m cooldown and switching to next route…"), "timeout failover is logged clearly in the Live agent output")
+        check(timeoutLog.contains("switching from OpenRouter · z-ai/free-a:free to OpenRouter · google/free-b:free"), "switch to the next free model after timeout is logged")
+        let timeoutCooldown = FreeQuotaStore.exhaustion(provider: .openRouter, model: "z-ai/free-a:free", isFree: true)
+        check(timeoutCooldown?.kind == .timeout && timeoutCooldown?.scope == .model, "timed-out free model gets a temporary model-level cooldown")
+        check(timeoutCooldown.map { abs($0.until.timeIntervalSinceNow - 300) < 5 } ?? false, "timeout cooldown is about 5 minutes")
+        check(FreeQuotaStore.providerExhaustion(provider: .openRouter) == nil, "timeout does not exhaust the whole OpenRouter free pool")
+
+        // T2) Timeout on every same-provider free model rolls over to cross-provider free fallback (Google Gemini).
+        FreeQuotaStore.resetAll()
+        FreeModelRouterStore.setEnabled(true)
+        FreeModelRouterStore.setCrossProviderEnabled(true)
+        FreeModelRouterStore.saveRoutes(["z-ai/free-a:free", "google/free-b:free"], for: .openRouter)
+        AITokenStore.save("synthetic-test-key-openrouter", account: AIProviderKind.openRouter.rawValue)
+        AITokenStore.save("synthetic-test-key-google", account: AIProviderKind.google.rawValue)
+        recorder.scenario = "timeoutProvider"
+        recorder.chatRequests = []
+        let timeoutCrossLog = TestLog()
+        let timeoutCrossFiles = try await CodingAgent.generate(
+            request: NewProjectRequest(name: "QuotaTest"),
+            prompt: "Build a tiny test app",
+            settings: modelSettings,
+            token: "synthetic-test-key-openrouter",
+            skills: [],
+            session: mockSession,
+            onOutput: { line in timeoutCrossLog.append(line) }
+        )
+        check(timeoutCrossFiles.count == 4, "cross-provider free fallback returns Google Gemini files after timeouts")
+        check(recorder.chatRequests == ["openrouter:z-ai/free-a:free", "openrouter:google/free-b:free", "google:gemini-2.5-flash"], "timeouts try the next free model then the cross-provider free candidate")
+        check(timeoutCrossLog.contains("Timeout from OpenRouter/z-ai/free-a:free — marking 5m cooldown and switching to next route…"), "first timeout is logged clearly")
+        check(timeoutCrossLog.contains("Timeout from OpenRouter/google/free-b:free — marking 5m cooldown and switching to next route…"), "second timeout is logged clearly")
+        check(timeoutCrossLog.contains("switching from OpenRouter · google/free-b:free to Google Gemini · gemini-2.5-flash"), "cross-provider switch after timeout is logged")
+        check(timeoutCrossLog.contains("completed with Google Gemini · gemini-2.5-flash"), "completion on the cross-provider fallback is reported")
+        check(FreeQuotaStore.exhaustion(provider: .openRouter, model: "z-ai/free-a:free", isFree: true)?.kind == .timeout, "first timed-out model stays on temporary cooldown")
+        check(FreeQuotaStore.exhaustion(provider: .openRouter, model: "google/free-b:free", isFree: true)?.kind == .timeout, "second timed-out model stays on temporary cooldown")
+        check(FreeQuotaStore.providerExhaustion(provider: .openRouter) == nil, "repeated timeouts remain model-level, not provider-wide")
 
         // D) With no router configured, a free model failure discovers the next free model automatically.
         FreeQuotaStore.resetAll()
@@ -1714,6 +1850,62 @@ struct QuotaTests {
             check(autosaveStore.load() == nil && !FileManager.default.fileExists(atPath: autosaveURL.path), "autosave can be cleared after a project is created")
         } catch {
             check(false, "autosave store test failed: \(error)")
+        }
+
+        // Helper-model timeout records a 5m model cooldown and falls back to the primary model.
+        do {
+            let wasRouterEnabled = FreeModelRouterStore.isEnabled
+            FreeModelRouterStore.setEnabled(false)
+            FreeQuotaStore.resetAll()
+            defer { FreeModelRouterStore.setEnabled(wasRouterEnabled); FreeQuotaStore.resetAll() }
+            let helperModel = AIProviderKind.groq.defaultModel
+            let primaryModel = "groq-primary-heavy"
+            let helperSettings = AISettings(provider: .groq, baseURL: AIProviderKind.groq.defaultBaseURL, model: primaryModel, helperProvider: .groq, helperModelID: helperModel)
+            let editContext = ProjectAdaptContext(
+                appName: "HelperTimeoutFixture",
+                bundleID: "com.example.HelperTimeoutFixture",
+                minimum: "18.0",
+                devices: "iPhone",
+                files: [AgentFile(path: "App/ContentView.swift", contents: "import SwiftUI\nstruct ContentView: View { var body: some View { Text(\"Old\") } }")]
+            )
+            let helperConfig = URLSessionConfiguration.ephemeral
+            helperConfig.protocolClasses = [MockURLProtocol.self]
+            let helperSession = URLSession(configuration: helperConfig)
+            let primaryFile = "===FILE: App/ContentView.swift===\nimport SwiftUI\nstruct ContentView: View { var body: some View { Text(\"Blue\") } }\n===END FILE==="
+            var helperTimedOut = false
+            var primaryCalled = false
+            MockURLProtocol.handler = { request in
+                let body = String(decoding: MockURLProtocol.body(of: request) ?? Data(), as: UTF8.self)
+                let json = (try? JSONSerialization.jsonObject(with: Data(body.utf8))) as? [String: Any] ?? [:]
+                let model = (json["model"] as? String) ?? ""
+                if model == helperModel {
+                    helperTimedOut = true
+                    throw URLError(.timedOut)
+                }
+                if model == primaryModel {
+                    primaryCalled = true
+                    let data = try! JSONSerialization.data(withJSONObject: ["choices": [["message": ["content": primaryFile]]]])
+                    let response = HTTPURLResponse(url: request.url!, statusCode: 200, httpVersion: nil, headerFields: ["Content-Type": "application/json"])!
+                    return (response, data)
+                }
+                throw URLError(.badServerResponse)
+            }
+            let helperTimeoutLog = TestLog()
+            let fallbackFiles = try await CodingAgent.generate(
+                request: NewProjectRequest(name: "HelperTimeoutFixture"),
+                prompt: "Change the text color to blue",
+                settings: helperSettings,
+                token: "synthetic-groq-key",
+                skills: [],
+                session: helperSession,
+                adaptContext: editContext,
+                onOutput: { line in helperTimeoutLog.append(line) }
+            )
+            check(helperTimedOut && primaryCalled, "Fast Helper timeout falls back to the primary model")
+            check(fallbackFiles.contains { $0.path == "App/ContentView.swift" && $0.contents.contains("Blue") }, "primary model result is returned after a Fast Helper timeout")
+            check(helperTimeoutLog.contains("Timeout from Groq/\(helperModel) — marking 5m cooldown and falling back to the primary model…"), "Fast Helper timeout is logged clearly in Live agent output")
+            check(helperTimeoutLog.contains("Routing: Small edit fallback via Primary (Groq/\(primaryModel))"), "Fast Helper timeout falls back to Primary routing")
+            check(FreeQuotaStore.exhaustion(provider: .groq, model: helperModel, isFree: true)?.kind == .timeout, "Fast Helper timeout records a temporary model cooldown")
         }
 
         AITokenStore.delete(account: "mcp.context7")

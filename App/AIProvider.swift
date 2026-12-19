@@ -333,10 +333,17 @@ struct ProviderHTTPError: Error, LocalizedError, Equatable {
     var errorDescription: String? { message }
 }
 
+struct RequestTimeoutInfo: Equatable {
+    let provider: String
+    let model: String
+    let seconds: TimeInterval
+}
+
 enum AgentError: LocalizedError {
     case configuration(String)
     case http(String)
     case providerHTTP(ProviderHTTPError)
+    case timeout(RequestTimeoutInfo)
     case invalidPrompt(String)
     case invalidResponse(String)
 
@@ -346,6 +353,8 @@ enum AgentError: LocalizedError {
             return message
         case .providerHTTP(let failure):
             return failure.message
+        case .timeout(let info):
+            return "Request from \(info.provider)/\(info.model) timed out after \(Int(info.seconds.rounded()))s."
         }
     }
 
@@ -353,18 +362,32 @@ enum AgentError: LocalizedError {
         if case .providerHTTP(let failure) = self { return failure }
         return nil
     }
+
+    var timeoutInfo: RequestTimeoutInfo? {
+        if case .timeout(let info) = self { return info }
+        return nil
+    }
 }
 
 struct AgentClient {
+    static let defaultRequestTimeout: TimeInterval = 180
+    static let defaultResourceTimeout: TimeInterval = 300
+    /// Model listing (GET /models) and token test calls stay snappy.
+    static let shortRequestTimeout: TimeInterval = 25
+    static let shortResourceTimeout: TimeInterval = 30
+
     private let session: URLSession
 
-    init(session: URLSession? = nil) {
+    init(session: URLSession? = nil,
+         timeoutIntervalForRequest: TimeInterval = AgentClient.defaultRequestTimeout,
+         timeoutIntervalForResource: TimeInterval = AgentClient.defaultResourceTimeout) {
         if let session {
             self.session = session
         } else {
             let configuration = URLSessionConfiguration.default
-            configuration.timeoutIntervalForRequest = 120
-            configuration.timeoutIntervalForResource = 180
+            configuration.timeoutIntervalForRequest = timeoutIntervalForRequest
+            configuration.timeoutIntervalForResource = timeoutIntervalForResource
+            configuration.waitsForConnectivity = false
             self.session = URLSession(configuration: configuration)
         }
     }
@@ -393,7 +416,14 @@ struct AgentClient {
         return url
     }
 
-    private func send(_ request: URLRequest) async throws -> Data {
+    /// True for URLSession timeout failures (`URLError.timedOut` / NSURLErrorTimedOut).
+    static func isTimeoutError(_ error: Error) -> Bool {
+        if let urlError = error as? URLError, urlError.code == .timedOut { return true }
+        let ns = error as NSError
+        return ns.domain == NSURLErrorDomain && ns.code == NSURLErrorTimedOut
+    }
+
+    private func send(_ request: URLRequest, settings: AISettings) async throws -> Data {
         do {
             let (data, response) = try await session.data(for: request)
             guard let http = response as? HTTPURLResponse else {
@@ -406,6 +436,10 @@ struct AgentClient {
         } catch let error as AgentError {
             throw error
         } catch {
+            if Self.isTimeoutError(error) {
+                let seconds = request.timeoutInterval > 0 ? request.timeoutInterval : session.configuration.timeoutIntervalForRequest
+                throw AgentError.timeout(RequestTimeoutInfo(provider: settings.provider.rawValue, model: settings.trimmedModel, seconds: seconds))
+            }
             throw AgentError.http("Could not reach the provider: \(error.localizedDescription)")
         }
     }
@@ -500,6 +534,8 @@ struct AgentClient {
     private func makeRequest(url: URL, headers: [String: String], body: [String: Any]) throws -> URLRequest {
         var request = URLRequest(url: url)
         request.httpMethod = "POST"
+        let configuredTimeout = session.configuration.timeoutIntervalForRequest
+        request.timeoutInterval = configuredTimeout > 0 ? configuredTimeout : Self.defaultRequestTimeout
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
         request.setValue("application/json", forHTTPHeaderField: "Accept")
         for (name, value) in headers { request.setValue(value, forHTTPHeaderField: name) }
@@ -515,12 +551,26 @@ struct AgentClient {
             headers["HTTP-Referer"] = "https://github.com/jphermans/ios-build-assistant"
             headers["X-Title"] = "iOS Build Assistant"
         }
+        // NVIDIA NIM's edge proxy drops non-streaming requests after its idle
+        // upstream timeout while reasoning/free models are still thinking. Send
+        // stream: true for NVIDIA NIM so SSE chunks flow immediately and the
+        // connection stays alive; aggregate the deltas into the final answer.
+        let useStreaming = settings.provider == .nvidia
+        if useStreaming { headers["Accept"] = "text/event-stream" }
         var payload: [String: Any] = [
             "model": settings.trimmedModel,
             "messages": messages.map { ["role": $0.role.rawValue, "content": $0.content] },
         ]
+        if useStreaming { payload["stream"] = true }
         if let maxOutputTokens { payload["max_tokens"] = maxOutputTokens }
-        let data = try await send(try makeRequest(url: url, headers: headers, body: payload))
+        let data = try await send(try makeRequest(url: url, headers: headers, body: payload), settings: settings)
+        if useStreaming {
+            if let streamed = try parseOpenAIStream(data) { return streamed }
+        }
+        return try parseOpenAIMessage(data)
+    }
+
+    private func parseOpenAIMessage(_ data: Data) throws -> String {
         guard let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
               let choices = json["choices"] as? [[String: Any]],
               let message = choices.first?["message"] as? [String: Any] else {
@@ -532,6 +582,51 @@ struct AgentClient {
             if !text.isEmpty { return text }
         }
         throw AgentError.invalidResponse("The provider returned an empty message.")
+    }
+
+    /// Parses an OpenAI-compatible SSE stream (`data: {...}` lines) and returns
+    /// the concatenated assistant content. Returns nil when the response was not
+    /// SSE at all (so the caller can fall back to a normal JSON message).
+    private func parseOpenAIStream(_ data: Data) throws -> String? {
+        guard let text = String(data: data, encoding: .utf8) else { return nil }
+        var sawDataLine = false
+        var output = ""
+        for rawLine in text.split(whereSeparator: { $0 == "\n" || $0 == "\r" }) {
+            let line = rawLine.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !line.isEmpty, !line.hasPrefix(":") else { continue }
+            guard line.hasPrefix("data:") else { continue }
+            sawDataLine = true
+            let payload = line.dropFirst("data:".count).trimmingCharacters(in: .whitespacesAndNewlines)
+            if payload == "[DONE]" { break }
+            guard let chunkData = payload.data(using: .utf8),
+                  let json = try? JSONSerialization.jsonObject(with: chunkData) as? [String: Any] else { continue }
+            if let error = json["error"] {
+                let message: String
+                if let dict = error as? [String: Any], let text = dict["message"] as? String {
+                    message = text
+                } else {
+                    message = "\(error)"
+                }
+                throw AgentError.http("The provider streamed an error: \(message)")
+            }
+            guard let choices = json["choices"] as? [[String: Any]], let first = choices.first else { continue }
+            if let delta = first["delta"] as? [String: Any] {
+                if let content = delta["content"] as? String {
+                    output += content
+                } else if let parts = delta["content"] as? [[String: Any]] {
+                    output += parts.compactMap { $0["text"] as? String }.joined()
+                }
+            } else if let message = first["message"] as? [String: Any], let content = message["content"] as? String {
+                output += content
+            } else if let content = first["text"] as? String {
+                output += content
+            }
+        }
+        guard sawDataLine else { return nil }
+        guard !output.isEmpty else {
+            throw AgentError.invalidResponse("The provider returned an empty message.")
+        }
+        return output
     }
 
     private func completeAnthropic(messages: [AgentMessage], settings: AISettings, base: String, key: String, maxOutputTokens: Int?) async throws -> String {
@@ -547,7 +642,7 @@ struct AgentClient {
         ]
         if !system.isEmpty { payload["system"] = system }
         let headers = ["x-api-key": key, "anthropic-version": "2023-06-01"]
-        let data = try await send(try makeRequest(url: url, headers: headers, body: payload))
+        let data = try await send(try makeRequest(url: url, headers: headers, body: payload), settings: settings)
         guard let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
               let blocks = json["content"] as? [[String: Any]] else {
             throw AgentError.invalidResponse("The provider returned an unexpected response.")
@@ -572,7 +667,7 @@ struct AgentClient {
         if !system.isEmpty { payload["systemInstruction"] = ["parts": [["text": system]]] }
         if let maxOutputTokens { payload["generationConfig"] = ["maxOutputTokens": maxOutputTokens] }
         let headers = ["x-goog-api-key": key]
-        let data = try await send(try makeRequest(url: url, headers: headers, body: payload))
+        let data = try await send(try makeRequest(url: url, headers: headers, body: payload), settings: settings)
         guard let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else {
             throw AgentError.invalidResponse("The provider returned an unexpected response.")
         }

@@ -438,6 +438,7 @@ enum ModelCatalog {
     private static func rawGet(_ url: URL, headers: [String: String], session: URLSession?) async throws -> (Int, Data) {
         var request = URLRequest(url: url)
         request.httpMethod = "GET"
+        request.timeoutInterval = AgentClient.shortRequestTimeout
         request.setValue("application/json", forHTTPHeaderField: "Accept")
         for (name, value) in headers { request.setValue(value, forHTTPHeaderField: name) }
         do {

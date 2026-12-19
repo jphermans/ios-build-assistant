@@ -27,6 +27,7 @@ extension AIProviderKind {
 enum QuotaExhaustionKind: String, Codable, Equatable {
     case tokensExhausted
     case rateLimited
+    case timeout
     case modelUnavailable
 }
 
@@ -47,7 +48,7 @@ struct QuotaExhaustion: Codable, Equatable {
     var symbolName: String {
         switch kind {
         case .tokensExhausted: return "exclamationmark.triangle.fill"
-        case .rateLimited: return "clock.fill"
+        case .rateLimited, .timeout: return "clock.fill"
         case .modelUnavailable: return "xmark.octagon.fill"
         }
     }
@@ -62,6 +63,8 @@ struct QuotaExhaustion: Codable, Equatable {
             return "No free tokens left until \(time)"
         case .rateLimited:
             return "Temporarily rate-limited until \(time)"
+        case .timeout:
+            return "Temporarily cooling down after a timeout until \(time)"
         case .modelUnavailable:
             return "Model unavailable until \(time)"
         }
@@ -153,10 +156,23 @@ enum FreeQuotaStore {
         return !ledger.models.isEmpty || !ledger.providers.isEmpty
     }
 
+    /// Short cooldown used for network timeouts (URLError.timedOut, HTTP 408/504).
+    static let timeoutCooldownSeconds: TimeInterval = 300
+
     @discardableResult
     static func recordFailure(_ error: Error, provider: AIProviderKind, model: String, isFreeModel: Bool, now: Date = Date()) -> QuotaExhaustion? {
+        // Network timeouts and gateway timeouts are temporary model-level
+        // cooldowns (5 minutes with the clock indicator), never 24-hour exhaustion.
+        if let seconds = timeoutSeconds(from: error) {
+            let entry = timeoutEntry(provider: provider, model: model, seconds: seconds, now: now)
+            return store(entry, provider: provider, model: model, now: now)
+        }
         guard let failure = failure(from: error) else { return nil }
         guard let entry = classify(failure, provider: provider, model: model, isFreeModel: isFreeModel, now: now) else { return nil }
+        return store(entry, provider: provider, model: model, now: now)
+    }
+
+    private static func store(_ entry: QuotaExhaustion, provider: AIProviderKind, model: String, now: Date) -> QuotaExhaustion {
         lock.lock()
         var ledger = loadRaw()
         prune(&ledger, now: now)
@@ -170,6 +186,37 @@ enum FreeQuotaStore {
         lock.unlock()
         NotificationCenter.default.post(name: .freeQuotaChanged, object: nil)
         return entry
+    }
+
+    /// Returns timeout details when the error is a structured timeout, a
+    /// URLError.timedOut or an NSURLErrorTimedOut NSError; nil otherwise.
+    private static func timeoutSeconds(from error: Error) -> TimeInterval?? {
+        if let agentError = error as? AgentError, case .timeout(let info) = agentError {
+            return .some(info.seconds)
+        }
+        if AgentClient.isTimeoutError(error) {
+            return .some(nil)
+        }
+        return nil
+    }
+
+    private static func timeoutEntry(provider: AIProviderKind, model: String, seconds: TimeInterval?, now: Date) -> QuotaExhaustion {
+        let until = now.addingTimeInterval(timeoutCooldownSeconds)
+        let reason: String
+        if let seconds, seconds > 0 {
+            reason = "The request timed out after \(Int(seconds.rounded()))s — temporary cooldown before retrying this model."
+        } else {
+            reason = "The request timed out — temporary cooldown before retrying this model."
+        }
+        return QuotaExhaustion(
+            provider: provider.rawValue,
+            model: model,
+            scope: .model,
+            kind: .timeout,
+            until: until,
+            reason: reason,
+            detectedAt: now
+        )
     }
 
     /// Clears quota marks for a route after it succeeds. A paid model's success
@@ -298,6 +345,20 @@ enum FreeQuotaStore {
                 kind: .modelUnavailable,
                 until: until,
                 reason: "The model is no longer available from this provider.",
+                detectedAt: now
+            )
+
+        case 408, 504:
+            // Gateway/request timeout: temporary model-level cooldown, not a
+            // 24-hour exhaustion. Retry this model after 5 minutes.
+            let until = now.addingTimeInterval(timeoutCooldownSeconds)
+            return QuotaExhaustion(
+                provider: provider.rawValue,
+                model: model,
+                scope: .model,
+                kind: .timeout,
+                until: until,
+                reason: "The provider timed out (HTTP \(failure.status)) — temporary cooldown before retrying this model.",
                 detectedAt: now
             )
 

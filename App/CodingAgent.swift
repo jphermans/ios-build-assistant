@@ -420,7 +420,11 @@ enum CodingAgent {
                 } catch {
                     lastFailure = error.localizedDescription
                     await onOutput?("Request failed: \(lastFailure)")
+                    let timeoutInfo = (error as? AgentError)?.timeoutInfo
                     let exhausted = FreeQuotaStore.recordFailure(error, provider: activeSettings.provider, model: currentModel, isFreeModel: activeIsFree)
+                    if let timeoutInfo {
+                        await onOutput?("Timeout from \(timeoutInfo.provider)/\(timeoutInfo.model) — marking 5m cooldown and switching to next route…")
+                    }
                     if let exhausted {
                         await onOutput?("Free quota: \(exhausted.scope == .provider ? activeSettings.provider.rawValue + " free pool" : currentLabel) — \(exhausted.detailText()).")
                     }
@@ -450,7 +454,7 @@ enum CodingAgent {
                     if !isRoutable(error) {
                         await onOutput?("Router: not switching — this error needs a settings change, not another model.")
                     }
-                    if exhausted != nil {
+                    if let exhausted, exhausted.kind != .timeout {
                         await onOutput?("Router: all free models and fallback providers are out of free tokens.")
                         throw AgentError.http("All free models and fallback providers are out of free tokens. Last error: \(lastFailure)")
                     }
@@ -670,6 +674,9 @@ enum CodingAgent {
     }
 
     private static func isRoutable(_ error: Error) -> Bool {
+        if let agentError = error as? AgentError, case .timeout = agentError {
+            return true
+        }
         if case let AgentError.providerHTTP(failure) = error {
             return failure.isRoutable
         }
@@ -817,6 +824,9 @@ enum CodingAgent {
             let message = error.localizedDescription
             await onOutput?("Fast Helper request failed: \(message)")
             let exhausted = FreeQuotaStore.recordFailure(error, provider: helper.provider, model: helper.model, isFreeModel: helper.isFree)
+            if let info = (error as? AgentError)?.timeoutInfo {
+                await onOutput?("Timeout from \(info.provider)/\(info.model) — marking 5m cooldown and falling back to the primary model…")
+            }
             if let exhausted {
                 await onOutput?("Free quota: \(helper.label) — \(exhausted.detailText()).")
             }
@@ -868,6 +878,9 @@ enum CodingAgent {
             let message = error.localizedDescription
             await onOutput?("Fast Helper request failed: \(message)")
             let exhausted = FreeQuotaStore.recordFailure(error, provider: helper.provider, model: helper.model, isFreeModel: helper.isFree)
+            if let info = (error as? AgentError)?.timeoutInfo {
+                await onOutput?("Timeout from \(info.provider)/\(info.model) — marking 5m cooldown and falling back to the primary model…")
+            }
             if let exhausted {
                 await onOutput?("Free quota: \(helper.label) — \(exhausted.detailText()).")
             }
@@ -921,6 +934,9 @@ enum CodingAgent {
             let message = error.localizedDescription
             await onOutput?("Fast Helper syntax repair failed: \(message)")
             let exhausted = FreeQuotaStore.recordFailure(error, provider: helper.provider, model: helper.model, isFreeModel: helper.isFree)
+            if let info = (error as? AgentError)?.timeoutInfo {
+                await onOutput?("Timeout from \(info.provider)/\(info.model) — marking 5m cooldown and falling back to the primary model…")
+            }
             if let exhausted {
                 await onOutput?("Free quota: \(helper.label) — \(exhausted.detailText()).")
             }
