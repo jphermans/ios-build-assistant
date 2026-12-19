@@ -2444,10 +2444,9 @@ extension Notification.Name {
         clearIconPreview()
         Task {
             do {
-                let loaded = try await Task.detached(priority: .userInitiated) {
+                var loaded = try await Task.detached(priority: .userInitiated) {
                     try ProjectAdapter.load(from: url)
                 }.value
-                adaptedProject = loaded
                 revertibleBackup = ProjectBackupStore.latestBackup(forProjectFolder: loaded.folder)?.manifest
                 adaptLoading = false
                 let fileExists = FileManager.default.fileExists(atPath: loaded.projectFileURL.path)
@@ -2457,7 +2456,37 @@ extension Notification.Name {
                     // (for example 0.1.1 in the Xcode project / project.yml),
                     // even when an older .iosproject draft still says 0.1.0.
                     var syncedDraft = existingDraft
-                    syncedDraft.version = loaded.version
+                    let recordedTasks = existingDraft.adaptations ?? []
+                    if existingDraft.versionBumpedForTasks != true,
+                       !recordedTasks.isEmpty,
+                       loaded.version == NewProjectRequest.defaultVersion,
+                       existingDraft.version == NewProjectRequest.defaultVersion {
+                        // One-time migration for projects edited before automatic
+                        // task version bumps: replay the recorded tasks (minor for
+                        // small/localized edits, major for complex ones).
+                        let migrated = try? await Task.detached(priority: .userInitiated) {
+                            try ProjectAdapter.migrateLegacyTaskVersions(for: loaded, adaptations: recordedTasks, log: { line in Task { @MainActor in appendAgentOutput(line) } })
+                        }.value
+                        if let migrated {
+                            syncedDraft.version = migrated
+                            syncedDraft.versionBumpedForTasks = true
+                            try? syncedDraft.encoded().write(to: loaded.projectFileURL, options: .atomic)
+                            let reloadValue = try? await Task.detached(priority: .userInitiated) {
+                                try ProjectAdapter.load(from: url)
+                            }.value
+                            if let reloaded = reloadValue {
+                                loaded = reloaded
+                            }
+                        } else {
+                            syncedDraft.version = loaded.version
+                        }
+                    } else {
+                        syncedDraft.version = loaded.version
+                        if !recordedTasks.isEmpty, syncedDraft.versionBumpedForTasks != true {
+                            syncedDraft.versionBumpedForTasks = true
+                            try? syncedDraft.encoded().write(to: loaded.projectFileURL, options: .atomic)
+                        }
+                    }
                     baseDraft = syncedDraft
                 } else {
                     baseDraft = ProjectDraft(
@@ -2469,6 +2498,7 @@ extension Notification.Name {
                         destinationPath: loaded.folder.deletingLastPathComponent().path
                     )
                 }
+                adaptedProject = loaded
                 adaptBaseDraft = baseDraft
                 adaptations = baseDraft.adaptations ?? []
                 appendAgentOutput("Loaded \(loaded.name) — \(loaded.swiftFiles.count) Swift files, \(loaded.iconURL == nil ? "no custom icon" : "custom app icon").")
@@ -2510,7 +2540,7 @@ extension Notification.Name {
                 do {
                     let result = try await Task.detached(priority: .userInitiated) {
                         try ProjectAdapter(project: adapted, log: { line in Task { @MainActor in appendAgentOutput(line) } })
-                            .apply(files: [], appIconPNG: iconPNG)
+                            .apply(files: [], appIconPNG: iconPNG, versionBump: .minor)
                     }.value
                     finishAdapt(result, project: adapted, iconOnly: true, appliedPrompt: "", appliedIconPNG: iconPNG, appliedIconDescription: trimmedIconDescription, appliedIconVariation: iconPreviewVariation, provider: aiSettings.provider.rawValue, model: aiSettings.trimmedModel)
                 } catch {
@@ -2543,12 +2573,16 @@ extension Notification.Name {
             devices: adapted.devices,
             destination: adapted.folder.deletingLastPathComponent()
         )
+        let taskClassification = ProjectAdapter.editRoutingClassification(prompt: idea, for: adapted)
+        let versionBump: ProjectVersionBump = taskClassification.isSmall ? .minor : .major
+        let projectedVersion = ProjectVersionResolver.bump(adapted.version, by: versionBump)
         busy = true
         focusedField = nil
         agentOutput = []
         agentStartedAt = Date()
         appendAgentOutput("Starting adaptation of \(adapted.name)…")
         appendAgentOutput("Request: \(idea)")
+        appendAgentOutput("Task size: \(versionBump.label) — project version will update from \(adapted.version) to \(projectedVersion) when applied.")
         if iconPNG != nil {
             appendAgentOutput("A replacement app icon will be applied too.")
         } else {
@@ -2576,7 +2610,7 @@ extension Notification.Name {
                 activity = "Applying \(files.count) file change\(files.count == 1 ? "" : "s") to \(adapted.name)…"
                 let result = try await Task.detached(priority: .userInitiated) {
                     try ProjectAdapter(project: adapted, log: { line in Task { @MainActor in appendAgentOutput(line) } })
-                        .apply(files: files, appIconPNG: iconPNG)
+                        .apply(files: files, appIconPNG: iconPNG, versionBump: versionBump)
                 }.value
                 AgentMemoryStore().add(appName: adapted.name, prompt: idea, files: files, provider: settings.provider.rawValue, model: settings.trimmedModel)
                 finishAdapt(result, project: adapted, iconOnly: false, appliedPrompt: idea, appliedIconPNG: iconPNG, appliedIconDescription: iconPNG != nil ? trimmedIconDescription : "", appliedIconVariation: iconPreviewVariation, provider: settings.provider.rawValue, model: settings.trimmedModel)
@@ -2624,7 +2658,8 @@ extension Notification.Name {
         draft.name = project.name
         draft.organization = project.organization
         draft.minimum = project.minimum
-        draft.version = project.version
+        draft.version = result.version
+        draft.versionBumpedForTasks = true
         draft.devices = project.devices
         draft.destinationPath = project.folder.deletingLastPathComponent().path
         draft.adaptations = (draft.adaptations ?? []) + [snapshot]
@@ -2663,7 +2698,8 @@ extension Notification.Name {
             adaptError = "Changes applied, but the project file could not be saved: \(error.localizedDescription)"
             appendAgentOutput("Project file save failed: \(error.localizedDescription)")
         }
-        adaptSuccess = iconOnly ? "App icon replaced — \(result.summary)." : "Changes applied — \(result.summary)."
+        let versionNote = result.version != result.previousVersion ? " · version \(result.version)" : ""
+        adaptSuccess = (iconOnly ? "App icon replaced — \(result.summary)." : "Changes applied — \(result.summary).") + versionNote
         NotificationCenter.default.post(name: .aiEditApplied, object: project.folder)
         Task {
             if let refreshed = try? await Task.detached(priority: .userInitiated, operation: {

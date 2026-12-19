@@ -234,6 +234,20 @@ import SwiftUI
 struct IOSBuildAssistant: App {
     init() {
         AppearanceStore.applyCurrent()
+        // Screenshot/automation hooks: open Help or About at launch without
+        // driving the menu bar (used by the release screenshot capture).
+        let args = CommandLine.arguments
+        if args.contains("--show-help") {
+            Task { @MainActor in
+                try? await Task.sleep(nanoseconds: 1_200_000_000)
+                AppWindows.showHelp()
+            }
+        } else if args.contains("--show-about") {
+            Task { @MainActor in
+                try? await Task.sleep(nanoseconds: 1_200_000_000)
+                AppWindows.showAbout()
+            }
+        }
     }
 
     var body: some Scene {

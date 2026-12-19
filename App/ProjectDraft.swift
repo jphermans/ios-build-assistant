@@ -72,6 +72,7 @@ struct ProjectDraft: Codable, Equatable {
     var organization: String
     var minimum: String
     var version: String
+    var versionBumpedForTasks: Bool?
     var devices: ProjectDeviceSupport
     var destinationPath: String
     var prompt: String
@@ -98,6 +99,7 @@ struct ProjectDraft: Codable, Equatable {
         organization: String,
         minimum: String,
         version: String = "0.1.0",
+        versionBumpedForTasks: Bool? = nil,
         devices: ProjectDeviceSupport,
         destinationPath: String,
         prompt: String = "",
@@ -124,6 +126,7 @@ struct ProjectDraft: Codable, Equatable {
         self.organization = organization
         self.minimum = minimum
         self.version = version
+        self.versionBumpedForTasks = versionBumpedForTasks
         self.devices = devices
         self.destinationPath = destinationPath
         self.prompt = prompt
@@ -152,6 +155,7 @@ struct ProjectDraft: Codable, Equatable {
         case organization
         case minimum
         case version
+        case versionBumpedForTasks
         case devices
         case destinationPath
         case prompt
@@ -181,6 +185,7 @@ struct ProjectDraft: Codable, Equatable {
         try container.encode(organization, forKey: .organization)
         try container.encode(minimum, forKey: .minimum)
         try container.encode(version, forKey: .version)
+        try container.encodeIfPresent(versionBumpedForTasks, forKey: .versionBumpedForTasks)
         try container.encode(devices.rawValue, forKey: .devices)
         try container.encode(destinationPath, forKey: .destinationPath)
         try container.encode(prompt, forKey: .prompt)
@@ -313,6 +318,7 @@ extension ProjectDraft {
         organization = try container.decode(String.self, forKey: .organization)
         minimum = try container.decode(String.self, forKey: .minimum)
         version = try container.decode(String.self, forKey: .version)
+        versionBumpedForTasks = try container.decodeIfPresent(Bool.self, forKey: .versionBumpedForTasks)
         let rawDevices = try container.decode(String.self, forKey: .devices)
         guard let decodedDevices = ProjectDeviceSupport(rawValue: rawDevices) else {
             throw ProjectDraftError.invalidField("devices", rawDevices)

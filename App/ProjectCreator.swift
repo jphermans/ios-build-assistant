@@ -273,6 +273,33 @@ struct ProjectCreator {
         return changed
     }
 
+    /// Writes the marketing version to project.yml when present, otherwise
+    /// updates MARKETING_VERSION in the generated Xcode project's build settings.
+    @discardableResult
+    static func setMarketingVersion(in folder: URL, xcodeProject: URL?, version: String, log: (String) -> Void = { _ in }) throws -> Bool {
+        if FileManager.default.fileExists(atPath: folder.appendingPathComponent("project.yml").path) {
+            return try syncMarketingVersion(in: folder, version: version, log: log)
+        }
+        let fm = FileManager.default
+        let xcodeproj = xcodeProject ?? ((try? fm.contentsOfDirectory(at: folder, includingPropertiesForKeys: nil, options: [.skipsHiddenFiles]))?.first { $0.pathExtension.lowercased() == "xcodeproj" })
+        guard let xcodeproj else { return false }
+        let pbxURL = xcodeproj.appendingPathComponent("project.pbxproj")
+        guard fm.fileExists(atPath: pbxURL.path), var text = try? String(contentsOf: pbxURL, encoding: .utf8) else { return false }
+        let trimmed = version.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard trimmed.range(of: #"^[0-9]+(?:\.[0-9]+){1,2}$"#, options: .regularExpression) != nil else { return false }
+        let pattern = #"MARKETING_VERSION\s*=\s*\"?([0-9]+(?:\.[0-9]+){1,2})\"?\s*;"#
+        guard let regex = try? NSRegularExpression(pattern: pattern) else { return false }
+        let ns = text as NSString
+        let matches = regex.matches(in: text, range: NSRange(location: 0, length: ns.length))
+        guard let first = matches.first else { return false }
+        let current = ns.substring(with: first.range(at: 1))
+        guard current != trimmed else { return false }
+        text = regex.stringByReplacingMatches(in: text, range: NSRange(location: 0, length: ns.length), withTemplate: "MARKETING_VERSION = \(trimmed);")
+        try text.write(to: pbxURL, atomically: true, encoding: .utf8)
+        log("App version: updated project.pbxproj MARKETING_VERSION to \(trimmed) (was \(current)).\n")
+        return true
+    }
+
     /// Synchronizes project.yml MARKETING_VERSION to the project's current
     /// version (read from the existing Xcode project / loaded project) so an
     /// XcodeGen regeneration never downgrades it to a stale 0.1.0.

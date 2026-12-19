@@ -470,12 +470,57 @@ enum ProjectVersionResolver {
         return best
     }
 
+    /// Bumps MAJOR for complex/major tasks or MINOR for localized/minor tasks.
+    /// Keeps the same number of components as the current version (2 or 3).
+    static func bump(_ version: String, by bump: ProjectVersionBump) -> String {
+        let trimmed = version.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard trimmed.range(of: #"^[0-9]+(?:\.[0-9]+){1,2}$"#, options: .regularExpression) != nil else { return trimmed }
+        let original = trimmed.split(separator: ".").map { Int($0) ?? 0 }
+        let count = original.count == 2 ? 2 : 3
+        var parts = original
+        while parts.count < count { parts.append(0) }
+        switch bump {
+        case .major:
+            parts[0] += 1
+            for index in 1..<count { parts[index] = 0 }
+        case .minor:
+            parts[1] += 1
+            if count > 2 { parts[2] = 0 }
+        }
+        return parts.prefix(count).map(String.init).joined(separator: ".")
+    }
+
+    /// Computes the version after applying recorded edit tasks from a legacy
+    /// project that was edited before automatic task version bumps existed.
+    static func versionApplyingRecordedTasks(from baseVersion: String, adaptations: [ProjectDraft.AdaptationSnapshot]) -> String {
+        var version = baseVersion
+        for snapshot in adaptations {
+            let fileCount = max(1, snapshot.files?.count ?? 1)
+            let classification = HelperTaskRouting.classifyEdit(prompt: snapshot.prompt, fileCount: fileCount)
+            version = bump(version, by: classification.isSmall ? .minor : .major)
+        }
+        return version
+    }
+
     /// Extracts all MARKETING_VERSION values from a project.pbxproj build settings block.
     static func marketingVersions(inPbxproj text: String) -> [String] {
         guard let regex = try? NSRegularExpression(pattern: #"MARKETING_VERSION\s*=\s*\"?([0-9]+(?:\.[0-9]+){1,2})\"?\s*;"#) else { return [] }
         let ns = text as NSString
         return regex.matches(in: text, range: NSRange(location: 0, length: ns.length)).compactMap { match in
             match.numberOfRanges > 1 && match.range(at: 1).location != NSNotFound ? ns.substring(with: match.range(at: 1)) : nil
+        }
+    }
+}
+
+
+enum ProjectVersionBump: String, Equatable {
+    case major
+    case minor
+
+    var label: String {
+        switch self {
+        case .major: return "major"
+        case .minor: return "minor"
         }
     }
 }

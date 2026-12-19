@@ -1679,6 +1679,17 @@ struct QuotaTests {
         let parseGood = await CodingAgent.swiftSyntaxIssue(for: [AgentFile(path: "App/Good.swift", contents: "import SwiftUI\nstruct Good: View { var body: some View { Text(\"ok\") } }")])
         check(parseGood == nil, "swiftc -parse accepts valid incremental Swift files")
 
+        // Automatic task-sized version bumping: major for complex tasks, minor for localized/icon tasks.
+        check(ProjectVersionResolver.bump("0.1.0", by: .minor) == "0.2.0", "minor task bump: 0.1.0 -> 0.2.0")
+        check(ProjectVersionResolver.bump("0.1.0", by: .major) == "1.0.0", "major task bump: 0.1.0 -> 1.0.0")
+        check(ProjectVersionResolver.bump("1.2.3", by: .minor) == "1.3.0", "minor task bump resets patch: 1.2.3 -> 1.3.0")
+        check(ProjectVersionResolver.bump("1.2.3", by: .major) == "2.0.0", "major task bump resets minor and patch: 1.2.3 -> 2.0.0")
+        check(ProjectVersionResolver.bump("2.1", by: .minor) == "2.2", "two-component version bump keeps two components")
+        let smallTask = ProjectDraft.AdaptationSnapshot(prompt: "Change the button color to blue", date: "2026-12-19T09:00:00Z", files: ["ContentView.swift"])
+        let complexTask = ProjectDraft.AdaptationSnapshot(prompt: "Add a new settings screen with SwiftData persistence and navigation to a new statistics screen", date: "2026-12-19T09:05:00Z", files: ["A.swift", "B.swift", "C.swift"])
+        check(ProjectVersionResolver.versionApplyingRecordedTasks(from: "0.1.0", adaptations: [smallTask]) == "0.2.0", "legacy migration bumps minor for a small localized edit task")
+        check(ProjectVersionResolver.versionApplyingRecordedTasks(from: "0.1.0", adaptations: [complexTask]) == "1.0.0", "legacy migration bumps major for a complex new-screen task")
+
         // Editing an existing project reads the current version (0.1.1) instead of a stale 0.1.0 draft/yml value.
         check(ProjectVersionResolver.newest(["0.1.0", "0.1.1"]) == "0.1.1", "project version resolver picks the current higher version 0.1.1 over 0.1.0")
         check(ProjectVersionResolver.newest(["0.1.10", "0.2.0"]) == "0.2.0", "project version resolver compares numeric version components")

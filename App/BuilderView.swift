@@ -646,7 +646,7 @@ import AppKit
                 fixActivity = "Validating and applying \(repaired.count) corrected Swift file\(repaired.count == 1 ? "" : "s")…"
                 let result = try await Task.detached(priority: .userInitiated) {
                     try ProjectAdapter(project: loaded, log: { line in Task { @MainActor in appendFixOutput(line) } })
-                        .apply(files: repaired, appIconPNG: nil)
+                        .apply(files: repaired, appIconPNG: nil, versionBump: .minor)
                 }.value
                 AgentMemoryStore().add(
                     appName: loaded.name,
@@ -661,7 +661,7 @@ import AppKit
                 appendFixOutput("AI fix applied: \(result.summary). Existing features and architecture were kept.")
                 if let backup = result.backupFolder { appendFixOutput("Revert backup: \(backup.path)") }
                 fixAppliedSummary = result.summary
-                status = "AI fix applied — \(result.summary). Ready to rebuild."
+                status = "AI fix applied — \(result.summary)" + (result.version != result.previousVersion ? " · version \(result.version)" : "") + ". Ready to rebuild."
                 refreshBackupState()
                 if autoRebuildAfterFix {
                     appendFixOutput("Rebuild after fix is on — starting a new build…")

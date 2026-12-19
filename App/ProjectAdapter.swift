@@ -43,6 +43,9 @@ struct AdaptApplyResult {
     let backupFolder: URL?
     let iconReplaced: Bool
     let xcodegenRan: Bool
+    let version: String
+    let previousVersion: String
+    let versionBump: ProjectVersionBump?
 
     var summary: String {
         var parts: [String] = []
@@ -133,6 +136,30 @@ struct ProjectAdapter {
         )
     }
 
+    /// One-time migration for projects edited before automatic task version
+    /// bumps existed: if the project is still at the initial 0.1.0 version but
+    /// has recorded adaptations, replay the recorded tasks (minor for small
+    /// edits, major for complex ones) and write the resulting version back.
+    static func migrateLegacyTaskVersions(for project: AdaptableProject, adaptations: [ProjectDraft.AdaptationSnapshot], log: (String) -> Void = { _ in }) throws -> String? {
+        guard project.version == NewProjectRequest.defaultVersion,
+              !adaptations.isEmpty else { return nil }
+        let migrated = ProjectVersionResolver.versionApplyingRecordedTasks(from: project.version, adaptations: adaptations)
+        guard migrated != project.version else { return nil }
+        let ymlURL = project.folder.appendingPathComponent("project.yml")
+        let xcodeURL = project.xcodeProject ?? ((try? FileManager.default.contentsOfDirectory(at: project.folder, includingPropertiesForKeys: nil, options: [.skipsHiddenFiles]))?.first { $0.pathExtension.lowercased() == "xcodeproj" })
+        let pbxURL = xcodeURL?.appendingPathComponent("project.pbxproj")
+        if FileManager.default.fileExists(atPath: ymlURL.path) {
+            try ProjectCreator.syncMarketingVersion(in: project.folder, version: migrated, log: log)
+            _ = try ProjectCreator.regenerateXcodeProject(in: project.folder, log: log)
+        } else if let pbxURL, FileManager.default.fileExists(atPath: pbxURL.path) {
+            _ = try ProjectCreator.setMarketingVersion(in: project.folder, xcodeProject: xcodeURL, version: migrated, log: log)
+        } else {
+            return nil
+        }
+        log("Task version migration: \(project.version) → \(migrated) based on \(adaptations.count) recorded edit task\(adaptations.count == 1 ? "" : "s").\n")
+        return migrated
+    }
+
     /// Classification used by Fast/Heavy routing for Edit with AI requests on
     /// an already loaded project. Short localized tweaks can use the helper
     /// model; multi-screen or architecture edits stay on the primary model.
@@ -144,7 +171,7 @@ struct ProjectAdapter {
     /// and optionally replaces AppIcon-1024.png. Existing files are snapshotted
     /// in Application Support/Backups/<project-hash>/<timestamp>/ first so the
     /// whole edit can be reverted with one click.
-    func apply(files: [AgentFile], appIconPNG: Data? = nil) throws -> AdaptApplyResult {
+    func apply(files: [AgentFile], appIconPNG: Data? = nil, versionBump: ProjectVersionBump? = nil) throws -> AdaptApplyResult {
         let fm = FileManager.default
         let validated = files.isEmpty ? [] : try ProjectCreator.validateEditFiles(files, appName: project.name, sourceRoot: project.sourceRoot)
         let usableIcon = appIconPNG.flatMap { AppIconGenerator.isUsableIconPNG($0) ? $0 : nil }
@@ -180,6 +207,7 @@ struct ProjectAdapter {
         var changed: [String] = []
         var iconReplaced = false
         var xcodegenRan = false
+        var appliedVersion = project.version
 
         func recordExisting(_ url: URL) throws {
             guard fm.fileExists(atPath: url.path) else { return }
@@ -259,9 +287,31 @@ struct ProjectAdapter {
                 }
                 // Keep the project's current marketing version when XcodeGen
                 // regenerates the project (for example 0.1.1, not stale 0.1.0).
-                try recordExisting(ymlURL)
-                if try ProjectCreator.syncMarketingVersion(in: project.folder, version: project.version, log: log) {
-                    changed.append("project.yml (version \(project.version))")
+                if versionBump == nil {
+                    try recordExisting(ymlURL)
+                    if try ProjectCreator.syncMarketingVersion(in: project.folder, version: project.version, log: log) {
+                        changed.append("project.yml (version \(project.version))")
+                    }
+                }
+            }
+
+            // Automatic task-sized version bump: major for complex tasks,
+            // minor for localized/icon tasks. Written before XcodeGen so the
+            // regenerated Xcode project and saved .iosproject keep the new version.
+            if let versionBump {
+                let candidate = ProjectVersionResolver.bump(project.version, by: versionBump)
+                if candidate != project.version {
+                    let ymlURL = project.folder.appendingPathComponent("project.yml")
+                    if fm.fileExists(atPath: ymlURL.path) {
+                        try recordExisting(ymlURL)
+                    } else if let pbxURL = (project.xcodeProject ?? ((try? fm.contentsOfDirectory(at: project.folder, includingPropertiesForKeys: nil, options: [.skipsHiddenFiles]))?.first { $0.pathExtension.lowercased() == "xcodeproj" }))?.appendingPathComponent("project.pbxproj"), fm.fileExists(atPath: pbxURL.path) {
+                        try recordExisting(pbxURL)
+                    }
+                    if try ProjectCreator.setMarketingVersion(in: project.folder, xcodeProject: project.xcodeProject, version: candidate, log: log) {
+                        appliedVersion = candidate
+                        changed.append("version \(project.version) → \(candidate) (\(versionBump.label) task)")
+                        log("Task version bump: \(project.version) → \(candidate) (\(versionBump.label) task).\n")
+                    }
                 }
             }
 
@@ -290,7 +340,7 @@ struct ProjectAdapter {
             if let backup = backups[url] { log("Backup: \(backup.path)") }
         }
         log("Revert backup: \(backupDir.path)")
-        return AdaptApplyResult(changedFiles: changed, backupFolder: backupDir, iconReplaced: iconReplaced, xcodegenRan: xcodegenRan)
+        return AdaptApplyResult(changedFiles: changed, backupFolder: backupDir, iconReplaced: iconReplaced, xcodegenRan: xcodegenRan, version: appliedVersion, previousVersion: project.version, versionBump: versionBump)
     }
 
     /// Restores the latest AI edit for an existing project from the app-managed
