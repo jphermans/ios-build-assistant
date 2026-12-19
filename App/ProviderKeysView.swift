@@ -12,6 +12,9 @@ struct ProviderKeysView: View {
     @State private var drafts: [String: String] = [:]
     @State private var statusByProvider: [String: (message: String, isError: Bool)] = [:]
     @State private var revision = 0
+    @State private var showSavedAlert = false
+    @State private var savedAlertTitle = "Provider & key saved"
+    @State private var savedAlertMessage = ""
 
     private var allProviders: [AIProviderKind] {
         AIProviderKind.allCases
@@ -75,6 +78,11 @@ struct ProviderKeysView: View {
         }
         .background(canvas)
         .frame(width: 1040, height: 760)
+        .alert(savedAlertTitle, isPresented: $showSavedAlert) {
+            Button("OK") {}
+        } message: {
+            Text(savedAlertMessage)
+        }
         .onAppear { revision += 1 }
         .task {
             _ = try? await FreeLLMCatalogStore.refreshIfNeeded()
@@ -249,6 +257,10 @@ struct ProviderKeysView: View {
         if AITokenStore.save(key, account: raw) {
             drafts[raw] = ""
             statusByProvider[raw] = ("Saved to the protected token file for \(raw).", false)
+            let suffix = AITokenStore.fingerprint(key) ?? ""
+            savedAlertTitle = "Provider & key saved"
+            savedAlertMessage = "Provider: \(raw)\nAPI key: saved in protected file (ends in \(suffix))"
+            showSavedAlert = true
         } else {
             statusByProvider[raw] = ("Could not save the key for \(raw) — check permissions on the protected token file.", true)
         }

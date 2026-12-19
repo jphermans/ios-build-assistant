@@ -60,6 +60,9 @@ enum SettingsTab: String, CaseIterable, Identifiable {
     @State private var modelCategoryFilter: ModelCategory? = nil
     @State private var syncingModels = false
     @State private var modelCacheDate: Date?
+    @State private var showSavedAlert = false
+    @State private var savedAlertTitle = "Provider & key saved"
+    @State private var savedAlertMessage = ""
     @State private var helperProvider: AIProviderKind?
     @State private var helperBaseURL = ""
     @State private var helperModelID = ""
@@ -142,6 +145,11 @@ enum SettingsTab: String, CaseIterable, Identifiable {
                 .padding(18)
                 .frame(maxWidth: 1000, alignment: .leading)
                 .frame(maxWidth: .infinity)
+            }
+            .alert(savedAlertTitle, isPresented: $showSavedAlert) {
+                Button("OK") {}
+            } message: {
+                Text(savedAlertMessage)
             }
             Divider()
             footer
@@ -1455,8 +1463,8 @@ enum SettingsTab: String, CaseIterable, Identifiable {
                 if loadingModels {
                     status = SettingsStatus(message: "Loading models from \(provider.rawValue) — wait a moment, then press Save again.", isError: false)
                 } else {
-                    status = SettingsStatus(message: "Load the model list from \(provider.rawValue) before saving.", isError: true)
-                    loadModels(settings: settings, token: key, current: model)
+                    status = SettingsStatus(message: "No cached models for \(provider.rawValue) yet — press Refresh Models to load them, then press Save again.", isError: true)
+                    loadModels(settings: settings, token: key, current: model, forceRefresh: true)
                 }
                 return
             }
@@ -1471,21 +1479,6 @@ enum SettingsTab: String, CaseIterable, Identifiable {
                     status = SettingsStatus(message: "Model \(settings.trimmedModel) is not in the \(available.count) \(label) loaded from \(provider.rawValue). Choose an available model.", isError: true)
                     return
                 }
-            }
-        }
-        if let helperIssue = settings.helperValidationError(primaryToken: key) {
-            status = SettingsStatus(message: helperIssue, isError: true)
-            return
-        }
-        if let hp = helperProvider {
-            if helperLoadingModels {
-                status = SettingsStatus(message: "Loading helper models from \(hp.rawValue) — wait a moment, then press Save again.", isError: false)
-                return
-            }
-            if hp != .custom, !helperModels.isEmpty,
-               !helperModels.contains(where: { $0.id == settings.trimmedHelperModelID }) {
-                status = SettingsStatus(message: "Helper model \(settings.trimmedHelperModelID) is not in the \(helperModels.count) models loaded from \(hp.rawValue). Choose a loaded helper model.", isError: true)
-                return
             }
         }
         if key.isEmpty {
@@ -1505,8 +1498,21 @@ enum SettingsTab: String, CaseIterable, Identifiable {
         storedKeyFingerprint = AITokenStore.fingerprint(key)
         modelSelectionNote = nil
         quotaRevision += 1
-        let helperSummary = settings.helperModel.map { " · helper \($0.provider.rawValue)/\($0.model)" } ?? ""
-        status = SettingsStatus(message: "Saved — \(provider.rawValue) · \(settings.trimmedModel)\(helperSummary).", isError: false)
+        let savedFingerprint = AITokenStore.fingerprint(key)
+        let keyLine: String
+        if key.isEmpty {
+            keyLine = provider.requiresKey
+                ? "API key: not saved (empty)"
+                : "API key: not required for \(provider.rawValue)"
+        } else if let savedFingerprint {
+            keyLine = "API key: saved in protected file (ends in \(savedFingerprint))"
+        } else {
+            keyLine = "API key: saved in protected file"
+        }
+        savedAlertTitle = key.isEmpty ? "Provider saved" : "Provider & key saved"
+        savedAlertMessage = "Provider: \(provider.rawValue)\n\(keyLine)\nModel: \(settings.trimmedModel)"
+        status = SettingsStatus(message: "Saved — \(provider.rawValue) · \(settings.trimmedModel).", isError: false)
+        showSavedAlert = true
         NotificationCenter.default.post(name: .aiSettingsChanged, object: nil)
     }
 
@@ -1532,7 +1538,11 @@ enum SettingsTab: String, CaseIterable, Identifiable {
                     settings: settings,
                     token: key
                 )
-                status = SettingsStatus(message: "Connected — \(provider.rawValue) responded.", isError: false)
+                if let suffix = AITokenStore.fingerprint(key) {
+                    status = SettingsStatus(message: "Test token OK — \(provider.rawValue) responded; key ends in \(suffix).", isError: false)
+                } else {
+                    status = SettingsStatus(message: "Test OK — \(provider.rawValue) responded (no key required).", isError: false)
+                }
             } catch {
                 status = SettingsStatus(message: error.localizedDescription, isError: true)
             }
