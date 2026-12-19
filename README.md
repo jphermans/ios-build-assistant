@@ -461,7 +461,7 @@ The built app is at `.build/Build/Products/Release/iOS Build Assistant.app`. You
 The script regenerates the project, builds an Apple Silicon (arm64) Release app (`ARCHS=arm64`, verified arm64-only with `lipo`), verifies the ad-hoc signature, stages the app with an Applications symlink and volume icon, and creates and verifies:
 
 ```text
-dist/iOS-Build-Assistant-0.30.0.dmg
+dist/iOS-Build-Assistant-0.31.0.dmg
 ```
 
 ### Build an Intel (x86_64) or universal version
