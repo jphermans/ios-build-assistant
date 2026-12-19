@@ -113,6 +113,8 @@ enum HelperModelResolver {
         guard provider.supportsFreeTierFallback else { return lower.contains(":free") }
         if routing.routerModels.contains(model) { return true }
         if UserDefaults.standard.bool(forKey: "ai.freeModelsOnly.v1") { return true }
+        if provider.supportsRouterWithoutPricing { return true }
+        if provider.hasFreeFlashOrFreeModels && (lower.contains("flash") || lower.contains("free")) { return true }
         return !model.isEmpty && model == provider.defaultModel
     }
 

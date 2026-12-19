@@ -1925,6 +1925,82 @@ struct QuotaTests {
             check(FreeQuotaStore.exhaustion(provider: .groq, model: helperModel, isFree: true)?.kind == .timeout, "Fast Helper timeout records a temporary model cooldown")
         }
 
+        // Five new free-tier-capable providers: metadata, base URLs, token accounts, free routing and live model catalogs.
+        do {
+            let newProviders: [(kind: AIProviderKind, name: String, base: String)] = [
+                (.zhipuAI, "Zhipu AI (Z.ai)", "https://z.ai"),
+                (.cloudflareWorkersAI, "Cloudflare Workers AI", "https://api.cloudflare.com/client/v4/accounts/{account_id}/ai/v1"),
+                (.cohere, "Cohere", "https://api.cohere.ai/compatibility/v1"),
+                (.huggingFace, "Hugging Face Inference", "https://huggingface.co"),
+                (.siliconFlow, "SiliconFlow", "https://siliconflow.com"),
+            ]
+            let sweepProviders = Set(AIProviderKind.allCases.filter { $0.supportsFreeTierFallback })
+            for item in newProviders {
+                check(item.kind.rawValue == item.name, "\(item.name) provider raw value matches")
+                check(item.kind.defaultBaseURL == item.base, "\(item.name) default base URL matches")
+                check(item.kind.apiFormat == .openAI, "\(item.name) uses OpenAI-compatible API format")
+                check(item.kind.requiresKey && item.kind.defaultModel.isEmpty, "\(item.name) requires an API key and has no guessed default model")
+                check(item.kind.supportsFreeTierFallback && sweepProviders.contains(item.kind), "\(item.name) is included in the automatic cross-provider free sweep")
+                let syntheticKey = "synthetic-\(item.kind.rawValue)-token"
+                check(AITokenStore.save(syntheticKey, account: item.kind.rawValue), "\(item.name) token saves under its provider raw key")
+                check(AITokenStore.read(account: item.kind.rawValue) == syntheticKey, "\(item.name) token is stored/read via ai-tokens.json account key")
+                AITokenStore.delete(account: item.kind.rawValue)
+                check(AITokenStore.read(account: item.kind.rawValue) == nil, "\(item.name) token can be deleted from the protected token file")
+            }
+            check(AIProviderKind.cloudflareWorkersAI.defaultBaseURL.contains(AIProviderKind.cloudflareAccountPlaceholder), "Cloudflare base URL shows the {account_id} placeholder")
+            check(AIProviderKind.cloudflareWorkersAI.baseURLHint.contains("{account_id}"), "Cloudflare base URL hint explains replacing {account_id}")
+            var cfSettings = AISettings(provider: .cloudflareWorkersAI, baseURL: AIProviderKind.cloudflareWorkersAI.defaultBaseURL, model: "@cf/meta/llama-3.3-70b-instruct-fp8-fast")
+            check(cfSettings.validationError(token: "synthetic-cf-token")?.contains("{account_id}") == true, "Cloudflare validation asks the user to replace {account_id}")
+            cfSettings.baseURL = cfSettings.baseURL.replacingOccurrences(of: "{account_id}", with: "0123456789abcdef")
+            check(cfSettings.validationError(token: "synthetic-cf-token") == nil, "Cloudflare validation accepts a base URL with a real account ID")
+            check(AIProviderKind.cloudflareWorkersAI.supportsRouterWithoutPricing && AIProviderKind.cohere.supportsRouterWithoutPricing && AIProviderKind.huggingFace.supportsRouterWithoutPricing, "Cloudflare, Cohere and Hugging Face allow router picks without per-model pricing")
+            check(!AIProviderKind.zhipuAI.supportsRouterWithoutPricing && !AIProviderKind.siliconFlow.supportsRouterWithoutPricing, "Zhipu and SiliconFlow use free-only pricing/flags instead of unpriced router mode")
+            let emptyRouting = AgentRoutingPlan(enabled: true, routerModels: [], crossProviderEnabled: true)
+            check(HelperModelResolver.looksFree(provider: .cloudflareWorkersAI, model: "@cf/meta/llama-3.3-70b-instruct-fp8-fast", routing: emptyRouting), "unpriced free-tier providers are treated as free for router sweeps")
+            check(HelperModelResolver.looksFree(provider: .zhipuAI, model: "glm-4.7-flash", routing: emptyRouting), "Zhipu Flash models are treated as free")
+            check(!HelperModelResolver.looksFree(provider: .zhipuAI, model: "glm-4.6", routing: emptyRouting), "Zhipu non-Flash models are not guessed free")
+        }
+
+        do {
+            let cfg = URLSessionConfiguration.ephemeral
+            cfg.protocolClasses = [MockURLProtocol.self]
+            let liveSession = URLSession(configuration: cfg)
+            MockURLProtocol.handler = { request in
+                let host = request.url?.host ?? ""
+                let body: String
+                switch host {
+                case "z.ai":
+                    body = #"{"data":[{"id":"glm-4.7-flash"},{"id":"glm-4.5-flash"},{"id":"glm-4.6"},{"id":"embedding-3"}]}"#
+                case "siliconflow.com":
+                    body = #"{"data":[{"id":"Qwen/Qwen3-8B","pricing":{"prompt":"0","completion":"0"}},{"id":"deepseek-ai/DeepSeek-V3","pricing":{"prompt":"0.0001","completion":"0.0001"}},{"id":"BAAI/bge-m3"},{"id":"black-forest-labs/FLUX.1-schnell"}]}"#
+                case "api.cloudflare.com":
+                    body = #"{"data":[{"id":"@cf/meta/llama-3.3-70b-instruct-fp8-fast"},{"id":"@cf/baai/bge-large-en-v1.5"}]}"#
+                case "api.cohere.ai":
+                    body = #"{"data":[{"id":"command-a-03-2025"},{"id":"embed-english-v3.0"}]}"#
+                case "huggingface.co":
+                    body = #"{"data":[{"id":"meta-llama/Llama-3.3-70B-Instruct"},{"id":"BAAI/bge-large-en-v1.5"}]}"#
+                default:
+                    body = #"{"data":[]}"#
+                }
+                let response = HTTPURLResponse(url: request.url!, statusCode: 200, httpVersion: nil, headerFields: ["Content-Type": "application/json"])!
+                return (response, body.data(using: .utf8)!)
+            }
+            let zhipuModels = try await ModelCatalog.fetchModels(settings: AISettings(provider: .zhipuAI, baseURL: "https://z.ai", model: ""), token: "synthetic-zhipu", session: liveSession)
+            check(zhipuModels.contains { $0.id == "glm-4.7-flash" && $0.isFree == true } && zhipuModels.contains { $0.id == "glm-4.5-flash" && $0.isFree == true }, "Zhipu Flash models are marked free for Free models only")
+            check(zhipuModels.contains { $0.id == "glm-4.6" && $0.isFree == nil } && !zhipuModels.contains { $0.id == "embedding-3" }, "Zhipu non-Flash models are unknown-free and embedding models are filtered out")
+            let siliconModels = try await ModelCatalog.fetchModels(settings: AISettings(provider: .siliconFlow, baseURL: "https://siliconflow.com", model: ""), token: "synthetic-silicon", session: liveSession)
+            check(siliconModels.contains { $0.id == "Qwen/Qwen3-8B" && $0.isFree == true } && siliconModels.contains { $0.id == "deepseek-ai/DeepSeek-V3" && $0.isFree == false }, "SiliconFlow $0 pricing marks free models and paid pricing marks non-free models")
+            check(!siliconModels.contains { $0.id.lowercased().contains("bge") || $0.id.lowercased().contains("flux") }, "SiliconFlow embedding and image models are filtered out")
+            let cfFixedBase = AIProviderKind.cloudflareWorkersAI.defaultBaseURL.replacingOccurrences(of: "{account_id}", with: "0123456789abcdef")
+            let cloudflareModels = try await ModelCatalog.fetchModels(settings: AISettings(provider: .cloudflareWorkersAI, baseURL: cfFixedBase, model: ""), token: "synthetic-cf", session: liveSession)
+            check(!cloudflareModels.isEmpty && cloudflareModels.allSatisfy { $0.isFree == nil }, "Cloudflare models load without per-model pricing so Free models only shows the unavailable note")
+            check(!cloudflareModels.contains { $0.id.lowercased().contains("bge") }, "Cloudflare embedding models are filtered out")
+            let cohereModels = try await ModelCatalog.fetchModels(settings: AISettings(provider: .cohere, baseURL: AIProviderKind.cohere.defaultBaseURL, model: ""), token: "synthetic-cohere", session: liveSession)
+            check(!cohereModels.isEmpty && cohereModels.allSatisfy { $0.isFree == nil } && !cohereModels.contains { $0.id.contains("embed") }, "Cohere loads chat models without pricing and filters embeddings")
+            let hfModels = try await ModelCatalog.fetchModels(settings: AISettings(provider: .huggingFace, baseURL: AIProviderKind.huggingFace.defaultBaseURL, model: ""), token: "synthetic-hf", session: liveSession)
+            check(!hfModels.isEmpty && hfModels.allSatisfy { $0.isFree == nil } && !hfModels.contains { $0.id.contains("bge") }, "Hugging Face loads chat models without pricing and filters embeddings")
+        }
+
         AITokenStore.delete(account: "mcp.context7")
         for server in MCPStore.load() where !server.builtIn { AITokenStore.delete(account: server.tokenAccount) }
         PaidTierStore.clear()

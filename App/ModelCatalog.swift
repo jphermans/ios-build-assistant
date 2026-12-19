@@ -99,6 +99,16 @@ enum ModelCatalog {
             return ["kimi-latest", "moonshot-v1-8k", "kimi-k2-0711-preview"]
         case .qwen:
             return ["qwen-plus", "qwen-max", "qwen-turbo", "qwen3-coder-plus"]
+        case .zhipuAI:
+            return ["glm-4.7-flash", "glm-4.5-flash", "glm-4.6", "glm-4.5"]
+        case .cloudflareWorkersAI:
+            return ["@cf/meta/llama-3.3-70b-instruct-fp8-fast", "@cf/meta/llama-3.1-8b-instruct", "@cf/qwen/qwen2.5-coder-32b-instruct"]
+        case .cohere:
+            return ["command-a-03-2025", "command-r-plus-08-2024", "command-r-08-2024"]
+        case .huggingFace:
+            return ["meta-llama/Llama-3.3-70B-Instruct", "Qwen/Qwen2.5-Coder-32B-Instruct", "mistralai/Mistral-Small-24B-Instruct-2501"]
+        case .siliconFlow:
+            return ["Qwen/Qwen3-8B", "deepseek-ai/DeepSeek-R1-Distill-Qwen-7B", "Qwen/Qwen2.5-7B-Instruct"]
         case .custom:
             return []
         }
@@ -381,7 +391,8 @@ enum ModelCatalog {
 
     private static func freeInfo(for item: [String: Any], id: String, provider: AIProviderKind) -> Bool? {
         if provider.catalogModelsAreFree { return true }
-        if id.lowercased().hasSuffix(":free") || id.lowercased().contains(":free:") { return true }
+        let lower = id.lowercased()
+        if lower.hasSuffix(":free") || lower.contains(":free:") { return true }
         if let free = item["is_free"] as? Bool { return free }
         if let free = item["free"] as? Bool { return free }
         if let pricing = item["pricing"] as? [String: Any] {
@@ -393,8 +404,14 @@ enum ModelCatalog {
             }
             if !numbers.isEmpty { return numbers.allSatisfy { $0 == 0 } }
         }
+        // Zhipu AI (Z.ai) / SiliconFlow: identify free Flash / free-marked models
+        // even when the provider omits pricing metadata.
+        if provider == .zhipuAI && (lower.contains("flash") || lower.contains("free")) { return true }
+        if provider == .siliconFlow && lower.contains("free") { return true }
         // OpenRouter publishes pricing for every model, including image models we
-        // filter out; treat a missing pricing entry there as not free.
+        // filter out; treat a missing pricing entry there as not free. Other
+        // providers without pricing metadata return nil so Free models only is
+        // unavailable with a helpful note (their models can still use the router).
         return provider == .openRouter ? false : nil
     }
 
@@ -404,7 +421,8 @@ enum ModelCatalog {
             "embed", "whisper", "tts-", "-tts", "dall-e",
             "moderation", "transcribe", "realtime", "audio", "imagen", "veo-", "sora",
             "image", "video", "speech", "rerank", "guard", "safety", "retriever", "clip",
-            "decider", "gliner",
+            "decider", "gliner", "bge", "sensevoice", "cosyvoice", "stable-diffusion", "flux", "kolors",
+            "seedream", "cogview", "step-audio", "kimi-audio", "embedding", "asr-",
         ]
         if excluded.contains(where: { lower.contains($0) }) { return false }
         if lower.hasPrefix("davinci") || lower.hasPrefix("babbage") { return false }

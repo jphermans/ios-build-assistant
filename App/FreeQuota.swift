@@ -12,7 +12,8 @@ extension AIProviderKind {
     /// learned from provider errors and reset times.
     var supportsFreeTierFallback: Bool {
         switch self {
-        case .openRouter, .google, .groq, .cerebras, .mistral, .nvidia, .sambaNova, .nebius, .qwen:
+        case .openRouter, .google, .groq, .cerebras, .mistral, .nvidia, .sambaNova, .nebius, .qwen,
+             .zhipuAI, .cloudflareWorkersAI, .cohere, .huggingFace, .siliconFlow:
             return true
         default:
             return false

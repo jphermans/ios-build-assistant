@@ -23,6 +23,11 @@ enum AIProviderKind: String, CaseIterable, Identifiable, Codable {
     case nebius = "Nebius AI Studio"
     case moonshot = "Moonshot (Kimi)"
     case qwen = "Alibaba Qwen"
+    case zhipuAI = "Zhipu AI (Z.ai)"
+    case cloudflareWorkersAI = "Cloudflare Workers AI"
+    case cohere = "Cohere"
+    case huggingFace = "Hugging Face Inference"
+    case siliconFlow = "SiliconFlow"
     case custom = "Custom (OpenAI-compatible)"
 
     var id: String { rawValue }
@@ -53,6 +58,11 @@ enum AIProviderKind: String, CaseIterable, Identifiable, Codable {
         case .nebius: return "https://api.studio.nebius.ai/v1"
         case .moonshot: return "https://api.moonshot.ai/v1"
         case .qwen: return "https://dashscope-intl.aliyuncs.com/compatible-mode/v1"
+        case .zhipuAI: return "https://z.ai"
+        case .cloudflareWorkersAI: return "https://api.cloudflare.com/client/v4/accounts/{account_id}/ai/v1"
+        case .cohere: return "https://api.cohere.ai/compatibility/v1"
+        case .huggingFace: return "https://huggingface.co"
+        case .siliconFlow: return "https://siliconflow.com"
         case .custom: return "http://localhost:11434/v1"
         }
     }
@@ -65,7 +75,8 @@ enum AIProviderKind: String, CaseIterable, Identifiable, Codable {
         case .openRouter: return "openai/gpt-4o-mini"
         case .xAI: return "grok-3-mini"
         case .groq: return "llama-3.3-70b-versatile"
-        case .nvidia, .mistral, .deepSeek, .together, .cerebras, .sambaNova, .fireworks, .nebius, .moonshot, .qwen:
+        case .nvidia, .mistral, .deepSeek, .together, .cerebras, .sambaNova, .fireworks, .nebius, .moonshot, .qwen,
+             .zhipuAI, .cloudflareWorkersAI, .cohere, .huggingFace, .siliconFlow:
             return ""
         case .custom: return ""
         }
@@ -80,11 +91,37 @@ enum AIProviderKind: String, CaseIterable, Identifiable, Codable {
     /// the free-model router rather than being treated as unknown pricing.
     var catalogModelsAreFree: Bool { self == .nvidia }
 
+    /// Providers that publish no per-model pricing/free flags in /models but
+    /// still expose a free-tier catalog. Free models only stays unavailable
+    /// (with a helpful note), while loaded models can still be added to the
+    /// free-model router and are part of the cross-provider free sweep.
+    var supportsRouterWithoutPricing: Bool {
+        switch self {
+        case .cloudflareWorkersAI, .cohere, .huggingFace: return true
+        default: return false
+        }
+    }
+
+    /// Providers whose /models list includes known free ($0 / Flash / free)
+    /// models that can be identified even when pricing metadata is absent.
+    var hasFreeFlashOrFreeModels: Bool {
+        self == .zhipuAI || self == .siliconFlow
+    }
+
+    var isCloudflareWorkersAI: Bool { self == .cloudflareWorkersAI }
+    /// The literal placeholder the user must replace in the Cloudflare base URL.
+    static let cloudflareAccountPlaceholder = "{account_id}"
+
     var keyPlaceholder: String {
         switch self {
         case .anthropic: return "sk-ant-…"
         case .google: return "AIza…"
         case .nvidia: return "nvapi-…"
+        case .zhipuAI: return "API key (id.secret)"
+        case .cloudflareWorkersAI: return "Cloudflare API token"
+        case .cohere: return "Cohere API key"
+        case .huggingFace: return "hf_…"
+        case .siliconFlow: return "sk-…"
         case .custom: return "Optional for local servers"
         default: return "sk-…"
         }
@@ -103,6 +140,11 @@ enum AIProviderKind: String, CaseIterable, Identifiable, Codable {
         case .nebius: return "Nebius AI Studio OpenAI-compatible API."
         case .moonshot: return "Moonshot (Kimi) OpenAI-compatible API."
         case .qwen: return "Alibaba Cloud DashScope international compatible-mode base URL."
+        case .zhipuAI: return "Zhipu AI (Z.ai) OpenAI-compatible API: /chat/completions and /models (free $0 Flash models such as glm-4.7-flash and glm-4.5-flash)."
+        case .cloudflareWorkersAI: return "Cloudflare Workers AI OpenAI-compatible API. Replace {account_id} in the base URL with your Cloudflare account ID (10,000 Neurons/day free tier)."
+        case .cohere: return "Cohere compatibility API: /chat/completions and /models (trial tier free)."
+        case .huggingFace: return "Hugging Face Inference OpenAI-compatible API: /chat/completions and /models (free inference tier when available)."
+        case .siliconFlow: return "SiliconFlow OpenAI-compatible API: /chat/completions and /models ($0 open-weight free models)."
         case .custom: return "Any OpenAI-compatible /chat/completions endpoint; key is optional."
         default: return "OpenAI-compatible base URL, usually ending in /v1."
         }
@@ -169,6 +211,9 @@ struct AISettings: Codable, Equatable {
         }
         let explicitBase = (helperBaseURL ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
         let helperBase = explicitBase.isEmpty ? (helper == provider ? trimmedBaseURL : helper.defaultBaseURL) : explicitBase
+        if helper == .cloudflareWorkersAI && helperBase.contains(AIProviderKind.cloudflareAccountPlaceholder) {
+            return "Replace {account_id} in the Cloudflare Workers AI helper base URL with your Cloudflare account ID."
+        }
         guard let url = URL(string: helperBase), let scheme = url.scheme?.lowercased(),
               ["http", "https"].contains(scheme), let host = url.host(), !host.isEmpty else {
             return "Enter a valid http(s) base URL for the helper model."
@@ -188,6 +233,9 @@ struct AISettings: Codable, Equatable {
     func validationError(token: String) -> String? {
         if trimmedModel.isEmpty {
             return provider == .custom ? "Enter a model ID for your endpoint." : "Enter a model ID."
+        }
+        if provider == .cloudflareWorkersAI && trimmedBaseURL.contains(AIProviderKind.cloudflareAccountPlaceholder) {
+            return "Replace {account_id} in the Cloudflare Workers AI base URL with your Cloudflare account ID."
         }
         guard let url = URL(string: trimmedBaseURL),
               let scheme = url.scheme?.lowercased(),

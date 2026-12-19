@@ -750,7 +750,16 @@ enum SettingsTab: String, CaseIterable, Identifiable {
     }
 
     private var freeModelsForRouter: [ProviderModel] {
-        models.filter { $0.isFree == true }
+        if freeFilterSupported {
+            return models.filter { $0.isFree == true }
+        }
+        // Providers without per-model pricing/free metadata (Cloudflare Workers
+        // AI, Cohere, Hugging Face) still expose a free-tier catalog; let users
+        // pick any loaded model for the free-model router.
+        if provider.supportsRouterWithoutPricing {
+            return models
+        }
+        return []
     }
 
     private var addableRouterModels: [ProviderModel] {
@@ -787,9 +796,9 @@ enum SettingsTab: String, CaseIterable, Identifiable {
             HStack(spacing: 6) {
                 Menu {
                     if freeModelsForRouter.isEmpty {
-                        Button("No loaded free models available") {}.disabled(true)
+                        Button(freeFilterSupported ? "No loaded free models available" : "No loaded models available") {}.disabled(true)
                     } else if addableRouterModels.isEmpty {
-                        Button("All loaded free models are in the router") {}.disabled(true)
+                        Button(freeFilterSupported ? "All loaded free models are in the router" : "All loaded models are in the router") {}.disabled(true)
                     } else {
                         ForEach(addableRouterModels) { item in
                             Button { addRouterModel(item.id) } label: {
@@ -798,13 +807,13 @@ enum SettingsTab: String, CaseIterable, Identifiable {
                         }
                     }
                     Divider()
-                    Button("Add all loaded free models") { addAllFreeModels() }
+                    Button(freeFilterSupported ? "Add all loaded free models" : "Add all loaded models") { addAllFreeModels() }
                         .disabled(freeModelsForRouter.isEmpty || addableRouterModels.isEmpty)
                 } label: {
                     Label("Add free model…", systemImage: "plus")
                 }
                 .controlSize(.small)
-                .disabled(!freeFilterSupported || freeModelsForRouter.isEmpty)
+                .disabled(freeModelsForRouter.isEmpty)
                 if !routerModels.isEmpty {
                     Button("Clear") { clearRouterModels() }.controlSize(.small)
                 }
@@ -861,6 +870,9 @@ enum SettingsTab: String, CaseIterable, Identifiable {
         }
         if provider.catalogModelsAreFree {
             return "All \(freeModelsForRouter.count) \(provider.rawValue) models count as free models. Add free models to build the auto-switch order — or leave the list empty and the router discovers free candidates automatically; auto-switch through free models on failure is available."
+        }
+        if provider.supportsRouterWithoutPricing {
+            return "\(provider.rawValue) does not publish per-model free pricing, so Free models only is unavailable — you can still add its loaded models to the router below. The router switches through them in order and the cross-provider free sweep includes \(provider.rawValue) when it has a saved key."
         }
         if !freeFilterSupported {
             return "\(provider.rawValue) does not publish per-model free pricing, so same-provider routing is unavailable. Cross-provider fallback can still try free models from other providers with saved keys."
@@ -989,6 +1001,9 @@ enum SettingsTab: String, CaseIterable, Identifiable {
             return "\(provider.rawValue)'s catalog is a free developer tier — all \(models.count) listed models count as free models for Free models only and automatic switching."
         }
         if !freeFilterSupported {
+            if provider.supportsRouterWithoutPricing {
+                return "\(provider.rawValue) does not publish per-model free pricing; Free models only is unavailable, showing all \(models.count) models. You can still add them to the router below."
+            }
             return "\(provider.rawValue) does not publish per-model free pricing; showing all \(models.count) models."
         }
         if freeModelsOnly {
