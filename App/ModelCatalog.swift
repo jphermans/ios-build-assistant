@@ -208,6 +208,11 @@ enum ModelCatalog {
             }
             for item in raw {
                 guard let id = (item["id"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines), !id.isEmpty else { continue }
+                if provider != .custom {
+                    if !provider.modelSupportsChatEndpoint(id) { continue }
+                    if let endpoints = item["supported_endpoints"] as? [String], !endpoints.isEmpty,
+                       !endpoints.contains(where: { $0.lowercased().contains("/chat/completions") }) { continue }
+                }
                 if provider == .openRouter {
                     guard isOpenRouterChatModel(item) else { continue }
                 } else if provider != .custom {
@@ -268,7 +273,7 @@ enum ModelCatalog {
             "roleplay", "role-play", "uncensored", "nsfw", "erotic", "companion", "girlfriend", "boyfriend",
             "toolcall", "translate", "translator", "transcription", "embed", "rerank", "speech", "tts",
             "image", "video", "audio", "music", "lyrics", "guard", "safety", "clip", "detector", "gliner",
-            "decider", "redirect", "summary", "summarize",
+            "decider", "decision", "systemone", "redirect", "summary", "summarize",
         ]
         if excludedIDName.contains(where: { idName.contains($0) }) { return false }
         let excludedDescription = [

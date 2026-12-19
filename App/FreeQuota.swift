@@ -336,8 +336,9 @@ enum FreeQuotaStore {
 
         case 400, 404:
             guard isFreeModel else { return nil }
-            let unavailableWords = ["not found", "does not exist", "no endpoints", "no provider serves", "deprecated", "no longer available", "decommissioned", "not available", "unsupported model"]
-            guard text.contains("model") || text.contains("endpoint"), unavailableWords.contains(where: { text.contains($0) }) else { return nil }
+            let unavailableWords = ["not found", "does not exist", "no endpoints", "no provider serves", "deprecated", "no longer available", "decommissioned", "not available", "unsupported model", "page not found"]
+            let genericNotFound = text.contains("404 page not found") || text.contains("page not found")
+            guard text.contains("model") || text.contains("endpoint") || genericNotFound, unavailableWords.contains(where: { text.contains($0) }) else { return nil }
             let until = min(now.addingTimeInterval(86_400), nextMidnight(in: TimeZone(secondsFromGMT: 0) ?? .current, after: now))
             return QuotaExhaustion(
                 provider: provider.rawValue,

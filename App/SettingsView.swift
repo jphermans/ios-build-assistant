@@ -1838,6 +1838,10 @@ enum SettingsTab: String, CaseIterable, Identifiable {
             return
         }
         if provider != .custom {
+            if !provider.modelSupportsChatEndpoint(settings.trimmedModel) {
+                status = SettingsStatus(message: "\(settings.trimmedModel) is not a chat model on \(provider.rawValue) — it does not support /chat/completions. Choose a chat or coding model.", isError: true)
+                return
+            }
             if models.isEmpty {
                 if loadingModels {
                     status = SettingsStatus(message: "Loading models from \(provider.rawValue) — wait a moment, then press Save again.", isError: false)

@@ -1924,7 +1924,7 @@ struct QuotaTests {
             nvConfig.protocolClasses = [MockURLProtocol.self]
             let nvSession = URLSession(configuration: nvConfig)
             MockURLProtocol.handler = { request in
-                let payload = #"{"data":[{"id":"qwen/qwen4-35b-a3b"},{"id":"moonshotai/kimi-k3.1-pro"},{"id":"z-ai/glm-5.3-flash"}]}"#
+                let payload = #"{"data":[{"id":"qwen/qwen4-35b-a3b"},{"id":"moonshotai/kimi-k3.1-pro"},{"id":"z-ai/glm-5.3-flash"},{"id":"nvidia/nemotron-3.5-decision-8b","supported_endpoints":["/v1/decisions","/v1/systemone"]},{"id":"nvidia/nv-embedqa-mistral-7b-v2","supported_endpoints":["/v1/embeddings"]},{"id":"nvidia/nemotron-3.5-lightning-30b-a3b"}]}"#
                 let response = HTTPURLResponse(url: request.url!, statusCode: 200, httpVersion: nil, headerFields: ["Content-Type": "application/json"])!
                 return (response, payload.data(using: .utf8)!)
             }
@@ -1932,6 +1932,19 @@ struct QuotaTests {
             let nvModels = try await ModelCatalog.fetchModels(settings: nvProbe, token: "synthetic-nvidia-key", session: nvSession)
             check(!nvModels.isEmpty && nvModels.allSatisfy { $0.isFree == true }, "NVIDIA NIM listed models are marked free so Free models only and auto-switch router work without per-model pricing")
             check(AIProviderKind.nvidia.catalogModelsAreFree && !AIProviderKind.groq.catalogModelsAreFree, "only NVIDIA NIM's free developer catalog is marked free without pricing")
+            let nvIDs = Set(nvModels.map(\.id))
+            check(nvIDs.contains("nvidia/nemotron-3.5-lightning-30b-a3b") && nvIDs.contains("z-ai/glm-5.3-flash"), "NVIDIA chat models remain selectable")
+            check(!nvIDs.contains("nvidia/nemotron-3.5-decision-8b") && !nvIDs.contains("nvidia/nv-embedqa-mistral-7b-v2"), "NVIDIA non-chat models (supported_endpoints decisions/embeddings) are filtered out of model pickers")
+            check(AIProviderKind.nvidia.modelSupportsChatEndpoint("nvidia/nemotron-3.5-lightning-30b-a3b") && !AIProviderKind.nvidia.modelSupportsChatEndpoint("nvidia/nemotron-3.5-decision-8b"), "NVIDIA decision models are rejected before calling /chat/completions")
+            let nvHelperSettings = AISettings(provider: .deepSeek, baseURL: AIProviderKind.deepSeek.defaultBaseURL, model: "deepseek-flash", helperProvider: .nvidia, helperModelID: "nvidia/nemotron-3.5-decision-8b")
+            check(nvHelperSettings.helperValidationError(primaryToken: "synthetic")?.contains("not a chat model") == true, "saving a non-chat NVIDIA decision model as Fast Helper is rejected with a clear message")
+            let nvHelperResolution = HelperModelResolver.resolve(settings: nvHelperSettings, primaryToken: "synthetic")
+            check(nvHelperResolution.route == nil && nvHelperResolution.reason?.contains("does not support /chat/completions") == true, "a previously saved non-chat NVIDIA helper model is skipped with a reason instead of sending a 404 request")
+            let nv404 = ProviderHTTPError(status: 404, message: "Provider returned HTTP 404: 404 page not found", retryAfter: nil, rateLimitReset: nil, hasRateLimitHeaders: false, errorType: nil, providerCode: nil, bodyText: "404 page not found")
+            FreeQuotaStore.resetAll()
+            let nv404Exhaustion = FreeQuotaStore.recordFailure(AgentError.providerHTTP(nv404), provider: .nvidia, model: "nvidia/nemotron-3.5-decision-8b", isFreeModel: true)
+            check(nv404Exhaustion?.kind == .modelUnavailable && nv404Exhaustion?.scope == .model, "a plain-text NVIDIA 404 page not found marks that model unavailable instead of retrying forever")
+            FreeQuotaStore.resetAll()
         }
 
         // Helper-model timeout records a 5m model cooldown and falls back to the primary model.

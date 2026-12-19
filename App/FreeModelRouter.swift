@@ -124,6 +124,9 @@ enum HelperModelResolver {
     /// back to the primary model/router without failing the run.
     static func resolve(settings: AISettings, primaryToken: String, routing: AgentRoutingPlan? = nil) -> (route: HelperModelRoute?, reason: String?) {
         guard let helper = settings.helperModel else { return (nil, "not configured") }
+        if !helper.provider.modelSupportsChatEndpoint(helper.model) {
+            return (nil, "model \(helper.model) does not support /chat/completions on \(helper.provider.rawValue) — choose a chat/coding helper model in Settings")
+        }
         let plan = routing ?? AgentRoutingPlan.current(for: settings.provider)
         let primary = primaryToken.trimmingCharacters(in: .whitespacesAndNewlines)
         let saved = (AITokenStore.read(account: helper.provider.rawValue) ?? "").trimmingCharacters(in: .whitespacesAndNewlines)

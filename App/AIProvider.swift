@@ -112,6 +112,25 @@ enum AIProviderKind: String, CaseIterable, Identifiable, Codable {
     /// The literal placeholder the user must replace in the Cloudflare base URL.
     static let cloudflareAccountPlaceholder = "{account_id}"
 
+    /// True when the model can be called through the provider's
+    /// /chat/completions endpoint. NVIDIA NIM's /models catalog also lists
+    /// decision, embedding and safety models that only expose /v1/decisions,
+    /// /v1/systemone or embedding endpoints; calling chat/completions for them
+    /// returns a plain-text HTTP 404 "404 page not found".
+    func modelSupportsChatEndpoint(_ modelID: String) -> Bool {
+        let lower = modelID.lowercased()
+        switch self {
+        case .nvidia:
+            let nonChatMarkers = [
+                "decision", "systemone", "embed", "clip", "detector", "gliner",
+                "guard", "safety", "calibration", "translate", "riva-",
+            ]
+            return !nonChatMarkers.contains(where: { lower.contains($0) })
+        default:
+            return true
+        }
+    }
+
     var keyPlaceholder: String {
         switch self {
         case .anthropic: return "sk-ant-…"
@@ -208,6 +227,9 @@ struct AISettings: Codable, Equatable {
         }
         if trimmedHelperModelID.isEmpty {
             return "Enter a helper model ID or press Clear to disable the Fast Helper Model."
+        }
+        if !helper.modelSupportsChatEndpoint(trimmedHelperModelID) {
+            return "\(trimmedHelperModelID) is not a chat model on \(helper.rawValue) — it does not support /chat/completions. Choose a chat or coding helper model."
         }
         let explicitBase = (helperBaseURL ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
         let helperBase = explicitBase.isEmpty ? (helper == provider ? trimmedBaseURL : helper.defaultBaseURL) : explicitBase
@@ -760,6 +782,9 @@ struct AgentClient {
             if let message = json["message"] as? String { return "Provider error (\(status)): \(message)" }
         }
         let raw = String(decoding: data.prefix(400), as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines)
+        if status == 404, raw.lowercased().contains("page not found") {
+            return "Provider returned HTTP 404: page not found — the model may not support /chat/completions or the base URL path is wrong. Choose a chat/coding model and make sure the base URL ends in /v1."
+        }
         return raw.isEmpty ? "Provider returned HTTP \(status)." : "Provider returned HTTP \(status): \(raw)"
     }
 }
