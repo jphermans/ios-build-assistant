@@ -67,6 +67,15 @@ That is macOS quarantine, not a corrupted app. After dragging **iOS Build Assist
 
 ---
 
+## 🆕 Version 0.41.0 — Codex OAuth (ChatGPT subscription) and usage progress from Agent Zero's setup
+
+- **Agent Zero / a0lite Codex OAuth ported:** AI Settings has a **Codex / ChatGPT subscription** card. It implements the same device-code sign-in flow as Agent Zero's Codex OAuth provider: client id app_EMoamEEZ73f0CkXaXp7hrann, POST auth.openai.com/api/accounts/deviceauth/usercode, show https://auth.openai.com/codex/device + code, poll /api/accounts/deviceauth/token, exchange the authorization code at /oauth/token, derive chatgpt_account_id from the id_token claims, refresh tokens when the access token is near expiry (5-minute margin) or older than 55 minutes. Tokens (access/refresh/id) are stored only in the protected SQLite tokens table (settings.sqlite3, 0600); account email/plan metadata and a reconnect-required flag live in settings; no auth.json is written.
+- **Codex Responses API:** when signed in with ChatGPT, the `Codex CLI (local)` provider calls `https://chatgpt.com/backend-api/codex/responses` directly (streaming SSE, Authorization Bearer, chatgpt-account-id, OpenAI-Beta responses=experimental, originator codex_cli_rs, session/thread ids, x-codex-installation-id/window-id, reasoning effort high + summary auto, encrypted reasoning include, store false) and parses response.output_text.delta, exactly following Agent Zero's request shape. If not signed in, it uses the installed codex CLI (with optional API key as before).
+- **Choose a Codex model:** signed-in users can press **Refresh Models** to load the ChatGPT Codex model list from `/backend-api/codex/models` (through CodexOAuth.fetchModels, sorted alphabetically), browse and choose any model in the Model field; empty model defaults to gpt-5.5. Model browsing is cached in SQLite like other providers.
+- **Usage progress (5 hours + per week):** the Codex card shows two progress bars — **Session (5h)** and **Weekly** — parsed from Codex's `/backend-api/codex/usage` (rate_limit.primary_window / secondary_window used_percent, limit_window_seconds, reset_at, with x-codex-primary/secondary header fallback). Each row shows % used, % left, window label (5h/7d), reset time and a green/orange/red progress bar; last fetched usage is cached in settings.sqlite3 (codex.oauth.usage.v1) and a Refresh usage button updates it. Buttons: Sign in with ChatGPT (device-code sheet with link, code, Copy, Cancel), Refresh usage, Sign out.
+- **Tests:** Codex OAuth JWT claims/account id, client id/default model, usage parser for 5h/weekly body and headers, reset-date conversion, token-storage connected status/summary, disconnect clearing tokens; all existing Codex CLI/provider/permission/context/project tests pass. Help/README updated.
+- Apple Silicon (arm64), 0.41.0 build 67. New file `App/CodexOAuth.swift`.
+
 ## 🆕 Version 0.40.1 — selected permissions are added to the prompt when running
 
 - **Permissions in the prompt text:** when permissions are selected (or detected) for a New Project creation, Edit with AI or Fix with AI run, `AppPermission.promptSection` appends a `Permissions selected to implement: …` section directly to the prompt sent to the coding agent (New Project, Edit with AI, Fix with AI), listing each permission, its implementation hint and its Info.plist keys. Agent output logs `Selected permissions added to the prompt: …` before the request. The system prompt still carries the full permission guidance; this makes the selected permissions visible in the prompt itself for every provider including Codex CLI.
@@ -535,7 +544,7 @@ The built app is at `.build/Build/Products/Release/iOS Build Assistant.app`. You
 The script regenerates the project, builds an Apple Silicon (arm64) Release app (`ARCHS=arm64`, verified arm64-only with `lipo`), verifies the ad-hoc signature, stages the app with an Applications symlink and volume icon, and creates and verifies:
 
 ```text
-dist/iOS-Build-Assistant-0.40.1.dmg
+dist/iOS-Build-Assistant-0.41.0.dmg
 ```
 
 ### Build an Intel (x86_64) or universal version
@@ -615,7 +624,7 @@ The profile/model-cache/tier test is a standalone Swift executable with a mock H
 
 ```bash
 swiftc -swift-version 5 -O -lsqlite3 -o "$TMPDIR/profile_tests" \
-  Tests/quota_tests.swift App/AIProvider.swift App/SettingsDatabase.swift App/ModelCatalogCache.swift App/ModelCatalog.swift App/AIProfiles.swift App/SkillsStore.swift App/TierSwitch.swift App/AppPermissions.swift App/AppIconGenerator.swift App/ProjectFileStore.swift App/SavedIconStore.swift App/ProjectContextCache.swift App/CodexCLI.swift
+  Tests/quota_tests.swift App/AIProvider.swift App/SettingsDatabase.swift App/ModelCatalogCache.swift App/ModelCatalog.swift App/AIProfiles.swift App/SkillsStore.swift App/TierSwitch.swift App/AppPermissions.swift App/AppIconGenerator.swift App/ProjectFileStore.swift App/SavedIconStore.swift App/ProjectContextCache.swift App/CodexCLI.swift App/CodexOAuth.swift
 "$TMPDIR/profile_tests"
 ```
 
@@ -704,6 +713,7 @@ App/
   ProjectPickerSheet.swift database-backed Open Project picker with delete and Import from Disk
   ProjectContextCache.swift project-context.md digest cache, compact source selection, NEED_FILES parsing
   CodexCLI.swift Codex CLI detection/status + read-only codex exec runner (Codex CLI local provider)
+  CodexOAuth.swift Agent Zero-style ChatGPT subscription device-code OAuth, token refresh, Codex Responses API client, model list and 5h/weekly usage parser
   PermissionPickerView.swift checkbox grid for selecting permissions to implement; persisted in SQLite
   TierSwitchSheet.swift dropdown sheet asking which tier to switch to when a free tier runs out
   LegacySettingsMigration.swift startup migration/removal of legacy setting files into SQLite

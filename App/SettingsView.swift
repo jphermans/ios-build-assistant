@@ -2,7 +2,6 @@ import SwiftUI
 import AppKit
 
 extension Notification.Name {
-    static let aiSettingsChanged = Notification.Name("io.jphsystems.IOSBuildAssistant.aiSettingsChanged")
     static let settingsTabRequested = Notification.Name("io.jphsystems.IOSBuildAssistant.settingsTabRequested")
 }
 
@@ -20,6 +19,15 @@ enum SettingsTab: String, CaseIterable, Identifiable {
     @Environment(\.appFontScale) private var appFontScale
     @ObservedObject private var preferences = AppPreferencesModel.shared
     @FocusState private var focusedField: Field?
+    @State private var codexOAuthStatus = CodexOAuth.status()
+    @State private var codexUsage: CodexUsage? = CodexUsage.cached()
+    @State private var codexUsageError: String?
+    @State private var loadingCodexUsage = false
+    @State private var codexDeviceLogin: CodexDeviceLogin?
+    @State private var codexLoginStatus = ""
+    @State private var codexLoginError: String?
+    @State private var showCodexLoginSheet = false
+    @State private var codexLoginTask: Task<Void, Never>?
     @State private var selectedTab: SettingsTab
     @State private var modelsLoadedOnce = false
     @State private var provider: AIProviderKind = .openAI
@@ -108,6 +116,7 @@ enum SettingsTab: String, CaseIterable, Identifiable {
                         moreOptionsPanel
                     } else if selectedTab == .ai {
                         aiProviderCard
+                        codexCard
                         aiProfilesCard
                     } else if selectedTab == .mcp {
                         MCPSettingsView()
@@ -553,9 +562,9 @@ enum SettingsTab: String, CaseIterable, Identifiable {
                 .accessibilityLabel("Provider")
                 if provider == .codex {
                     aiLabel("Codex CLI status")
-                    Text(CodexCLI.status().summary)
+                    Text(CodexOAuth.isConnected() ? CodexOAuth.status().summary : CodexCLI.status().summary)
                         .appFont(.caption)
-                        .foregroundStyle(CodexCLI.status().ready ? Color.green : Color.orange)
+                        .foregroundStyle((CodexOAuth.isConnected() || CodexCLI.status().ready) ? Color.green : Color.orange)
                         .fixedSize(horizontal: false, vertical: true)
                         .textSelection(.enabled)
                 } else {
@@ -643,6 +652,224 @@ enum SettingsTab: String, CaseIterable, Identifiable {
                     Spacer()
                 }
             }
+        }
+    }
+
+    private var codexCard: some View {
+        aiCard("Codex / ChatGPT subscription", icon: "terminal.fill", tint: .green) {
+            VStack(alignment: .leading, spacing: 9) {
+                aiBody("Codex can work through your ChatGPT Plus/Pro subscription using the same OAuth setup as Agent Zero/a0lite (device-code sign-in and the Codex Responses API), or through the installed codex CLI. Choose Codex CLI (local) as Provider, pick a Codex model in the Model field / Browse list, and sign in here. Tokens are stored only in the protected SQLite tokens table (settings.sqlite3, 0600).")
+                HStack(alignment: .top, spacing: 8) {
+                    Image(systemName: codexOAuthStatus.connected ? "checkmark.circle.fill" : "person.crop.circle.badge.questionmark")
+                        .foregroundStyle(codexOAuthStatus.connected ? Color.green : Color.orange)
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(codexOAuthStatus.summary).appFont(.caption, weight: .semibold).foregroundStyle(.primary)
+                        if codexOAuthStatus.connected {
+                            Text("Codex models can be loaded with Refresh Models and chosen in the Model field (default \(CodexOAuth.defaultModel)).")
+                                .appFont(.caption2).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                        } else {
+                            Text(CodexCLI.status().summary).appFont(.caption2).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                        }
+                    }
+                    Spacer(minLength: 4)
+                }
+                HStack(spacing: 8) {
+                    if codexOAuthStatus.connected {
+                        Button("Refresh usage") { loadCodexUsage() }
+                            .controlSize(.small)
+                            .disabled(loadingCodexUsage)
+                        Button("Sign out") {
+                            CodexOAuth.disconnect()
+                            codexUsage = nil
+                            codexUsageError = nil
+                            refreshCodexState()
+                            NotificationCenter.default.post(name: .aiSettingsChanged, object: nil)
+                        }
+                        .controlSize(.small)
+                    } else {
+                        Button {
+                            showCodexLoginSheet = true
+                            startCodexLogin()
+                        } label: {
+                            Label("Sign in with ChatGPT", systemImage: "person.badge.key")
+                        }
+                        .controlSize(.small)
+                        .buttonStyle(.borderedProminent)
+                    }
+                    if loadingCodexUsage { ProgressView().controlSize(.small) }
+                    Spacer(minLength: 4)
+                }
+                if let usage = codexUsage {
+                    VStack(alignment: .leading, spacing: 8) {
+                        codexUsageRow(usage.sessionWindow, fallbackTitle: "Session (5h)")
+                        codexUsageRow(usage.weeklyWindow, fallbackTitle: "Weekly")
+                        Text("Codex usage limits — 5-hour session window and weekly window. Updated \(usage.fetchedAt.formatted(date: .omitted, time: .shortened)).")
+                            .appFont(.caption2).foregroundStyle(.secondary)
+                    }
+                    .padding(10)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .background(.primary.opacity(0.035), in: RoundedRectangle(cornerRadius: 9, style: .continuous))
+                } else if let error = codexUsageError {
+                    Label(error, systemImage: "exclamationmark.triangle.fill")
+                        .appFont(.caption).foregroundStyle(.orange).fixedSize(horizontal: false, vertical: true)
+                } else if codexOAuthStatus.connected {
+                    Text("Press Refresh usage to load the 5-hour and weekly Codex usage progress.")
+                        .appFont(.caption2).foregroundStyle(.secondary)
+                }
+                if let error = codexLoginError {
+                    Label(error, systemImage: "exclamationmark.triangle.fill")
+                        .appFont(.caption).foregroundStyle(.orange).fixedSize(horizontal: false, vertical: true)
+                }
+                aiCaption("OAuth endpoints: auth.openai.com device-code flow, chatgpt.com/backend-api/codex Responses API and /usage. Same client id and flow as Agent Zero's Codex OAuth adapter.")
+            }
+        }
+        .onAppear {
+            codexOAuthStatus = CodexOAuth.status()
+            if codexUsage == nil { codexUsage = CodexUsage.cached() }
+        }
+        .sheet(isPresented: $showCodexLoginSheet, onDismiss: {
+            codexLoginTask?.cancel()
+            codexLoginTask = nil
+            codexDeviceLogin = nil
+        }) {
+            codexLoginSheet
+        }
+    }
+
+    private func codexUsageRow(_ window: CodexUsageWindow?, fallbackTitle: String) -> some View {
+        VStack(alignment: .leading, spacing: 3) {
+            if let window {
+                HStack(spacing: 6) {
+                    Text(window.title.isEmpty ? fallbackTitle : window.title)
+                        .appFont(.caption, weight: .semibold)
+                    if !window.label.isEmpty {
+                        Text(window.label).appFont(.caption2).foregroundStyle(.secondary)
+                    }
+                    Spacer(minLength: 4)
+                    Text("\(Int(window.usedPercent.rounded()))% used · \(Int(window.remainingPercent.rounded()))% left")
+                        .appFont(.caption2).foregroundStyle(window.usedPercent >= 90 ? Color.red : (window.usedPercent >= 70 ? Color.orange : Color.secondary))
+                    if !window.resetLabel.isEmpty {
+                        Text("· \(window.resetLabel)").appFont(.caption2).foregroundStyle(.secondary)
+                    }
+                }
+                ProgressView(value: window.usedPercent, total: 100)
+                    .tint(window.usedPercent >= 90 ? Color.red : (window.usedPercent >= 70 ? Color.orange : Color.green))
+                    .frame(maxWidth: .infinity)
+            } else {
+                Text("\(fallbackTitle): no data in the usage response").appFont(.caption2).foregroundStyle(.secondary)
+            }
+        }
+    }
+
+    private var codexLoginSheet: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            HStack(spacing: 8) {
+                Image(systemName: "person.badge.key.fill").foregroundStyle(.tint)
+                Text("Sign in with ChatGPT").appFont(.title3, weight: .bold)
+            }
+            if let login = codexDeviceLogin {
+                Text("Open the sign-in page and enter this code:").appFont(.callout)
+                Link(destination: login.verificationURL) {
+                    Label(login.verificationURL.absoluteString, systemImage: "arrow.up.right.square")
+                }
+                .appFont(.callout)
+                Text(login.userCode)
+                    .font(.system(size: 28, weight: .bold, design: .monospaced))
+                    .textSelection(.enabled)
+                    .padding(.horizontal, 14).padding(.vertical, 8)
+                    .frame(maxWidth: .infinity)
+                    .background(.primary.opacity(0.06), in: RoundedRectangle(cornerRadius: 9, style: .continuous))
+                Button("Copy code") {
+                    NSPasteboard.general.clearContents()
+                    NSPasteboard.general.setString(login.userCode, forType: .string)
+                }
+                .controlSize(.small)
+                Text(codexLoginStatus.isEmpty ? "Waiting for you to authorize in the browser…" : codexLoginStatus)
+                    .appFont(.caption).foregroundStyle(.secondary)
+            } else {
+                HStack(spacing: 8) {
+                    ProgressView().controlSize(.small)
+                    Text(codexLoginStatus.isEmpty ? "Requesting a device code from auth.openai.com…" : codexLoginStatus)
+                        .appFont(.callout)
+                }
+            }
+            if let error = codexLoginError {
+                Label(error, systemImage: "exclamationmark.triangle.fill")
+                    .appFont(.caption).foregroundStyle(.orange).fixedSize(horizontal: false, vertical: true)
+            }
+            HStack {
+                Spacer()
+                Button("Cancel") {
+                    codexLoginTask?.cancel()
+                    showCodexLoginSheet = false
+                }
+                .keyboardShortcut(.cancelAction)
+            }
+        }
+        .padding(20)
+        .frame(width: 460)
+    }
+
+    private func refreshCodexState() {
+        codexOAuthStatus = CodexOAuth.status()
+        codexUsage = CodexUsage.cached()
+    }
+
+    private func startCodexLogin() {
+        codexLoginError = nil
+        codexDeviceLogin = nil
+        codexLoginStatus = "Requesting a device code from auth.openai.com…"
+        codexLoginTask?.cancel()
+        codexLoginTask = Task {
+            do {
+                let login = try await CodexOAuth.startDeviceLogin()
+                guard !Task.isCancelled else { return }
+                codexDeviceLogin = login
+                codexLoginStatus = "Waiting for you to authorize in the browser…"
+                while !Task.isCancelled && Date() < login.expiresAt {
+                    try? await Task.sleep(nanoseconds: UInt64(max(2, login.interval) * 1_000_000_000))
+                    guard !Task.isCancelled else { return }
+                    let poll = try await CodexOAuth.pollDeviceLogin(login)
+                    if case .completed = poll {
+                        codexDeviceLogin = nil
+                        codexLoginStatus = ""
+                        refreshCodexState()
+                        NotificationCenter.default.post(name: .aiSettingsChanged, object: nil)
+                        status = SettingsStatus(message: "Signed in with ChatGPT for Codex OAuth.", isError: false)
+                        if provider == .codex {
+                            loadModels(settings: currentSettings, token: trimmedKey, current: model, forceRefresh: true)
+                        }
+                        loadCodexUsage()
+                        showCodexLoginSheet = false
+                        return
+                    }
+                }
+                if !Task.isCancelled {
+                    codexLoginError = "The sign-in code expired. Close and try again."
+                    codexDeviceLogin = nil
+                }
+            } catch {
+                if !Task.isCancelled {
+                    codexLoginError = error.localizedDescription
+                    codexDeviceLogin = nil
+                }
+            }
+        }
+    }
+
+    private func loadCodexUsage() {
+        guard !loadingCodexUsage else { return }
+        loadingCodexUsage = true
+        codexUsageError = nil
+        Task {
+            do {
+                let usage = try await CodexOAuth.fetchUsage()
+                codexUsage = usage
+                codexOAuthStatus = CodexOAuth.status()
+            } catch {
+                codexUsageError = error.localizedDescription
+            }
+            loadingCodexUsage = false
         }
     }
 
@@ -739,7 +966,7 @@ enum SettingsTab: String, CaseIterable, Identifiable {
 
     private var modelPlaceholder: String {
         if loadingModels && models.isEmpty { return "Loading models…" }
-        if provider == .codex { return "Codex model ID (optional — empty = CLI default)" }
+        if provider == .codex { return "Codex model ID (optional — default \(CodexOAuth.defaultModel) for ChatGPT sign-in)" }
         return provider == .custom ? "Model ID (e.g. llama3.2)" : "Choose or type a model ID"
     }
 
@@ -756,8 +983,11 @@ enum SettingsTab: String, CaseIterable, Identifiable {
     }
 
     private var modelStatusText: String {
-        if provider == .codex {
-            return "Codex CLI (local) runs the installed codex CLI with its own model. Leave the model empty for the Codex default, or type a Codex model ID."
+        if provider == .codex && !CodexOAuth.isConnected() {
+            return "Codex CLI (local) runs the installed codex CLI with its own model. Leave the model empty for the Codex default, or type a Codex model ID. Sign in with ChatGPT below to load your subscription models."
+        }
+        if provider == .codex && CodexOAuth.isConnected() && models.isEmpty {
+            return "Signed in with ChatGPT — press Refresh Models to load your Codex subscription models, or type a model ID (default \(CodexOAuth.defaultModel))."
         }
         if loadingModels { return "Loading models from \(provider.rawValue)…" }
         if syncingModels { return "Syncing models from \(provider.rawValue)… showing cached list." }
@@ -1059,7 +1289,7 @@ enum SettingsTab: String, CaseIterable, Identifiable {
     private func loadModels(settings override: AISettings? = nil, token overrideToken: String? = nil, current: String? = nil, forceRefresh: Bool = false) {
         let settings = override ?? currentSettings
         let requestedProvider = settings.provider
-        if requestedProvider == .codex {
+        if requestedProvider == .codex && !CodexOAuth.isConnected() {
             models = []
             modelsError = nil
             modelSelectionNote = nil
@@ -1170,6 +1400,11 @@ enum SettingsTab: String, CaseIterable, Identifiable {
         let settings = currentSettings
         let key = trimmedKey
         if provider == .codex {
+            if CodexOAuth.isConnected() {
+                refreshCodexState()
+                self.status = SettingsStatus(message: codexOAuthStatus.summary + " Codex OAuth Responses API is ready.", isError: false)
+                return
+            }
             CodexCLI.invalidateStatusCache()
             let status = CodexCLI.status()
             self.status = SettingsStatus(message: status.summary, isError: !status.installed)

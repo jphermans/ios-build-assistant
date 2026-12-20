@@ -343,6 +343,32 @@ func runTests() async {
     let keylessSettings = AISettings(provider: .kilo, baseURL: AIProviderKind.kilo.defaultBaseURL, model: "some-model")
     check(keylessSettings.validationError(token: "") == nil, "keyless provider validates without a token")
 
+    // MARK: Codex OAuth (Agent Zero-style device login + usage windows)
+    let fakePayload = Data("{\"email\":\"user@example.com\",\"https://api.openai.com/auth\":{\"chatgpt_account_id\":\"acct-123456\",\"chatgpt_plan_type\":\"plus\"}}".utf8).base64EncodedString().replacingOccurrences(of: "=", with: "").replacingOccurrences(of: "+", with: "-").replacingOccurrences(of: "/", with: "_")
+    let fakeJWT = "eyJhbGciOiJub25lIn0.\(fakePayload).sig"
+    let claims = CodexOAuth.parseJWT(fakeJWT)
+    check(claims["email"] as? String == "user@example.com" && CodexOAuth.deriveAccountID(fromIDToken: fakeJWT) == "acct-123456", "Codex OAuth JWT claims parse email and chatgpt_account_id like Agent Zero")
+    check(CodexOAuth.defaultModel == "gpt-5.5" && CodexOAuth.clientID == "app_EMoamEEZ73f0CkXaXp7hrann", "Codex OAuth uses the Agent Zero/default Codex client id and default model gpt-5.5")
+    let usageJSON = Data("{\"rate_limit\":{\"primary_window\":{\"used_percent\":42,\"limit_window_seconds\":18000,\"reset_at\":1800000000},\"secondary_window\":{\"used_percent\":18,\"limit_window_seconds\":604800,\"reset_at\":1800500000}}}".utf8)
+    let parsedUsage = try! CodexOAuth.parseUsage(data: usageJSON, now: Date(timeIntervalSince1970: 1_790_000_000))
+    check(parsedUsage.sessionWindow?.title == "Session (5h)" && parsedUsage.sessionWindow?.label == "5h" && Int(parsedUsage.sessionWindow?.usedPercent ?? 0) == 42 && Int(parsedUsage.sessionWindow?.remainingPercent ?? 0) == 58, "Codex usage parser reads the 5-hour session used/remaining percent")
+    check(parsedUsage.weeklyWindow?.title == "Weekly" && parsedUsage.weeklyWindow?.label == "7d" && Int(parsedUsage.weeklyWindow?.usedPercent ?? 0) == 18, "Codex usage parser reads the weekly (7d) used percent")
+    check(parsedUsage.sessionWindow?.resetsAt == Date(timeIntervalSince1970: 1_800_000_000) && parsedUsage.weeklyWindow?.resetsAt == Date(timeIntervalSince1970: 1_800_500_000), "Codex usage parser converts reset epochs to dates")
+    let headerUsage = try! CodexOAuth.parseUsage(data: Data("{}".utf8), headers: ["x-codex-primary-used-percent": "12", "x-codex-primary-window-minutes": "300", "x-codex-secondary-used-percent": "5", "x-codex-secondary-window-minutes": "10080"])
+    check(Int(headerUsage.sessionWindow?.usedPercent ?? 0) == 12 && headerUsage.sessionWindow?.label == "5h" && Int(headerUsage.weeklyWindow?.usedPercent ?? 0) == 5 && headerUsage.weeklyWindow?.label == "7d", "Codex usage parser also supports x-codex response-header limits")
+    check(CodexUsageWindow(title: "Session (5h)", label: "5h", usedPercent: 80, remainingPercent: 20, resetsAt: nil, windowSeconds: 18000).resetLabel == "", "usage window reset label is empty when no reset date is known")
+    // Token storage: connected status reads protected SQLite tokens; disconnect clears them.
+    let future = Date().addingTimeInterval(3600)
+    let futurePayload = Data("{\"exp\":\(Int(future.timeIntervalSince1970)),\"email\":\"user@example.com\",\"https://api.openai.com/auth\":{\"chatgpt_account_id\":\"acct-123456\",\"chatgpt_plan_type\":\"plus\"}}".utf8).base64EncodedString().replacingOccurrences(of: "=", with: "").replacingOccurrences(of: "+", with: "-").replacingOccurrences(of: "/", with: "_")
+    AITokenStore.save("header.\(futurePayload).sig", account: CodexOAuth.accessAccount)
+    AITokenStore.save("synthetic-refresh-token", account: CodexOAuth.refreshAccount)
+    AITokenStore.save(fakeJWT, account: CodexOAuth.idAccount)
+    let oauthStatus = CodexOAuth.status()
+    check(CodexOAuth.isConnected() && oauthStatus.connected && oauthStatus.email == "user@example.com" && oauthStatus.accountID == "acct-123456" && oauthStatus.planType == "plus", "Codex OAuth signed-in status reads tokens from the SQLite tokens table")
+    check(oauthStatus.summary.contains("user@example.com") && oauthStatus.summary.contains("Plus"), "Codex OAuth status summary shows account email and plan")
+    CodexOAuth.disconnect()
+    check(!CodexOAuth.isConnected() && !CodexOAuth.status().connected && AITokenStore.read(account: CodexOAuth.accessAccount) == nil, "Codex OAuth disconnect clears stored tokens")
+
     // MARK: Provider/model alphabetical ordering + Codex CLI local provider
     check(AIProviderKind.codex.rawValue == "Codex CLI (local)" && !AIProviderKind.codex.requiresKey, "Codex CLI (local) is registered with no required API key")
     check(AIProviderKind.codex.defaultBaseURL == "codex-cli://local" && AIProviderKind.codex.defaultModel.isEmpty, "Codex CLI uses a local placeholder base URL and optional empty model (Codex default)")

@@ -275,16 +275,20 @@ enum CodingAgent {
                         let transcript = messages.map { message in
                             "[\(message.role.rawValue.uppercased())]\n\(message.content)"
                         }.joined(separator: "\n\n")
-                        await onOutput?("Using Codex CLI (local) — codex exec --sandbox read-only in a temporary folder; model: \(activeSettings.trimmedModel.isEmpty ? "Codex default" : activeSettings.trimmedModel)…")
-                        rawResult = try await CodexCLI.complete(
-                            prompt: transcript,
-                            model: activeSettings.trimmedModel,
-                            apiKey: activeToken,
-                            onLine: { line in
-                                guard let onOutput else { return }
-                                Task { @MainActor in onOutput("codex: \(line)") }
-                            }
-                        )
+                        if CodexOAuth.isConnected() {
+                            rawResult = try await CodexOAuth.complete(messages: messages, model: activeSettings.trimmedModel, onOutput: onOutput)
+                        } else {
+                            await onOutput?("Using Codex CLI (local) — codex exec --sandbox read-only in a temporary folder; model: \(activeSettings.trimmedModel.isEmpty ? "Codex default" : activeSettings.trimmedModel)…")
+                            rawResult = try await CodexCLI.complete(
+                                prompt: transcript,
+                                model: activeSettings.trimmedModel,
+                                apiKey: activeToken,
+                                onLine: { line in
+                                    guard let onOutput else { return }
+                                    Task { @MainActor in onOutput("codex: \(line)") }
+                                }
+                            )
+                        }
                     } else if slowEligible {
                         let delay = TierSwitchPolicy.slowFreeTierDelay
                         let startedRequest = await startRequest(client, messages: messages, settings: activeSettings, token: activeToken, timeout: delay)

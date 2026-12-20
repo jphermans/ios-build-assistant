@@ -460,13 +460,14 @@ struct AISettings: Codable, Equatable {
 
     func validationError(token: String) -> String? {
         if provider == .codex {
+            if CodexOAuth.isConnected() { return nil }
             let status = CodexCLI.status()
             guard status.installed else {
-                return "Codex CLI is not installed. Install it with `npm install -g @openai/codex` (or `brew install codex`) or choose another provider."
+                return "Not signed in with ChatGPT and Codex CLI is not installed. Sign in with ChatGPT in AI Settings → Codex CLI (local), install Codex CLI (`npm install -g @openai/codex`), or choose another provider."
             }
             let savedKey = token.trimmingCharacters(in: .whitespacesAndNewlines)
             if !status.ready && savedKey.isEmpty {
-                return "Codex CLI is installed but not signed in. Run `codex login` in Terminal, or enter an OpenAI API key below and press Save."
+                return "Codex CLI is installed but not signed in. Sign in with ChatGPT in AI Settings, run `codex login` in Terminal, or enter an OpenAI API key below and press Save."
             }
             return nil
         }
