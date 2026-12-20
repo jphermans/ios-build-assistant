@@ -194,7 +194,7 @@ struct ProjectAdapter {
     /// and optionally replaces AppIcon-1024.png. Existing files are snapshotted
     /// in Application Support/Backups/<project-hash>/<timestamp>/ first so the
     /// whole edit can be reverted with one click.
-    func apply(files: [AgentFile], appIconPNG: Data? = nil, versionBump: ProjectVersionBump? = nil) throws -> AdaptApplyResult {
+    func apply(files: [AgentFile], appIconPNG: Data? = nil, versionBump: ProjectVersionBump? = nil, permissions: [AppPermission] = []) throws -> AdaptApplyResult {
         let fm = FileManager.default
         let validated = files.isEmpty ? [] : try ProjectCreator.validateEditFiles(files, appName: project.name, sourceRoot: project.sourceRoot)
         let usableIcon = appIconPNG.flatMap { AppIconGenerator.isUsableIconPNG($0) ? $0 : nil }
@@ -252,6 +252,20 @@ struct ProjectAdapter {
                 }
                 changed.append(item.file.path)
                 log("Updated \(item.file.path) (\(item.file.contents.split(separator: "\n", omittingEmptySubsequences: false).count) lines)")
+            }
+            let sourcePermissions = AppPermission.requiredPermissions(inSource: validated.map(\.contents).joined(separator: "\n"))
+            let effectivePermissions = AppPermission.allCases.filter { permissions.contains($0) || sourcePermissions.contains($0) }
+            if !effectivePermissions.isEmpty {
+                let ymlURL = project.folder.appendingPathComponent("project.yml")
+                if fm.fileExists(atPath: ymlURL.path), let currentYML = try? String(contentsOf: ymlURL, encoding: .utf8) {
+                    let updatedYML = AppPermission.addingProjectYMLSettings(currentYML, appName: project.name, permissions: effectivePermissions)
+                    if updatedYML != currentYML {
+                        try recordExisting(ymlURL)
+                        try updatedYML.write(to: ymlURL, atomically: true, encoding: .utf8)
+                        changed.append("project.yml (Info.plist permissions: \(effectivePermissions.map(\.displayName).joined(separator: ", ")))")
+                        log("Permissions added to Info.plist in project.yml: \(effectivePermissions.map(\.displayName).joined(separator: ", "))\n")
+                    }
+                }
             }
             if let usableIcon {
                 let iconURL = project.iconURL ?? project.sourceRoot.appendingPathComponent("Resources/Assets.xcassets/AppIcon.appiconset/\(AppIconGenerator.iconFileName)")

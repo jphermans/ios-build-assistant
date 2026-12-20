@@ -194,6 +194,51 @@ func runTests() async {
     MockURLProtocol.handler = nil
     ModelCatalogCache.resetAll()
 
+    // MARK: Prompt permissions -> Info.plist usage descriptions
+    let camLoc = AppPermission.detect(in: "A hiking app that uses the camera to take photos and shows my current location on a map")
+    check(camLoc == [.camera, .locationWhenInUse], "prompt with camera + location detects camera and when-in-use location")
+    let photoSave = AppPermission.detect(in: "A photo editor that picks photos from the library and saves them to Photos")
+    check(photoSave.contains(.photoLibrary) && photoSave.contains(.photoLibraryAdd), "photo library access + save to Photos are detected")
+    let micOnly = AppPermission.detect(in: "A voice memos app that records audio with the microphone")
+    check(micOnly.contains(.microphone) && !micOnly.contains(.camera), "microphone prompt detects microphone only (no camera)")
+    let noPermissions = AppPermission.detect(in: "A cheerful Hello World app with a colorful gradient and friendly greeting")
+    check(noPermissions.isEmpty, "plain prompt requests no permissions")
+    let notifPrompt = AppPermission.detect(in: "A habit tracker that sends daily reminders and notifications")
+    check(notifPrompt.contains(.notifications), "notifications prompt is detected for authorization guidance")
+    check(AppPermission.notifications.infoPlistKey == nil, "notifications need no Info.plist key")
+    let alwaysLoc = AppPermission.detect(in: "A running tracker with background location history")
+    check(alwaysLoc.contains(.locationAlways) && alwaysLoc.contains(.locationWhenInUse), "background location includes both Always and When In Use keys")
+    let ymlLines = AppPermission.projectYMLSettings(appName: "HikeApp", permissions: camLoc)
+    check(ymlLines.count == 2 && ymlLines.contains { $0.contains("INFOPLIST_KEY_NSCameraUsageDescription:") && $0.contains("HikeApp uses the camera") }, "camera Info.plist usage description is added to project.yml with a clear purpose")
+    check(ymlLines.contains { $0.contains("INFOPLIST_KEY_NSLocationWhenInUseUsageDescription:") }, "location Info.plist usage description is added to project.yml")
+    let agentSection = AppPermission.agentSection(for: camLoc, appName: "HikeApp") ?? ""
+    check(agentSection.contains("AVCaptureDevice.requestAccess") && agentSection.contains("NSCameraUsageDescription") && agentSection.contains("requestWhenInUseAuthorization"), "agent guidance tells the model how to request the detected permissions properly")
+    let existingYML = "name: HikeApp\n    settings:\n      base:\n        GENERATE_INFOPLIST_FILE: YES\n        INFOPLIST_KEY_CFBundleDisplayName: HikeApp\n"
+    let updatedYML = AppPermission.addingProjectYMLSettings(existingYML, appName: "HikeApp", permissions: camLoc)
+    check(updatedYML.contains("INFOPLIST_KEY_NSCameraUsageDescription:") && updatedYML.contains("INFOPLIST_KEY_CFBundleDisplayName: HikeApp"), "existing project.yml gains missing permission keys without touching existing settings")
+    check(AppPermission.addingProjectYMLSettings(updatedYML, appName: "HikeApp", permissions: camLoc) == updatedYML, "adding permissions to project.yml is idempotent (no duplicate keys)")
+
+    // MARK: Source API permission scanner + SDK key coverage
+    let source = "import AVFoundation\nlet session = AVCaptureSession()\nlet manager = CLLocationManager()\nmanager.requestAlwaysAuthorization()\nUNUserNotificationCenter.current()"
+    let sourcePerms = AppPermission.requiredPermissions(inSource: source)
+    check(sourcePerms.contains(.camera) && sourcePerms.contains(.locationWhenInUse) && sourcePerms.contains(.locationAlways) && sourcePerms.contains(.notifications), "source scanner detects camera, location and notifications API usage")
+    check(AppPermission.requiredPermissions(inSource: "struct ContentView: View { var body: some View { Text(\"Hello\") } }").isEmpty, "plain SwiftUI source uses no permissions")
+    check(AppPermission.locationAlways.infoPlistKeys.contains("NSLocationAlwaysAndWhenInUseUsageDescription") && AppPermission.locationAlways.infoPlistKeys.contains("NSLocationWhenInUseUsageDescription"), "always location requires both Always And When In Use and When In Use keys")
+    check(AppPermission.calendars.infoPlistKeys.contains("NSCalendarsFullAccessUsageDescription") && AppPermission.calendars.infoPlistKeys.contains("NSCalendarsUsageDescription"), "calendar permission covers full-access and legacy keys")
+    check(AppPermission.health.infoPlistKeys.contains("NSHealthShareUsageDescription") && AppPermission.health.infoPlistKeys.contains("NSHealthUpdateUsageDescription"), "health permission covers read and update keys")
+    check(Set(AppPermission.allCases.flatMap(\.infoPlistKeys)).count >= 35, "SDK permission catalog includes the expanded iOS usage-description keys")
+    let scanFolder = fm.temporaryDirectory.appendingPathComponent("iosba-perm-scan-\(ProcessInfo.processInfo.processIdentifier)", isDirectory: true)
+    try? fm.removeItem(at: scanFolder)
+    try? fm.createDirectory(at: scanFolder, withIntermediateDirectories: true)
+    try? "import AVFoundation\nlet session = AVCaptureSession()\n".write(to: scanFolder.appendingPathComponent("CameraView.swift"), atomically: true, encoding: .utf8)
+    try? "name: ScanApp\ntargets:\n  ScanApp:\n    settings:\n      base:\n        GENERATE_INFOPLIST_FILE: YES\n        INFOPLIST_KEY_NSCameraUsageDescription: \"ScanApp uses the camera.\"\n".write(to: scanFolder.appendingPathComponent("project.yml"), atomically: true, encoding: .utf8)
+    let reportOK = AppPermission.inspectProject(folder: scanFolder)
+    check(reportOK.required.contains(.camera) && reportOK.missing.isEmpty && reportOK.declaredKeys.contains("NSCameraUsageDescription"), "project inspection finds camera usage and sees its declared Info.plist key")
+    try? "import Contacts\nlet store = CNContactStore()\nlet session = AVCaptureSession()\n".write(to: scanFolder.appendingPathComponent("ContactsView.swift"), atomically: true, encoding: .utf8)
+    let reportMissing = AppPermission.inspectProject(folder: scanFolder)
+    check(reportMissing.required.contains(.camera) && reportMissing.required.contains(.contacts) && reportMissing.missing == [.contacts], "project inspection reports the missing Info.plist key for Contacts")
+    try? fm.removeItem(at: scanFolder)
+
     // MARK: Tier switch policy (quota exhaustion dropdown options)
     AIProfileStore.reset()
     SettingsDatabase.resetAll()

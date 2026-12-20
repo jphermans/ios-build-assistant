@@ -4,6 +4,22 @@ import SwiftUI
     @MainActor
     static func main() {
         let args = CommandLine.arguments
+        if args.count == 3 && args[1] == "--check-permissions" {
+            var url = URL(fileURLWithPath: args[2], isDirectory: true)
+            if url.pathExtension == "xcodeproj" || url.pathExtension == "xcworkspace" {
+                url = url.deletingLastPathComponent()
+            }
+            let report = AppPermission.inspectProject(folder: url)
+            print(report.summary)
+            exit(report.missing.isEmpty ? 0 : 1)
+        }
+        if args.count == 2 && args[1] == "--list-permissions" {
+            for permission in AppPermission.allCases {
+                let keys = permission.infoPlistKeys.isEmpty ? "(no Info.plist key)" : permission.infoPlistKeys.joined(separator: ", ")
+                print("\(permission.displayName) | \(keys)")
+            }
+            exit(0)
+        }
         if args.count >= 2 && args[1] == "--verify-simulator" {
             guard (5...6).contains(args.count) else { exit(64) }
             let tools = BuildTools(log: { print($0, terminator: "") }, stage: { print($0) })

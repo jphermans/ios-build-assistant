@@ -67,6 +67,14 @@ That is macOS quarantine, not a corrupted app. After dragging **iOS Build Assist
 
 ---
 
+## 🆕 Version 0.36.0 — permissions requested in the prompt are added to the created app
+
+- **Prompt-aware privacy permissions:** when a New Project prompt asks for a permission-backed capability, the generated `project.yml` now gets the matching Info.plist usage descriptions (`INFOPLIST_KEY_NSCameraUsageDescription`, `INFOPLIST_KEY_NSLocationWhenInUseUsageDescription`, `INFOPLIST_KEY_NSMicrophoneUsageDescription`, photo library read/add, contacts, calendars, reminders, health, Bluetooth, motion, speech, Face ID, tracking, local network, Siri, NFC, HomeKit, Apple Music, etc.) with a clear app-specific purpose string. The coding agent is told exactly which permission was requested and which real API to use (for example `AVCaptureDevice.requestAccess(for: .video)` or `CLLocationManager.requestWhenInUseAuthorization()`) with denial handling and a Settings fallback; notifications get `UNUserNotificationCenter.requestAuthorization` guidance and need no Info.plist key.
+- **Only requested permissions:** normal prompts still keep the app local/offline with no permissions; background-location prompts add both `NSLocationAlwaysAndWhenInUseUsageDescription` and `NSLocationWhenInUseUsageDescription`; existing projects edited with AI also gain missing usage-description keys in `project.yml` (backed up and rolled back with the rest of the edit). The New Project agent output logs the detected permissions and the permissions added to Info.plist.
+- **iOS SDK permission catalog:** `AppPermission` now covers 34 iOS permission types / 35 usage-description keys from the Xcode iOS SDK build-setting list: Camera, Microphone, Photo Library, Save to Photos, Location (When In Use), Location (Always + When In Use), Location Temporary Full Accuracy, Contacts, Calendar (Full Access + legacy), Calendar Write Only, Reminders (Full Access + legacy), Health (Share + Update), Health Records, Bluetooth (Always + legacy Peripheral), Motion & Fitness, Speech Recognition, Face ID, App Tracking, Local Network, Siri, NFC, HomeKit, Apple Music/Media Library, Focus Status, Financial Data, Nearby Interaction, SensorKit, VoIP, Critical Messaging, Fall Detection, Device Identity/Attestation, TV Provider, Game Center Friends and Notifications (no key). Multi-key permissions write every required key.
+- **Project permission check (source + Info.plist):** `AppPermission.requiredPermissions(inSource:)` scans Swift code for protected APIs (AVCaptureSession, PHPhotoLibrary, CLLocationManager, CNContactStore, EKEventStore, HKHealthStore, CoreBluetooth, CoreMotion, SFSpeechRecognizer, LAContext, ATTrackingManager, Network/Bonjour, CoreNFC, HomeKit, MediaPlayer, UNUserNotificationCenter, etc.). New projects union prompt-detected permissions with permissions detected in the generated Swift files before writing `project.yml`; Edit with AI does the same for changed files and adds missing keys to existing `project.yml`. CLI: `--list-permissions` prints the full SDK permission/key table; `--check-permissions <project folder or .xcodeproj>` prints permissions used by source, declared keys and missing keys (exit 1 when missing).
+- **Tests:** SDK permission key coverage (35 keys, multi-key location/calendar/health), source API scanner (camera/location/notifications, plain SwiftUI none), project folder inspection (declared vs missing keys), plus prompt detection tests (camera + location, photo library + save to Photos, microphone-only, no-permission plain prompt, notifications no plist key, background location both keys), project.yml usage-description line generation, existing project.yml idempotent merge, and agent API-guidance checks. Help/README updated.
+
 ## 🆕 Version 0.35.2 — MCP, Skills and all settings in SQLite; no setting files left
 
 - **Agent Skills now live in SQLite too:** new `skills(id, name, description, instructions, enabled, built_in, updated_at)` table in `settings.sqlite3`. The Skills tab creates, edits, toggles, imports and deletes rows directly in SQLite; `SKILL.md` with YAML frontmatter is still accepted when importing/editing, and legacy `Skills/<id>/SKILL.md` folders are imported into the skills table and removed after every valid file is saved.
@@ -483,7 +491,7 @@ The built app is at `.build/Build/Products/Release/iOS Build Assistant.app`. You
 The script regenerates the project, builds an Apple Silicon (arm64) Release app (`ARCHS=arm64`, verified arm64-only with `lipo`), verifies the ad-hoc signature, stages the app with an Applications symlink and volume icon, and creates and verifies:
 
 ```text
-dist/iOS-Build-Assistant-0.35.2.dmg
+dist/iOS-Build-Assistant-0.36.0.dmg
 ```
 
 ### Build an Intel (x86_64) or universal version
@@ -563,7 +571,7 @@ The profile/model-cache/tier test is a standalone Swift executable with a mock H
 
 ```bash
 swiftc -swift-version 5 -O -lsqlite3 -o "$TMPDIR/profile_tests" \
-  Tests/quota_tests.swift App/AIProvider.swift App/SettingsDatabase.swift App/ModelCatalogCache.swift App/ModelCatalog.swift App/AIProfiles.swift App/SkillsStore.swift App/TierSwitch.swift
+  Tests/quota_tests.swift App/AIProvider.swift App/SettingsDatabase.swift App/ModelCatalogCache.swift App/ModelCatalog.swift App/AIProfiles.swift App/SkillsStore.swift App/TierSwitch.swift App/AppPermissions.swift
 "$TMPDIR/profile_tests"
 ```
 
@@ -647,6 +655,7 @@ App/
   SettingsDatabase.swift SQLite3 settings database (settings + tokens tables, 0600, legacy migration)
   ScreenAwake.swift   IOKit no-display-sleep power assertion while an AI run is in progress
   TierSwitch.swift    free-tier exhaustion detection + valid tier switch options/tier labels
+  AppPermissions.swift 34-type iOS SDK permission catalog, prompt + Swift source API detection, Info.plist usage descriptions, project inspection and agent guidance
   TierSwitchSheet.swift dropdown sheet asking which tier to switch to when a free tier runs out
   LegacySettingsMigration.swift startup migration/removal of legacy setting files into SQLite
   ModelCatalog.swift  live provider model lists, auth/pagination, filters/defaults

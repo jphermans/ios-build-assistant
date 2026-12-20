@@ -73,7 +73,7 @@ struct CreatedProject {
 struct ProjectCreator {
     var log: (String) -> Void = { _ in }
 
-    func create(_ request: NewProjectRequest, generatedFiles: [AgentFile]? = nil, appIconPNG: Data? = nil, allowExistingFolder: Bool = false) throws -> CreatedProject {
+    func create(_ request: NewProjectRequest, generatedFiles: [AgentFile]? = nil, appIconPNG: Data? = nil, allowExistingFolder: Bool = false, permissions: [AppPermission] = []) throws -> CreatedProject {
         let fm = FileManager.default
         if let issue = request.validationError(fileManager: fm, allowExistingFolder: allowExistingFolder) { throw BuildError(issue) }
         let folderExisted = fm.fileExists(atPath: request.folder.path)
@@ -110,7 +110,15 @@ struct ProjectCreator {
             } else if usableIcon == nil {
                 log("App icon: none selected and no bundled default app icon is available — Assets.xcassets left clean with no AppIcon set or icon build setting.\n")
             }
-            try write(templateSpec(request, hasIcon: usableIcon != nil), to: folder.appendingPathComponent("project.yml"))
+            let sourcePermissions = AppPermission.requiredPermissions(inSource: (generatedFiles ?? []).map(\.contents).joined(separator: "\n"))
+            let allPermissions = AppPermission.allCases.filter { permissions.contains($0) || sourcePermissions.contains($0) }
+            try write(templateSpec(request, hasIcon: usableIcon != nil, permissions: allPermissions), to: folder.appendingPathComponent("project.yml"))
+            if !allPermissions.isEmpty {
+                if !sourcePermissions.isEmpty {
+                    log("Permissions detected in generated source: \(sourcePermissions.map(\.displayName).joined(separator: ", "))\n")
+                }
+                log("Permissions added to Info.plist: \(allPermissions.map(\.displayName).joined(separator: ", "))\n")
+            }
             try write(gitignore, to: folder.appendingPathComponent(".gitignore"))
             try write(starterApp(request), to: codeFolder.appendingPathComponent("\(request.name)App.swift"))
             try write(contentView(request), to: codeFolder.appendingPathComponent("ContentView.swift"))
@@ -352,7 +360,7 @@ struct ProjectCreator {
         try text.write(to: url, atomically: true, encoding: .utf8)
     }
 
-    private func templateSpec(_ request: NewProjectRequest, hasIcon: Bool = false) -> String {
+    private func templateSpec(_ request: NewProjectRequest, hasIcon: Bool = false, permissions: [AppPermission] = []) -> String {
         var lines = ["name: \(request.name)", "options:"]
         if let xcodeVersion = selectedXcodeVersion() {
             lines.append("  xcodeVersion: \"\(xcodeVersion)\"")
@@ -378,6 +386,9 @@ struct ProjectCreator {
             "        INFOPLIST_KEY_UIApplicationSceneManifest_Generation: YES",
             "        INFOPLIST_KEY_UISupportedInterfaceOrientations_iPhone: \"UIInterfaceOrientationPortrait UIInterfaceOrientationLandscapeLeft UIInterfaceOrientationLandscapeRight\"",
             "        INFOPLIST_KEY_UISupportedInterfaceOrientations_iPad: \"UIInterfaceOrientationPortrait UIInterfaceOrientationPortraitUpsideDown UIInterfaceOrientationLandscapeLeft UIInterfaceOrientationLandscapeRight\"",
+        ]
+        lines += AppPermission.projectYMLSettings(appName: request.name, permissions: permissions)
+        lines += [
             "        TARGETED_DEVICE_FAMILY: \"\(request.devices.family)\"",
             "        SWIFT_VERSION: 5.0",
             "        ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME: AccentColor",

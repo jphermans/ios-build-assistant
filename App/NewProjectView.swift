@@ -2845,7 +2845,7 @@ extension Notification.Name {
                 activity = "Applying \(files.count) file change\(files.count == 1 ? "" : "s") to \(adapted.name)…"
                 let result = try await Task.detached(priority: .userInitiated) {
                     try ProjectAdapter(project: adapted, log: { line in Task { @MainActor in appendAgentOutput(line) } })
-                        .apply(files: files, appIconPNG: iconPNG, versionBump: versionBump)
+                        .apply(files: files, appIconPNG: iconPNG, versionBump: versionBump, permissions: AppPermission.detect(in: idea))
                 }.value
                 AgentMemoryStore().add(appName: adapted.name, prompt: idea, files: files, provider: settings.provider.rawValue, model: settings.trimmedModel)
                 finishAdapt(result, project: adapted, iconOnly: false, appliedPrompt: idea, appliedIconPNG: iconPNG, appliedIconDescription: iconPNG != nil ? trimmedIconDescription : "", appliedIconVariation: iconPreviewVariation, provider: settings.provider.rawValue, model: settings.trimmedModel)
@@ -3014,6 +3014,7 @@ extension Notification.Name {
         let iconPNG = approvedIconPNG
         let active = activeSkills
         let idea = generationPrompt
+        let permissions = AppPermission.detect(in: idea)
         if idea.isEmpty {
             busy = true
             activity = iconPNG != nil ? "Creating project with the accepted app icon…" : "Creating project…"
@@ -3029,7 +3030,7 @@ extension Notification.Name {
                     }
                     let created = try await Task.detached(priority: .userInitiated) {
                         try ProjectCreator(log: { message in Task { @MainActor in appendAgentOutput(message) } })
-                            .create(request, appIconPNG: iconPNG)
+                            .create(request, appIconPNG: iconPNG, permissions: permissions)
                     }.value
                     finish(.success(created))
                 } catch {
@@ -3088,7 +3089,7 @@ extension Notification.Name {
                 appendAgentOutput("Writing \(files.count) Swift files into the scaffold folders…")
                 activity = "Writing \(files.count) Swift files and generating \(previewName).xcodeproj…"
                 let created = try await Task.detached(priority: .userInitiated) {
-                    try ProjectCreator().create(request, generatedFiles: files, appIconPNG: iconPNG)
+                    try ProjectCreator().create(request, generatedFiles: files, appIconPNG: iconPNG, permissions: permissions)
                 }.value
                 AgentMemoryStore().add(appName: request.name, prompt: idea, files: files, provider: settings.provider.rawValue, model: settings.trimmedModel)
                 appendAgentOutput("XcodeGen created \(created.project.lastPathComponent) · scheme \(created.scheme).")

@@ -134,7 +134,7 @@ enum CodingAgent {
         let systemMessage: AgentMessage
         let userMessage: AgentMessage
         if let adaptContext {
-            var system = adaptSystemPrompt(for: request, context: adaptContext, mcpContext: mcpContext, skills: activeSkills, memoryNotes: memoryNotes, projectMemory: projectMemory, repair: repairContext)
+            var system = adaptSystemPrompt(for: request, context: adaptContext, mcpContext: mcpContext, skills: activeSkills, memoryNotes: memoryNotes, projectMemory: projectMemory, repair: repairContext, userPrompt: effectivePrompt)
             if !referenceSection.isEmpty { system += referenceSection }
             systemMessage = AgentMessage(role: .system, content: system)
             let sourceText = adaptContext.existingSourcesText()
@@ -145,7 +145,7 @@ enum CodingAgent {
                 userMessage = AgentMessage(role: .user, content: "Change request for the existing \(adaptContext.appName) app:\n\(effectivePrompt)\n\nExisting app source files (relative to the app source root):\n\(sourceText)")
             }
         } else {
-            var system = systemPrompt(for: request, mcpContext: mcpContext, skills: activeSkills, memoryNotes: memoryNotes, projectMemory: projectMemory)
+            var system = systemPrompt(for: request, mcpContext: mcpContext, skills: activeSkills, memoryNotes: memoryNotes, projectMemory: projectMemory, userPrompt: effectivePrompt)
             if !referenceSection.isEmpty { system += referenceSection }
             systemMessage = AgentMessage(role: .system, content: system)
             userMessage = AgentMessage(role: .user, content: "App idea:\n\(effectivePrompt)")
@@ -858,7 +858,7 @@ enum CodingAgent {
         """
     }
 
-    private static func adaptSystemPrompt(for request: NewProjectRequest, context: ProjectAdaptContext, mcpContext: String = "", skills: [AgentSkill] = [], memoryNotes: String = "", projectMemory: [AgentMemoryEntry] = [], repair: ProjectRepairContext? = nil) -> String {
+    private static func adaptSystemPrompt(for request: NewProjectRequest, context: ProjectAdaptContext, mcpContext: String = "", skills: [AgentSkill] = [], memoryNotes: String = "", projectMemory: [AgentMemoryEntry] = [], repair: ProjectRepairContext? = nil, userPrompt: String = "") -> String {
         let base = """
         You are an expert SwiftUI engineer adapting an EXISTING iOS 18 app in place. The app already works and the user wants to add or change something without starting over. Preserve the original concept, visual identity, screens, data and behaviour; make the smallest coherent set of changes that satisfies the request.
 
@@ -893,6 +893,9 @@ enum CodingAgent {
         - Keep modern iOS 18 SwiftUI and adaptive iPhone/iPad/iPhone Duo layout rules: no fixed screen sizes, UIScreen.main.bounds or hard-coded geometry; use @Observable, NavigationStack, size classes/geometry, safe areas and state that survives resizing/folding/rotation. Avoid deprecated ObservableObject/NavigationView and unavailable APIs.
         """
         var combined = base
+        if let permissionSection = AppPermission.agentSection(for: AppPermission.detect(in: userPrompt), appName: context.appName) {
+            combined += permissionSection
+        }
         if let repair {
             combined += """
 
@@ -920,7 +923,7 @@ enum CodingAgent {
         """
     }
 
-    private static func systemPrompt(for request: NewProjectRequest, mcpContext: String = "", skills: [AgentSkill] = [], memoryNotes: String = "", projectMemory: [AgentMemoryEntry] = []) -> String {
+    private static func systemPrompt(for request: NewProjectRequest, mcpContext: String = "", skills: [AgentSkill] = [], memoryNotes: String = "", projectMemory: [AgentMemoryEntry] = [], userPrompt: String = "") -> String {
         let base = """
         You are an expert SwiftUI engineer building a complete, modern iOS 18 app. Return only source files for the app; the app shell and Xcode project are supplied separately.
 
@@ -971,12 +974,15 @@ enum CodingAgent {
         - Use `foregroundStyle`, `clipShape`, `containerRelativeFrame` or `GeometryReader` appropriately, and keep layout safe for small and large iPhone/iPad screens.
         - Adaptive layout for every iPhone and iPad, including iPhone Duo (Apple's foldable): never use fixed screen widths/heights, UIScreen.main.bounds, or dimensions that assume one device size. Fill the available scene with flexible SwiftUI containers and drive layout from size classes and available geometry (@Environment(\\.horizontalSizeClass), GeometryReader/onGeometryChange, containerRelativeFrame, ViewThatFits, adaptive stacks and grids). Use a compact single-column layout on the outer display and a real multi-column or NavigationSplitView arrangement on the large inner display, Split View and iPad rather than stretching the phone UI. Keep state in @State/@Observable above the layout with stable identities so folding, unfolding, flex/tabletop poses, resizing and rotation preserve continuity. Respect safe areas, the keyboard and reserved hinge/crease regions: never place controls under the hinge or system bars; use safeAreaInset for custom bars and ignore safe areas only for backgrounds.
         - Use SwiftUI and Foundation (+ Observation) only. Do not use third-party packages, network requests, external assets, images or database files; use SF Symbols for icons.
-        - Keep the app local and offline. Do not use permissions or services such as camera, photos, location, notifications, contacts, microphone, health, or Bluetooth.
+        - Keep the app local and offline by default. Do not use permissions or services such as camera, photos, location, notifications, contacts, microphone, health or Bluetooth unless the user explicitly asks for that capability in the prompt; when they do, follow the Permissions section below, request the real permission at point of use and handle denial gracefully.
         - Avoid unavailable APIs, placeholder TODOs, force unwraps and runtime crashes. Handle empty states and user input carefully.
         - Make the UI polished and genuinely useful: clear hierarchy, generous spacing, system colours/materials, rounded cards, accessible labels and sensible state.
         """
-        let skillSection = SkillsStore.promptSection(for: skills)
         var combined = base
+        if let permissionSection = AppPermission.agentSection(for: AppPermission.detect(in: userPrompt), appName: request.name) {
+            combined += permissionSection
+        }
+        let skillSection = SkillsStore.promptSection(for: skills)
         if !skillSection.isEmpty {
             combined += "\n\n" + skillSection
         }
