@@ -309,6 +309,24 @@ enum AppPermission: String, CaseIterable, Codable, Hashable, Identifiable {
 
     /// Prompt section added to the coding agent's system prompt when the user
     /// asked for permission-backed features.
+    /// Plain instruction appended to the user prompt when permissions are
+    /// selected in the app so the model sees them directly in the prompt text.
+    static func promptSection(for permissions: [AppPermission]) -> String {
+        guard !permissions.isEmpty else { return "" }
+        let names = permissions.map(\.displayName).joined(separator: ", ")
+        var text = "\n\nPermissions selected to implement: \(names)."
+        for permission in permissions {
+            let keys = permission.infoPlistKeys
+            if keys.isEmpty {
+                text += "\n- \(permission.displayName): \(permission.implementationHint)"
+            } else {
+                text += "\n- \(permission.displayName): \(permission.implementationHint) (Info.plist keys: \(keys.joined(separator: ", ")))."
+            }
+        }
+        text += "\nImplement these real iOS permission requests, handle denial gracefully, and do not add other permissions."
+        return text
+    }
+
     static func agentSection(for permissions: [AppPermission], appName: String) -> String? {
         guard !permissions.isEmpty else { return nil }
         let plistKeys = permissions.flatMap { permission in
@@ -391,7 +409,11 @@ enum AppPermission: String, CaseIterable, Codable, Hashable, Identifiable {
         let report = inspectProject(folder: folder, fileManager: fileManager)
         var found = Set<AppPermission>()
         for permission in allCases where !permission.infoPlistKeys.isEmpty {
-            if permission.infoPlistKeys.contains(where: { report.declaredKeys.contains($0) }) {
+            if permission == .locationAlways {
+                if report.declaredKeys.contains("NSLocationAlwaysAndWhenInUseUsageDescription") {
+                    found.insert(permission)
+                }
+            } else if permission.infoPlistKeys.contains(where: { report.declaredKeys.contains($0) }) {
                 found.insert(permission)
             }
         }

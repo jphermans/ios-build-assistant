@@ -67,6 +67,12 @@ That is macOS quarantine, not a corrupted app. After dragging **iOS Build Assist
 
 ---
 
+## 🆕 Version 0.40.1 — selected permissions are added to the prompt when running
+
+- **Permissions in the prompt text:** when permissions are selected (or detected) for a New Project creation, Edit with AI or Fix with AI run, `AppPermission.promptSection` appends a `Permissions selected to implement: …` section directly to the prompt sent to the coding agent (New Project, Edit with AI, Fix with AI), listing each permission, its implementation hint and its Info.plist keys. Agent output logs `Selected permissions added to the prompt: …` before the request. The system prompt still carries the full permission guidance; this makes the selected permissions visible in the prompt itself for every provider including Codex CLI.
+- **Fix:** declared-permission detection no longer marks Location Always as selected when only the When-In-Use key exists; tests for declared permissions from project.yml and adding permissions to an existing project.yml were corrected/reordered. All tests pass.
+- Apple Silicon (arm64), 0.40.1 build 66.
+
 ## 🆕 Version 0.40.0 — add or change permissions after the first build (no AI prompt needed)
 
 - **Existing project permissions are loaded into the selector:** when you open a project in Edit with AI (from the SQLite project picker), the **Permissions to implement** grid is pre-selected from the usage-description keys already declared in its project.yml/Info.plist (via `AppPermission.declaredPermissions(inProject:)`). Existing permissions show as selected; you can tick any missing permission the first build forgot.
@@ -529,7 +535,7 @@ The built app is at `.build/Build/Products/Release/iOS Build Assistant.app`. You
 The script regenerates the project, builds an Apple Silicon (arm64) Release app (`ARCHS=arm64`, verified arm64-only with `lipo`), verifies the ad-hoc signature, stages the app with an Applications symlink and volume icon, and creates and verifies:
 
 ```text
-dist/iOS-Build-Assistant-0.40.0.dmg
+dist/iOS-Build-Assistant-0.40.1.dmg
 ```
 
 ### Build an Intel (x86_64) or universal version

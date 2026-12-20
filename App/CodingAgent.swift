@@ -159,6 +159,8 @@ enum CodingAgent {
         let activeSkills = skills ?? skillsStore.activeSkills(forPrompt: trimmedPrompt, from: allSkills)
         let skillStrippedPrompt = skillsStore.promptByStrippingInvocations(from: trimmedPrompt, skills: skills ?? allSkills)
         let effectivePrompt = MCPStore.strippingMentions(from: skillStrippedPrompt)
+        let selectedPermissionList = AppPermission.allCases.filter { selectedPermissions.contains($0) }
+        let effectivePromptWithPermissions = effectivePrompt + AppPermission.promptSection(for: selectedPermissionList)
         let minimumPrompt = adaptContext == nil ? 6 : 4
         try Task.checkCancellation()
         guard effectivePrompt.count >= minimumPrompt else {
@@ -178,6 +180,9 @@ enum CodingAgent {
             await onOutput?("Change request: \(effectivePrompt.count) characters — preserving the existing app concept and features.")
         } else {
             await onOutput?("Prompt: \(effectivePrompt.count) characters — requesting a multi-file SwiftUI app…")
+        }
+        if !selectedPermissionList.isEmpty {
+            await onOutput?("Selected permissions added to the prompt: \(selectedPermissionList.map(\.displayName).joined(separator: ", "))")
         }
         if !activeSkills.isEmpty {
             await onOutput?("Skills: \(activeSkills.map { "\($0.name) (/\($0.id))" }.joined(separator: ", "))")
@@ -235,15 +240,15 @@ enum CodingAgent {
                 }
             }
             if let repair = repairContext {
-                userMessage = AgentMessage(role: .user, content: "Existing app source files (relative to the app source root):\n\(adaptSourceText)\n\nFix the following Swift compiler errors in the existing \(adaptContext.appName) app. Return only the corrected complete Swift files for the files that must change.\n\nCompiler errors from xcodebuild:\n\(repair.diagnostics)")
+                userMessage = AgentMessage(role: .user, content: "Existing app source files (relative to the app source root):\n\(adaptSourceText)\n\nFix the following Swift compiler errors in the existing \(adaptContext.appName) app. Return only the corrected complete Swift files for the files that must change.\n\nCompiler errors from xcodebuild:\n\(repair.diagnostics)\n\n\(AppPermission.promptSection(for: selectedPermissionList))")
             } else {
-                userMessage = AgentMessage(role: .user, content: "Existing app source files (relative to the app source root):\n\(adaptSourceText)\n\nChange request for the existing \(adaptContext.appName) app:\n\(effectivePrompt)")
+                userMessage = AgentMessage(role: .user, content: "Existing app source files (relative to the app source root):\n\(adaptSourceText)\n\nChange request for the existing \(adaptContext.appName) app:\n\(effectivePromptWithPermissions)")
             }
         } else {
             var system = systemPrompt(for: request, mcpContext: mcpContext, skills: activeSkills, memoryNotes: memoryNotes, projectMemory: projectMemory, userPrompt: effectivePrompt, selectedPermissions: selectedPermissions)
             if !referenceSection.isEmpty { system += referenceSection }
             systemMessage = AgentMessage(role: .system, content: system)
-            userMessage = AgentMessage(role: .user, content: "App idea:\n\(effectivePrompt)")
+            userMessage = AgentMessage(role: .user, content: "App idea:\n\(effectivePromptWithPermissions)")
         }
         await onOutput?("Using your selected provider and model: \(settings.provider.rawValue) · \(settings.trimmedModel) — no automatic routing or fallback.")
 
@@ -364,7 +369,7 @@ enum CodingAgent {
                     let selectedText = ProjectContextCache.sourcesText(adaptSelected)
                     let omittedList = adaptOmitted.joined(separator: ", ")
                     adaptSourceText = "Project context digest (from \(ProjectContextCache.relativePath)):\n\(adaptDigest)\n\nFull contents of \(adaptSelected.count) of \(adaptContextFiles.count) existing Swift files:\n\(selectedText)\n\nOmitted existing files (full contents not included; request with NEED_FILES if needed): \(omittedList)"
-                    userMessage = AgentMessage(role: .user, content: "Existing app source files (relative to the app source root):\n\(adaptSourceText)\n\nChange request for the existing \(adaptAppName) app:\n\(effectivePrompt)")
+                    userMessage = AgentMessage(role: .user, content: "Existing app source files (relative to the app source root):\n\(adaptSourceText)\n\nChange request for the existing \(adaptAppName) app:\n\(effectivePromptWithPermissions)")
                     messages = [systemMessage, userMessage]
                     await onOutput?("Agent requested \(uniqueMatched.count) additional Swift file\(uniqueMatched.count == 1 ? "" : "s"): \(uniqueMatched.map(\.path).joined(separator: ", ")) — including them and retrying.")
                     rawResult = nil
