@@ -1,9 +1,9 @@
 import Foundation
 
-/// Persistent cache of each provider's live model list so AI Settings and the
-/// router open instantly instead of waiting on `/models`. Entries are keyed by
-/// provider + base URL, refreshed in the background when stale (12h) or when a
-/// new FreeLLMAPI free catalog arrives, and written owner-only (0600).
+/// Persistent cache of each provider's live model list so AI Settings opens
+/// instantly instead of waiting on `/models`. Entries are keyed by provider +
+/// base URL, refreshed manually or whenever live models are fetched, and
+/// written owner-only (0600).
 enum ModelCatalogCache {
     static let maxAge: TimeInterval = 12 * 3600
     private static let lock = NSLock()
@@ -12,7 +12,6 @@ enum ModelCatalogCache {
         var provider: String
         var baseURL: String
         var fetchedAt: Date
-        var catalogVersion: String?
         var models: [ProviderModel]
     }
 
@@ -69,7 +68,6 @@ enum ModelCatalogCache {
         var models: [ProviderModel]
         var fetchedAt: Date
         var isStale: Bool
-        var catalogVersion: String?
     }
 
     static func save(provider: AIProviderKind, baseURL: String, models: [ProviderModel], fetchedAt: Date = Date(), now: Date = Date()) {
@@ -80,7 +78,6 @@ enum ModelCatalogCache {
             provider: provider.rawValue,
             baseURL: normalizedBase(baseURL),
             fetchedAt: fetchedAt,
-            catalogVersion: FreeLLMCatalogStore.currentVersion,
             models: models
         )
         entries[key(provider: provider, baseURL: baseURL)] = entry
@@ -96,13 +93,7 @@ enum ModelCatalogCache {
         defer { lock.unlock() }
         guard let entry = loadAll()[key(provider: provider, baseURL: baseURL)], !entry.models.isEmpty else { return nil }
         let age = max(0, now.timeIntervalSince(entry.fetchedAt))
-        let catalogChanged = entry.catalogVersion != FreeLLMCatalogStore.currentVersion && FreeLLMCatalogStore.currentVersion != nil
-        return Lookup(
-            models: entry.models,
-            fetchedAt: entry.fetchedAt,
-            isStale: age > maxAge || catalogChanged,
-            catalogVersion: entry.catalogVersion
-        )
+        return Lookup(models: entry.models, fetchedAt: entry.fetchedAt, isStale: age > maxAge)
     }
 
     static func invalidate(provider: AIProviderKind, baseURL: String) {
@@ -120,8 +111,6 @@ enum ModelCatalogCache {
         NotificationCenter.default.post(name: .modelCatalogCacheChanged, object: nil)
     }
 
-    /// Updates cached entries after a catalog sync so cached free flags are
-    /// reconciled: entries are marked stale on next read via catalogVersion.
     static func entryCount() -> Int {
         lock.lock()
         defer { lock.unlock() }

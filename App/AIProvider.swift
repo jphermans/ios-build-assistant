@@ -101,11 +101,9 @@ enum AIProviderKind: String, CaseIterable, Identifiable, Codable {
 
     var id: String { rawValue }
 
-    /// Chat providers ported from FreeLLMAPI's provider registry. They use the
-    /// OpenAI-compatible /models and /chat/completions surface (some keyless),
-    /// so the coding agent, live model listing, free-first pool and paid tiers
-    /// work with them without per-provider SDKs.
-    var isFreeLLMAPIProvider: Bool {
+    /// Extended OpenAI-compatible gateway providers (some keyless). They use
+    /// the standard /models and /chat/completions surface.
+    var isExtendedGateway: Bool {
         switch self {
         case .bai, .anyapi, .powerTokens, .cheapLLM, .tokenReply, .radeonCloud, .ollamaCloud, .kilo, .llm7, .openCodeZen, .ovhAI, .agnesAI, .reka, .routeway, .bazaarLink, .aiNative, .aionLabs, .requesty, .navyAI, .naraRouter, .seaLion, .orcaRouter, .unoRouter, .xKiro, .modelScope, .qianfan, .volcengine, .longcat, .xfyun, .llmKiwi, .silvrAI, .speka, .kenari, .kiosAPI, .typhoon, .plugsky, .inferbase, .simpleLLM, .llmtr, .gizmo, .blockrun, .nabh, .zro, .electronHub, .experientialLabs, .router9, .septorLabs, .clod, .lucidity, .airforce, .dreamPrompting, .waterfall, .logfare, .iteraCompute, .freeModel, .freeInference, .megaNova, .voidAI, .munitoAI, .kado, .moondream, .pollinations, .aiHorde, .nutrient, .meldport, .onomeo, .apinex, .beatAPI, .blazeAPI:
             return true
@@ -124,13 +122,13 @@ enum AIProviderKind: String, CaseIterable, Identifiable, Codable {
         }
     }
 
-    /// Extra headers some FreeLLMAPI-compatible gateways require.
+    /// Extra headers some gateway providers require.
     var extraRequestHeaders: [String: String] {
         switch self {
         case .routeway:
-            return ["User-Agent": "Mozilla/5.0 FreeLLMAPI/1.0"]
+            return ["User-Agent": "Mozilla/5.0 iOSBuildAssistant/1.0"]
         case .navyAI:
-            return ["User-Agent": "FreeLLMAPI/1.0"]
+            return ["User-Agent": "iOSBuildAssistant/1.0"]
         case .meldport:
             return ["X-Meldport-Funding": "promo"]
         default:
@@ -268,16 +266,26 @@ enum AIProviderKind: String, CaseIterable, Identifiable, Codable {
     /// Providers whose public API catalog is a free developer tier even though
     /// its /models response does not publish per-model pricing/free flags.
     /// NVIDIA NIM's integrate.api.nvidia.com catalog is free/rate-limited, so its
-    /// listed models count as free models for the Free models only filter and
-    /// the free-model router rather than being treated as unknown pricing.
+    /// listed models are labelled free in model lists.
     var catalogModelsAreFree: Bool { self == .nvidia }
 
+    /// Providers that publish or offer a free tier; used only for labelling
+    /// (FREE badges) and grouping in the provider list — never for routing.
+    var supportsFreeTierFallback: Bool {
+        if isExtendedGateway { return true }
+        switch self {
+        case .openRouter, .google, .groq, .cerebras, .mistral, .nvidia, .sambaNova, .nebius, .qwen,
+             .zhipuAI, .cloudflareWorkersAI, .cohere, .huggingFace, .siliconFlow:
+            return true
+        default:
+            return false
+        }
+    }
+
     /// Providers that publish no per-model pricing/free flags in /models but
-    /// still expose a free-tier catalog. Free models only stays unavailable
-    /// (with a helpful note), while loaded models can still be added to the
-    /// free-model router and are part of the cross-provider free sweep.
+    /// still expose a free-tier catalogue. Used only for labelling.
     var supportsRouterWithoutPricing: Bool {
-        if isFreeLLMAPIProvider { return true }
+        if isExtendedGateway { return true }
         switch self {
         case .cloudflareWorkersAI, .cohere, .huggingFace: return true
         default: return false
@@ -455,83 +463,11 @@ struct AISettings: Codable, Equatable {
     var provider: AIProviderKind = .openAI
     var baseURL: String = AIProviderKind.openAI.defaultBaseURL
     var model: String = AIProviderKind.openAI.defaultModel
-    /// Optional lightweight helper model for <plan> outlines and targeted
-    /// swiftc -parse syntax repairs. All optional so older saved settings decode.
-    var helperProvider: AIProviderKind? = nil
-    var helperModelID: String? = nil
-    var helperBaseURL: String? = nil
-    /// Optional toggle for routing small localized Edit with AI requests to the
-    /// helper model. nil means the default: true when a helper model is set.
-    var routeSmallEditsToHelper: Bool? = nil
 
     static let `default` = AISettings()
 
     var trimmedBaseURL: String { baseURL.trimmingCharacters(in: .whitespacesAndNewlines) }
     var trimmedModel: String { model.trimmingCharacters(in: .whitespacesAndNewlines) }
-    var trimmedHelperModelID: String { (helperModelID ?? "").trimmingCharacters(in: .whitespacesAndNewlines) }
-    var helperConfigured: Bool { helperProvider != nil && !trimmedHelperModelID.isEmpty }
-    var usesHelperForSmallEdits: Bool { routeSmallEditsToHelper ?? true }
-
-    var helperModel: HelperModelConfig? {
-        guard let provider = helperProvider, !trimmedHelperModelID.isEmpty else { return nil }
-        let explicit = (helperBaseURL ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
-        let base: String
-        if !explicit.isEmpty {
-            base = explicit
-        } else if provider == self.provider {
-            base = trimmedBaseURL
-        } else {
-            base = provider.defaultBaseURL
-        }
-        return HelperModelConfig(provider: provider, model: trimmedHelperModelID, baseURL: base)
-    }
-
-    mutating func setHelper(provider: AIProviderKind, model: String, baseURL: String? = nil) {
-        helperProvider = provider
-        helperModelID = model.trimmingCharacters(in: .whitespacesAndNewlines)
-        helperBaseURL = baseURL?.trimmingCharacters(in: .whitespacesAndNewlines)
-    }
-
-    mutating func clearHelper() {
-        helperProvider = nil
-        helperModelID = nil
-        helperBaseURL = nil
-        routeSmallEditsToHelper = nil
-    }
-
-    /// Validation for the optional Fast Helper Model. A non-custom helper
-    /// provider must have a saved key — or use the primary provider's current
-    /// token when the helper runs on the same provider.
-    func helperValidationError(primaryToken: String) -> String? {
-        guard let helper = helperProvider else {
-            return trimmedHelperModelID.isEmpty ? nil : "Choose a helper provider or press Clear."
-        }
-        if trimmedHelperModelID.isEmpty {
-            return "Enter a helper model ID or press Clear to disable the Fast Helper Model."
-        }
-        if !helper.modelSupportsChatEndpoint(trimmedHelperModelID) {
-            return "\(trimmedHelperModelID) is not a chat model on \(helper.rawValue) — it does not support /chat/completions. Choose a chat or coding helper model."
-        }
-        let explicitBase = (helperBaseURL ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
-        let helperBase = explicitBase.isEmpty ? (helper == provider ? trimmedBaseURL : helper.defaultBaseURL) : explicitBase
-        if helper == .cloudflareWorkersAI && helperBase.contains(AIProviderKind.cloudflareAccountPlaceholder) {
-            return "Replace {account_id} in the Cloudflare Workers AI helper base URL with your Cloudflare account ID."
-        }
-        guard let url = URL(string: helperBase), let scheme = url.scheme?.lowercased(),
-              ["http", "https"].contains(scheme), let host = url.host(), !host.isEmpty else {
-            return "Enter a valid http(s) base URL for the helper model."
-        }
-        if helper.requiresKey {
-            let primary = primaryToken.trimmingCharacters(in: .whitespacesAndNewlines)
-            let available = helper == provider && !primary.isEmpty
-                ? primary
-                : (AITokenStore.read(account: helper.rawValue) ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
-            if available.isEmpty {
-                return "Save an API key for \(helper.rawValue) before selecting it as the Fast Helper Model."
-            }
-        }
-        return nil
-    }
 
     func validationError(token: String) -> String? {
         if trimmedModel.isEmpty {
@@ -551,14 +487,6 @@ struct AISettings: Codable, Equatable {
         }
         return nil
     }
-}
-
-struct HelperModelConfig: Equatable {
-    let provider: AIProviderKind
-    let model: String
-    let baseURL: String
-
-    var label: String { "\(provider.rawValue)/\(model)" }
 }
 
 enum AISettingsStore {

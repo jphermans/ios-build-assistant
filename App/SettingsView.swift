@@ -41,44 +41,21 @@ enum SettingsTab: String, CaseIterable, Identifiable {
     @State private var modelSearch = ""
     @State private var modelLoadID = UUID()
     @State private var keyDebounce: DispatchWorkItem?
-    @State private var freeModelsOnly = UserDefaults.standard.bool(forKey: "ai.freeModelsOnly.v1")
-    @State private var autoSwitchFreeModels = FreeModelRouterStore.isEnabled
-    @State private var crossProviderFreeModels = FreeModelRouterStore.crossProviderEnabled
-    @State private var routerModels: [String] = []
-    @State private var quotaRevision = 0
-    @State private var paidTiers: [PaidTierConfig] = []
-    @State private var newPaidProvider: AIProviderKind = .openAI
-    @State private var newPaidModel = ""
-    @State private var paidTierModels: [ProviderModel] = []
-    @State private var paidTierLoadingModels = false
-    @State private var paidTierModelsError: String?
-    @State private var paidTierModelLoadID = UUID()
-    @State private var showingFreeRouter = false
     @State private var showingProviderKeys = false
-    @State private var showingPaidModels = false
-    @State private var aiPaidTiers: [PaidTierConfig] = PaidTierStore.load()
+    @State private var showFreeOnlyModels = false
+    @State private var profiles: [AIProfile] = []
     @State private var modelCategoryFilter: ModelCategory? = nil
     @State private var syncingModels = false
     @State private var modelCacheDate: Date?
     @State private var showSavedAlert = false
     @State private var savedAlertTitle = "Provider & key saved"
     @State private var savedAlertMessage = ""
-    @State private var helperProvider: AIProviderKind?
-    @State private var helperBaseURL = ""
-    @State private var helperModelID = ""
-    @State private var helperModels: [ProviderModel] = []
-    @State private var helperLoadingModels = false
-    @State private var helperModelsError: String?
-    @State private var helperModelLoadID = UUID()
-    @State private var routeSmallEditsToHelper = true
     @State private var agentMemoryNotes = ""
     @State private var agentMemoryRuns: [AgentMemoryEntry] = []
     @State private var developerName = DeveloperIdentityStore().loadName()
     @State private var developerLogoPNG: Data? = DeveloperIdentityStore().loadLogoPNG()
     @State private var showMoreOptions = false
     @State private var confirmCleanProjectData = false
-
-    private static let freeModelsKey = "ai.freeModelsOnly.v1"
 
     init(initialTab: SettingsTab = .app) {
         _selectedTab = State(initialValue: initialTab)
@@ -98,13 +75,7 @@ enum SettingsTab: String, CaseIterable, Identifiable {
     }
 
     private var currentSettings: AISettings {
-        var settings = AISettings(provider: provider, baseURL: baseURL.trimmingCharacters(in: .whitespacesAndNewlines), model: model.trimmingCharacters(in: .whitespacesAndNewlines))
-        settings.helperProvider = helperProvider
-        settings.helperModelID = helperProvider == nil ? nil : helperModelID.trimmingCharacters(in: .whitespacesAndNewlines)
-        let explicitBase = helperBaseURL.trimmingCharacters(in: .whitespacesAndNewlines)
-        settings.helperBaseURL = helperProvider == nil ? nil : (explicitBase.isEmpty ? nil : explicitBase)
-        settings.routeSmallEditsToHelper = routeSmallEditsToHelper
-        return settings
+        AISettings(provider: provider, baseURL: baseURL.trimmingCharacters(in: .whitespacesAndNewlines), model: model.trimmingCharacters(in: .whitespacesAndNewlines))
     }
 
     private var trimmedKey: String { apiKey.trimmingCharacters(in: .whitespacesAndNewlines) }
@@ -134,8 +105,8 @@ enum SettingsTab: String, CaseIterable, Identifiable {
                         behaviorPanel
                         moreOptionsPanel
                     } else if selectedTab == .ai {
-                        aiFreeCard
-                        aiPaidCard
+                        aiProviderCard
+                        aiProfilesCard
                     } else if selectedTab == .mcp {
                         MCPSettingsView()
                     } else {
@@ -162,24 +133,15 @@ enum SettingsTab: String, CaseIterable, Identifiable {
                 ProjectDataCleaner.cleanProjectData { line in
                     status = SettingsStatus(message: line, isError: false)
                 }
-                status = SettingsStatus(message: "Project data cleaned — autosave, saved app icons and AI edit backups cleared. App, AI, router and developer settings were kept.", isError: false)
+                status = SettingsStatus(message: "Project data cleaned — autosave, saved app icons and AI edit backups cleared. App, AI and developer settings were kept.", isError: false)
             }
         } message: {
-            Text("Clears the New Project autosave, saved app icons and AI edit/fix backups so you can start completely fresh. App Settings, AI Settings, tokens, router/helper configuration, developer identity, Skills and MCP settings are kept.")
-        }
-        .sheet(isPresented: $showingFreeRouter) {
-            FreeRouterView()
+            Text("Clears the New Project autosave, saved app icons and AI edit/fix backups so you can start completely fresh. App Settings, AI providers/models/profiles, tokens, developer identity, Skills and MCP settings are kept.")
         }
         .sheet(isPresented: $showingProviderKeys) {
             ProviderKeysView()
         }
-        .sheet(isPresented: $showingPaidModels, onDismiss: { aiPaidTiers = PaidTierStore.load() }) {
-            PaidModelsView()
-        }
         .task { load() }
-        .onReceive(NotificationCenter.default.publisher(for: .freeQuotaChanged)) { _ in
-            quotaRevision += 1
-        }
         .onReceive(NotificationCenter.default.publisher(for: .settingsTabRequested)) { notification in
             if let raw = notification.object as? String, let tab = SettingsTab(rawValue: raw) {
                 selectedTab = tab
@@ -233,7 +195,7 @@ enum SettingsTab: String, CaseIterable, Identifiable {
     private var settingsSubtitle: String {
         switch selectedTab {
         case .app: return "Application appearance, developer identity and preferences."
-        case .ai: return "Choose your free provider and model, enter its key, and manage paid models separately."
+        case .ai: return "Fill in any provider and model, save the choice, and pick it for each prompt. No automatic routing."
         case .mcp: return "Model Context Protocol servers that supply current docs to the coding agent."
         case .skills: return "Reusable SKILL.md instructions injected into the coding agent during Create with AI."
         }
@@ -260,7 +222,7 @@ enum SettingsTab: String, CaseIterable, Identifiable {
     private var tabHint: String {
         switch selectedTab {
         case .app: return "Applied immediately to every window."
-        case .ai: return "Free provider, model and key are stored on Save."
+        case .ai: return "Save stores this provider/model choice and key; each prompt can pick any saved choice."
         case .mcp: return "Tokens are stored in the protected file; server switches save immediately."
         case .skills: return "SKILL.md files are saved immediately; toggles apply to the next generation."
         }
@@ -410,7 +372,7 @@ enum SettingsTab: String, CaseIterable, Identifiable {
                 HStack(spacing: 12) {
                     Button("Clean Project Data…") { confirmCleanProjectData = true }
                         .help("Clear the New Project autosave, saved app icons and AI edit/fix backups so you can start completely fresh.")
-                    Text("Clears the New Project autosave, saved app icons and AI edit/fix backups only. App Settings, AI Settings, tokens, router/helper configuration, developer identity, Skills and MCP settings are kept.")
+                    Text("Clears the New Project autosave, saved app icons and AI edit/fix backups only. App Settings, AI Settings, tokens, saved provider/model choices, developer identity, Skills and MCP settings are kept.")
                         .appFont(.caption)
                         .foregroundStyle(.secondary)
                         .fixedSize(horizontal: false, vertical: true)
@@ -535,7 +497,7 @@ enum SettingsTab: String, CaseIterable, Identifiable {
         }
     }
 
-    // MARK: - AI Settings: simple Free / Paid cards
+    // MARK: - AI Settings: explicit provider/model choices
 
     private func aiCard<Content: View>(_ title: String, icon: String, tint: Color, @ViewBuilder content: () -> Content) -> some View {
         VStack(alignment: .leading, spacing: 12) {
@@ -573,60 +535,44 @@ enum SettingsTab: String, CaseIterable, Identifiable {
             .lineSpacing(1.5)
     }
 
-    private var aiFreeCard: some View {
-        aiCard("Free providers & models", icon: "leaf.fill", tint: .green) {
+    private var aiProviderCard: some View {
+        aiCard("AI provider & model", icon: "cpu.fill", tint: .blue) {
             VStack(alignment: .leading, spacing: 11) {
-                aiBody("Apps are created, edited and fixed with free providers and free models only. Paid providers and models are on the separate Paid card below and always require your approval.")
-                aiLabel("Free provider")
-                Picker("Free provider", selection: providerBinding) {
-                    ForEach(freeProviderChoices) { kind in
+                aiBody("Fill in any provider and model, then press Save. Saved combinations appear under “Saved provider & model choices” and in the prompt picker, where you choose which provider and model to use for each prompt. There is no automatic routing, no failover and no FreeLLMAPI catalog — exactly the model you choose is called.")
+                aiCaption("Free-tier models are still available: providers that publish free pricing or free models are shown with a FREE badge and can be chosen like any other model.")
+                aiLabel("Provider")
+                Picker("Provider", selection: providerBinding) {
+                    ForEach(AIProviderKind.allCases) { kind in
                         Text(kind.rawValue).tag(kind)
                     }
                 }
                 .labelsHidden()
                 .controlSize(.regular)
-                .accessibilityLabel("Free provider")
-                if provider == .custom {
-                    aiLabel("Base URL")
-                    TextField(provider.defaultBaseURL, text: $baseURL)
-                        .textFieldStyle(.roundedBorder)
-                        .font(.system(size: 15 * appFontScale))
-                        .accessibilityLabel("Base URL")
-                        .focused($focusedField, equals: .baseURL)
-                        .onSubmit { loadModels(settings: currentSettings, token: trimmedKey, current: model, forceRefresh: true) }
-                }
-                if let providerQuota = providerPoolQuota {
-                    HStack(alignment: .top, spacing: 6) {
-                        Image(systemName: providerQuota.symbolName).foregroundStyle(quotaColor(providerQuota))
-                        Text("\(providerQuota.statusText()). \(provider.rawValue) free models are skipped until then; cross-provider fallback tries other free providers with saved keys.")
-                            .font(.system(size: 14 * appFontScale))
-                            .foregroundStyle(.orange)
-                            .fixedSize(horizontal: false, vertical: true)
-                    }
-                }
-                aiLabel("Free model")
+                .accessibilityLabel("Provider")
+                aiLabel(provider == .custom ? "Base URL" : "Base URL (optional override)")
+                TextField(provider.defaultBaseURL, text: $baseURL)
+                    .textFieldStyle(.roundedBorder)
+                    .font(.system(size: 15 * appFontScale))
+                    .accessibilityLabel("Base URL")
+                    .focused($focusedField, equals: .baseURL)
+                    .onSubmit { loadModels(settings: currentSettings, token: trimmedKey, current: model, forceRefresh: true) }
+                aiLabel("Model")
                 HStack(spacing: 6) {
-                    if let quota = selectedQuota {
-                        Image(systemName: quota.symbolName)
-                            .foregroundStyle(quotaColor(quota))
-                            .help(quota.detailText())
-                            .accessibilityLabel(quota.statusText())
-                    }
                     TextField(modelPlaceholder, text: $model)
                         .textFieldStyle(.roundedBorder)
                         .font(.system(size: 15 * appFontScale, design: .monospaced))
-                        .accessibilityLabel("Free model")
+                        .accessibilityLabel("Model")
                         .focused($focusedField, equals: .model)
                     Button { showingModelPicker = true } label: {
                         Label("Browse…", systemImage: "list.bullet")
                     }
                     .controlSize(.regular)
-                    .disabled(visibleModels.isEmpty)
-                    .help(visibleModels.isEmpty ? "Load free models from the provider first" : "Search the \(visibleModels.count) free models loaded from \(provider.rawValue)")
+                    .disabled(models.isEmpty)
+                    .help(models.isEmpty ? "Press Refresh Models to load this provider's models" : "Search the \(models.count) models loaded from \(provider.rawValue)")
                     .popover(isPresented: $showingModelPicker, arrowEdge: .bottom) { modelPickerPopover }
                 }
                 aiModelStatusRow
-                aiCaption(provider == .custom ? "Custom endpoints may be local/free. Use the Paid card for paid providers and models." : "Only free models are listed here — from the FreeLLMAPI free catalog or the provider's free pricing/flags. Code/Image/Other badges and the type filter are in Browse….")
+                aiCaption("Model lists are cached in Application Support/iOS Build Assistant/model-cache.json (0600); opening AI Settings reads this cache instantly and starts no network request. Press Refresh Models to sync this provider. You can also type a model ID directly.")
                 Divider().opacity(0.45)
                 aiLabel("API key for \(provider.rawValue)")
                 if let keyURL = provider.apiKeyURL {
@@ -641,11 +587,8 @@ enum SettingsTab: String, CaseIterable, Identifiable {
                 }
                 HStack(spacing: 7) {
                     Group {
-                        if showKey {
-                            TextField(provider.keyPlaceholder, text: $apiKey)
-                        } else {
-                            SecureField(provider.keyPlaceholder, text: $apiKey)
-                        }
+                        if showKey { TextField(provider.keyPlaceholder, text: $apiKey) }
+                        else { SecureField(provider.keyPlaceholder, text: $apiKey) }
                     }
                     .textFieldStyle(.roundedBorder)
                     .font(.system(size: 15 * appFontScale))
@@ -654,12 +597,9 @@ enum SettingsTab: String, CaseIterable, Identifiable {
                     Button { showKey.toggle() } label: { Image(systemName: showKey ? "eye.slash" : "eye") }
                         .buttonStyle(.borderless)
                         .help(showKey ? "Hide API key" : "Show API key")
-                        .accessibilityLabel(showKey ? "Hide API key" : "Show API key")
-                    Button("Paste") { pasteKey() }
-                        .controlSize(.small)
+                    Button("Paste") { pasteKey() }.controlSize(.small)
                     if !apiKey.isEmpty || storedKeyFingerprint != nil {
-                        Button("Clear") { clearKey() }
-                            .controlSize(.small)
+                        Button("Clear") { clearKey() }.controlSize(.small)
                     }
                 }
                 HStack(alignment: .center, spacing: 7) {
@@ -684,11 +624,6 @@ enum SettingsTab: String, CaseIterable, Identifiable {
                 aiCaption("Keys are stored only in the protected owner-only file ai-tokens.json (mode 0600) in Application Support. They never appear in project files, logs or UserDefaults.")
                 Divider().opacity(0.45)
                 HStack(spacing: 8) {
-                    Button { showingFreeRouter = true } label: {
-                        Label("Open Free Router…", systemImage: "bolt.horizontal.circle")
-                    }
-                    .controlSize(.regular)
-                    .help("Open the Free Router view: task/prompt selection, ranked free models, usage dashboard and Select & Speak")
                     Button { showingProviderKeys = true } label: {
                         Label("All providers & API keys…", systemImage: "key.horizontal")
                     }
@@ -696,6 +631,48 @@ enum SettingsTab: String, CaseIterable, Identifiable {
                     .help("Open the complete list of all providers with secure fields to enter or replace API keys")
                     Spacer()
                 }
+            }
+        }
+    }
+
+    private var aiProfilesCard: some View {
+        aiCard("Saved provider & model choices", icon: "list.bullet.rectangle", tint: .purple) {
+            VStack(alignment: .leading, spacing: 10) {
+                aiBody("Every provider/model you save above is stored here. At each prompt you pick one of these choices — the app sends that prompt to exactly that provider and model. Use Remove to delete a choice; switching the picker at a prompt never changes your saved list.")
+                if profiles.isEmpty {
+                    aiCaption("No saved choices yet. Fill in a provider and model above and press Save.")
+                } else {
+                    VStack(alignment: .leading, spacing: 6) {
+                        ForEach(profiles) { profile in
+                            HStack(alignment: .center, spacing: 8) {
+                                Image(systemName: profile.hasKey ? "checkmark.circle.fill" : "exclamationmark.circle")
+                                    .foregroundStyle(profile.hasKey ? Color.green : Color.orange)
+                                VStack(alignment: .leading, spacing: 2) {
+                                    Text(profile.displayName)
+                                        .font(.system(size: 15 * appFontScale, weight: .semibold))
+                                    Text("\(profile.baseURLDisplay) · \(profile.keySource)")
+                                        .font(.system(size: 13 * appFontScale))
+                                        .foregroundStyle(.secondary)
+                                }
+                                Spacer(minLength: 8)
+                                Button("Edit") { useProfile(profile) }
+                                    .controlSize(.small)
+                                    .help("Load this provider and model into the editor above")
+                                Button("Remove") {
+                                    profiles = AIProfileStore.remove(id: profile.id)
+                                    NotificationCenter.default.post(name: .aiSettingsChanged, object: nil)
+                                    status = SettingsStatus(message: "Removed \(profile.displayName) from the saved choices.", isError: false)
+                                }
+                                .controlSize(.small)
+                                .help("Remove this provider/model from the per-prompt choices")
+                            }
+                            .padding(.horizontal, 10)
+                            .padding(.vertical, 7)
+                            .background(Color.primary.opacity(0.045), in: RoundedRectangle(cornerRadius: 9, style: .continuous))
+                        }
+                    }
+                }
+                aiCaption("Profiles are saved in UserDefaults as provider + endpoint + model only. API keys remain only in the protected token file.")
             }
         }
     }
@@ -715,26 +692,13 @@ enum SettingsTab: String, CaseIterable, Identifiable {
                     .font(.system(size: 14.5 * appFontScale))
                     .foregroundStyle(modelsError != nil ? Color.orange : Color.primary.opacity(0.78))
                     .fixedSize(horizontal: false, vertical: true)
-                if !models.isEmpty {
-                    if visibleModels.isEmpty {
-                        Text("No free models are currently listed by \(provider.rawValue).")
-                            .font(.system(size: 14 * appFontScale))
-                            .foregroundStyle(.orange)
-                            .fixedSize(horizontal: false, vertical: true)
-                    } else if !trimmedModelInput.isEmpty, !visibleModels.contains(where: { $0.id == trimmedModelInput }) {
-                        Text("Not in the loaded free list — choose a loaded free model or press Load Models.")
-                            .font(.system(size: 14 * appFontScale))
-                            .foregroundStyle(.orange)
-                            .fixedSize(horizontal: false, vertical: true)
-                    } else if let note = modelSelectionNote {
-                        Text(note)
-                            .font(.system(size: 14 * appFontScale))
-                            .foregroundStyle(.orange)
-                            .fixedSize(horizontal: false, vertical: true)
-                    }
-                }
-                if let quota = selectedQuota, !trimmedModelInput.isEmpty {
-                    Text("\(quota.statusText()). \(quota.reason) The agent switches to the next free model or free fallback provider.")
+                if !models.isEmpty, !trimmedModelInput.isEmpty, !models.contains(where: { $0.id == trimmedModelInput }) {
+                    Text("Not in the loaded list — you can still save this model ID or press Refresh Models.")
+                        .font(.system(size: 14 * appFontScale))
+                        .foregroundStyle(.orange)
+                        .fixedSize(horizontal: false, vertical: true)
+                } else if let note = modelSelectionNote {
+                    Text(note)
                         .font(.system(size: 14 * appFontScale))
                         .foregroundStyle(.orange)
                         .fixedSize(horizontal: false, vertical: true)
@@ -746,47 +710,7 @@ enum SettingsTab: String, CaseIterable, Identifiable {
             }
             .controlSize(.regular)
             .disabled(loadingModels || syncingModels || testing)
-            .help("Sync the free model list from \(provider.rawValue). Model lists are cached on disk; just opening AI Settings reads the cache instantly.")
-        }
-    }
-
-    private var aiPaidCard: some View {
-        let tiers = aiPaidTiers
-        return aiCard("Paid providers & models", icon: "creditcard.fill", tint: .orange) {
-            VStack(alignment: .leading, spacing: 10) {
-                aiBody("Paid providers and paid models are configured separately from the free card. They are never used silently: after every free model and free provider is exhausted, the app asks your approval and shows your paid tiers in order.")
-                if tiers.isEmpty {
-                    aiCaption("No paid tiers configured yet. Open Paid Models… to add one when you want an option after free tokens are exhausted.")
-                } else {
-                    VStack(alignment: .leading, spacing: 5) {
-                        aiLabel("Configured paid tiers (in order)")
-                        ForEach(Array(tiers.enumerated()), id: \.element.id) { index, tier in
-                            HStack(spacing: 7) {
-                                Text("\(index + 1).").font(.system(size: 14.5 * appFontScale, weight: .semibold)).foregroundStyle(.secondary).frame(width: 22, alignment: .trailing)
-                                Image(systemName: "creditcard.fill").foregroundStyle(.orange).font(.system(size: 14 * appFontScale))
-                                Text(tier.label).font(.system(size: 15 * appFontScale, weight: .medium))
-                                Spacer()
-                            }
-                            .padding(.horizontal, 8).padding(.vertical, 5)
-                            .background(Color.primary.opacity(0.045), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
-                        }
-                    }
-                }
-                HStack(spacing: 8) {
-                    Button { showingPaidModels = true } label: {
-                        Label("Open Paid Models…", systemImage: "creditcard")
-                    }
-                    .controlSize(.regular)
-                    .help("Open the separate Paid Providers & Models view to add, reorder or remove paid tiers")
-                    Button { showingProviderKeys = true } label: {
-                        Label("All providers & API keys…", systemImage: "key.horizontal")
-                    }
-                    .controlSize(.regular)
-                    .help("Enter API keys for paid providers here (keys are stored in the protected token file)")
-                    Spacer()
-                }
-                aiCaption("Paid models always require approval before use. Paid provider API keys are entered on All Providers & API Keys; paid tiers are saved immediately in the separate Paid Models view.")
-            }
+            .help("Fetch this provider's live model list and update the cache")
         }
     }
 
@@ -815,395 +739,143 @@ enum SettingsTab: String, CaseIterable, Identifiable {
         }
         if models.isEmpty {
             if provider.requiresKey && trimmedKey.isEmpty {
-                return "Enter an API key and press Refresh Models to load and cache the provider's free model list."
+                return "Enter an API key and press Refresh Models to load and cache the provider's model list."
             }
-            return "No cached models for \(provider.rawValue) yet — press Refresh Models to sync and cache them."
+            return "No cached models for \(provider.rawValue) yet — press Refresh Models to sync and cache them (or type a model ID)."
         }
-        let isCustom = provider == .custom
-        let exhausted = exhaustedVisibleCount
-        let exhaustedNote = exhausted > 0 ? " · \(exhausted) with no free tokens" : ""
-        let cacheNote = modelCacheDate.map { " · cached \($0.formatted(date: .omitted, time: .shortened)) — press Refresh Models to sync" } ?? ""
-        if freeFilterActive {
-            return "Loaded \(models.count) \(isCustom ? "models" : "coding models") from \(provider.rawValue) · \(visibleModels.count) free\(exhaustedNote)\(cacheNote)."
-        }
-        return "Loaded \(models.count) \(isCustom ? "models" : "coding models") from \(provider.rawValue)\(exhaustedNote)\(cacheNote)."
-    }
-
-    private func quotaEntry(provider: AIProviderKind, model: String, isFree: Bool?) -> QuotaExhaustion? {
-        _ = quotaRevision
-        guard !model.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return nil }
-        return FreeQuotaStore.exhaustion(provider: provider, model: model, isFree: isFree)
-    }
-
-    private var exhaustedVisibleCount: Int {
-        visibleModels.filter { quotaEntry(provider: provider, model: $0.id, isFree: $0.isFree) != nil }.count
-    }
-
-    private func quotaColor(_ quota: QuotaExhaustion) -> Color {
-        switch quota.kind {
-        case .tokensExhausted: return .orange
-        case .rateLimited, .timeout: return .secondary
-        case .modelUnavailable: return .red
-        }
-    }
-
-    private var selectedQuota: QuotaExhaustion? {
-        guard !trimmedModelInput.isEmpty else { return nil }
-        let known = models.first(where: { $0.id == trimmedModelInput })?.isFree
-        let freeHint: Bool?
-        if let known {
-            freeHint = known
-        } else if provider == .openRouter {
-            freeHint = trimmedModelInput.lowercased().contains(":free")
-        } else {
-            freeHint = provider.supportsFreeTierFallback ? nil : false
-        }
-        return quotaEntry(provider: provider, model: trimmedModelInput, isFree: freeHint)
-    }
-
-    private var providerPoolQuota: QuotaExhaustion? {
-        _ = quotaRevision
-        return FreeQuotaStore.providerExhaustion(provider: provider)
-    }
-
-    private var fallbackProviderNames: [String] {
-        AIProviderKind.allCases.filter { kind in
-            guard kind != provider, kind != .custom, kind.supportsFreeTierFallback else { return false }
-            let key = (AITokenStore.read(account: kind.rawValue) ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
-            return !key.isEmpty
-        }.map(\.rawValue)
-    }
-
-    private var freeFilterSupported: Bool {
-        provider == .custom || models.contains(where: { $0.isFree != nil })
-    }
-
-    private var freeFilterActive: Bool {
-        provider != .custom
+        let freeCount = models.filter { $0.isFree == true }.count
+        let freeNote = freeCount > 0 ? " · \(freeCount) free" : ""
+        let cacheNote = modelCacheDate.map { " · cached \($0.formatted(date: .omitted, time: .shortened))" } ?? ""
+        return "Loaded \(models.count) \(provider == .custom ? "models" : "coding/chat models") from \(provider.rawValue)\(freeNote)\(cacheNote)."
     }
 
     private var visibleModels: [ProviderModel] {
-        provider == .custom ? models : models.filter { $0.isFree == true }
-    }
-
-    private var freeModelsForRouter: [ProviderModel] {
-        if provider == .custom { return models }
-        if let catalogIDs = FreeLLMCatalogStore.freeModelIDs(for: provider) {
-            return models.filter { catalogIDs.contains($0.id) }
+        var result = models
+        if let category = modelCategoryFilter {
+            result = result.filter { $0.category == category }
         }
-        if freeFilterSupported {
-            return models.filter { $0.isFree == true }
+        if showFreeOnlyModels {
+            result = result.filter { $0.isFree == true }
         }
-        // Providers without per-model pricing/free metadata still expose a
-        // free-tier catalog; let users pick any loaded model for the router.
-        if provider.supportsRouterWithoutPricing {
-            return models
-        }
-        return []
-    }
-
-    private var routerHasUnlisted: Bool {
-        routerModels.contains { id in !freeModelsForRouter.contains { $0.id == id } }
-    }
-
-    private func moveRouterModel(at index: Int, by offset: Int) {
-        let target = index + offset
-        guard routerModels.indices.contains(index), routerModels.indices.contains(target) else { return }
-        routerModels.swapAt(index, target)
-        FreeModelRouterStore.saveRoutes(routerModels, for: provider)
-    }
-
-    private func removeRouterModel(at index: Int) {
-        guard routerModels.indices.contains(index) else { return }
-        routerModels.remove(at: index)
-        FreeModelRouterStore.saveRoutes(routerModels, for: provider)
+        return result
     }
 
     private var filteredModels: [ProviderModel] {
         let query = modelSearch.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-        let byCategory = modelCategoryFilter == nil ? visibleModels : visibleModels.filter { $0.category == modelCategoryFilter }
-        guard !query.isEmpty else { return byCategory }
-        return byCategory.filter { $0.searchText.contains(query) }
+        guard !query.isEmpty else { return visibleModels }
+        return visibleModels.filter { $0.searchText.contains(query) }
     }
 
     private var modelPickerPopover: some View {
-        VStack(alignment: .leading, spacing: 9) {
-            HStack(spacing: 6) {
-                Image(systemName: "magnifyingglass").foregroundStyle(.secondary)
-                TextField("Search \(visibleModels.count) free models", text: $modelSearch)
-                    .textFieldStyle(.roundedBorder)
-                    .font(.system(size: 15 * appFontScale))
-                    .accessibilityLabel("Search models")
-                if !modelSearch.isEmpty {
-                    Button("Clear") { modelSearch = "" }.controlSize(.small)
+        VStack(alignment: .leading, spacing: 8) {
+            Text("Models from \(provider.rawValue)")
+                .font(.system(size: 15 * appFontScale, weight: .bold))
+            Text("\(models.count) loaded · \(models.filter { $0.isFree == true }.count) free · \(visibleModels.count) shown")
+                .font(.system(size: 13 * appFontScale))
+                .foregroundStyle(.secondary)
+            TextField("Search models…", text: $modelSearch)
+                .textFieldStyle(.roundedBorder)
+                .font(.system(size: 15 * appFontScale))
+            HStack(spacing: 8) {
+                Picker("Type", selection: $modelCategoryFilter) {
+                    Text("All types").tag(ModelCategory?.none)
+                    ForEach(ModelCategory.allCases, id: \.self) { category in
+                        Text(category.rawValue).tag(ModelCategory?.some(category))
+                    }
                 }
+                .labelsHidden()
+                .frame(width: 130)
+                Toggle("Free only", isOn: $showFreeOnlyModels)
+                    .toggleStyle(.checkbox)
+                    .font(.system(size: 13 * appFontScale))
+                Spacer()
             }
-            Picker("Model type", selection: $modelCategoryFilter) {
-                Text("All types").tag(ModelCategory?.none)
-                ForEach(ModelCategory.allCases, id: \.self) { category in
-                    Text(category.rawValue).tag(ModelCategory?.some(category))
-                }
-            }
-            .pickerStyle(.segmented)
-            .labelsHidden()
-            .controlSize(.small)
             if filteredModels.isEmpty {
-                ContentUnavailableView("No matching models", systemImage: "magnifyingglass", description: Text("Try a different search."))
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                Text(visibleModels.isEmpty ? "No models match this filter." : "No models match your search.")
+                    .font(.system(size: 14 * appFontScale))
+                    .foregroundStyle(.secondary)
+                    .padding(.vertical, 12)
             } else {
                 ScrollView {
-                    LazyVStack(alignment: .leading, spacing: 1) {
+                    LazyVStack(alignment: .leading, spacing: 3) {
                         ForEach(filteredModels) { item in
                             modelPickerRow(item)
                         }
                     }
-                    .padding(.vertical, 2)
+                    .padding(.trailing, 4)
                 }
-                if exhaustedVisibleCount > 0 {
-                    HStack(alignment: .top, spacing: 5) {
-                        Image(systemName: "exclamationmark.triangle.fill")
-                            .appFont(.caption)
-                            .foregroundStyle(.orange)
-                        Text("Warning icon before a name: no free tokens left until reset — skipped automatically.")
-                            .appFont(.caption)
-                            .foregroundStyle(.secondary)
-                            .fixedSize(horizontal: false, vertical: true)
-                    }
-                }
-            }
-            HStack {
-                if let selectedQuota {
-                    Image(systemName: selectedQuota.symbolName)
-                        .foregroundStyle(quotaColor(selectedQuota))
-                    Text("\(selectedQuota.statusText()) — skipped until reset.")
-                        .appFont(.caption)
-                        .foregroundStyle(.orange)
-                        .lineLimit(1)
-                        .help(selectedQuota.detailText())
-                } else {
-                    Text("\(filteredModels.count) of \(visibleModels.count) free models")
-                        .font(.system(size: 14 * appFontScale))
-                        .foregroundStyle(.secondary)
-                }
-                Spacer()
-                Button("Refresh") { loadModels(settings: currentSettings, token: trimmedKey, current: model, forceRefresh: true) }
-                    .controlSize(.small)
-                    .disabled(loadingModels)
-                Button("Close") { showingModelPicker = false }
-                    .controlSize(.small)
+                .frame(maxHeight: 330)
             }
         }
         .padding(12)
-        .frame(width: 440, height: 380)
+        .frame(width: 470)
+        .background(appearance == .dark ? Color(red: 17/255.0, green: 23/255.0, blue: 31/255.0) : Color(red: 235/255.0, green: 240/255.0, blue: 247/255.0))
     }
 
     private func modelPickerRow(_ item: ProviderModel) -> some View {
-        let quota = quotaEntry(provider: provider, model: item.id, isFree: item.isFree)
+        let selected = item.id == trimmedModelInput
+        let name = item.name?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
         return Button { chooseModel(item.id) } label: {
-            HStack(alignment: .firstTextBaseline, spacing: 6) {
-                Image(systemName: trimmedModelInput == item.id ? "checkmark" : "circle")
-                    .appFont(.caption)
-                    .foregroundStyle(trimmedModelInput == item.id ? Color.accentColor : Color.secondary)
-                    .frame(width: 12)
-                if let quota {
-                    Image(systemName: quota.symbolName)
-                        .appFont(.caption)
-                        .foregroundStyle(quotaColor(quota))
-                        .help(quota.detailText())
-                        .accessibilityLabel(quota.statusText())
-                }
-                VStack(alignment: .leading, spacing: 1) {
-                    HStack(spacing: 4) {
-                        Text(item.id).font(.system(size: 15 * appFontScale, weight: .medium, design: .monospaced))
-                        modelCategoryBadge(item.category)
-                    }
-                    if let name = item.name, !name.isEmpty, name.caseInsensitiveCompare(item.id) != .orderedSame {
-                        Text(name).font(.system(size: 14 * appFontScale)).foregroundStyle(.secondary).lineLimit(1)
+            HStack(alignment: .top, spacing: 8) {
+                Image(systemName: selected ? "checkmark.circle.fill" : "circle")
+                    .foregroundStyle(selected ? Color.accentColor : Color.secondary)
+                    .font(.system(size: 13 * appFontScale))
+                    .padding(.top, 2)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(item.id)
+                        .font(.system(size: 15 * appFontScale, weight: .medium, design: .monospaced))
+                        .foregroundStyle(selected ? Color.accentColor : Color.primary)
+                        .multilineTextAlignment(.leading)
+                    if !name.isEmpty, name.caseInsensitiveCompare(item.id) != .orderedSame {
+                        Text(name)
+                            .font(.system(size: 14 * appFontScale))
+                            .foregroundStyle(.secondary)
+                            .lineLimit(1)
                     }
                 }
-                Spacer(minLength: 0)
+                Spacer(minLength: 6)
+                if let isFree = item.isFree {
+                    Text(isFree ? "FREE" : "PAID")
+                        .font(.system(size: 9.5 * appFontScale, weight: .bold))
+                        .padding(.horizontal, 5).padding(.vertical, 2)
+                        .background((isFree ? Color.green : Color.orange).opacity(0.14), in: Capsule())
+                        .foregroundStyle(isFree ? Color.green : Color.orange)
+                }
+                modelCategoryBadge(item.category)
             }
-            .padding(.vertical, 4)
-            .padding(.horizontal, 6)
+            .padding(.horizontal, 8)
+            .padding(.vertical, 6)
             .frame(maxWidth: .infinity, alignment: .leading)
-            .contentShape(Rectangle())
-            .background(trimmedModelInput == item.id ? Color.accentColor.opacity(0.12) : Color.clear, in: RoundedRectangle(cornerRadius: 5))
+            .background(selected ? Color.accentColor.opacity(0.14) : Color.primary.opacity(0.035), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
         }
         .buttonStyle(.plain)
     }
 
     private func chooseModel(_ id: String) {
         model = id
-        modelSelectionNote = nil
         showingModelPicker = false
-        status = SettingsStatus(message: "Model selected — press Save to store it.", isError: false)
+        modelSelectionNote = nil
+        status = SettingsStatus(message: "Model selected: \(id). Press Save to keep this provider & model choice.", isError: false)
     }
 
     private func modelCategoryBadge(_ category: ModelCategory) -> some View {
-        let color: Color = category == .code ? Color.accentColor : (category == .image ? Color.purple : Color.secondary)
-        return Text(category.rawValue.uppercased())
-            .font(.system(size: 7.5, weight: .bold))
-            .padding(.horizontal, 4)
-            .padding(.vertical, 1)
-            .background(color.opacity(0.14), in: Capsule())
-            .foregroundStyle(color)
-            .help("Model type: \(category.rawValue). Code = coding/text model; Image = image-generation model (not used for coding); Other = general text/chat/vision model.")
+        Label(category.rawValue, systemImage: category.symbolName)
+            .font(.system(size: 10.5 * appFontScale, weight: .semibold))
+            .foregroundStyle(.secondary)
+            .padding(.horizontal, 5).padding(.vertical, 2)
+            .background(Color.primary.opacity(0.06), in: Capsule())
     }
 
-    private var freeProviderChoices: [AIProviderKind] {
-        AIProviderKind.allCases.filter { $0.supportsFreeTierFallback || $0 == .custom }
-    }
-
-    private func helperKey(for kind: AIProviderKind) -> String {
-        let stored = (AITokenStore.read(account: kind.rawValue) ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
-        if kind == provider, !trimmedKey.isEmpty { return trimmedKey }
-        return stored
-    }
-
-    private func loadHelperModels(for kind: AIProviderKind) {
-        helperLoadingModels = true
-        helperModelsError = nil
-        helperModels = []
-        let key = helperKey(for: kind)
-        if kind.requiresKey && key.isEmpty {
-            helperLoadingModels = false
-            helperModelsError = "No API key saved for \(kind.rawValue). Save its key first, then load helper models."
-            return
-        }
-        let explicit = helperBaseURL.trimmingCharacters(in: .whitespacesAndNewlines)
-        let base = explicit.isEmpty ? (kind == provider ? baseURL.trimmingCharacters(in: .whitespacesAndNewlines) : kind.defaultBaseURL) : explicit
-        let requestID = UUID()
-        helperModelLoadID = requestID
-        Task {
-            do {
-                _ = try? await FreeLLMCatalogStore.refreshIfNeeded()
-                let fetched = try await ModelCatalog.fetchModels(settings: AISettings(provider: kind, baseURL: base, model: ""), token: key)
-                guard helperModelLoadID == requestID else { return }
-                let freeOnly = kind == .custom ? fetched : fetched.filter { $0.isFree == true }
-                helperModels = freeOnly
-                helperLoadingModels = false
-                if freeOnly.isEmpty {
-                    helperModelsError = "\(kind.rawValue) returned no free coding models — paid helper models are not used automatically."
-                }
-            } catch {
-                guard helperModelLoadID == requestID else { return }
-                helperModels = []
-                helperLoadingModels = false
-                helperModelsError = "Could not load helper models from \(kind.rawValue): \(error.localizedDescription)"
-            }
-        }
-    }
-
-    private func paidTierRow(index: Int, tier: PaidTierConfig) -> some View {
-        HStack(spacing: 6) {
-            Text("\(index + 1).")
-                .appFont(.caption, monospacedDigit: true)
-                .foregroundStyle(.secondary)
-                .frame(width: 20, alignment: .trailing)
-            if paidTierKeyMissing(for: tier.provider) {
-                Image(systemName: "exclamationmark.triangle.fill")
-                    .appFont(.caption)
-                    .foregroundStyle(.orange)
-                    .help("No saved API key for \(tier.provider.rawValue) — this tier is skipped until its key is saved.")
-            }
-            Text(tier.label)
-                .font(.system(size: 11 * appFontScale, design: .monospaced))
-                .lineLimit(1)
-                .truncationMode(.middle)
-                .help(tier.label)
-            Spacer(minLength: 4)
-            Button { movePaidTier(from: index, to: index - 1) } label: { Image(systemName: "arrow.up") }
-                .buttonStyle(.borderless)
-                .controlSize(.small)
-                .disabled(index == 0)
-                .help("Move up (tried earlier)")
-                .accessibilityLabel("Move \(tier.label) up")
-            Button { movePaidTier(from: index, to: index + 1) } label: { Image(systemName: "arrow.down") }
-                .buttonStyle(.borderless)
-                .controlSize(.small)
-                .disabled(index == paidTiers.count - 1)
-                .help("Move down")
-                .accessibilityLabel("Move \(tier.label) down")
-            Button { removePaidTier(tier) } label: { Image(systemName: "xmark") }
-                .buttonStyle(.borderless)
-                .controlSize(.small)
-                .help("Remove paid tier")
-                .accessibilityLabel("Remove \(tier.label) from paid tiers")
-        }
-        .padding(.vertical, 3)
-        .padding(.horizontal, 6)
-        .background(.primary.opacity(0.035), in: RoundedRectangle(cornerRadius: 6))
-    }
-
-    private func paidTierKeyMissing(for provider: AIProviderKind) -> Bool {
-        guard provider.requiresKey else { return false }
-        let stored = (AITokenStore.read(account: provider.rawValue) ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
-        if !stored.isEmpty { return false }
-        return !(provider == self.provider && !trimmedKey.isEmpty)
-    }
-
-    private func loadPaidModels(for provider: AIProviderKind) {
-        let stored = (AITokenStore.read(account: provider.rawValue) ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
-        let key = (provider == self.provider && !trimmedKey.isEmpty) ? trimmedKey : stored
-        let trimmedBase = baseURL.trimmingCharacters(in: .whitespacesAndNewlines)
-        let baseURLForProvider = (provider == self.provider && !trimmedBase.isEmpty) ? trimmedBase : provider.defaultBaseURL
-        paidTierLoadingModels = true
-        paidTierModelsError = nil
-        paidTierModels = []
-        if provider.requiresKey && key.isEmpty {
-            paidTierLoadingModels = false
-            paidTierModelsError = "Save an API key for \(provider.rawValue) first, then load its models."
-            return
-        }
-        let requestID = UUID()
-        paidTierModelLoadID = requestID
-        Task {
-            do {
-                let fetched = try await ModelCatalog.fetchModels(settings: AISettings(provider: provider, baseURL: baseURLForProvider, model: ""), token: key)
-                guard paidTierModelLoadID == requestID else { return }
-                let paid = fetched.filter { $0.isFree != true }
-                paidTierModels = paid
-                paidTierLoadingModels = false
-                if paid.isEmpty {
-                    paidTierModelsError = "\(provider.rawValue) did not list any paid models. You can still type a model ID."
-                }
-            } catch {
-                guard paidTierModelLoadID == requestID else { return }
-                paidTierModels = []
-                paidTierLoadingModels = false
-                paidTierModelsError = "Could not load models from \(provider.rawValue): \(error.localizedDescription)"
-            }
-        }
-    }
-
-    private func addPaidTier() {
-        let modelID = newPaidModel.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !modelID.isEmpty else {
-            status = SettingsStatus(message: "Enter a model ID for the paid tier.", isError: true)
-            return
-        }
-        guard let added = PaidTierStore.add(provider: newPaidProvider, model: modelID) else {
-            status = SettingsStatus(message: "\(newPaidProvider.rawValue) · \(modelID) is already in your paid tiers or is not supported.", isError: true)
-            return
-        }
-        paidTiers = PaidTierStore.load()
-        newPaidModel = ""
-        if paidTierKeyMissing(for: added.provider) {
-            status = SettingsStatus(message: "Paid tier added — save an API key for \(added.provider.rawValue) to use it.", isError: false)
-        } else {
-            status = SettingsStatus(message: "Paid tier added — \(added.label).", isError: false)
-        }
-    }
-
-    private func removePaidTier(_ tier: PaidTierConfig) {
-        PaidTierStore.remove(id: tier.id)
-        paidTiers = PaidTierStore.load()
-        status = SettingsStatus(message: "Removed paid tier \(tier.label).", isError: false)
-    }
-
-    private func movePaidTier(from index: Int, to target: Int) {
-        PaidTierStore.move(from: index, to: target)
-        paidTiers = PaidTierStore.load()
+    private func useProfile(_ profile: AIProfile) {
+        provider = profile.provider
+        baseURL = profile.baseURL
+        model = profile.model
+        let key = AITokenStore.read(account: profile.provider.rawValue) ?? ""
+        apiKey = key
+        loadedKey = key.trimmingCharacters(in: .whitespacesAndNewlines)
+        storedKeyFingerprint = AITokenStore.fingerprint(key)
+        status = SettingsStatus(message: "Loaded \(profile.displayName) into the editor. Press Save to update this choice.", isError: false)
+        loadModels(settings: profile.settings, token: key, current: profile.model)
     }
 
     private var footer: some View {
@@ -1246,7 +918,7 @@ enum SettingsTab: String, CaseIterable, Identifiable {
         switch selectedTab {
         case .app: return "Changes apply immediately."
         case .skills: return "Skills are saved immediately and injected into Create with AI."
-        case .ai: return "Free provider, free model and key are stored on Save. Paid models live on their own card."
+        case .ai: return "Save stores this provider/model choice and key; each prompt can pick any saved choice."
         case .mcp: return "Tokens stay in a protected file."
         }
     }
@@ -1277,23 +949,10 @@ enum SettingsTab: String, CaseIterable, Identifiable {
 
     private func load() {
         guard !loaded else { return }
-        let storedSettings = AISettingsStore.load()
-        let settings: AISettings
-        if freeProviderChoices.contains(storedSettings.provider) {
-            settings = storedSettings
-        } else {
-            // AI Settings is free-only now: migrate a saved paid primary provider
-            // to a free provider that has a saved key, or Google Gemini.
-            let accounts = AITokenStore.accountsWithTokens()
-            let freeWithKey = freeProviderChoices.first { $0 != .custom && $0.supportsFreeTierFallback && accounts.contains($0.rawValue) }
-            let migrated = freeWithKey ?? .google
-            settings = AISettings(provider: migrated, baseURL: migrated.defaultBaseURL, model: "")
-        }
+        let settings = AISettingsStore.load()
         provider = settings.provider
-        baseURL = settings.baseURL
+        baseURL = settings.trimmedBaseURL.isEmpty ? settings.provider.defaultBaseURL : settings.baseURL
         model = settings.model
-        freeModelsOnly = true
-        aiPaidTiers = PaidTierStore.load()
         appearanceMode = AppearanceStore.load()
         developerName = DeveloperIdentityStore().loadName()
         developerLogoPNG = DeveloperIdentityStore().loadLogoPNG()
@@ -1301,28 +960,12 @@ enum SettingsTab: String, CaseIterable, Identifiable {
         apiKey = key
         loadedKey = key.trimmingCharacters(in: .whitespacesAndNewlines)
         storedKeyFingerprint = AITokenStore.fingerprint(key)
-        autoSwitchFreeModels = FreeModelRouterStore.isEnabled
-        crossProviderFreeModels = FreeModelRouterStore.crossProviderEnabled
-        routerModels = FreeModelRouterStore.routes(for: settings.provider)
-        paidTiers = PaidTierStore.load()
-        helperProvider = settings.helperProvider
-        helperModelID = settings.helperModelID ?? ""
-        if let helper = settings.helperProvider {
-            helperBaseURL = settings.helperBaseURL ?? (helper == settings.provider ? settings.trimmedBaseURL : helper.defaultBaseURL)
-        } else {
-            helperBaseURL = ""
-        }
-        routeSmallEditsToHelper = settings.usesHelperForSmallEdits
-        helperModels = []
-        helperModelsError = nil
-        newPaidProvider = settings.provider == .custom ? .openAI : settings.provider
         agentMemoryNotes = AgentMemoryStore.notes
         agentMemoryRuns = AgentMemoryStore().load()
-        quotaRevision += 1
+        profiles = AIProfileStore.loadOrSeed(from: settings)
         loaded = true
         if selectedTab == .ai {
-            // Cache-first: reading cached models is instant; no helper/model
-            // network sync is started just by opening AI Settings.
+            // Cache-first: reading cached models is instant; no network on open.
             loadModels(settings: settings, token: key, current: settings.model)
         }
     }
@@ -1338,35 +981,29 @@ enum SettingsTab: String, CaseIterable, Identifiable {
         apiKey = key
         loadedKey = key.trimmingCharacters(in: .whitespacesAndNewlines)
         storedKeyFingerprint = AITokenStore.fingerprint(key)
-        routerModels = FreeModelRouterStore.routes(for: newProvider)
-        quotaRevision += 1
         let settings = AISettings(provider: newProvider, baseURL: newProvider.defaultBaseURL, model: "")
         loadModels(settings: settings, token: key, current: "")
     }
 
-    /// Applies the free-model selection rules to a loaded or cached list.
+    /// Applies model selection from a cached or freshly loaded list. No free-only
+    /// or routing rules: every listed model can be chosen; free models are marked.
     private func applyModelSelection(fetched: [ProviderModel], requestedProvider: AIProviderKind, desired: String) {
-        let freeActive = requestedProvider != .custom
-        let pool = requestedProvider == .custom ? fetched : fetched.filter { $0.isFree == true }
-        if pool.isEmpty {
-            if freeActive { modelSelectionNote = "No free models are currently listed by \(requestedProvider.rawValue)." }
+        guard !fetched.isEmpty else { return }
+        let offered = fetched.contains(where: { $0.id == desired })
+        if desired.isEmpty || requestedProvider == .custom && false {
+            if let chosen = ModelCatalog.preferredModel(for: requestedProvider, from: fetched, current: desired) { model = chosen }
             return
         }
-        let chosen = ModelCatalog.preferredModel(for: requestedProvider, from: pool, current: desired)
-        if let chosen { model = chosen }
-        if !desired.isEmpty, let chosen, chosen != desired {
-            let offered = fetched.contains(where: { $0.id == desired })
-            if freeActive && offered {
-                modelSelectionNote = "Saved model \(desired) is not free; selected \(chosen) from \(requestedProvider.rawValue)'s free models."
-            } else if !offered {
-                modelSelectionNote = "Saved model \(desired) is not offered by \(requestedProvider.rawValue); selected \(chosen) from the loaded list."
+        if !desired.isEmpty, !offered {
+            if let chosen = ModelCatalog.preferredModel(for: requestedProvider, from: fetched, current: desired) {
+                model = chosen
+                modelSelectionNote = "Saved model \(desired) is not offered by \(requestedProvider.rawValue); selected \(chosen)."
             }
         }
     }
 
-    /// Reads the persistent model-list cache immediately (no network) and only
-    /// syncs with the provider in the background when the cache is missing or
-    /// stale, or when the user presses Load Models / Refresh (forceRefresh).
+    /// Reads the persistent model-list cache synchronously; only Refresh Models
+    /// (forceRefresh) starts a live network fetch.
     private func loadModels(settings override: AISettings? = nil, token overrideToken: String? = nil, current: String? = nil, forceRefresh: Bool = false) {
         let settings = override ?? currentSettings
         let requestedProvider = settings.provider
@@ -1387,21 +1024,13 @@ enum SettingsTab: String, CaseIterable, Identifiable {
             syncingModels = false
             applyModelSelection(fetched: cached.models, requestedProvider: requestedProvider, desired: desired)
             modelsLoadedOnce = true
-            // Cache-first and lag-free: never start a network sync just by
-            // opening/switching AI Settings. The cache is refreshed only when
-            // the user presses Refresh Models, or by the agent/Free Router when
-            // they legitimately fetch model lists.
-            if !forceRefresh {
-                return
-            }
+            if !forceRefresh { return }
         } else {
             models = []
             modelCacheDate = nil
             loadingModels = false
             syncingModels = false
             modelsLoadedOnce = true
-            // Zero network on open or provider switch: only the Refresh Models
-            // button triggers a live fetch when no cache exists yet.
             if !forceRefresh { return }
         }
         if requestedProvider.requiresKey && key.isEmpty {
@@ -1409,14 +1038,9 @@ enum SettingsTab: String, CaseIterable, Identifiable {
             syncingModels = false
             return
         }
-        if cached != nil {
-            syncingModels = true
-        } else {
-            loadingModels = true
-        }
+        if cached != nil { syncingModels = true } else { loadingModels = true }
         Task {
             do {
-                _ = try? await FreeLLMCatalogStore.refreshIfNeeded(force: forceRefresh)
                 let fetched = try await ModelCatalog.fetchModels(settings: settings, token: key)
                 guard modelLoadID == requestID else { return }
                 models = fetched
@@ -1432,10 +1056,8 @@ enum SettingsTab: String, CaseIterable, Identifiable {
                 guard modelLoadID == requestID else { return }
                 loadingModels = false
                 syncingModels = false
-                if models.isEmpty {
-                    modelsError = error.localizedDescription
-                } else {
-                    // Keep showing cached models when a background sync fails.
+                if models.isEmpty { modelsError = error.localizedDescription }
+                else {
                     modelsError = nil
                     modelSelectionNote = "Showing cached models — sync failed: \(error.localizedDescription)"
                 }
@@ -1450,37 +1072,6 @@ enum SettingsTab: String, CaseIterable, Identifiable {
             status = SettingsStatus(message: issue, isError: true)
             return
         }
-        if provider != .custom {
-            if let chosen = models.first(where: { $0.id == settings.trimmedModel }), chosen.category == .image {
-                status = SettingsStatus(message: "\(settings.trimmedModel) is an Image model, not a coding/text model. Choose a Code or Other model for AI app creation.", isError: true)
-                return
-            }
-            if !provider.modelSupportsChatEndpoint(settings.trimmedModel) {
-                status = SettingsStatus(message: "\(settings.trimmedModel) is not a chat model on \(provider.rawValue) — it does not support /chat/completions. Choose a chat or coding model.", isError: true)
-                return
-            }
-            if models.isEmpty {
-                if loadingModels {
-                    status = SettingsStatus(message: "Loading models from \(provider.rawValue) — wait a moment, then press Save again.", isError: false)
-                } else {
-                    status = SettingsStatus(message: "No cached models for \(provider.rawValue) yet — press Refresh Models to load them, then press Save again.", isError: true)
-                    loadModels(settings: settings, token: key, current: model, forceRefresh: true)
-                }
-                return
-            }
-            if !models.isEmpty {
-                let available = visibleModels
-                if freeFilterActive && available.isEmpty {
-                    status = SettingsStatus(message: "No free models are currently listed by \(provider.rawValue). Turn off Free models only or press Load Models.", isError: true)
-                    return
-                }
-                if !available.contains(where: { $0.id == settings.trimmedModel }) {
-                    let label = freeFilterActive ? "free models" : "models"
-                    status = SettingsStatus(message: "Model \(settings.trimmedModel) is not in the \(available.count) \(label) loaded from \(provider.rawValue). Choose an available model.", isError: true)
-                    return
-                }
-            }
-        }
         if key.isEmpty {
             AITokenStore.delete(account: provider.rawValue)
         } else if !AITokenStore.save(key, account: provider.rawValue) {
@@ -1488,32 +1079,27 @@ enum SettingsTab: String, CaseIterable, Identifiable {
             return
         }
         AISettingsStore.save(settings)
-        baseURL = settings.trimmedBaseURL
+        baseURL = settings.trimmedBaseURL.isEmpty ? provider.defaultBaseURL : settings.trimmedBaseURL
         model = settings.trimmedModel
-        helperModelID = settings.helperProvider == nil ? "" : settings.trimmedHelperModelID
-        helperBaseURL = settings.helperProvider == nil ? "" : (settings.helperBaseURL ?? settings.helperProvider?.defaultBaseURL ?? "")
-        routeSmallEditsToHelper = settings.usesHelperForSmallEdits
         apiKey = key
         loadedKey = key
         storedKeyFingerprint = AITokenStore.fingerprint(key)
         modelSelectionNote = nil
-        quotaRevision += 1
-        let savedFingerprint = AITokenStore.fingerprint(key)
+        profiles = AIProfileStore.upsert(provider: provider, baseURL: baseURL, model: model)
         let keyLine: String
         if key.isEmpty {
-            keyLine = provider.requiresKey
-                ? "API key: not saved (empty)"
-                : "API key: not required for \(provider.rawValue)"
-        } else if let savedFingerprint {
+            keyLine = provider.requiresKey ? "API key: not saved (empty)" : "API key: not required for \(provider.rawValue)"
+        } else if let savedFingerprint = AITokenStore.fingerprint(key) {
             keyLine = "API key: saved in protected file (ends in \(savedFingerprint))"
         } else {
             keyLine = "API key: saved in protected file"
         }
         savedAlertTitle = key.isEmpty ? "Provider saved" : "Provider & key saved"
         savedAlertMessage = "Provider: \(provider.rawValue)\n\(keyLine)\nModel: \(settings.trimmedModel)"
-        status = SettingsStatus(message: "Saved — \(provider.rawValue) · \(settings.trimmedModel).", isError: false)
+        status = SettingsStatus(message: "Saved — \(provider.rawValue) · \(settings.trimmedModel). Added to saved choices for prompts.", isError: false)
         showSavedAlert = true
         NotificationCenter.default.post(name: .aiSettingsChanged, object: nil)
+        NotificationCenter.default.post(name: .aiProfilesChanged, object: nil)
     }
 
     private func testConnection() {

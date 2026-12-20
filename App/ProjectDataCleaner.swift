@@ -5,7 +5,7 @@ extension Notification.Name {
 }
 
 /// Clears project-related data so the user can start completely fresh while
-/// keeping App Settings, AI Settings, tokens, router/helper configuration,
+/// keeping App Settings, AI Settings, tokens, saved provider/model choices,
 /// developer identity and Skills/MCP configuration.
 enum ProjectDataCleaner {
     static var applicationSupportRoot: URL {
@@ -16,7 +16,7 @@ enum ProjectDataCleaner {
 
     /// Removes the New Project autosave, saved app-icon library and AI edit/fix
     /// backups. Never touches preferences/UserDefaults, AI settings/tokens,
-    /// router/helper configuration, developer identity or Skills/MCP files.
+    /// saved provider/model choices, developer identity or Skills/MCP files.
     static func cleanProjectData(log: (String) -> Void = { _ in }) {
         DraftAutosaveStore().clear()
         let fm = FileManager.default

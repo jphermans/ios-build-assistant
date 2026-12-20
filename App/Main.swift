@@ -72,9 +72,6 @@ import SwiftUI
             print("provider=\(settings.provider.rawValue)")
             print("baseURL=\(settings.trimmedBaseURL)")
             print("model=\(settings.trimmedModel)")
-            print("helper=\(settings.helperModel.map { "\($0.provider.rawValue)|\($0.model)" } ?? "off")")
-            print("helperBaseURL=\(settings.helperModel?.baseURL ?? "off")")
-            print("helperSmallEdits=\(settings.usesHelperForSmallEdits)")
             print("key=\(key.isEmpty ? "missing" : "stored, ends in " + (AITokenStore.fingerprint(key) ?? ""))")
             print("tokenFile=\(AITokenStore.fileURL.path)")
             print("tokenPermissions=\(AITokenStore.filePermissions ?? "none")")
@@ -234,7 +231,6 @@ import SwiftUI
 struct IOSBuildAssistant: App {
     init() {
         AppearanceStore.applyCurrent()
-        FreeUsageStore.bootstrap()
         // Screenshot/automation hooks: open Help or About at launch without
         // driving the menu bar (used by the release screenshot capture).
         let args = CommandLine.arguments

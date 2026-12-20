@@ -26,6 +26,8 @@ extension Notification.Name {
     @State private var prompt = ""
     @State private var aiSettings = AISettingsStore.load()
     @State private var aiKey = ""
+    @State private var profiles: [AIProfile] = []
+    @State private var selectedProfileID: UUID?
     @State private var activity: String?
     @State private var agentOutput: [String] = []
     @State private var agentOutputExpanded = false
@@ -47,12 +49,6 @@ extension Notification.Name {
     @State private var autosaveStatus = "Auto-save on"
     @State private var autosaveTask: Task<Void, Never>?
     @State private var allSkills: [AgentSkill] = []
-    @State private var paidTierPrompt: PaidTierPrompt?
-    @State private var paidTierSelection = ""
-    @State private var showingPaidTierAlert = false
-    @State private var showingPaidTierPicker = false
-    @State private var paidTierApproved = false
-    @State private var paidTierContinuation: CheckedContinuation<PaidTierOption?, Never>?
     @State private var adaptMode = false
     @State private var adaptedProject: AdaptableProject?
     @State private var adaptLoading = false
@@ -110,6 +106,21 @@ extension Notification.Name {
     }
     private var usingAI: Bool { !trimmedPrompt.isEmpty || aboutIdentityInstruction != nil }
     private var aiReady: Bool { aiSettings.validationError(token: aiKey) == nil }
+
+    private var profileSelectionBinding: Binding<UUID?> {
+        Binding(get: { selectedProfileID }, set: { id in
+            selectedProfileID = id
+            if let id, let profile = profiles.first(where: { $0.id == id }) {
+                applyPromptProfile(profile)
+            }
+        })
+    }
+
+    private func applyPromptProfile(_ profile: AIProfile) {
+        aiSettings = profile.settings
+        aiKey = profile.token
+        selectedProfileID = profile.id
+    }
     private var effectivePrompt: String {
         let withoutSkills = SkillsStore().promptByStrippingInvocations(from: generationPrompt, skills: allSkills)
         return MCPStore.strippingMentions(from: withoutSkills)
@@ -275,34 +286,8 @@ extension Notification.Name {
                 errorMessage = nil
                 if !isOn { clearIconPreview() }
             }
-            .alert("Free tiers are out of tokens", isPresented: $showingPaidTierAlert) {
-                Button("Use a paid tier…") {
-                    paidTierApproved = true
-                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.25) {
-                        if paidTierContinuation != nil { showingPaidTierPicker = true }
-                    }
-                }
-                Button("Cancel", role: .cancel) {
-                    resolvePaidTier(nil)
-                }
-            } message: {
-                Text(paidTierPrompt?.reason ?? "No free model or provider with free tokens is left.")
-            }
-            .sheet(isPresented: $showingPaidTierPicker) {
-                paidTierPickerSheet
-            }
             .sheet(isPresented: $showingSavedIcons) {
                 savedIconsSheet
-            }
-            .onChange(of: showingPaidTierAlert) { _, showing in
-                if !showing, !paidTierApproved, paidTierContinuation != nil {
-                    resolvePaidTier(nil)
-                }
-            }
-            .onChange(of: showingPaidTierPicker) { _, showing in
-                if !showing, paidTierContinuation != nil {
-                    resolvePaidTier(nil)
-                }
             }
     }
 
@@ -469,14 +454,14 @@ extension Notification.Name {
                     }
                     .controlSize(.small)
                     .disabled(busy || xcodegenBusy || iconGenerating)
-                    .help("Reset every New Project field and clear the autosave, saved app icons and AI edit backups to start completely fresh. App, AI, router/helper and developer settings are kept.")
+                    .help("Reset every New Project field and clear the autosave, saved app icons and AI edit backups to start completely fresh. App, AI, saved provider/model choices and developer settings are kept.")
                     .alert("Start a completely new project?", isPresented: $confirmCleanProject) {
                         Button("Cancel", role: .cancel) {}
                         Button("Clean Project", role: .destructive) {
                             cleanProjectForFreshStart()
                         }
                     } message: {
-                        Text("Clears every New Project field, the prompt, the icon preview and selection, Agent output, the autosave, saved app icons and AI edit/fix backups. App Settings, AI Settings, tokens, router/helper configuration, developer identity, Skills and MCP settings are kept.")
+                        Text("Clears every New Project field, the prompt, the icon preview and selection, Agent output, the autosave, saved app icons and AI edit/fix backups. App Settings, AI Settings, tokens, saved provider/model choices, developer identity, Skills and MCP settings are kept.")
                     }
                 }
             }
@@ -668,6 +653,7 @@ extension Notification.Name {
                 .background(.primary.opacity(0.04), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
                 .overlay(RoundedRectangle(cornerRadius: 8, style: .continuous).strokeBorder(.primary.opacity(0.10)))
 
+                promptProfilePickerRow
                 HStack(alignment: .top, spacing: 7) {
                     Image(systemName: aiReady ? "checkmark.circle.fill" : "exclamationmark.triangle.fill")
                         .foregroundStyle(aiReady ? Color.green : Color.orange)
@@ -680,7 +666,7 @@ extension Notification.Name {
                     Spacer(minLength: 4)
                     Button("AI Settings…") { AppWindows.showSettings(tab: .ai) }
                         .controlSize(.small)
-                        .help("Choose the AI provider, live coding model, free-model router and API key")
+                        .help("Manage AI providers, models, API keys and saved provider/model choices")
                 }
 
                 Divider().opacity(0.6).padding(.vertical, 1)
@@ -808,6 +794,33 @@ extension Notification.Name {
             return isInvoked ? "\(skill.name) (invoked)" : skill.name
         }
         return "Active skills: " + names.joined(separator: ", ")
+    }
+
+    private var promptProfilePickerRow: some View {
+        HStack(alignment: .center, spacing: 7) {
+            Image(systemName: "cpu")
+                .foregroundStyle(.secondary)
+                .font(.system(size: 12 * appFontScale, weight: .semibold))
+            Text("Provider & model for this prompt:")
+                .appFont(.caption, weight: .semibold)
+                .foregroundStyle(.secondary)
+            if profiles.isEmpty {
+                Text("No saved choices — open AI Settings and Save one.")
+                    .appFont(.caption)
+                    .foregroundStyle(.orange)
+            } else {
+                Picker("Provider & model for this prompt", selection: profileSelectionBinding) {
+                    ForEach(profiles) { profile in
+                        Text(profile.displayName + (profile.hasKey ? "" : " (no key)")).tag(Optional(profile.id))
+                    }
+                }
+                .labelsHidden()
+                .controlSize(.small)
+                .frame(minWidth: 260, maxWidth: 420)
+                .help("Choose which saved provider and model this prompt uses. Nothing is routed automatically.")
+            }
+            Spacer(minLength: 4)
+        }
     }
 
     private var aiTitle: String {
@@ -1761,9 +1774,6 @@ extension Notification.Name {
         if lower.contains("validated") || lower.contains("syntax check passed") || lower.contains("done:") || lower.contains("project file updated") || lower.contains("applied") {
             return Color(red: 0.47, green: 0.93, blue: 0.64)
         }
-        if lower.contains("router:") || lower.contains("free quota:") || lower.contains("paid tier") {
-            return Color(red: 1.0, green: 0.82, blue: 0.48)
-        }
         if lower.contains("mcp:") || lower.contains("deepwiki") || lower.contains("context7") {
             return Color(red: 0.50, green: 0.88, blue: 0.96)
         }
@@ -2063,11 +2073,6 @@ extension Notification.Name {
         appendAgentOutput("Stop requested — cancelling the in-flight request and stopping model retries/failover…")
         agentTask?.cancel()
         agentTask = nil
-        if paidTierContinuation != nil || showingPaidTierAlert || showingPaidTierPicker {
-            showingPaidTierAlert = false
-            showingPaidTierPicker = false
-            resolvePaidTier(nil)
-        }
         handleAgentStopped(adapt: adaptMode)
     }
 
@@ -2179,9 +2184,20 @@ extension Notification.Name {
 
     private func refreshAI() {
         let settings = AISettingsStore.load()
-        let key = AITokenStore.read(account: settings.provider.rawValue) ?? ""
-        aiSettings = settings
-        aiKey = key
+        let loadedProfiles = AIProfileStore.loadOrSeed(from: settings)
+        profiles = loadedProfiles
+        if let id = selectedProfileID, let current = loadedProfiles.first(where: { $0.id == id }) {
+            applyPromptProfile(current)
+            return
+        }
+        let activeKey = AIProfile(provider: settings.provider, baseURL: settings.trimmedBaseURL.isEmpty ? settings.provider.defaultBaseURL : settings.trimmedBaseURL, model: settings.trimmedModel).key
+        if let match = loadedProfiles.first(where: { $0.key == activeKey }) ?? loadedProfiles.first {
+            applyPromptProfile(match)
+        } else {
+            aiSettings = settings
+            aiKey = AITokenStore.read(account: settings.provider.rawValue) ?? ""
+            selectedProfileID = nil
+        }
     }
 
     private func refreshSkills() {
@@ -2208,7 +2224,7 @@ extension Notification.Name {
     }
 
     /// Resets all transient New Project fields after a clean (does not touch
-    /// App, AI, router/helper, developer identity, Skills or MCP settings).
+    /// App, AI, saved provider/model choices, developer identity, Skills or MCP settings).
     private func resetProjectFieldsAfterClean() {
         name = ""
         organization = "com.example"
@@ -2562,17 +2578,18 @@ extension Notification.Name {
         }
         useDeveloperIdentityInAbout = draft.useDeveloperIdentityInAbout ?? false
         refreshDeveloperIdentity()
-        // AI provider/model selection (never the API token). Drafts do not store
-        // the Fast Helper model configuration, so keep the existing helper
-        // settings instead of overwriting them with defaults.
+        // Prompt provider/model selection (never the API token): restore or seed
+        // the saved choice without changing the global AI Settings default.
         if let providerRaw = draft.aiProvider, let provider = AIProviderKind(rawValue: providerRaw) {
-            var restored = AISettingsStore.load()
-            restored.provider = provider
-            restored.baseURL = draft.aiBaseURL ?? provider.defaultBaseURL
-            restored.model = draft.aiModel ?? provider.defaultModel
-            AISettingsStore.save(restored)
+            let restoredBase = draft.aiBaseURL ?? provider.defaultBaseURL
+            let restoredModel = draft.aiModel ?? provider.defaultModel
+            let restoredProfiles = AIProfileStore.upsert(provider: provider, baseURL: restoredBase, model: restoredModel)
+            profiles = restoredProfiles
+            let restoredKey = AIProfile(provider: provider, baseURL: restoredBase, model: restoredModel).key
+            if let match = restoredProfiles.first(where: { $0.key == restoredKey }) {
+                applyPromptProfile(match)
+            }
             refreshAI()
-            NotificationCenter.default.post(name: .aiSettingsChanged, object: nil)
         }
     }
 
@@ -2767,9 +2784,6 @@ extension Notification.Name {
                     memoryNotes: AgentMemoryStore.notes,
                     projectMemory: AgentMemoryStore().load(),
                     adaptContext: adapted.adaptContext,
-                    paidTierConsent: { prompt in
-                        await requestPaidTierConsent(prompt)
-                    },
                     onOutput: { line in
                         appendAgentOutput(line)
                     }
@@ -3010,9 +3024,6 @@ extension Notification.Name {
                     referenceAnalysisContext: referenceAnalysisContext,
                     memoryNotes: AgentMemoryStore.notes,
                     projectMemory: AgentMemoryStore().load(),
-                    paidTierConsent: { prompt in
-                        await requestPaidTierConsent(prompt)
-                    },
                     onOutput: { line in
                         appendAgentOutput(line)
                     }
@@ -3034,88 +3045,6 @@ extension Notification.Name {
                 appendAgentOutput("Stopped: \(error.localizedDescription)")
                 finish(.failure(error))
             }
-        }
-    }
-
-    private func requestPaidTierConsent(_ prompt: PaidTierPrompt) async -> PaidTierOption? {
-        await withCheckedContinuation { continuation in
-            paidTierContinuation = continuation
-            paidTierSelection = prompt.options.first?.id ?? ""
-            paidTierApproved = false
-            paidTierPrompt = prompt
-            showingPaidTierAlert = true
-        }
-    }
-
-    private func resolvePaidTier(_ option: PaidTierOption?) {
-        guard let continuation = paidTierContinuation else { return }
-        paidTierContinuation = nil
-        paidTierPrompt = nil
-        paidTierApproved = false
-        paidTierSelection = ""
-        showingPaidTierAlert = false
-        showingPaidTierPicker = false
-        continuation.resume(returning: option)
-    }
-
-    @ViewBuilder private var paidTierPickerSheet: some View {
-        if let prompt = paidTierPrompt {
-            let selected = prompt.options.first(where: { $0.id == paidTierSelection })
-            VStack(alignment: .leading, spacing: 12) {
-                HStack(spacing: 8) {
-                    Image(systemName: "exclamationmark.triangle.fill")
-                        .foregroundStyle(.orange)
-                    Text("Continue with a paid tier?").appFont(.title3, weight: .bold)
-                }
-                Text("All free models and fallback providers are out of tokens. Choose which provider and model to continue with.")
-                    .foregroundStyle(.secondary)
-                    .fixedSize(horizontal: false, vertical: true)
-                if !prompt.reason.isEmpty {
-                    Text(prompt.reason)
-                        .appFont(.caption)
-                        .foregroundStyle(.secondary)
-                        .fixedSize(horizontal: false, vertical: true)
-                        .padding(8)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .background(.primary.opacity(0.04), in: RoundedRectangle(cornerRadius: 7))
-                }
-                fieldLabel("Provider and model")
-                Picker("Provider and model", selection: $paidTierSelection) {
-                    ForEach(prompt.options) { option in
-                        Text("\(option.provider.rawValue) · \(option.model)").tag(option.id)
-                    }
-                }
-                .labelsHidden()
-                .accessibilityLabel("Paid provider and model")
-                if let selected {
-                    VStack(alignment: .leading, spacing: 3) {
-                        Text("Provider: \(selected.provider.rawValue)").appFont(.callout, weight: .semibold)
-                        Text("Model: \(selected.model)").font(.system(size: 11 * appFontScale, design: .monospaced))
-                        Text("\(selected.note). This may charge your provider account or use paid credits.")
-                            .appFont(.caption)
-                            .foregroundStyle(.orange)
-                            .fixedSize(horizontal: false, vertical: true)
-                    }
-                    .padding(9)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .background(Color.orange.opacity(0.09), in: RoundedRectangle(cornerRadius: 7))
-                }
-                Text("This choice applies only to this generation; AI Settings and the selected default model stay unchanged.")
-                    .appFont(.caption)
-                    .foregroundStyle(.secondary)
-                    .fixedSize(horizontal: false, vertical: true)
-                HStack(spacing: 10) {
-                    Spacer()
-                    Button("Cancel") { resolvePaidTier(nil) }
-                        .keyboardShortcut(.cancelAction)
-                    Button("Continue with paid model") { resolvePaidTier(selected) }
-                        .buttonStyle(.borderedProminent)
-                        .keyboardShortcut(.defaultAction)
-                        .disabled(selected == nil)
-                }
-            }
-            .padding(20)
-            .frame(width: 480)
         }
     }
 

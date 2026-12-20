@@ -496,8 +496,9 @@ enum ProjectVersionResolver {
         var version = baseVersion
         for snapshot in adaptations {
             let fileCount = max(1, snapshot.files?.count ?? 1)
-            let classification = HelperTaskRouting.classifyEdit(prompt: snapshot.prompt, fileCount: fileCount)
-            version = bump(version, by: classification.isSmall ? .minor : .major)
+            let promptLength = snapshot.prompt.trimmingCharacters(in: .whitespacesAndNewlines).count
+            let isSmall = promptLength <= 180 || (fileCount <= 2 && promptLength <= 260)
+            version = bump(version, by: isSmall ? .minor : .major)
         }
         return version
     }

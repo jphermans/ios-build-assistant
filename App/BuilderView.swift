@@ -53,6 +53,8 @@ import AppKit
     @State private var fixActivity: String?
     @State private var fixAppliedSummary: String?
     @State private var fixError: String?
+    @State private var fixProfiles: [AIProfile] = []
+    @State private var fixProfileID: UUID?
     @AppStorage("build.autoRebuildAfterFix") private var autoRebuildAfterFix = false
 
     private enum WizardStep: Int, CaseIterable, Hashable {
@@ -134,7 +136,7 @@ import AppKit
                 Button { AppWindows.showSettings(tab: .app) } label: { Label("App Settings…", systemImage: "gearshape") }
                     .help("Appearance and application settings")
                 Button { AppWindows.showSettings(tab: .ai) } label: { Label("AI Settings…", systemImage: "sparkles") }
-                    .help("AI provider, live coding models, free model router and API key")
+                    .help("AI providers, models, API keys and saved per-prompt choices")
                 Button { AppWindows.showHelp() } label: { Label("Help", systemImage: "questionmark.circle") }
                 if let availableUpdate {
                     Button { UpdateChecker.open(availableUpdate) } label: {
@@ -472,6 +474,19 @@ import AppKit
                 Spacer(minLength: 6)
                 if !busy {
                     if failure, !buildErrors.isEmpty, !fixingWithAI, fixAppliedSummary == nil {
+                        if !fixProfiles.isEmpty {
+                            Picker("Model for this fix prompt", selection: Binding(get: { fixProfileID }, set: { id in
+                                fixProfileID = id
+                            })) {
+                                ForEach(fixProfiles) { profile in
+                                    Text(profile.displayName + (profile.hasKey ? "" : " (no key)")).tag(Optional(profile.id))
+                                }
+                            }
+                            .labelsHidden()
+                            .controlSize(.small)
+                            .frame(width: 240)
+                            .help("Choose which saved provider and model Fix with AI uses for this prompt. No automatic routing or fallback.")
+                        }
                         Button { fixWithAI() } label: {
                             HStack(spacing: 6) {
                                 Image(systemName: "wrench.and.screwdriver.fill")
@@ -503,7 +518,7 @@ import AppKit
                             Button("Stop") { stopFixWithAI() }
                                 .controlSize(.small)
                                 .tint(.red)
-                                .help("Cancel the running AI fix request and stop automatic model retries/failover")
+                                .help("Cancel the running AI fix request")
                                 .accessibilityLabel("Stop Fix with AI")
                         }
                         .help("The AI agent is repairing the compiler errors and streaming its progress in the console below.")
@@ -567,6 +582,22 @@ import AppKit
         }
         .padding(16)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .onAppear {
+            let stored = AISettingsStore.load()
+            let loadedProfiles = AIProfileStore.loadOrSeed(from: stored)
+            fixProfiles = loadedProfiles
+            if fixProfileID == nil {
+                let activeKey = AIProfile(provider: stored.provider, baseURL: stored.trimmedBaseURL.isEmpty ? stored.provider.defaultBaseURL : stored.trimmedBaseURL, model: stored.trimmedModel).key
+                fixProfileID = (loadedProfiles.first(where: { $0.key == activeKey }) ?? loadedProfiles.first)?.id
+            }
+        }
+        .onReceive(NotificationCenter.default.publisher(for: .aiProfilesChanged)) { _ in
+            let loadedProfiles = AIProfileStore.loadOrSeed()
+            fixProfiles = loadedProfiles
+            if let id = fixProfileID, !loadedProfiles.contains(where: { $0.id == id }) {
+                fixProfileID = loadedProfiles.first?.id
+            }
+        }
     }
 
     private var logSummary: String {
@@ -589,8 +620,21 @@ import AppKit
 
     private func fixWithAI() {
         guard let project, !buildErrors.isEmpty, !busy, !fixingWithAI else { return }
-        let settings = AISettingsStore.load()
-        let key = AITokenStore.read(account: settings.provider.rawValue) ?? ""
+        let stored = AISettingsStore.load()
+        let loadedProfiles = AIProfileStore.loadOrSeed(from: stored)
+        fixProfiles = loadedProfiles
+        let activeKey = AIProfile(provider: stored.provider, baseURL: stored.trimmedBaseURL.isEmpty ? stored.provider.defaultBaseURL : stored.trimmedBaseURL, model: stored.trimmedModel).key
+        let chosen = loadedProfiles.first(where: { $0.id == fixProfileID }) ?? loadedProfiles.first(where: { $0.key == activeKey }) ?? loadedProfiles.first
+        if let chosen, fixProfileID == nil { fixProfileID = chosen.id }
+        let settings: AISettings
+        let key: String
+        if let chosen {
+            settings = chosen.settings
+            key = chosen.token
+        } else {
+            settings = stored
+            key = AITokenStore.read(account: stored.provider.rawValue) ?? ""
+        }
         if let issue = settings.validationError(token: key) {
             let alert = NSAlert()
             alert.messageText = "AI provider not configured"
@@ -642,9 +686,6 @@ import AppKit
                     skills: nil,
                     memoryNotes: AgentMemoryStore.notes,
                     projectMemory: AgentMemoryStore().load(),
-                    paidTierConsent: { prompt in
-                        await requestPaidTierConsent(prompt)
-                    },
                     onOutput: { line in
                         appendFixOutput(line)
                     }
@@ -695,7 +736,7 @@ import AppKit
 
     private func stopFixWithAI() {
         guard fixingWithAI || fixTask != nil else { return }
-        appendFixOutput("Stop requested — cancelling the in-flight AI fix request and stopping model retries/failover…")
+        appendFixOutput("Stop requested — cancelling the in-flight AI fix request and stopping the request…")
         fixTask?.cancel()
         fixTask = nil
         fixingWithAI = false
@@ -728,26 +769,6 @@ import AppKit
                 }
             }
         }
-    }
-
-    @MainActor private func requestPaidTierConsent(_ prompt: PaidTierPrompt) async -> PaidTierOption? {
-        let alert = NSAlert()
-        alert.alertStyle = .warning
-        alert.messageText = "Free tiers are out of tokens"
-        alert.informativeText = "\(prompt.reason)\n\nChoose which paid provider and model to continue with. This may charge your provider account or use paid credits. This choice applies only to this fix; AI Settings stay unchanged."
-        let popup = NSPopUpButton(frame: NSRect(x: 0, y: 0, width: 380, height: 26), pullsDown: false)
-        for option in prompt.options { popup.addItem(withTitle: option.label) }
-        alert.accessoryView = popup
-        alert.addButton(withTitle: "Continue with Paid Model")
-        alert.addButton(withTitle: "Cancel")
-        guard alert.runModal() == .alertFirstButtonReturn, !prompt.options.isEmpty else {
-            appendFixOutput("Paid tiers: not allowed — stopping without using paid models.")
-            return nil
-        }
-        let index = max(0, min(popup.indexOfSelectedItem, prompt.options.count - 1))
-        let chosen = prompt.options[index]
-        appendFixOutput("Paid tiers: continuing with \(chosen.provider.rawValue) · \(chosen.model).")
-        return chosen
     }
 
     private func refreshBackupState() {

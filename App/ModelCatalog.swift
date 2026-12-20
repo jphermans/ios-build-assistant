@@ -306,7 +306,7 @@ enum ModelCatalog {
     private static func isCodingModel(id: String, name: String?, description: String?, provider: AIProviderKind) -> Bool {
         let category = classifyCategory(id: id, name: name, description: description)
         if category == .image { return false }
-        if provider == .custom || provider.isFreeLLMAPIProvider { return true }
+        if provider == .custom || provider.isExtendedGateway { return true }
         switch provider {
         case .openAI, .anthropic, .google, .xAI, .groq, .deepSeek, .qwen, .moonshot, .cerebras:
             return true
@@ -443,10 +443,7 @@ enum ModelCatalog {
     // MARK: - Helpers
 
     private static func freeInfo(for item: [String: Any], id: String, provider: AIProviderKind) -> Bool? {
-        if let catalogIDs = FreeLLMCatalogStore.freeModelIDs(for: provider) {
-            return catalogIDs.contains(id)
-        }
-        if provider.isFreeLLMAPIProvider {
+        if provider.isExtendedGateway {
             let lower = id.lowercased()
             if lower.hasSuffix(":free") || lower.contains(":free:") || lower.hasSuffix("-free") || lower == "auto:free" { return true }
         }

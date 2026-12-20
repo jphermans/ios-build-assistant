@@ -25,7 +25,6 @@ struct ProviderKeysView: View {
         let base = query.isEmpty ? allProviders : allProviders.filter { kind in
             kind.rawValue.lowercased().contains(query)
                 || kind.defaultBaseURL.lowercased().contains(query)
-                || (kind.freeLLMCatalogPlatformID ?? "").contains(query)
         }
         return base.sorted { lhs, rhs in
             let lHas = AITokenStore.hasToken(account: lhs.rawValue)
@@ -65,10 +64,10 @@ struct ProviderKeysView: View {
                         ContentUnavailableView("No providers match", systemImage: "magnifyingglass", description: Text("Try a different search term."))
                     }
                     if !freeProviders.isEmpty {
-                        providerSection(title: "Free-tier & FreeLLMAPI providers", subtitle: "Reads the key in the protected file. Add keys for as many of these as you have to stack free tokens; the free-first router discovers each provider's free models from the FreeLLMAPI catalog.", providers: freeProviders)
+                        providerSection(title: "Free-tier providers", subtitle: "Add keys for any providers you want to use. Then choose a provider and model for each prompt in AI Settings / the prompt picker; free-tier models can be selected like any other model.", providers: freeProviders)
                     }
                     if !otherProviders.isEmpty {
-                        providerSection(title: "Other providers (paid or custom)", subtitle: "Used when you select them as primary model or add them to your Paid tiers after free tokens run out.", providers: otherProviders)
+                        providerSection(title: "Other providers (paid or custom)", subtitle: "Available to select explicitly for any prompt. Nothing is routed automatically.", providers: otherProviders)
                     }
                 }
                 .padding(18)
@@ -84,10 +83,6 @@ struct ProviderKeysView: View {
             Text(savedAlertMessage)
         }
         .onAppear { revision += 1 }
-        .task {
-            _ = try? await FreeLLMCatalogStore.refreshIfNeeded()
-            revision += 1
-        }
     }
 
     private var header: some View {
@@ -126,9 +121,6 @@ struct ProviderKeysView: View {
                 .foregroundStyle(.secondary)
                 .fixedSize(horizontal: false, vertical: true)
             Spacer(minLength: 8)
-            Text(FreeLLMCatalogStore.currentVersion.map { "Free catalog \($0)" } ?? "Free catalog not synced yet")
-                .appFont(.caption2)
-                .foregroundStyle(.secondary)
         }
         .padding(.horizontal, 18)
         .padding(.vertical, 10)
@@ -160,8 +152,6 @@ struct ProviderKeysView: View {
             set: { drafts[raw] = $0 }
         )
         let fingerprint = storedFingerprint(for: provider)
-        let freeModelCount = FreeLLMCatalogStore.models(for: provider).count
-        let catalogBudget = FreeTierBudget.estimatedMonthlyTokens(for: provider)
         let status = statusByProvider[raw]
         return VStack(alignment: .leading, spacing: 4) {
             HStack(alignment: .center, spacing: 8) {
@@ -184,7 +174,7 @@ struct ProviderKeysView: View {
                                 .foregroundStyle(Color.accentColor)
                         }
                     }
-                    Text(rowSubtitle(provider: provider, hasStored: hasStored, fingerprint: fingerprint, freeModelCount: freeModelCount, catalogBudget: catalogBudget))
+                    Text(rowSubtitle(provider: provider, hasStored: hasStored, fingerprint: fingerprint))
                         .appFont(.caption2)
                         .foregroundStyle(.secondary)
                         .lineLimit(2)
@@ -226,7 +216,7 @@ struct ProviderKeysView: View {
         .background(Color.primary.opacity(0.028), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
     }
 
-    private func rowSubtitle(provider: AIProviderKind, hasStored: Bool, fingerprint: String?, freeModelCount: Int, catalogBudget: Int?) -> String {
+    private func rowSubtitle(provider: AIProviderKind, hasStored: Bool, fingerprint: String?) -> String {
         var parts: [String] = [provider.defaultBaseURL]
         if hasStored {
             parts.append("saved · ends in \(fingerprint ?? "••••")")
@@ -235,11 +225,8 @@ struct ProviderKeysView: View {
         } else {
             parts.append(provider.requiresKey ? "no key saved" : "key optional")
         }
-        if freeModelCount > 0 {
-            parts.append("\(freeModelCount) free model\(freeModelCount == 1 ? "" : "s") in FreeLLMAPI catalog")
-        }
-        if let catalogBudget, catalogBudget > 0 {
-            parts.append("~\(formatTokens(catalogBudget))/mo soft free budget")
+        if provider.supportsFreeTierFallback {
+            parts.append("free tier available")
         }
         return parts.joined(separator: " · ")
     }

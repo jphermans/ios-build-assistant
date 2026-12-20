@@ -160,11 +160,34 @@ struct ProjectAdapter {
         return migrated
     }
 
-    /// Classification used by Fast/Heavy routing for Edit with AI requests on
-    /// an already loaded project. Short localized tweaks can use the helper
-    /// model; multi-screen or architecture edits stay on the primary model.
-    static func editRoutingClassification(prompt: String, for project: AdaptableProject) -> HelperTaskRouting.EditClassification {
-        HelperTaskRouting.classifyEdit(prompt: prompt, fileCount: project.swiftFiles.count)
+    struct EditSizeClassification: Equatable {
+        let isSmall: Bool
+        let reason: String
+    }
+
+    /// Classifies an Edit with AI request as a small or major version bump.
+    /// This is metadata only — the prompt always goes to the user's chosen
+    /// provider and model; there is no routing.
+    static func editRoutingClassification(prompt: String, for project: AdaptableProject) -> EditSizeClassification {
+        let trimmed = prompt.trimmingCharacters(in: .whitespacesAndNewlines)
+        let lower = trimmed.lowercased()
+        let complexKeywords = [
+            "new screen", "new view", "new page", "new feature", "add a screen", "add a view", "add a page",
+            "navigation", "navigator", "database", "swiftdata", "core data", "coredata", "persistence",
+            "architect", "refactor", "rewrite", "restructure", "multi-file", "multiple screens", "multi screen",
+            "full app", "leaderboard", "authentication", "login", "networking", "backend", "viewmodel",
+            "state management", "add a tab", "tab bar", "onboarding", "api integration"
+        ]
+        if let hit = complexKeywords.first(where: { lower.contains($0) }) {
+            return EditSizeClassification(isSmall: false, reason: "request mentions '\(hit)' — major edit")
+        }
+        if trimmed.count <= 180 {
+            return EditSizeClassification(isSmall: true, reason: "short localized request (\(trimmed.count) characters)")
+        }
+        if project.swiftFiles.count <= 2 && trimmed.count <= 260 {
+            return EditSizeClassification(isSmall: true, reason: "targets at most two Swift files")
+        }
+        return EditSizeClassification(isSmall: false, reason: "long or broad request (\(trimmed.count) characters)")
     }
 
     /// Validates and writes the returned Swift files (complete files, not diffs)
