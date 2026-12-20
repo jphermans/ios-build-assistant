@@ -13,7 +13,7 @@ enum ExternalAgentTransport: String, Codable, CaseIterable, Identifiable {
         switch self {
         case .cliSubprocess: return "CLI subprocess"
         case .acpStdio: return "ACP (stdio JSON-RPC)"
-        case .httpEndpoint: return "HTTP / SSE endpoint"
+        case .httpEndpoint: return "HTTP / SSE agent (local server or remote VPS)"
         }
     }
 
@@ -29,14 +29,14 @@ enum ExternalAgentTransport: String, Codable, CaseIterable, Identifiable {
         switch self {
         case .cliSubprocess: return "Executable / command"
         case .acpStdio: return "ACP agent executable"
-        case .httpEndpoint: return "Chat completions URL"
+        case .httpEndpoint: return "Server / VPS chat completions URL"
         }
     }
 
     var argumentsLabel: String {
         switch self {
         case .cliSubprocess, .acpStdio: return "Arguments (one per line)"
-        case .httpEndpoint: return "Extra headers (Name: Value, one per line)"
+        case .httpEndpoint: return "Extra headers (Name: Value, one per line, e.g. for a remote VPS)"
         }
     }
 
@@ -126,10 +126,10 @@ struct ExternalAgent: Codable, Identifiable, Equatable, Hashable {
         }
         switch transport {
         case .httpEndpoint:
-            guard let url = URL(string: trimmedExecutableOrURL),
+            guard let url = URL(string: ExternalAgentStore.normalizedHTTPEndpoint(trimmedExecutableOrURL)),
                   let scheme = url.scheme?.lowercased(), ["http", "https"].contains(scheme),
                   let host = url.host(), !host.isEmpty else {
-                return "Enter a valid http(s) chat completions URL for \(trimmedName)."
+                return "Enter a valid http(s) server URL for \(trimmedName) (for example https://your-vps.example/v1/chat/completions)."
             }
             for header in arguments {
                 let parts = header.split(separator: ":", maxSplits: 1, omittingEmptySubsequences: false)
@@ -155,6 +155,8 @@ enum ExternalAgentStore {
     static let claudeCodeID = "claude-code-cli"
     static let acpID = "acp-opencode"
     static let agentZeroHermesID = "agent-zero-hermes-local"
+    static let remotePresetID = "remote-agent-vps"
+    static let remoteSeededKey = "externalAgents.seededRemoteBuiltIn.v1"
 
     static func tokenAccount(for id: String) -> String { "agent.\(id)" }
 
@@ -197,6 +199,42 @@ enum ExternalAgentStore {
         ]
     }
 
+    /// Remote server / VPS preset, seeded once separately so existing
+    /// installations receive it too (opt-in, disabled by default).
+    static var remoteBuiltInPreset: ExternalAgent {
+        ExternalAgent(
+            id: remotePresetID,
+            name: "Remote Agent (Server / VPS)",
+            transport: .httpEndpoint,
+            executableOrURL: "https://your-server.example/v1/chat/completions",
+            arguments: [],
+            modelOverride: nil,
+            workingDirMode: .isolatedTemp,
+            enabled: false,
+            builtIn: true
+        )
+    }
+
+    /// Accepts a base server URL, a /v1 base or a full chat completions URL.
+    /// For a remote VPS this lets users enter https://host:port or
+    /// https://host/v1 and have /v1/chat/completions filled in automatically.
+    static func normalizedHTTPEndpoint(_ raw: String) -> String {
+        let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty, var components = URLComponents(string: trimmed),
+              let scheme = components.scheme?.lowercased(), ["http", "https"].contains(scheme),
+              let host = components.host, !host.isEmpty else { return trimmed }
+        var path = components.path
+        while path.count > 1 && path.hasSuffix("/") { path.removeLast() }
+        let lower = path.lowercased()
+        if lower.isEmpty || lower == "/" {
+            path = "/v1/chat/completions"
+        } else if lower.hasSuffix("/v1") {
+            path += "/chat/completions"
+        }
+        components.path = path
+        return components.string ?? trimmed
+    }
+
     /// Seeds the built-in presets once (guarded by a settings-table flag).
     static func seedBuiltInsIfNeeded() {
         if SettingsDatabase.bool(forKey: seededBuiltInsKey, default: false) { return }
@@ -204,6 +242,12 @@ enum ExternalAgentStore {
             save(preset, notify: false)
         }
         SettingsDatabase.set(true, forKey: seededBuiltInsKey)
+        if !SettingsDatabase.bool(forKey: remoteSeededKey, default: false) {
+            if !SettingsDatabase.externalAgentExists(id: remotePresetID) {
+                save(remoteBuiltInPreset, notify: false)
+            }
+            SettingsDatabase.set(true, forKey: remoteSeededKey)
+        }
     }
 
     static func all() -> [ExternalAgent] {

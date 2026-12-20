@@ -38,7 +38,7 @@ enum ExternalAgentRunner {
             await emit("Using external agent \(agent.trimmedName) (ACP over stdio) · \(agent.endpointSummary)")
             return try await runACP(agent: agent, prompt: combined, workingDirectory: workingDirectory, token: ExternalAgentStore.token(for: agent), emit: emit)
         case .httpEndpoint:
-            await emit("Using external agent \(agent.trimmedName) (HTTP / SSE) · \(agent.trimmedExecutableOrURL) · model: \(agent.trimmedModelOverride.isEmpty ? "default" : agent.trimmedModelOverride)")
+            await emit("Using external agent \(agent.trimmedName) (HTTP / SSE) · \(ExternalAgentStore.normalizedHTTPEndpoint(agent.trimmedExecutableOrURL)) · model: \(agent.trimmedModelOverride.isEmpty ? "default" : agent.trimmedModelOverride)")
             return try await runHTTP(agent: agent, prompt: combined, token: ExternalAgentStore.token(for: agent), emit: emit)
         }
     }
@@ -614,7 +614,7 @@ enum ExternalAgentRunner {
     }
 
     private static func runHTTP(agent: ExternalAgent, prompt: String, token: String, emit: @escaping @Sendable (String) -> Void) async throws -> String {
-        guard let url = URL(string: agent.trimmedExecutableOrURL) else {
+        guard let url = URL(string: ExternalAgentStore.normalizedHTTPEndpoint(agent.trimmedExecutableOrURL)) else {
             throw AgentError.configuration("Enter a valid http(s) endpoint URL for \(agent.trimmedName).")
         }
         let model = httpModel(for: agent)
@@ -772,7 +772,7 @@ enum ExternalAgentRunner {
     }
 
     private static func testHTTP(agent: ExternalAgent) async throws -> String {
-        guard let url = URL(string: agent.trimmedExecutableOrURL) else {
+        guard let url = URL(string: ExternalAgentStore.normalizedHTTPEndpoint(agent.trimmedExecutableOrURL)) else {
             throw AgentError.configuration("Enter a valid http(s) endpoint URL.")
         }
         let token = ExternalAgentStore.token(for: agent)

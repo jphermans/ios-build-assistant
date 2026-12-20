@@ -67,6 +67,15 @@ That is macOS quarantine, not a corrupted app. After dragging **iOS Build Assist
 
 ---
 
+## 🆕 Version 0.43.0 — connect remote agents on a server or VPS
+
+- **Remote server / VPS built-in preset:** External Agents now seeds a fourth opt-in (disabled) preset **Remote Agent (Server / VPS)** — transport `http_endpoint`, URL `https://your-server.example/v1/chat/completions`, built-in, disabled — via its own one-time flag `externalAgents.seededRemoteBuiltIn.v1` so existing installations receive it without disturbing the original three presets or re-seeding deleted ones.
+- **Remote URL normalization:** HTTP/SSE agents accept a base server URL (`https://host` or `https://host:port`), a `/v1` base, or a full `/v1/chat/completions` URL; `ExternalAgentStore.normalizedHTTPEndpoint` fills in `/v1/chat/completions` when needed and is used by validation, Test Connection, the runner and Live agent output. This makes pointing at an Agent Zero/Hermes/custom OpenAI-compatible agent running on a VPS or server one field.
+- **Remote auth/headers:** optional bearer/API token continues to live only in the SQLite `tokens` table under `agent.<id>` and is sent as `Authorization: Bearer <token>`; additional headers (e.g. `X-API-Key: …`) go one per line as `Name: Value` in the arguments field. The UI masks tokens to the last 4 characters; no files are written outside `settings.sqlite3`.
+- **UI/Help guidance:** External Agents tab labels the HTTP transport as “HTTP / SSE agent (local server or remote VPS)”, shows remote URL placeholders and explains base-URL normalization, custom headers, tokens, and using an SSH local port forward (`ssh -L 50001:127.0.0.1:50001 user@vps`) for an agent that only listens on the VPS loopback. The Help topic “External Agents (bring another agent)” now includes a remote server/VPS connection section with step-by-step instructions and troubleshooting (HTTPS, 401/403 token, Test Connection, SSH tunnel).
+- **Tests:** seeding of the remote preset + one-time flags (4 built-ins disabled), normalization of base / `/v1` / full URL, and all previous external agent CRUD/token/CLI/ACP/cancellation tests pass; smoke, new_project, version guard 0.43.0 (71) and privacy OCR pass.
+- Apple Silicon (arm64), 0.43.0 build 71.
+
 ## 🆕 Version 0.42.0 — External Agents: local CLI / ACP agents and local/remote HTTP agents
 
 - **New External Agents settings tab** (`App/ExternalAgentsSettingsView.swift`): create, edit, duplicate, toggle, test (Test Connection) and delete connection profiles stored directly in a dedicated `external_agents` table in `settings.sqlite3` (id, name, transport, executable_or_url, arguments_json, model_override, working_dir_mode, enabled, built_in, updated_at). Three opt-in disabled built-in presets are seeded once via settings flag `externalAgents.seededBuiltIns.v1`: Claude Code (CLI) (`claude -p --output-format text`), Agent Client Protocol (ACP) (`opencode acp`), and Agent Zero / Hermes (Local HTTP) (`http://127.0.0.1:50001/v1/chat/completions`). Optional tokens/API keys live only in the existing `tokens` table under account `agent.<id>`; the UI masks them to the last 4 characters and never stores them in the profile row, drafts, autosave, project files or logs. No JSON/plist/auth files are created in Application Support.
@@ -575,7 +584,7 @@ The built app is at `.build/Build/Products/Release/iOS Build Assistant.app`. You
 The script regenerates the project, builds an Apple Silicon (arm64) Release app (`ARCHS=arm64`, verified arm64-only with `lipo`), verifies the ad-hoc signature, stages the app with an Applications symlink and volume icon, and creates and verifies:
 
 ```text
-dist/iOS-Build-Assistant-0.42.0.dmg
+dist/iOS-Build-Assistant-0.43.0.dmg
 ```
 
 ### Build an Intel (x86_64) or universal version

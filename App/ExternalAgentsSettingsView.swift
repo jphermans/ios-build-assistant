@@ -48,7 +48,7 @@ import SwiftUI
     private var agentsPanel: some View {
         panel("External agents", icon: "terminal.fill") {
             VStack(alignment: .leading, spacing: 11) {
-                Text("Connect local CLI/ACP agents (Claude Code, OpenCode, Gemini CLI, Aider…) or local/remote OpenAI-compatible HTTP agents (Agent Zero, Hermes, custom endpoints). Enabled agents appear in the “Provider & model for this prompt” picker in Create with AI, Edit with AI and Fix with AI; the exact selected provider or agent is used with no automatic failover. Profiles are stored only in the external_agents table of settings.sqlite3; API/bearer tokens are stored only in the tokens table as agent.<id> and shown masked (last 4 characters).")
+                Text("Connect local CLI/ACP agents (Claude Code, OpenCode, Gemini CLI, Aider…), local HTTP agents (Agent Zero, Hermes) or remote agents on a server or VPS (OpenAI-compatible HTTPS endpoint with optional bearer token and custom headers). Enabled agents appear in the “Provider & model for this prompt” picker in Create with AI, Edit with AI and Fix with AI; the exact selected provider or agent is used with no automatic failover. Profiles are stored only in the external_agents table of settings.sqlite3; API/bearer tokens are stored only in the tokens table as agent.<id> and shown masked (last 4 characters).")
                     .appFont(.caption)
                     .foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
@@ -167,7 +167,7 @@ import SwiftUI
                     }
                     .labelsHidden()
                     fieldLabel(agent.transport.endpointLabel)
-                    TextField(agent.transport == .httpEndpoint ? "http://127.0.0.1:50001/v1/chat/completions" : "claude", text: binding.executableOrURL)
+                    TextField(agent.transport == .httpEndpoint ? "https://your-server.example/v1/chat/completions" : "claude", text: binding.executableOrURL)
                         .textFieldStyle(.roundedBorder)
                         .font(.system(size: 11 * appFontScale, design: .monospaced))
                     fieldLabel(agent.transport.argumentsLabel)
@@ -202,7 +202,7 @@ import SwiftUI
                         Text("Model override is passed as --model plus IOSBA_AGENT_MODEL; a saved agent.<id> token is injected as environment variable IOSBA_AGENT_TOKEN (never in logs or arguments).")
                             .appFont(.caption2).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
                     } else if agent.transport == .httpEndpoint {
-                        Text("Headers use Name: Value lines. A saved token is sent as Authorization: Bearer <token>.")
+                        Text("Remote server or VPS: enter the full https://host/v1/chat/completions URL — or just https://host or https://host/v1 and /v1/chat/completions is filled in. Arguments are extra HTTP headers as Name: Value lines; a saved token is sent as Authorization: Bearer <token>. For a server behind SSH, forward its port first (for example ssh -L 50001:127.0.0.1:50001 user@vps) and use the local URL.")
                             .appFont(.caption2).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
                     }
                     fieldLabel("Token / API key (optional)")
@@ -324,7 +324,7 @@ import SwiftUI
     private var addPanel: some View {
         panel("Add external agent", icon: "plus.circle") {
             VStack(alignment: .leading, spacing: 10) {
-                Text("Add a local CLI subprocess (Claude Code, Gemini CLI, Aider…), an ACP stdio agent (OpenCode ACP) or an OpenAI-compatible HTTP endpoint (Agent Zero, Hermes, custom server).")
+                Text("Add a local CLI subprocess (Claude Code, Gemini CLI, Aider…), an ACP stdio agent (OpenCode ACP), a local HTTP agent (Agent Zero, Hermes) or a remote server / VPS agent at any OpenAI-compatible https:// endpoint. For a remote server, choose Transport “HTTP / SSE agent (local server or remote VPS)”, enter https://your-vps.example/v1/chat/completions (base URLs are normalized), optional headers and the API/bearer token.")
                     .appFont(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
                 if addingAgent {
                     fieldLabel("Name")
@@ -337,7 +337,7 @@ import SwiftUI
                     }
                     .labelsHidden()
                     fieldLabel(newTransport.endpointLabel)
-                    TextField(newTransport == .httpEndpoint ? "http://127.0.0.1:50001/v1/chat/completions" : (newTransport == .acpStdio ? "opencode" : "claude"), text: $newExecutable)
+                    TextField(newTransport == .httpEndpoint ? "https://your-server.example/v1/chat/completions" : (newTransport == .acpStdio ? "opencode" : "claude"), text: $newExecutable)
                         .textFieldStyle(.roundedBorder)
                         .font(.system(size: 11 * appFontScale, design: .monospaced))
                     fieldLabel(newTransport.argumentsLabel)
@@ -390,7 +390,7 @@ import SwiftUI
             VStack(alignment: .leading, spacing: 6) {
                 bullet("CLI subprocess: the saved executable and arguments run via Process; the combined prompt (system contract, active Skills instructions, selected permissions and ===FILE: path=== output format) is written to stdin. Output streams to Live agent output and Stop cancels/terminates the process.")
                 bullet("ACP (stdio): JSON-RPC 2.0 initialize → session/new → session/prompt over stdin/stdout; streamed session/update chunks appear in Live agent output.")
-                bullet("HTTP / SSE: OpenAI-compatible /chat/completions request with stream:true; SSE deltas are accumulated and streamed to Live agent output. The optional token is sent as Authorization: Bearer <token>.")
+                bullet("HTTP / SSE (local or remote VPS): OpenAI-compatible /chat/completions request with stream:true; base URLs are normalized to /v1/chat/completions. SSE deltas are accumulated and streamed to Live agent output. The optional token is sent as Authorization: Bearer <token>; custom headers go in the arguments field. Remote calls use the app's normal HTTPS URLSession (use https:// for internet servers).")
                 bullet("Responses go through the same validation as built-in providers: ===FILE: path=== blocks are parsed, swiftc -parse is run with one correction turn on syntax errors, files are written, XcodeGen regenerates the project and project files are synced into settings.sqlite3 (projects / project_files).")
                 bullet("Only enabled external agents appear in the “Provider & model for this prompt” picker. Profiles/endpoints are stored in the external_agents table; tokens only in the tokens table under agent.<id>.")
             }

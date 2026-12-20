@@ -523,23 +523,27 @@ func runTests() async {
     let appSupportBefore = Set((appSupportFolder.flatMap { try? fm.contentsOfDirectory(atPath: $0.path) }) ?? [])
     ExternalAgentStore.seedBuiltInsIfNeeded()
     let seededAgents = ExternalAgentStore.all()
-    check(seededAgents.count == 3 && seededAgents.allSatisfy { $0.builtIn && !$0.enabled }, "three opt-in built-in external agent presets are seeded into external_agents disabled")
+    check(seededAgents.count == 4 && seededAgents.allSatisfy { $0.builtIn && !$0.enabled }, "the built-in external agent presets (including remote server/VPS) are seeded into external_agents disabled")
     check(seededAgents.contains { $0.name == "Claude Code (CLI)" && $0.transport == .cliSubprocess && $0.executableOrURL == "claude" && $0.arguments == ["-p", "--output-format", "text"] }, "Claude Code built-in preset stores claude with -p --output-format text")
     check(seededAgents.contains { $0.name == "Agent Client Protocol (ACP)" && $0.transport == .acpStdio && $0.executableOrURL == "opencode" && $0.arguments == ["acp"] }, "ACP built-in preset stores opencode acp over acp_stdio")
     check(seededAgents.contains { $0.name == "Agent Zero / Hermes (Local HTTP)" && $0.transport == .httpEndpoint && $0.executableOrURL == "http://127.0.0.1:50001/v1/chat/completions" }, "Agent Zero / Hermes built-in preset stores the local HTTP chat completions endpoint")
-    check(SettingsDatabase.bool(forKey: ExternalAgentStore.seededBuiltInsKey, default: false) && SettingsDatabase.externalAgentCount() == 3, "built-in seeding is recorded once in the settings table flag")
+    check(seededAgents.contains { $0.id == ExternalAgentStore.remotePresetID && $0.name == "Remote Agent (Server / VPS)" && $0.transport == .httpEndpoint && $0.executableOrURL.hasPrefix("https://") && !$0.enabled && $0.builtIn }, "Remote Agent (Server / VPS) built-in preset is seeded disabled with an https endpoint")
+    check(SettingsDatabase.bool(forKey: ExternalAgentStore.seededBuiltInsKey, default: false) && SettingsDatabase.bool(forKey: ExternalAgentStore.remoteSeededKey, default: false) && SettingsDatabase.externalAgentCount() == 4, "built-in and remote preset seeding are recorded once in the settings table flags")
+    check(ExternalAgentStore.normalizedHTTPEndpoint("https://vps.example.com") == "https://vps.example.com/v1/chat/completions", "remote base URL is normalized to /v1/chat/completions")
+    check(ExternalAgentStore.normalizedHTTPEndpoint("https://vps.example.com:8443/v1/") == "https://vps.example.com:8443/v1/chat/completions", "remote /v1 base URL is normalized to /v1/chat/completions")
+    check(ExternalAgentStore.normalizedHTTPEndpoint("https://vps.example.com/v1/chat/completions") == "https://vps.example.com/v1/chat/completions", "full remote chat completions URL is kept unchanged")
     ExternalAgentStore.seedBuiltInsIfNeeded()
-    check(SettingsDatabase.externalAgentCount() == 3, "seeding again does not duplicate built-in external agents")
+    check(SettingsDatabase.externalAgentCount() == 4, "seeding again does not duplicate built-in or remote external agents")
 
     var customAgent = ExternalAgentStore.makeCustom(name: "CLI Test Agent", transport: .cliSubprocess, executableOrURL: "/tmp/mock-cli", arguments: ["--flag", "value"], modelOverride: "test-model", workingDirMode: .isolatedTemp, enabled: true)!
-    check(ExternalAgentStore.save(customAgent) && SettingsDatabase.externalAgentCount() == 4, "external agent profile is inserted into the external_agents SQLite table")
+    check(ExternalAgentStore.save(customAgent) && SettingsDatabase.externalAgentCount() == 5, "external agent profile is inserted into the external_agents SQLite table")
     var loadedAgent = ExternalAgentStore.agent(id: customAgent.id)!
     check(loadedAgent.name == "CLI Test Agent" && loadedAgent.transport == .cliSubprocess && loadedAgent.arguments == ["--flag", "value"] && loadedAgent.modelOverride == "test-model" && loadedAgent.enabled, "external agent profile round-trips arguments, transport, model and enabled state from SQLite")
     loadedAgent.enabled = false
     check(ExternalAgentStore.save(loadedAgent) && ExternalAgentStore.agent(id: customAgent.id)?.enabled == false, "external agent toggle updates the SQLite row")
     let duplicatedAgent = ExternalAgentStore.duplicate(loadedAgent)
-    check(duplicatedAgent.id != loadedAgent.id && duplicatedAgent.name == "CLI Test Agent Copy" && !duplicatedAgent.enabled && !duplicatedAgent.builtIn && SettingsDatabase.externalAgentCount() == 5, "duplicating an external agent creates a disabled custom copy row")
-    check(ExternalAgentStore.delete(id: duplicatedAgent.id) && SettingsDatabase.externalAgentCount() == 4 && ExternalAgentStore.agent(id: duplicatedAgent.id) == nil, "deleting an external agent removes its external_agents row")
+    check(duplicatedAgent.id != loadedAgent.id && duplicatedAgent.name == "CLI Test Agent Copy" && !duplicatedAgent.enabled && !duplicatedAgent.builtIn && SettingsDatabase.externalAgentCount() == 6, "duplicating an external agent creates a disabled custom copy row")
+    check(ExternalAgentStore.delete(id: duplicatedAgent.id) && SettingsDatabase.externalAgentCount() == 5 && ExternalAgentStore.agent(id: duplicatedAgent.id) == nil, "deleting an external agent removes its external_agents row")
     check(ExternalAgentStore.delete(id: "../../etc/passwd"), "deleting a nonexistent external agent id is handled safely")
 
     // Tokens belong only to the tokens table under agent.<id>, never the profile row.
