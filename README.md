@@ -67,6 +67,21 @@ That is macOS quarantine, not a corrupted app. After dragging **iOS Build Assist
 
 ---
 
+## 🆕 Version 0.42.0 — External Agents: local CLI / ACP agents and local/remote HTTP agents
+
+- **New External Agents settings tab** (`App/ExternalAgentsSettingsView.swift`): create, edit, duplicate, toggle, test (Test Connection) and delete connection profiles stored directly in a dedicated `external_agents` table in `settings.sqlite3` (id, name, transport, executable_or_url, arguments_json, model_override, working_dir_mode, enabled, built_in, updated_at). Three opt-in disabled built-in presets are seeded once via settings flag `externalAgents.seededBuiltIns.v1`: Claude Code (CLI) (`claude -p --output-format text`), Agent Client Protocol (ACP) (`opencode acp`), and Agent Zero / Hermes (Local HTTP) (`http://127.0.0.1:50001/v1/chat/completions`). Optional tokens/API keys live only in the existing `tokens` table under account `agent.<id>`; the UI masks them to the last 4 characters and never stores them in the profile row, drafts, autosave, project files or logs. No JSON/plist/auth files are created in Application Support.
+- **Runner (`App/ExternalAgentRunner.swift`)**:
+  - `cli_subprocess`: Foundation.Process with saved executable/arguments, optional token injected via environment variable `IOSBA_AGENT_TOKEN` (model via `IOSBA_AGENT_MODEL`, plus `--model` when no model flag exists), combined prompt (system contract, SkillsStore instructions, AppPermissions requirements, ===FILE=== output format and user request) on stdin, streamed output to Live agent output, clean termination + SIGKILL fallback on cancellation (Stop).
+  - `acp_stdio`: lightweight JSON-RPC 2.0 over stdin/stdout (`initialize`, `session/new`, `session/prompt`), streamed `session/update` chunks/tool calls to Live agent output, auto-declines unsupported server requests, cancellation terminates the process.
+  - `http_endpoint`: OpenAI-compatible POST `/chat/completions` with `stream: true`, optional `Authorization: Bearer <token>`, custom `Name: Value` headers from arguments, SSE delta parsing/streaming (non-stream JSON also accepted), 401/403 token guidance.
+  - Test Connection for each transport (executable + `--version`, ACP initialize, tiny non-streaming HTTP completion).
+- **Per-prompt selection, no failover:** enabled external agents are included in the “Provider & model for this prompt” picker (`PromptAgentChoice` / `PromptAgentCatalog` in `App/AIProfiles.swift`) across Create with AI, Edit with AI and Fix with AI. Selecting an external agent uses exactly that agent and model override; no automatic routing/failover/tier switch. Live logs show the selected agent, transport, endpoint and model.
+- **Unified validation + SQLite sync:** external agent responses go through the same `===FILE: path===` parsing, path/Swift validation and `swiftc -parse` check with one correction turn on failures; files are written, XcodeGen regenerates the project, and project files sync to `projects`/`project_files` in `settings.sqlite3` (new project saveProject, Edit with AI syncProject, Fix with AI syncProject).
+- **Drafts/autosave:** `.iosproject` drafts and `DraftAutosaveStore` (`project.autosave.v1`) store only non-secret `ExternalAgentSnapshot` metadata (id, name, transport, executable/URL, arguments, model override, working dir) for the selected agent — never `agent.<id>` tokens.
+- **CLI + tests:** `--print-agents` lists saved external agents from SQLite (id, enabled/disabled, built-in/custom, transport, endpoint/command, masked token status, model). Unit tests cover external_agents CRUD/seeding, `agent.<id>` token isolation/masking, no extra Application Support files, prompt choice inclusion, mock CLI execution (stdin/system contract/token env/model arg), mock ACP initialize/session/new/session/prompt + Test Connection, and task cancellation (CancellationError).
+- **Help:** new “External Agents (bring another agent)” topic explains step by step how to connect CLI/ACP/HTTP agents, where tokens live, how to enable and pick an agent per prompt, how validation/SQLite sync works, and troubleshooting.
+- Apple Silicon (arm64), 0.42.0 build 70.
+
 ## 🆕 Version 0.41.2 — Codex model list fixed (real OpenAI Codex models, client_version required)
 
 - **Fixed “Could not load Codex models (400): Field required client_version”:** the Codex `/backend-api/codex/models` request now always sends `client_version` — the installed codex CLI version (0.171.0 here) with a 1.0.0 fallback matching a0lite — like Agent Zero's fetch_model_catalog. Live verify with the signed-in ChatGPT account returned 13 real OpenAI Codex subscription models: codex-auto-review, gpt-5.6-luna/sol/terra, gpt-6-astra/luna/sol, gpt-6.1-sol/terra, gpt-6.2-astra/sol, gpt-6.3-astra, gpt-reserve — no third-party models.
@@ -560,7 +575,7 @@ The built app is at `.build/Build/Products/Release/iOS Build Assistant.app`. You
 The script regenerates the project, builds an Apple Silicon (arm64) Release app (`ARCHS=arm64`, verified arm64-only with `lipo`), verifies the ad-hoc signature, stages the app with an Applications symlink and volume icon, and creates and verifies:
 
 ```text
-dist/iOS-Build-Assistant-0.41.2.dmg
+dist/iOS-Build-Assistant-0.42.0.dmg
 ```
 
 ### Build an Intel (x86_64) or universal version
@@ -729,6 +744,9 @@ App/
   ProjectPickerSheet.swift database-backed Open Project picker with delete and Import from Disk
   ProjectContextCache.swift project-context.md digest cache, compact source selection, NEED_FILES parsing
   CodexCLI.swift Codex CLI detection/status + read-only codex exec runner (Codex CLI local provider)
+  ExternalAgents.swift External Agent profiles (CLI/ACP/HTTP), external_agents SQLite CRUD, built-in seeding and agent.<id> token helpers
+  ExternalAgentRunner.swift CLI subprocess, ACP JSON-RPC stdio and HTTP/SSE runner + Test Connection
+  ExternalAgentsSettingsView.swift Settings → External Agents tab (create/edit/duplicate/toggle/test/delete)
   CodexOAuth.swift Agent Zero-style ChatGPT subscription device-code OAuth, token refresh, Codex Responses API client, model list and 5h/weekly usage parser
   PermissionPickerView.swift checkbox grid for selecting permissions to implement; persisted in SQLite
   TierSwitchSheet.swift dropdown sheet asking which tier to switch to when a free tier runs out

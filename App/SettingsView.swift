@@ -10,6 +10,7 @@ enum SettingsTab: String, CaseIterable, Identifiable {
     case ai = "AI"
     case mcp = "MCP"
     case skills = "Skills"
+    case externalAgents = "External Agents"
 
     var id: String { rawValue }
 }
@@ -120,8 +121,10 @@ enum SettingsTab: String, CaseIterable, Identifiable {
                         aiProfilesCard
                     } else if selectedTab == .mcp {
                         MCPSettingsView()
-                    } else {
+                    } else if selectedTab == .skills {
                         SkillsSettingsView()
+                    } else {
+                        ExternalAgentsSettingsView()
                     }
                 }
                 .padding(18)
@@ -200,6 +203,7 @@ enum SettingsTab: String, CaseIterable, Identifiable {
         case .ai: return "AI Settings"
         case .mcp: return "MCP Servers"
         case .skills: return "Agent Skills"
+        case .externalAgents: return "External Agents"
         }
     }
 
@@ -209,6 +213,7 @@ enum SettingsTab: String, CaseIterable, Identifiable {
         case .ai: return "Fill in any provider and model, save the choice, and pick it for each prompt. No automatic routing."
         case .mcp: return "Model Context Protocol servers that supply current docs to the coding agent."
         case .skills: return "Reusable SKILL.md instructions injected into the coding agent during Create with AI."
+        case .externalAgents: return "Local CLI/ACP agents and HTTP endpoints you can select per prompt alongside provider/model profiles."
         }
     }
 
@@ -218,6 +223,7 @@ enum SettingsTab: String, CaseIterable, Identifiable {
         case .ai: return "BYOK"
         case .mcp: return "MCP"
         case .skills: return "Skills"
+        case .externalAgents: return "Agents"
         }
     }
 
@@ -227,6 +233,7 @@ enum SettingsTab: String, CaseIterable, Identifiable {
         case .ai: return "key.fill"
         case .mcp: return "puzzlepiece.extension.fill"
         case .skills: return "book.closed.fill"
+        case .externalAgents: return "terminal.fill"
         }
     }
 
@@ -236,6 +243,7 @@ enum SettingsTab: String, CaseIterable, Identifiable {
         case .ai: return "Save stores this provider/model choice and key; each prompt can pick any saved choice."
         case .mcp: return "Tokens are stored in the protected file; server switches save immediately."
         case .skills: return "SKILL.md files are saved immediately; toggles apply to the next generation."
+        case .externalAgents: return "Profiles live in the external_agents table; tokens stay masked under agent.<id>."
         }
     }
 
@@ -248,7 +256,7 @@ enum SettingsTab: String, CaseIterable, Identifiable {
             }
             .pickerStyle(.segmented)
             .labelsHidden()
-            .frame(width: 380)
+            .frame(width: 480)
             .accessibilityLabel("Settings area")
             Spacer(minLength: 8)
             Text(tabHint)
@@ -1242,7 +1250,7 @@ enum SettingsTab: String, CaseIterable, Identifiable {
                     .lineLimit(2)
                     .help(status.message)
             } else {
-                Image(systemName: selectedTab == .app || selectedTab == .skills ? "checkmark.circle" : "lock.shield").foregroundStyle(.secondary)
+                Image(systemName: selectedTab == .app || selectedTab == .skills || selectedTab == .externalAgents ? "checkmark.circle" : "lock.shield").foregroundStyle(.secondary)
                 Text(footerHint).appFont(.callout).foregroundStyle(.secondary)
             }
         }
@@ -1254,6 +1262,7 @@ enum SettingsTab: String, CaseIterable, Identifiable {
         case .skills: return "Skills are saved immediately and injected into Create with AI."
         case .ai: return "Save stores this provider/model choice and key; each prompt can pick any saved choice."
         case .mcp: return "Tokens stay in a protected file."
+        case .externalAgents: return "Profiles are saved in settings.sqlite3; tokens are protected and masked."
         }
     }
 

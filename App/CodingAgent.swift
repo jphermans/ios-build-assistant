@@ -149,6 +149,7 @@ enum CodingAgent {
         repairContext: ProjectRepairContext? = nil,
         tierSwitchPrompt: (@MainActor (TierSwitchPrompt) async -> AIProfile?)? = nil,
         selectedPermissions: [AppPermission] = [],
+        externalAgent: ExternalAgent? = nil,
         onOutput: (@MainActor (String) -> Void)? = nil
     ) async throws -> [AgentFile] {
         ScreenAwake.begin(reason: "iOS Build Assistant is creating or editing an iOS app")
@@ -169,8 +170,13 @@ enum CodingAgent {
                 : "Describe the change you want in a few words (or add a description after any /skill-name or @mcp:server-id).")
         }
         let appName = adaptContext?.appName ?? request.name
-        await onOutput?("Provider: \(settings.provider.rawValue) · model: \(settings.trimmedModel)")
-        await onOutput?("Endpoint: \(settings.trimmedBaseURL)")
+        if let externalAgent {
+            await onOutput?("Provider: External Agent · \(externalAgent.trimmedName) · \(externalAgent.transport.displayName) · model: \(externalAgent.trimmedModelOverride.isEmpty ? "default" : externalAgent.trimmedModelOverride)")
+            await onOutput?("Endpoint: \(externalAgent.endpointSummary)")
+        } else {
+            await onOutput?("Provider: \(settings.provider.rawValue) · model: \(settings.trimmedModel)")
+            await onOutput?("Endpoint: \(settings.trimmedBaseURL)")
+        }
         await onOutput?("Display sleep is blocked while the AI works (screen stays awake).")
         if let repair = repairContext, adaptContext != nil {
             await onOutput?("Task: fix \(repair.errorCount) Swift compiler error\(repair.errorCount == 1 ? "" : "s") in \(appName) — requesting only corrected complete Swift files…")
@@ -262,7 +268,8 @@ enum CodingAgent {
         for turn in 0..<2 {
             try Task.checkCancellation()
             if turn > 0 {
-                await onOutput?("Retrying with a correction prompt (attempt 2 of 2) using \(activeSettings.provider.rawValue) · \(activeSettings.trimmedModel)…")
+                let retryLabel = externalAgent.map { "\($0.trimmedName) (\($0.transport.displayName))" } ?? "\(activeSettings.provider.rawValue) · \(activeSettings.trimmedModel)"
+                await onOutput?("Retrying with a correction prompt (attempt 2 of 2) using \(retryLabel)…")
             }
             let started = Date()
             var rawResult: String?
@@ -270,8 +277,16 @@ enum CodingAgent {
                 try Task.checkCancellation()
                 do {
                     let activeBefore = TierSwitchPolicy.profile(for: activeSettings)
-                    let slowEligible = adaptContext != nil && activeBefore.isFreeTierModel && !slowFreeTierPrompted
-                    if activeSettings.provider == .codex {
+                    let slowEligible = externalAgent == nil && adaptContext != nil && activeBefore.isFreeTierModel && !slowFreeTierPrompted
+                    if let externalAgent {
+                        rawResult = try await ExternalAgentRunner.complete(
+                            agent: externalAgent,
+                            prompt: userMessage.content,
+                            systemPrompt: systemMessage.content,
+                            workingDirectory: adaptContext?.projectFolder,
+                            onOutput: onOutput
+                        )
+                    } else if activeSettings.provider == .codex {
                         let transcript = messages.map { message in
                             "[\(message.role.rawValue.uppercased())]\n\(message.content)"
                         }.joined(separator: "\n\n")
@@ -333,7 +348,7 @@ enum CodingAgent {
                         throw CancellationError()
                     }
                     let activeProfile = TierSwitchPolicy.profile(for: activeSettings)
-                    if activeProfile.isFreeTierModel, TierSwitchPolicy.isTokenExhaustion(error) {
+                    if externalAgent == nil, activeProfile.isFreeTierModel, TierSwitchPolicy.isTokenExhaustion(error) {
                         let options = TierSwitchPolicy.switchOptions(current: activeSettings, attempted: attemptedTiers)
                         if let tierSwitchPrompt, !options.isEmpty {
                             await onOutput?("Free tier \(activeProfile.displayName) ran out of tokens — asking which tier to switch to…")
@@ -439,6 +454,7 @@ enum CodingAgent {
         memoryNotes: String = "",
         projectMemory: [AgentMemoryEntry] = [],
         tierSwitchPrompt: (@MainActor (TierSwitchPrompt) async -> AIProfile?)? = nil,
+        externalAgent: ExternalAgent? = nil,
         onOutput: (@MainActor (String) -> Void)? = nil
     ) async throws -> [AgentFile] {
         guard !errors.isEmpty else {
@@ -470,6 +486,7 @@ enum CodingAgent {
             adaptContext: adaptContext,
             repairContext: repair,
             tierSwitchPrompt: tierSwitchPrompt,
+            externalAgent: externalAgent,
             onOutput: onOutput
         )
     }

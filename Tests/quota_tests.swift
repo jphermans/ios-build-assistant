@@ -517,6 +517,156 @@ func runTests() async {
     iconStore.deleteAll()
     check(SettingsDatabase.savedIconCount() == 0, "deleteAll clears saved icons from SQLite")
 
+    // MARK: External Agents (external_agents SQLite table, agent.<id> tokens, runner CLI/ACP, cancellation)
+    SettingsDatabase.resetAll()
+    let appSupportFolder = fm.urls(for: .applicationSupportDirectory, in: .userDomainMask).first?.appendingPathComponent("iOS Build Assistant", isDirectory: true)
+    let appSupportBefore = Set((appSupportFolder.flatMap { try? fm.contentsOfDirectory(atPath: $0.path) }) ?? [])
+    ExternalAgentStore.seedBuiltInsIfNeeded()
+    let seededAgents = ExternalAgentStore.all()
+    check(seededAgents.count == 3 && seededAgents.allSatisfy { $0.builtIn && !$0.enabled }, "three opt-in built-in external agent presets are seeded into external_agents disabled")
+    check(seededAgents.contains { $0.name == "Claude Code (CLI)" && $0.transport == .cliSubprocess && $0.executableOrURL == "claude" && $0.arguments == ["-p", "--output-format", "text"] }, "Claude Code built-in preset stores claude with -p --output-format text")
+    check(seededAgents.contains { $0.name == "Agent Client Protocol (ACP)" && $0.transport == .acpStdio && $0.executableOrURL == "opencode" && $0.arguments == ["acp"] }, "ACP built-in preset stores opencode acp over acp_stdio")
+    check(seededAgents.contains { $0.name == "Agent Zero / Hermes (Local HTTP)" && $0.transport == .httpEndpoint && $0.executableOrURL == "http://127.0.0.1:50001/v1/chat/completions" }, "Agent Zero / Hermes built-in preset stores the local HTTP chat completions endpoint")
+    check(SettingsDatabase.bool(forKey: ExternalAgentStore.seededBuiltInsKey, default: false) && SettingsDatabase.externalAgentCount() == 3, "built-in seeding is recorded once in the settings table flag")
+    ExternalAgentStore.seedBuiltInsIfNeeded()
+    check(SettingsDatabase.externalAgentCount() == 3, "seeding again does not duplicate built-in external agents")
+
+    var customAgent = ExternalAgentStore.makeCustom(name: "CLI Test Agent", transport: .cliSubprocess, executableOrURL: "/tmp/mock-cli", arguments: ["--flag", "value"], modelOverride: "test-model", workingDirMode: .isolatedTemp, enabled: true)!
+    check(ExternalAgentStore.save(customAgent) && SettingsDatabase.externalAgentCount() == 4, "external agent profile is inserted into the external_agents SQLite table")
+    var loadedAgent = ExternalAgentStore.agent(id: customAgent.id)!
+    check(loadedAgent.name == "CLI Test Agent" && loadedAgent.transport == .cliSubprocess && loadedAgent.arguments == ["--flag", "value"] && loadedAgent.modelOverride == "test-model" && loadedAgent.enabled, "external agent profile round-trips arguments, transport, model and enabled state from SQLite")
+    loadedAgent.enabled = false
+    check(ExternalAgentStore.save(loadedAgent) && ExternalAgentStore.agent(id: customAgent.id)?.enabled == false, "external agent toggle updates the SQLite row")
+    let duplicatedAgent = ExternalAgentStore.duplicate(loadedAgent)
+    check(duplicatedAgent.id != loadedAgent.id && duplicatedAgent.name == "CLI Test Agent Copy" && !duplicatedAgent.enabled && !duplicatedAgent.builtIn && SettingsDatabase.externalAgentCount() == 5, "duplicating an external agent creates a disabled custom copy row")
+    check(ExternalAgentStore.delete(id: duplicatedAgent.id) && SettingsDatabase.externalAgentCount() == 4 && ExternalAgentStore.agent(id: duplicatedAgent.id) == nil, "deleting an external agent removes its external_agents row")
+    check(ExternalAgentStore.delete(id: "../../etc/passwd"), "deleting a nonexistent external agent id is handled safely")
+
+    // Tokens belong only to the tokens table under agent.<id>, never the profile row.
+    check(ExternalAgentStore.saveToken("synthetic-agent-token-1234", for: loadedAgent), "external agent token is saved in the protected SQLite tokens table")
+    check(SettingsDatabase.token(account: "agent.\(loadedAgent.id)") == "synthetic-agent-token-1234" && AITokenStore.read(account: "agent.\(loadedAgent.id)") == "synthetic-agent-token-1234", "agent.<id> token is isolated in the tokens table")
+    let masked = ExternalAgentStore.maskedToken(for: loadedAgent) ?? ""
+    check(masked == "•••• 1234" && !masked.contains("synthetic") && !ExternalAgentStore.tokenStatus(for: loadedAgent).contains("synthetic-agent-token"), "external agent token is masked to the last 4 characters")
+    let row = SettingsDatabase.externalAgent(id: loadedAgent.id)!
+    let rowText = [row.name, row.executableOrURL, row.argumentsJSON, row.modelOverride ?? "", row.transport, row.workingDirMode].joined(separator: "|")
+    check(!rowText.contains("synthetic-agent-token-1234"), "external agent token never appears in the external_agents table row")
+
+    // Enabled external agents appear in the per-prompt choice catalog; disabled ones do not.
+    loadedAgent.enabled = true
+    _ = ExternalAgentStore.save(loadedAgent)
+    let agentChoices = PromptAgentCatalog.choices(from: [], externalAgents: ExternalAgentStore.enabledAgents())
+    check(agentChoices.contains { $0.id == "agent:\(loadedAgent.id)" && $0.displayName.contains("External · CLI Test Agent") && $0.externalAgent?.modelOverride == "test-model" }, "enabled external agents are included in the prompt provider/model picker choices")
+    loadedAgent.enabled = false
+    _ = ExternalAgentStore.save(loadedAgent)
+    let disabledChoices = PromptAgentCatalog.choices(from: [], externalAgents: ExternalAgentStore.enabledAgents())
+    check(!disabledChoices.contains { $0.id == "agent:\(loadedAgent.id)" }, "disabled external agents are hidden from the prompt picker choices")
+    loadedAgent.enabled = true
+    _ = ExternalAgentStore.save(loadedAgent)
+
+    // No extra config/auth files in Application Support from external agent profiles or tokens.
+    let appSupportAfter = Set((appSupportFolder.flatMap { try? fm.contentsOfDirectory(atPath: $0.path) }) ?? [])
+    let extraSupportFiles = appSupportAfter.subtracting(appSupportBefore).filter { lower in
+        let l = lower.lowercased()
+        return l.contains("agent") || l.hasSuffix(".json") || l.hasSuffix(".plist") || l.hasSuffix(".toml")
+    }
+    check(extraSupportFiles.isEmpty, "external agent profiles and tokens create no JSON/plist/auth files in Application Support")
+
+    // Mock CLI subprocess execution: stdin prompt, token env, model arg, live output.
+    let mockDir = fm.temporaryDirectory.appendingPathComponent("iosba-external-agents-\(ProcessInfo.processInfo.processIdentifier)", isDirectory: true)
+    try? fm.createDirectory(at: mockDir, withIntermediateDirectories: true)
+    let mockCLIPath = mockDir.appendingPathComponent("mock-cli.sh").path
+    let mockCLIScript = """
+    #!/bin/sh
+    if [ "${1:-}" = "--version" ]; then echo "mock-cli 1.0"; exit 0; fi
+    input=$(cat)
+    case "$input" in *"MARKER_PROMPT"*) ;; *) echo "missing prompt" >&2; exit 5;; esac
+    case "$input" in *"SYS_CONTRACT"*) ;; *) echo "missing system contract" >&2; exit 6;; esac
+    case " $* " in *" --model test-model "*) ;; *) echo "missing model arg: $*" >&2; exit 7;; esac
+    [ "${IOSBA_AGENT_TOKEN:-}" = "synthetic-agent-token-1234" ] || { echo "bad token env" >&2; exit 8; }
+    [ "${IOSBA_AGENT_MODEL:-}" = "test-model" ] || { echo "bad model env" >&2; exit 9; }
+    printf '===FILE: App/ContentView.swift===\nimport SwiftUI\nstruct ContentView: View { var body: some View { Text("Mock CLI") } }\n===END FILE===\n'
+    """
+    try? mockCLIScript.write(toFile: mockCLIPath, atomically: true, encoding: .utf8)
+    try? fm.setAttributes([.posixPermissions: 0o755], ofItemAtPath: mockCLIPath)
+    let cliAgent = ExternalAgent(id: "cli-mock", name: "Mock CLI", transport: .cliSubprocess, executableOrURL: mockCLIPath, arguments: ["-p"], modelOverride: "test-model", workingDirMode: .isolatedTemp, enabled: true, builtIn: false)
+    check(ExternalAgentStore.save(cliAgent) && ExternalAgentStore.saveToken("synthetic-agent-token-1234", for: cliAgent), "mock CLI external agent and its token are saved in SQLite")
+    do {
+        let output = try await ExternalAgentRunner.complete(agent: cliAgent, prompt: "MARKER_PROMPT build an app", systemPrompt: "SYS_CONTRACT return ===FILE: blocks===", onOutput: nil)
+        check(output.contains("===FILE: App/ContentView.swift===") && output.contains("Text(\"Mock CLI\")"), "mock CLI subprocess receives the combined prompt on stdin and returns its ===FILE response")
+    } catch {
+        check(false, "mock CLI subprocess execution failed: \(error.localizedDescription)")
+    }
+    do {
+        let testMessage = try await ExternalAgentRunner.testConnection(agent: cliAgent)
+        check(testMessage.contains("mock-cli.sh") && testMessage.contains("mock-cli 1.0"), "Test Connection reports the CLI executable and version")
+    } catch {
+        check(false, "Test Connection CLI failed: \(error.localizedDescription)")
+    }
+
+    // Mock ACP stdio agent: initialize -> session/new -> session/prompt + streamed update.
+    let mockACPPath = mockDir.appendingPathComponent("mock-acp.py").path
+    let mockACPScript = """
+    #!/usr/bin/env python3
+    import sys, json
+
+    def send(obj):
+        sys.stdout.write(json.dumps(obj) + chr(10))
+        sys.stdout.flush()
+
+    for line in sys.stdin:
+        line = line.strip()
+        if not line:
+            continue
+        try:
+            obj = json.loads(line)
+        except Exception:
+            continue
+        method = obj.get("method")
+        ident = obj.get("id")
+        if method == "initialize":
+            send({"jsonrpc": "2.0", "id": ident, "result": {"protocolVersion": 1, "agentInfo": {"name": "MockACP", "version": "1.0"}}})
+        elif method == "session/new":
+            send({"jsonrpc": "2.0", "id": ident, "result": {"sessionId": "mock-session"}})
+        elif method == "session/prompt":
+            text = chr(10).join(["===FILE: App/ContentView.swift===", "import SwiftUI", "struct ContentView: View { var body: some View { Text('Mock ACP') } }", "===END FILE==="])
+            send({"jsonrpc": "2.0", "method": "session/update", "params": {"update": {"sessionUpdate": "agent_message_chunk", "content": {"type": "text", "text": text}}}})
+            send({"jsonrpc": "2.0", "id": ident, "result": {"stopReason": "end_turn"}})
+    """
+    try? mockACPScript.write(toFile: mockACPPath, atomically: true, encoding: .utf8)
+    try? fm.setAttributes([.posixPermissions: 0o755], ofItemAtPath: mockACPPath)
+    let acpAgent = ExternalAgent(id: "acp-mock", name: "Mock ACP", transport: .acpStdio, executableOrURL: mockACPPath, arguments: [], modelOverride: nil, workingDirMode: .isolatedTemp, enabled: true, builtIn: false)
+    check(ExternalAgentStore.save(acpAgent), "mock ACP external agent is saved in SQLite")
+    do {
+        let acpOutput = try await ExternalAgentRunner.complete(agent: acpAgent, prompt: "Build via ACP", systemPrompt: "SYS", onOutput: nil)
+        check(acpOutput.contains("===FILE: App/ContentView.swift===") && acpOutput.contains("Mock ACP"), "mock ACP stdio agent completes initialize, session/new and session/prompt and streams its file block")
+        let acpTest = try await ExternalAgentRunner.testConnection(agent: acpAgent)
+        check(acpTest.contains("ACP initialize OK") && acpTest.contains("MockACP"), "ACP Test Connection reports the initialized agent")
+    } catch {
+        check(false, "mock ACP execution failed: \(error.localizedDescription)")
+    }
+
+    // Task cancellation terminates the subprocess and throws CancellationError.
+    let slowPath = mockDir.appendingPathComponent("slow-cli.sh").path
+    let slowScript = "#!/bin/sh\ncat >/dev/null\nexec sleep 30\n"
+    try? slowScript.write(toFile: slowPath, atomically: true, encoding: .utf8)
+    try? fm.setAttributes([.posixPermissions: 0o755], ofItemAtPath: slowPath)
+    let slowAgent = ExternalAgent(id: "slow-mock", name: "Slow Mock", transport: .cliSubprocess, executableOrURL: slowPath, arguments: [], modelOverride: nil, workingDirMode: .isolatedTemp, enabled: true, builtIn: false)
+    _ = ExternalAgentStore.save(slowAgent)
+    let slowTask = Task { try await ExternalAgentRunner.complete(agent: slowAgent, prompt: "Start and wait", systemPrompt: nil, onOutput: nil) }
+    try? await Task.sleep(nanoseconds: 200_000_000)
+    slowTask.cancel()
+    do {
+        _ = try await slowTask.value
+        check(false, "cancelling an external agent task stops the subprocess")
+    } catch is CancellationError {
+        check(true, "cancelling an external agent task stops the subprocess and throws CancellationError")
+    } catch {
+        check(Task.isCancelled || (error as? CancellationError) != nil, "cancelling an external agent task stops the subprocess and throws CancellationError")
+    }
+    try? fm.removeItem(at: mockDir)
+    _ = ExternalAgentStore.delete(id: cliAgent.id)
+    check(SettingsDatabase.token(account: "agent.\(cliAgent.id)") == nil, "deleting an external agent also removes its agent.<id> token from the tokens table")
+
     // MARK: cleanup
     AIProfileStore.reset()
     ModelCatalogCache.resetAll()

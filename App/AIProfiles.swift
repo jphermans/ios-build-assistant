@@ -166,3 +166,74 @@ enum AIProfileStore {
 extension Notification.Name {
     static let aiProfilesChanged = Notification.Name("io.jphsystems.IOSBuildAssistant.aiProfilesChanged")
 }
+
+/// One entry in the "Provider & model for this prompt" picker: either a saved
+/// provider/model profile or an enabled External Agent connection. The user's
+/// explicit selection is used verbatim; there is no routing or automatic failover.
+enum PromptAgentChoice: Identifiable, Equatable {
+    case profile(AIProfile)
+    case external(ExternalAgent)
+
+    var id: String {
+        switch self {
+        case .profile(let profile): return "profile:" + profile.id.uuidString
+        case .external(let agent): return "agent:" + agent.id
+        }
+    }
+
+    var displayName: String {
+        switch self {
+        case .profile(let profile):
+            return profile.displayName + (profile.isFreeTierModel ? " · FREE" : "") + (profile.hasKey ? "" : " · no token")
+        case .external(let agent):
+            let modelName = agent.trimmedModelOverride
+            let modelSuffix = modelName.isEmpty ? "" : " · \(modelName)"
+            return "External · \(agent.trimmedName) (\(agent.transport.shortLabel))\(modelSuffix)"
+        }
+    }
+
+    var profile: AIProfile? {
+        if case .profile(let profile) = self { return profile }
+        return nil
+    }
+
+    var externalAgent: ExternalAgent? {
+        if case .external(let agent) = self { return agent }
+        return nil
+    }
+
+    var validationError: String? {
+        switch self {
+        case .profile(let profile): return profile.validationError()
+        case .external(let agent): return agent.validationError
+        }
+    }
+
+    var hasKey: Bool {
+        switch self {
+        case .profile(let profile): return profile.hasKey
+        case .external: return true
+        }
+    }
+
+    var isFreeTierModel: Bool {
+        switch self {
+        case .profile(let profile): return profile.isFreeTierModel
+        case .external: return false
+        }
+    }
+}
+
+/// Builds the combined prompt picker list: saved provider/model profiles plus
+/// enabled External Agents from the external_agents SQLite table.
+enum PromptAgentCatalog {
+    static func choices(from profiles: [AIProfile]? = nil, externalAgents: [ExternalAgent]? = nil) -> [PromptAgentChoice] {
+        let savedProfiles = profiles ?? AIProfileStore.loadOrSeed()
+        let agents = externalAgents ?? ExternalAgentStore.enabledAgents()
+        return savedProfiles.map { .profile($0) } + agents.map { .external($0) }
+    }
+
+    static func choice(forTag tag: String, choices: [PromptAgentChoice]) -> PromptAgentChoice? {
+        choices.first { $0.id == tag }
+    }
+}

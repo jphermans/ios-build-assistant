@@ -53,6 +53,29 @@ struct ProjectDraft: Codable, Equatable {
         var builtIn: Bool
     }
 
+    /// Non-secret metadata for the External Agent selected for this draft.
+    /// API/bearer tokens are never stored in drafts or autosave — they stay in
+    /// the SQLite tokens table under agent.<id>.
+    struct ExternalAgentSnapshot: Codable, Equatable {
+        var id: String
+        var name: String
+        var transport: String
+        var executableOrURL: String
+        var arguments: [String]
+        var modelOverride: String?
+        var workingDirMode: String
+
+        init(agent: ExternalAgent) {
+            self.id = agent.id
+            self.name = agent.name
+            self.transport = agent.transport.rawValue
+            self.executableOrURL = agent.executableOrURL
+            self.arguments = agent.arguments
+            self.modelOverride = agent.modelOverride
+            self.workingDirMode = agent.workingDirMode.rawValue
+        }
+    }
+
     /// One in-place adaptation applied to an existing project. The original
     /// creation prompt stays in `prompt`; every adaptation prompt is appended
     /// here so overwriting the project file never loses earlier prompts.
@@ -89,6 +112,7 @@ struct ProjectDraft: Codable, Equatable {
     var aiProvider: String?
     var aiBaseURL: String?
     var aiModel: String?
+    var externalAgent: ExternalAgentSnapshot?
     var developerName: String?
     var developerLogoPNG: Data?
     var useDeveloperIdentityInAbout: Bool?
@@ -117,6 +141,7 @@ struct ProjectDraft: Codable, Equatable {
         aiProvider: String? = nil,
         aiBaseURL: String? = nil,
         aiModel: String? = nil,
+        externalAgent: ExternalAgentSnapshot? = nil,
         developerName: String? = nil,
         developerLogoPNG: Data? = nil,
         useDeveloperIdentityInAbout: Bool? = nil,
@@ -145,6 +170,7 @@ struct ProjectDraft: Codable, Equatable {
         self.aiProvider = aiProvider
         self.aiBaseURL = aiBaseURL
         self.aiModel = aiModel
+        self.externalAgent = externalAgent
         self.developerName = developerName
         self.developerLogoPNG = developerLogoPNG
         self.useDeveloperIdentityInAbout = useDeveloperIdentityInAbout
@@ -175,6 +201,7 @@ struct ProjectDraft: Codable, Equatable {
         case aiProvider
         case aiBaseURL
         case aiModel
+        case externalAgent
         case developerName
         case developerLogoPNG
         case useDeveloperIdentityInAbout
@@ -206,6 +233,7 @@ struct ProjectDraft: Codable, Equatable {
         try container.encodeIfPresent(aiProvider, forKey: .aiProvider)
         try container.encodeIfPresent(aiBaseURL, forKey: .aiBaseURL)
         try container.encodeIfPresent(aiModel, forKey: .aiModel)
+        try container.encodeIfPresent(externalAgent, forKey: .externalAgent)
         try container.encodeIfPresent(developerName, forKey: .developerName)
         try container.encodeIfPresent(developerLogoPNG, forKey: .developerLogoPNG)
         try container.encodeIfPresent(useDeveloperIdentityInAbout, forKey: .useDeveloperIdentityInAbout)
@@ -383,6 +411,7 @@ extension ProjectDraft {
         aiProvider = try container.decodeIfPresent(String.self, forKey: .aiProvider)
         aiBaseURL = try container.decodeIfPresent(String.self, forKey: .aiBaseURL)
         aiModel = try container.decodeIfPresent(String.self, forKey: .aiModel)
+        externalAgent = try container.decodeIfPresent(ExternalAgentSnapshot.self, forKey: .externalAgent)
         developerName = try container.decodeIfPresent(String.self, forKey: .developerName)
         developerLogoPNG = try container.decodeIfPresent(Data.self, forKey: .developerLogoPNG)
         useDeveloperIdentityInAbout = try container.decodeIfPresent(Bool.self, forKey: .useDeveloperIdentityInAbout)

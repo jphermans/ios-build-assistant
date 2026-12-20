@@ -17,6 +17,7 @@
 		32DAD14569C544568AA99AD5 /* Setup.swift in Sources */ = {isa = PBXBuildFile; fileRef = 124416DD48C4388878859F26 /* Setup.swift */; };
 		3686CB3D1D54B165953F8D92 /* AgentMemoryStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6C8B2363689BCD62EA0B81C9 /* AgentMemoryStore.swift */; };
 		37934BC7D097C1AF70298591 /* MCPSettingsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 07CFB6B05FEC4E43828AF785 /* MCPSettingsView.swift */; };
+		3BF6A3A29F5E2B99B01C0F14 /* ExternalAgentsSettingsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = C63C6FB6127D59C2A2D2160C /* ExternalAgentsSettingsView.swift */; };
 		3D072C67A3F3495DEF80B401 /* ModelCatalog.swift in Sources */ = {isa = PBXBuildFile; fileRef = CB59DDA9F7B36B2C385647D1 /* ModelCatalog.swift */; };
 		40232AAFC4D982C1A6ED8F41 /* AppIconGenerator.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0833AF477A70843F6E8E5678 /* AppIconGenerator.swift */; };
 		445AE85E527B12F0D9982B4F /* AppPermissions.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1ADF3E9789F77BFFBACC0B4 /* AppPermissions.swift */; };
@@ -39,6 +40,7 @@
 		8E98593AE01E037C6FE98480 /* HelpView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2BEB2604A3E6AC7280C4D8E6 /* HelpView.swift */; };
 		8F7CFF1B42DD23163D603E8C /* ProjectCreator.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3F470844F0C95EF3CC479EFE /* ProjectCreator.swift */; };
 		90AB438B916B72AF05A6E182 /* AppFont.swift in Sources */ = {isa = PBXBuildFile; fileRef = DD9B7B9D230C43111E7EF201 /* AppFont.swift */; };
+		92FF35176EE4B31C79804DBA /* ExternalAgents.swift in Sources */ = {isa = PBXBuildFile; fileRef = C9B6124B56E9489F62C30341 /* ExternalAgents.swift */; };
 		96957776862AF67575244F55 /* help-paid-tiers.png in Resources */ = {isa = PBXBuildFile; fileRef = DD02355624165905FCBF5562 /* help-paid-tiers.png */; };
 		A8DA2FC4A64A10B887D0AED4 /* help-saved-icons.png in Resources */ = {isa = PBXBuildFile; fileRef = 5B6E33951E98A0C43C16DEDB /* help-saved-icons.png */; };
 		ABFE27A0CAA741BF73E2140C /* AppRouter.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7C57F26DD1D456807E8F8747 /* AppRouter.swift */; };
@@ -48,6 +50,7 @@
 		BA2C8CDBDA5AD82332212036 /* BuilderView.swift in Sources */ = {isa = PBXBuildFile; fileRef = DDF43522C50B21EF9A81663C /* BuilderView.swift */; };
 		BBE79BEB7B92B23A6D4B12BC /* BinaryInspector.swift in Sources */ = {isa = PBXBuildFile; fileRef = 495D535CAFAFC607BCF6BB92 /* BinaryInspector.swift */; };
 		BF991CE44DC039C0E480A28C /* help-free-quota.png in Resources */ = {isa = PBXBuildFile; fileRef = 1392F08A7AA2656D2BFEFF40 /* help-free-quota.png */; };
+		C02C866CD39BF0CDC02B5B3F /* ExternalAgentRunner.swift in Sources */ = {isa = PBXBuildFile; fileRef = F8FE916D2CFB9DEB565C3FCE /* ExternalAgentRunner.swift */; };
 		C2110C76C9DAB3DE74F731D1 /* AboutHero.png in Resources */ = {isa = PBXBuildFile; fileRef = E97D447D13AA8DC7E5F75DEE /* AboutHero.png */; };
 		C39DCB0E01E9CC58A5FA914B /* help-new-project.png in Resources */ = {isa = PBXBuildFile; fileRef = 7D1940D92E3527B2AE8E5FF9 /* help-new-project.png */; };
 		CD78BE6C6B1C5CCF870D1815 /* TierSwitchSheet.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4563B8E4EB54D9143B076DA3 /* TierSwitchSheet.swift */; };
@@ -117,7 +120,9 @@
 		B6B3A226EB7491A1AAAC3C11 /* AIProvider.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AIProvider.swift; sourceTree = "<group>"; };
 		BB1876D39F5159B8C76EB7DF /* ProjectDraft.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ProjectDraft.swift; sourceTree = "<group>"; };
 		BD4CF935310072899DDD8600 /* AIProfiles.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AIProfiles.swift; sourceTree = "<group>"; };
+		C63C6FB6127D59C2A2D2160C /* ExternalAgentsSettingsView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ExternalAgentsSettingsView.swift; sourceTree = "<group>"; };
 		C7FAB6FC71C38B1DB25F078D /* SkillsSettingsView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SkillsSettingsView.swift; sourceTree = "<group>"; };
+		C9B6124B56E9489F62C30341 /* ExternalAgents.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ExternalAgents.swift; sourceTree = "<group>"; };
 		CB59DDA9F7B36B2C385647D1 /* ModelCatalog.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ModelCatalog.swift; sourceTree = "<group>"; };
 		CE4B994844D283A53CD19EEC /* SavedIconStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SavedIconStore.swift; sourceTree = "<group>"; };
 		CFAC82557BC6EFED120AC2F9 /* DefaultAppIcon.png */ = {isa = PBXFileReference; lastKnownFileType = image.png; path = DefaultAppIcon.png; sourceTree = "<group>"; };
@@ -130,6 +135,7 @@
 		E97D447D13AA8DC7E5F75DEE /* AboutHero.png */ = {isa = PBXFileReference; lastKnownFileType = image.png; path = AboutHero.png; sourceTree = "<group>"; };
 		F82A2B23667F7ABCA9893843 /* CodexCLI.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CodexCLI.swift; sourceTree = "<group>"; };
 		F8B704F03842DA76CF5259CD /* help-signing.png */ = {isa = PBXFileReference; lastKnownFileType = image.png; path = "help-signing.png"; sourceTree = "<group>"; };
+		F8FE916D2CFB9DEB565C3FCE /* ExternalAgentRunner.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ExternalAgentRunner.swift; sourceTree = "<group>"; };
 		FF4F3A282C8BA76875E412BC /* help-main.png */ = {isa = PBXFileReference; lastKnownFileType = image.png; path = "help-main.png"; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
@@ -166,6 +172,9 @@
 				DA7BB974B9B7553CB419D3A7 /* CodexOAuth.swift */,
 				009FDC8401C449AEC94FC644 /* CodingAgent.swift */,
 				221DF22CA9CD1ACEA7440DEB /* DeveloperIdentityStore.swift */,
+				F8FE916D2CFB9DEB565C3FCE /* ExternalAgentRunner.swift */,
+				C9B6124B56E9489F62C30341 /* ExternalAgents.swift */,
+				C63C6FB6127D59C2A2D2160C /* ExternalAgentsSettingsView.swift */,
 				2BEB2604A3E6AC7280C4D8E6 /* HelpView.swift */,
 				A8D53BD1105DE0A03709B7D9 /* LegacySettingsMigration.swift */,
 				6579DA74F2CB6B900485C9F7 /* Main.swift */,
@@ -328,6 +337,9 @@
 				B34471A13FB3F31A10F1AAC2 /* CodexOAuth.swift in Sources */,
 				FA11BD97471C1CC4DCFF72F1 /* CodingAgent.swift in Sources */,
 				8D6BE4D7224F17AD6FD288EE /* DeveloperIdentityStore.swift in Sources */,
+				C02C866CD39BF0CDC02B5B3F /* ExternalAgentRunner.swift in Sources */,
+				92FF35176EE4B31C79804DBA /* ExternalAgents.swift in Sources */,
+				3BF6A3A29F5E2B99B01C0F14 /* ExternalAgentsSettingsView.swift in Sources */,
 				8E98593AE01E037C6FE98480 /* HelpView.swift in Sources */,
 				2ECDEC6EE99262294BAF523B /* LegacySettingsMigration.swift in Sources */,
 				E57CF1596CADC27C8B14AB72 /* MCPServers.swift in Sources */,
@@ -372,7 +384,7 @@
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
 				ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME = AccentColor;
 				COMBINE_HIDPI_IMAGES = YES;
-				CURRENT_PROJECT_VERSION = 69;
+				CURRENT_PROJECT_VERSION = 70;
 				ENABLE_APP_INTENTS_METADATA = NO;
 				ENABLE_APP_SANDBOX = NO;
 				GENERATE_INFOPLIST_FILE = YES;
@@ -384,7 +396,7 @@
 					"$(inherited)",
 					"@executable_path/../Frameworks",
 				);
-				MARKETING_VERSION = 0.41.2;
+				MARKETING_VERSION = 0.42.0;
 				OTHER_LDFLAGS = "-lsqlite3";
 				PRODUCT_BUNDLE_IDENTIFIER = io.jphsystems.IOSBuildAssistant;
 				PRODUCT_NAME = "iOS Build Assistant";
@@ -463,7 +475,7 @@
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
 				ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME = AccentColor;
 				COMBINE_HIDPI_IMAGES = YES;
-				CURRENT_PROJECT_VERSION = 69;
+				CURRENT_PROJECT_VERSION = 70;
 				ENABLE_APP_INTENTS_METADATA = NO;
 				ENABLE_APP_SANDBOX = NO;
 				GENERATE_INFOPLIST_FILE = YES;
@@ -475,7 +487,7 @@
 					"$(inherited)",
 					"@executable_path/../Frameworks",
 				);
-				MARKETING_VERSION = 0.41.2;
+				MARKETING_VERSION = 0.42.0;
 				OTHER_LDFLAGS = "-lsqlite3";
 				PRODUCT_BUNDLE_IDENTIFIER = io.jphsystems.IOSBuildAssistant;
 				PRODUCT_NAME = "iOS Build Assistant";

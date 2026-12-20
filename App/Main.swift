@@ -204,6 +204,21 @@ import SwiftUI
             }
             exit(0)
         }
+        if args.count == 2 && args[1] == "--print-agents" {
+            ExternalAgentStore.seedBuiltInsIfNeeded()
+            let agents = ExternalAgentStore.all()
+            if agents.isEmpty {
+                print("No external agents configured.")
+            } else {
+                for agent in agents {
+                    let masked = ExternalAgentStore.maskedToken(for: agent) ?? "none"
+                    let state = agent.enabled ? "enabled" : "disabled"
+                    let origin = agent.builtIn ? "built-in" : "custom"
+                    print("\(agent.id)\t\(state)\t\(origin)\t\(agent.transport.rawValue)\t\(agent.endpointSummary)\ttoken=\(masked)\tmodel=\(agent.trimmedModelOverride.isEmpty ? "default" : agent.trimmedModelOverride)")
+                }
+            }
+            exit(0)
+        }
         if args.count == 3 && args[1] == "--import-skill" {
             do {
                 let imported = try SkillsStore().importSkill(from: URL(fileURLWithPath: args[2]))

@@ -14,7 +14,10 @@ private let settingsSQLiteTransient = unsafeBitCast(-1, to: sqlite3_destructor_t
 /// - `projects` / `project_files` tables: project library and every project
 ///   file stored as BLOBs (Swift sources, project.yml, assets, icons, Xcode
 ///   project files) with save/update/delete;
-/// - `saved_icons` table: reusable app icons stored as PNG BLOBs.
+/// - `saved_icons` table: reusable app icons stored as PNG BLOBs;
+/// - `external_agents` table: External Agent connection profiles (CLI/ACP
+///   commands, HTTP endpoints, arguments/headers, model overrides); tokens
+///   stay in the `tokens` table under `agent.<id>`.
 ///
 /// The database file lives at
 /// `~/Library/Application Support/iOS Build Assistant/settings.sqlite3`
@@ -97,6 +100,7 @@ enum SettingsDatabase {
         exec(db, "CREATE TABLE IF NOT EXISTS projects (id TEXT PRIMARY KEY NOT NULL, name TEXT NOT NULL, bundle_id TEXT NOT NULL DEFAULT '', version TEXT NOT NULL DEFAULT '', folder_path TEXT NOT NULL DEFAULT '', created_at REAL NOT NULL, updated_at REAL NOT NULL);")
         exec(db, "CREATE TABLE IF NOT EXISTS project_files (project_id TEXT NOT NULL, path TEXT NOT NULL, data BLOB NOT NULL, is_binary INTEGER NOT NULL DEFAULT 0, byte_count INTEGER NOT NULL DEFAULT 0, sha256 TEXT NOT NULL DEFAULT '', updated_at REAL NOT NULL, PRIMARY KEY (project_id, path));")
         exec(db, "CREATE TABLE IF NOT EXISTS saved_icons (id TEXT PRIMARY KEY NOT NULL, app_name TEXT NOT NULL DEFAULT '', description TEXT NOT NULL DEFAULT '', variation INTEGER NOT NULL DEFAULT 0, png BLOB NOT NULL, saved_at REAL NOT NULL, updated_at REAL NOT NULL);")
+        exec(db, "CREATE TABLE IF NOT EXISTS external_agents (id TEXT PRIMARY KEY NOT NULL, name TEXT NOT NULL, transport TEXT NOT NULL, executable_or_url TEXT NOT NULL, arguments_json TEXT NOT NULL, model_override TEXT, working_dir_mode TEXT NOT NULL, enabled INTEGER NOT NULL DEFAULT 1, built_in INTEGER NOT NULL DEFAULT 0, updated_at REAL NOT NULL);")
         if !isIsolatedTestProcess {
             try? fm.setAttributes([.posixPermissions: 0o600], ofItemAtPath: path)
         } else {
@@ -694,6 +698,129 @@ enum SettingsDatabase {
         return sqlite3_step(statement) == SQLITE_ROW ? Int(sqlite3_column_int(statement, 0)) : 0
     }
 
+    // MARK: - External Agents API (dedicated external_agents table)
+
+    struct ExternalAgentRow: Equatable {
+        var id: String
+        var name: String
+        var transport: String
+        var executableOrURL: String
+        var argumentsJSON: String
+        var modelOverride: String?
+        var workingDirMode: String
+        var enabled: Bool
+        var builtIn: Bool
+        var updatedAt: Double
+    }
+
+    static func allExternalAgents() -> [ExternalAgentRow] {
+        lock.lock(); defer { lock.unlock() }
+        guard let db = openIfNeeded() else { return [] }
+        let sql = "SELECT id, name, transport, executable_or_url, arguments_json, model_override, working_dir_mode, enabled, built_in, updated_at FROM external_agents ORDER BY name COLLATE NOCASE, id;"
+        var statement: OpaquePointer?
+        guard sqlite3_prepare_v2(db, sql, -1, &statement, nil) == SQLITE_OK, let statement else { return [] }
+        defer { sqlite3_finalize(statement) }
+        var rows: [ExternalAgentRow] = []
+        while sqlite3_step(statement) == SQLITE_ROW {
+            let model: String? = sqlite3_column_type(statement, 5) == SQLITE_NULL ? nil : columnText(statement, 5)
+            rows.append(ExternalAgentRow(
+                id: columnText(statement, 0),
+                name: columnText(statement, 1),
+                transport: columnText(statement, 2),
+                executableOrURL: columnText(statement, 3),
+                argumentsJSON: columnText(statement, 4),
+                modelOverride: model,
+                workingDirMode: columnText(statement, 6),
+                enabled: sqlite3_column_int(statement, 7) != 0,
+                builtIn: sqlite3_column_int(statement, 8) != 0,
+                updatedAt: sqlite3_column_double(statement, 9)
+            ))
+        }
+        return rows
+    }
+
+    static func externalAgent(id: String) -> ExternalAgentRow? {
+        lock.lock(); defer { lock.unlock() }
+        guard let db = openIfNeeded() else { return nil }
+        let sql = "SELECT id, name, transport, executable_or_url, arguments_json, model_override, working_dir_mode, enabled, built_in, updated_at FROM external_agents WHERE id = ? LIMIT 1;"
+        var statement: OpaquePointer?
+        guard sqlite3_prepare_v2(db, sql, -1, &statement, nil) == SQLITE_OK, let statement else { return nil }
+        defer { sqlite3_finalize(statement) }
+        sqlite3_bind_text(statement, 1, id, -1, settingsSQLiteTransient)
+        guard sqlite3_step(statement) == SQLITE_ROW else { return nil }
+        let model: String? = sqlite3_column_type(statement, 5) == SQLITE_NULL ? nil : columnText(statement, 5)
+        return ExternalAgentRow(
+            id: columnText(statement, 0),
+            name: columnText(statement, 1),
+            transport: columnText(statement, 2),
+            executableOrURL: columnText(statement, 3),
+            argumentsJSON: columnText(statement, 4),
+            modelOverride: model,
+            workingDirMode: columnText(statement, 6),
+            enabled: sqlite3_column_int(statement, 7) != 0,
+            builtIn: sqlite3_column_int(statement, 8) != 0,
+            updatedAt: sqlite3_column_double(statement, 9)
+        )
+    }
+
+    static func externalAgentExists(id: String) -> Bool {
+        lock.lock(); defer { lock.unlock() }
+        guard let db = openIfNeeded() else { return false }
+        let sql = "SELECT 1 FROM external_agents WHERE id = ? LIMIT 1;"
+        var statement: OpaquePointer?
+        guard sqlite3_prepare_v2(db, sql, -1, &statement, nil) == SQLITE_OK, let statement else { return false }
+        defer { sqlite3_finalize(statement) }
+        sqlite3_bind_text(statement, 1, id, -1, settingsSQLiteTransient)
+        return sqlite3_step(statement) == SQLITE_ROW
+    }
+
+    @discardableResult
+    static func saveExternalAgent(id: String, name: String, transport: String, executableOrURL: String, argumentsJSON: String, modelOverride: String?, workingDirMode: String, enabled: Bool, builtIn: Bool, updatedAt: Double = Date().timeIntervalSince1970) -> Bool {
+        lock.lock(); defer { lock.unlock() }
+        guard let db = openIfNeeded() else { return false }
+        let sql = "INSERT INTO external_agents (id, name, transport, executable_or_url, arguments_json, model_override, working_dir_mode, enabled, built_in, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT(id) DO UPDATE SET name = excluded.name, transport = excluded.transport, executable_or_url = excluded.executable_or_url, arguments_json = excluded.arguments_json, model_override = excluded.model_override, working_dir_mode = excluded.working_dir_mode, enabled = excluded.enabled, built_in = excluded.built_in, updated_at = excluded.updated_at;"
+        var statement: OpaquePointer?
+        guard sqlite3_prepare_v2(db, sql, -1, &statement, nil) == SQLITE_OK, let statement else { return false }
+        defer { sqlite3_finalize(statement) }
+        sqlite3_bind_text(statement, 1, id, -1, settingsSQLiteTransient)
+        sqlite3_bind_text(statement, 2, name, -1, settingsSQLiteTransient)
+        sqlite3_bind_text(statement, 3, transport, -1, settingsSQLiteTransient)
+        sqlite3_bind_text(statement, 4, executableOrURL, -1, settingsSQLiteTransient)
+        sqlite3_bind_text(statement, 5, argumentsJSON, -1, settingsSQLiteTransient)
+        if let modelOverride {
+            sqlite3_bind_text(statement, 6, modelOverride, -1, settingsSQLiteTransient)
+        } else {
+            sqlite3_bind_null(statement, 6)
+        }
+        sqlite3_bind_text(statement, 7, workingDirMode, -1, settingsSQLiteTransient)
+        sqlite3_bind_int(statement, 8, enabled ? 1 : 0)
+        sqlite3_bind_int(statement, 9, builtIn ? 1 : 0)
+        sqlite3_bind_double(statement, 10, updatedAt)
+        return sqlite3_step(statement) == SQLITE_DONE
+    }
+
+    @discardableResult
+    static func deleteExternalAgent(id: String) -> Bool {
+        lock.lock(); defer { lock.unlock() }
+        guard let db = openIfNeeded() else { return false }
+        let sql = "DELETE FROM external_agents WHERE id = ?;"
+        var statement: OpaquePointer?
+        guard sqlite3_prepare_v2(db, sql, -1, &statement, nil) == SQLITE_OK, let statement else { return false }
+        defer { sqlite3_finalize(statement) }
+        sqlite3_bind_text(statement, 1, id, -1, settingsSQLiteTransient)
+        return sqlite3_step(statement) == SQLITE_DONE
+    }
+
+    static func externalAgentCount() -> Int {
+        lock.lock(); defer { lock.unlock() }
+        guard let db = openIfNeeded() else { return 0 }
+        let sql = "SELECT COUNT(*) FROM external_agents;"
+        var statement: OpaquePointer?
+        guard sqlite3_prepare_v2(db, sql, -1, &statement, nil) == SQLITE_OK, let statement else { return 0 }
+        defer { sqlite3_finalize(statement) }
+        return sqlite3_step(statement) == SQLITE_ROW ? Int(sqlite3_column_int(statement, 0)) : 0
+    }
+
     // MARK: - Low-level helpers
 
     private static func readData(_ db: OpaquePointer, key: String) -> Data? {
@@ -791,6 +918,7 @@ enum SettingsDatabase {
         sqlite3_exec(db, "DELETE FROM project_files;", nil, nil, nil)
         sqlite3_exec(db, "DELETE FROM projects;", nil, nil, nil)
         sqlite3_exec(db, "DELETE FROM saved_icons;", nil, nil, nil)
+        sqlite3_exec(db, "DELETE FROM external_agents;", nil, nil, nil)
     }
 
     static func destroyFile() {

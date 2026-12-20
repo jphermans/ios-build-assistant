@@ -28,6 +28,8 @@ extension Notification.Name {
     @State private var aiKey = ""
     @State private var profiles: [AIProfile] = []
     @State private var selectedProfileID: UUID?
+    @State private var externalAgents: [ExternalAgent] = []
+    @State private var selectedExternalAgentID: String?
     @State private var showFreeTokenAlert = false
     @State private var freeTokenAlertProfileName = ""
     @State private var tierSwitchPrompt: TierSwitchPrompt?
@@ -124,25 +126,56 @@ extension Notification.Name {
         return trimmedPrompt.isEmpty ? about : trimmedPrompt + "\n\n" + about
     }
     private var usingAI: Bool { !trimmedPrompt.isEmpty || aboutIdentityInstruction != nil }
-    private var aiReady: Bool { aiSettings.validationError(token: aiKey) == nil }
+    private var selectedExternalAgent: ExternalAgent? {
+        guard let id = selectedExternalAgentID else { return nil }
+        return externalAgents.first(where: { $0.id == id && $0.enabled })
+    }
+    private var promptAgentChoices: [PromptAgentChoice] {
+        PromptAgentCatalog.choices(from: profiles, externalAgents: externalAgents)
+    }
+    private var aiReady: Bool {
+        if let agent = selectedExternalAgent { return agent.validationError == nil }
+        return aiSettings.validationError(token: aiKey) == nil
+    }
 
-    private var profileSelectionBinding: Binding<UUID?> {
-        Binding(get: { selectedProfileID }, set: { id in
-            selectedProfileID = id
-            if let id, let profile = profiles.first(where: { $0.id == id }) {
-                applyPromptProfile(profile)
-                if profile.isFreeTierWithoutToken {
-                    freeTokenAlertProfileName = profile.provider.rawValue
-                    showFreeTokenAlert = true
+    private var promptChoiceSelection: String {
+        if let id = selectedExternalAgentID { return "agent:" + id }
+        if let id = selectedProfileID { return "profile:" + id.uuidString }
+        return ""
+    }
+
+    private var profileSelectionBinding: Binding<String> {
+        Binding(get: { promptChoiceSelection }, set: { tag in
+            if tag.hasPrefix("agent:") {
+                let id = String(tag.dropFirst("agent:".count))
+                selectedExternalAgentID = id
+                if let agent = externalAgents.first(where: { $0.id == id && $0.enabled }) {
+                    applyPromptExternalAgent(agent)
+                }
+            } else if tag.hasPrefix("profile:") {
+                selectedExternalAgentID = nil
+                let raw = String(tag.dropFirst("profile:".count))
+                if let id = UUID(uuidString: raw), let profile = profiles.first(where: { $0.id == id }) {
+                    selectedProfileID = id
+                    applyPromptProfile(profile)
+                    if profile.isFreeTierWithoutToken {
+                        freeTokenAlertProfileName = profile.provider.rawValue
+                        showFreeTokenAlert = true
+                    }
                 }
             }
         })
     }
 
     private func applyPromptProfile(_ profile: AIProfile) {
+        selectedExternalAgentID = nil
         aiSettings = profile.settings
         aiKey = profile.token
         selectedProfileID = profile.id
+    }
+
+    private func applyPromptExternalAgent(_ agent: ExternalAgent) {
+        selectedExternalAgentID = agent.id
     }
     private var effectivePrompt: String {
         let withoutSkills = SkillsStore().promptByStrippingInvocations(from: generationPrompt, skills: allSkills)
@@ -404,6 +437,9 @@ extension Notification.Name {
         }
         .onReceive(NotificationCenter.default.publisher(for: .skillsChanged)) { _ in
             refreshSkills()
+        }
+        .onReceive(NotificationCenter.default.publisher(for: ExternalAgentStore.changedNotification)) { _ in
+            refreshAI()
         }
         .onChange(of: busy) { _, working in
             if working && usingAI { agentOutputExpanded = true }
@@ -830,24 +866,24 @@ extension Notification.Name {
             Text("Provider & model for this prompt:")
                 .appFont(.caption, weight: .semibold)
                 .foregroundStyle(.secondary)
-            if profiles.isEmpty {
-                Text("No saved choices — open AI Settings and Save one.")
+            if promptAgentChoices.isEmpty {
+                Text("No saved choices — open AI Settings and Save one, or enable an External Agent in Settings → External Agents.")
                     .appFont(.caption)
                     .foregroundStyle(.orange)
             } else {
                 Picker("Provider & model for this prompt", selection: profileSelectionBinding) {
-                    ForEach(profiles.sorted { $0.displayName.localizedCaseInsensitiveCompare($1.displayName) == .orderedAscending }) { profile in
-                        Text(profile.displayName + (profile.isFreeTierModel ? " · FREE" : "") + (profile.hasKey ? "" : " · no token")).tag(Optional(profile.id))
+                    ForEach(promptAgentChoices.sorted { $0.displayName.localizedCaseInsensitiveCompare($1.displayName) == .orderedAscending }) { choice in
+                        Text(choice.displayName).tag(choice.id)
                     }
                 }
                 .labelsHidden()
                 .controlSize(.small)
-                .frame(minWidth: 260, maxWidth: 420)
-                .help("Choose which saved provider and model this prompt uses. Nothing is routed automatically.")
+                .frame(minWidth: 300, maxWidth: 460)
+                .help("Choose which saved provider/model or enabled External Agent this prompt uses. Nothing is routed automatically.")
             }
             Spacer(minLength: 4)
         }
-        .animation(.easeInOut(duration: 0.18), value: profiles)
+        .animation(.easeInOut(duration: 0.18), value: promptAgentChoices)
         .alert("No tokens saved for \(freeTokenAlertProfileName)", isPresented: $showFreeTokenAlert) {
             Button("Open AI Settings") { AppWindows.showSettings(tab: .ai) }
             Button("OK", role: .cancel) {}
@@ -892,11 +928,17 @@ extension Notification.Name {
     }
 
     private var aiTitle: String {
+        if let agent = selectedExternalAgent {
+            return "External Agent · \(agent.trimmedName)" + (agent.trimmedModelOverride.isEmpty ? "" : " · \(agent.trimmedModelOverride)")
+        }
         if aiReady { return "\(aiSettings.provider.rawValue) · \(aiSettings.trimmedModel)" }
         return "AI provider not ready"
     }
 
     private var aiDetail: String {
+        if let agent = selectedExternalAgent {
+            return "\(agent.transport.displayName) · \(agent.endpointSummary) · selected explicitly for this prompt — no routing or fallback."
+        }
         if let issue = aiSettings.validationError(token: aiKey) {
             return issue + " Open AI Settings to choose a provider, model and key."
         }
@@ -2271,6 +2313,13 @@ extension Notification.Name {
         let settings = AISettingsStore.load()
         let loadedProfiles = AIProfileStore.loadOrSeed(from: settings)
         profiles = loadedProfiles
+        externalAgents = ExternalAgentStore.enabledAgents()
+        if let id = selectedExternalAgentID {
+            if externalAgents.contains(where: { $0.id == id }) {
+                return
+            }
+            selectedExternalAgentID = nil
+        }
         if let id = selectedProfileID, let current = loadedProfiles.first(where: { $0.id == id }) {
             applyPromptProfile(current)
             return
@@ -2528,6 +2577,7 @@ extension Notification.Name {
             aiProvider: aiSettings.provider.rawValue,
             aiBaseURL: aiSettings.baseURL,
             aiModel: aiSettings.model,
+            externalAgent: selectedExternalAgent.map { ProjectDraft.ExternalAgentSnapshot(agent: $0) },
             developerName: DeveloperIdentityStore().loadName(),
             developerLogoPNG: DeveloperIdentityStore().loadLogoPNG() ?? Data(),
             useDeveloperIdentityInAbout: useDeveloperIdentityInAbout ? true : nil,
@@ -2592,6 +2642,13 @@ extension Notification.Name {
         if let raw = draft.selectedPermissions {
             selectedPermissions = Set(raw.compactMap { AppPermission(rawValue: $0) })
             AppPermissionSelectionStore.save(selectedPermissions)
+        }
+        if let snapshot = draft.externalAgent {
+            let enabled = ExternalAgentStore.enabledAgents()
+            externalAgents = enabled
+            selectedExternalAgentID = enabled.first(where: { $0.id == snapshot.id })?.id
+        } else {
+            selectedExternalAgentID = nil
         }
         adaptations = draft.adaptations ?? []
         restoreDraftEnvironment(draft)
@@ -2779,6 +2836,7 @@ extension Notification.Name {
             )
         }
         draft.selectedPermissions = selectedPermissions.isEmpty ? nil : selectedPermissions.map(\.rawValue).sorted()
+        draft.externalAgent = selectedExternalAgent.map { ProjectDraft.ExternalAgentSnapshot(agent: $0) }
         return draft
     }
 
@@ -2887,6 +2945,13 @@ extension Notification.Name {
                 adaptBaseDraft = mergedBaseDraft
                 selectedPermissions = restoredPermissions
                 AppPermissionSelectionStore.save(restoredPermissions)
+                let enabledAgents = ExternalAgentStore.enabledAgents()
+                externalAgents = enabledAgents
+                if let snapshot = mergedBaseDraft.externalAgent, let agent = enabledAgents.first(where: { $0.id == snapshot.id }) {
+                    selectedExternalAgentID = agent.id
+                } else {
+                    selectedExternalAgentID = nil
+                }
                 appendAgentOutput("Loaded \(loaded.name) from the project database — \(loaded.swiftFiles.count) Swift files, \(loaded.iconURL == nil ? "no custom icon" : "custom app icon").")
                 appendAgentOutput("Source folder: \(loaded.sourceRoot.path)")
                 appendAgentOutput("Project file: \(loaded.projectFileURL.path) — \(fileExists ? "existing prompts and settings will be kept and overwritten automatically after each adaptation" : "will be created and saved automatically after each adaptation").")
@@ -3007,11 +3072,12 @@ extension Notification.Name {
             return
         }
         guard aiReady else {
-            errorMessage = aiSettings.validationError(token: aiKey) ?? "Configure an AI provider in Settings."
+            errorMessage = selectedExternalAgent?.validationError ?? aiSettings.validationError(token: aiKey) ?? "Configure an AI provider in Settings."
             return
         }
         let settings = aiSettings
         let key = aiKey
+        let selectedAgent = selectedExternalAgent
         let idea = trimmedPrompt
         let active = activeSkills
         let adaptPermissions = effectivePermissions
@@ -3041,7 +3107,7 @@ extension Notification.Name {
         } else {
             appendAgentOutput("The current app icon stays unchanged.")
         }
-        activity = "Asking \(settings.provider.rawValue) to adapt \(adapted.name)…"
+        activity = selectedAgent.map { "Asking \($0.trimmedName) to adapt \(adapted.name)…" } ?? "Asking \(settings.provider.rawValue) to adapt \(adapted.name)…"
         agentTask = Task {
             do {
                 let files = try await CodingAgent.generate(
@@ -3057,6 +3123,7 @@ extension Notification.Name {
                         await requestTierSwitch(prompt)
                     },
                     selectedPermissions: adaptPermissions,
+                    externalAgent: selectedAgent,
                     onOutput: { line in
                         appendAgentOutput(line)
                     }
@@ -3067,8 +3134,10 @@ extension Notification.Name {
                     try ProjectAdapter(project: adapted, log: { line in Task { @MainActor in appendAgentOutput(line) } })
                         .apply(files: files, appIconPNG: iconPNG, versionBump: versionBump, permissions: adaptPermissions)
                 }.value
-                AgentMemoryStore().add(appName: adapted.name, prompt: idea, files: files, provider: settings.provider.rawValue, model: settings.trimmedModel)
-                finishAdapt(result, project: adapted, iconOnly: false, appliedPrompt: idea, appliedIconPNG: iconPNG, appliedIconDescription: iconPNG != nil ? trimmedIconDescription : "", appliedIconVariation: iconPreviewVariation, provider: settings.provider.rawValue, model: settings.trimmedModel)
+                let agentProvider = selectedAgent.map { "External Agent · \($0.trimmedName)" } ?? settings.provider.rawValue
+                let agentModel = selectedAgent?.trimmedModelOverride ?? settings.trimmedModel
+                AgentMemoryStore().add(appName: adapted.name, prompt: idea, files: files, provider: agentProvider, model: agentModel)
+                finishAdapt(result, project: adapted, iconOnly: false, appliedPrompt: idea, appliedIconPNG: iconPNG, appliedIconDescription: iconPNG != nil ? trimmedIconDescription : "", appliedIconVariation: iconPreviewVariation, provider: agentProvider, model: agentModel)
             } catch {
                 if isStopError(error) || Task.isCancelled {
                     handleAgentStopped(adapt: true)
@@ -3132,6 +3201,7 @@ extension Notification.Name {
         draft.developerName = DeveloperIdentityStore().loadName()
         draft.developerLogoPNG = DeveloperIdentityStore().loadLogoPNG() ?? Data()
         draft.selectedPermissions = selectedPermissions.isEmpty ? nil : selectedPermissions.map(\.rawValue).sorted()
+        draft.externalAgent = selectedExternalAgent.map { ProjectDraft.ExternalAgentSnapshot(agent: $0) }
         if let appliedIconPNG, AppIconGenerator.isUsableIconPNG(appliedIconPNG) {
             draft.generateIcon = true
             if draft.iconDescription.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
@@ -3278,11 +3348,12 @@ extension Notification.Name {
             return
         }
         guard aiReady else {
-            errorMessage = aiSettings.validationError(token: aiKey) ?? "Configure an AI provider in Settings."
+            errorMessage = selectedExternalAgent?.validationError ?? aiSettings.validationError(token: aiKey) ?? "Configure an AI provider in Settings."
             return
         }
         let settings = aiSettings
         let key = aiKey
+        let selectedAgent = selectedExternalAgent
         busy = true
         agentOutput = []
         agentStartedAt = Date()
@@ -3297,7 +3368,7 @@ extension Notification.Name {
         focusedField = nil
         agentTask = Task {
             do {
-                activity = "Asking \(settings.provider.rawValue) to design your app…"
+                activity = selectedAgent.map { "Asking \($0.trimmedName) to design your app…" } ?? "Asking \(settings.provider.rawValue) to design your app…"
                 let files = try await CodingAgent.generate(
                     request: request,
                     prompt: idea,
@@ -3311,6 +3382,7 @@ extension Notification.Name {
                         await requestTierSwitch(prompt)
                     },
                     selectedPermissions: permissions,
+                    externalAgent: selectedAgent,
                     onOutput: { line in
                         appendAgentOutput(line)
                     }
@@ -3326,7 +3398,7 @@ extension Notification.Name {
                 } else {
                     appendAgentOutput("Warning: project created on disk but could not be saved to the database.")
                 }
-                AgentMemoryStore().add(appName: request.name, prompt: idea, files: files, provider: settings.provider.rawValue, model: settings.trimmedModel)
+                AgentMemoryStore().add(appName: request.name, prompt: idea, files: files, provider: selectedAgent.map { "External Agent · \($0.trimmedName)" } ?? settings.provider.rawValue, model: selectedAgent?.trimmedModelOverride ?? settings.trimmedModel)
                 appendAgentOutput("XcodeGen created \(created.project.lastPathComponent) · scheme \(created.scheme).")
                 finish(.success(created))
             } catch {

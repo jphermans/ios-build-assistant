@@ -57,6 +57,8 @@ import AppKit
     @State private var fixError: String?
     @State private var fixProfiles: [AIProfile] = []
     @State private var fixProfileID: UUID?
+    @State private var fixExternalAgents: [ExternalAgent] = []
+    @State private var fixExternalAgentID: String?
     @State private var autoRebuildAfterFix = SettingsDatabase.bool(forKey: "build.autoRebuildAfterFix", default: false)
 
     private enum WizardStep: Int, CaseIterable, Hashable {
@@ -491,21 +493,16 @@ import AppKit
                 Spacer(minLength: 6)
                 if !busy {
                     if failure, !buildErrors.isEmpty, !fixingWithAI, fixAppliedSummary == nil {
-                        if !fixProfiles.isEmpty {
-                            Picker("Model for this fix prompt", selection: Binding(get: { fixProfileID }, set: { id in
-                                fixProfileID = id
-                                if let id, let profile = fixProfiles.first(where: { $0.id == id }), profile.isFreeTierWithoutToken {
-                                    warnFreeTierHasNoToken(profile)
-                                }
-                            })) {
-                                ForEach(fixProfiles.sorted { $0.displayName.localizedCaseInsensitiveCompare($1.displayName) == .orderedAscending }) { profile in
-                                    Text(profile.displayName + (profile.isFreeTierModel ? " · FREE" : "") + (profile.hasKey ? "" : " · no token")).tag(Optional(profile.id))
+                        if !fixAgentChoices.isEmpty {
+                            Picker("Model for this fix prompt", selection: fixChoiceBinding) {
+                                ForEach(fixAgentChoices.sorted { $0.displayName.localizedCaseInsensitiveCompare($1.displayName) == .orderedAscending }) { choice in
+                                    Text(choice.displayName).tag(choice.id)
                                 }
                             }
                             .labelsHidden()
                             .controlSize(.small)
-                            .frame(width: 240)
-                            .help("Choose which saved provider and model Fix with AI uses for this prompt. No automatic routing or fallback.")
+                            .frame(width: 300)
+                            .help("Choose which saved provider/model or enabled External Agent Fix with AI uses for this prompt. No automatic routing or fallback.")
                         }
                         Button { fixWithAI() } label: {
                             HStack(spacing: 6) {
@@ -606,20 +603,13 @@ import AppKit
         .padding(16)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .onAppear {
-            let stored = AISettingsStore.load()
-            let loadedProfiles = AIProfileStore.loadOrSeed(from: stored)
-            fixProfiles = loadedProfiles
-            if fixProfileID == nil {
-                let activeKey = AIProfile(provider: stored.provider, baseURL: stored.trimmedBaseURL.isEmpty ? stored.provider.defaultBaseURL : stored.trimmedBaseURL, model: stored.trimmedModel).key
-                fixProfileID = (loadedProfiles.first(where: { $0.key == activeKey }) ?? loadedProfiles.first)?.id
-            }
+            refreshFixAgentChoices()
         }
         .onReceive(NotificationCenter.default.publisher(for: .aiProfilesChanged)) { _ in
-            let loadedProfiles = AIProfileStore.loadOrSeed()
-            fixProfiles = loadedProfiles
-            if let id = fixProfileID, !loadedProfiles.contains(where: { $0.id == id }) {
-                fixProfileID = loadedProfiles.first?.id
-            }
+            refreshFixAgentChoices()
+        }
+        .onReceive(NotificationCenter.default.publisher(for: ExternalAgentStore.changedNotification)) { _ in
+            refreshFixAgentChoices()
         }
     }
 
@@ -628,6 +618,56 @@ import AppKit
         if target != .simulator { parts.append(signingSummary) }
         if install && allowsInstall { parts.append("Install: \(selectedDeviceLabel)") }
         return parts.joined(separator: " · ")
+    }
+
+    private var fixAgentChoices: [PromptAgentChoice] {
+        PromptAgentCatalog.choices(from: fixProfiles, externalAgents: fixExternalAgents)
+    }
+
+    private var fixChoiceSelection: String {
+        if let id = fixExternalAgentID { return "agent:" + id }
+        if let id = fixProfileID { return "profile:" + id.uuidString }
+        return ""
+    }
+
+    private var fixChoiceBinding: Binding<String> {
+        Binding(get: { fixChoiceSelection }, set: { tag in
+            if tag.hasPrefix("agent:") {
+                fixExternalAgentID = String(tag.dropFirst("agent:".count))
+            } else if tag.hasPrefix("profile:") {
+                fixExternalAgentID = nil
+                if let id = UUID(uuidString: String(tag.dropFirst("profile:".count))) {
+                    fixProfileID = id
+                    if let profile = fixProfiles.first(where: { $0.id == id }), profile.isFreeTierWithoutToken {
+                        warnFreeTierHasNoToken(profile)
+                    }
+                }
+            }
+        })
+    }
+
+    private func selectedFixExternalAgent() -> ExternalAgent? {
+        guard let id = fixExternalAgentID else { return nil }
+        return fixExternalAgents.first(where: { $0.id == id && $0.enabled })
+    }
+
+    private func refreshFixAgentChoices() {
+        let stored = AISettingsStore.load()
+        let loadedProfiles = AIProfileStore.loadOrSeed(from: stored)
+        fixProfiles = loadedProfiles
+        fixExternalAgents = ExternalAgentStore.enabledAgents()
+        if let id = fixExternalAgentID, !fixExternalAgents.contains(where: { $0.id == id }) {
+            fixExternalAgentID = nil
+        }
+        if fixExternalAgentID == nil {
+            if let id = fixProfileID, !loadedProfiles.contains(where: { $0.id == id }) {
+                fixProfileID = loadedProfiles.first?.id
+            }
+            if fixProfileID == nil {
+                let activeKey = AIProfile(provider: stored.provider, baseURL: stored.trimmedBaseURL.isEmpty ? stored.provider.defaultBaseURL : stored.trimmedBaseURL, model: stored.trimmedModel).key
+                fixProfileID = (loadedProfiles.first(where: { $0.key == activeKey }) ?? loadedProfiles.first)?.id
+            }
+        }
     }
 
     private func appendFixOutput(_ raw: String) {
@@ -646,9 +686,11 @@ import AppKit
         let stored = AISettingsStore.load()
         let loadedProfiles = AIProfileStore.loadOrSeed(from: stored)
         fixProfiles = loadedProfiles
+        fixExternalAgents = ExternalAgentStore.enabledAgents()
         let activeKey = AIProfile(provider: stored.provider, baseURL: stored.trimmedBaseURL.isEmpty ? stored.provider.defaultBaseURL : stored.trimmedBaseURL, model: stored.trimmedModel).key
-        let chosen = loadedProfiles.first(where: { $0.id == fixProfileID }) ?? loadedProfiles.first(where: { $0.key == activeKey }) ?? loadedProfiles.first
-        if let chosen, fixProfileID == nil { fixProfileID = chosen.id }
+        let chosenExternal = selectedFixExternalAgent()
+        let chosen = chosenExternal == nil ? (loadedProfiles.first(where: { $0.id == fixProfileID }) ?? loadedProfiles.first(where: { $0.key == activeKey }) ?? loadedProfiles.first) : nil
+        if chosenExternal == nil, let chosen, fixProfileID == nil { fixProfileID = chosen.id }
         let settings: AISettings
         let key: String
         if let chosen {
@@ -658,14 +700,25 @@ import AppKit
             settings = stored
             key = AITokenStore.read(account: stored.provider.rawValue) ?? ""
         }
-        if let issue = settings.validationError(token: key) {
+        if let external = chosenExternal {
+            if let issue = external.validationError {
+                let alert = NSAlert()
+                alert.messageText = "External agent not configured"
+                alert.informativeText = issue + "\n\nOpen Settings → External Agents to configure it, or pick another provider in the Fix with AI picker."
+                alert.addButton(withTitle: "OK")
+                alert.runModal()
+                return
+            }
+        } else if let issue = settings.validationError(token: key) {
             let alert = NSAlert()
             alert.messageText = "AI provider not configured"
-            alert.informativeText = "\(issue)\n\nOpen AI Settings… to choose a coding provider, model and save your API key, then return and press Fix with AI."
+            alert.informativeText = "\(issue)\n\nOpen AI Settings… to choose a coding provider, model and save your API key, or enable an External Agent in Settings → External Agents, then return and press Fix with AI."
             alert.addButton(withTitle: "OK")
             alert.runModal()
             return
         }
+        let providerLabel = chosenExternal.map { "External Agent · \($0.trimmedName)" } ?? settings.provider.rawValue
+        let modelLabel = chosenExternal.map { $0.trimmedModelOverride.isEmpty ? "default" : $0.trimmedModelOverride } ?? settings.trimmedModel
         let errors = buildErrors
         let root = project.deletingLastPathComponent().standardizedFileURL
         fixingWithAI = true
@@ -679,7 +732,7 @@ import AppKit
         for error in errors {
             appendFixOutput("  • \(error.locationLabel): \(error.message)")
         }
-        appendFixOutput("Provider: \(settings.provider.rawValue) · model: \(settings.trimmedModel)")
+        appendFixOutput("Provider: \(providerLabel) · model: \(modelLabel)")
         fixTask = Task {
             do {
                 let loaded = try await Task.detached(priority: .userInitiated) {
@@ -712,6 +765,7 @@ import AppKit
                     tierSwitchPrompt: { prompt in
                         await requestTierSwitch(prompt)
                     },
+                    externalAgent: chosenExternal,
                     onOutput: { line in
                         appendFixOutput(line)
                     }
@@ -726,9 +780,12 @@ import AppKit
                     appName: loaded.name,
                     prompt: "Fix build errors: " + errors.prefix(6).map { "\($0.locationLabel): \($0.message)" }.joined(separator: " | "),
                     files: repaired,
-                    provider: settings.provider.rawValue,
-                    model: settings.trimmedModel
+                    provider: providerLabel,
+                    model: modelLabel
                 )
+                if let synced = try? ProjectFileStore.syncProject(folder: loaded.folder) {
+                    appendFixOutput("Project database updated: \(synced.project.fileCount) files in settings.sqlite3 (\(synced.inserted) new, \(synced.updated) updated, \(synced.deleted) deleted).")
+                }
                 fixingWithAI = false
                 fixTask = nil
                 fixActivity = nil
