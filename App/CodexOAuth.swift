@@ -334,27 +334,23 @@ enum CodexOAuth {
 
     // MARK: - Responses API completion
 
-    static func complete(messages: [AgentMessage], model: String, onOutput: (@MainActor (String) -> Void)? = nil, session: URLSession? = nil) async throws -> String {
-        let urlSession = session ?? URLSession(configuration: .default)
-        let instructions = messages.filter { $0.role == .system }.map(\.content).joined(separator: "\n\n")
-        let input: [[String: Any]] = messages.filter { $0.role != .system }.map { message in
-            ["role": message.role == .assistant ? "assistant" : "user", "content": message.content]
+    /// Responses API request body matching a0lite's Codex provider:
+    /// - non-system messages use content-part arrays (input_text / output_text)
+    /// - the system prompt is a developer input item (not `instructions`)
+    /// - reasoning summary auto + encrypted reasoning include, store false,
+    ///   stream true, client_metadata with session/thread/installation ids.
+    static func codexRequestBody(messages: [AgentMessage], modelName: String, requestID: String, installation: String) -> [String: Any] {
+        let systemText = messages.filter { $0.role == .system }.map(\.content).joined(separator: "\n\n")
+        var input: [[String: Any]] = messages.filter { $0.role != .system }.map { message in
+            let role = message.role == .assistant ? "assistant" : "user"
+            let partType = message.role == .assistant ? "output_text" : "input_text"
+            return ["role": role, "content": [["type": partType, "text": message.content]]]
         }
-        let requestID = "iosba-\(UUID().uuidString.lowercased())"
-        var modelName = model.trimmingCharacters(in: .whitespacesAndNewlines)
-        if modelName.isEmpty {
-            if let cached = ModelCatalogCache.load(provider: .codex, baseURL: "codex-cli://local"), let pick = automaticModel(from: cached.models.map(\.id)) {
-                modelName = pick
-            } else if let fetched = try? await fetchModels(session: urlSession), let pick = automaticModel(from: fetched) {
-                modelName = pick
-            } else {
-                modelName = defaultModel
-            }
+        if !systemText.isEmpty {
+            input.insert(["role": "developer", "content": systemText], at: 0)
         }
-        let installation = installationID()
-        let body: [String: Any] = [
+        return [
             "model": modelName,
-            "instructions": instructions,
             "input": input,
             "stream": true,
             "store": false,
@@ -369,6 +365,72 @@ enum CodexOAuth {
                 "x-codex-window-id": "ios-build-assistant",
             ],
         ]
+    }
+
+    struct ParsedCodexEvent: Equatable {
+        var type: String
+        var delta: String?
+        var completedText: String?
+        var error: String?
+    }
+
+    /// Parses one SSE data JSON object from the Codex Responses stream.
+    static func parseCodexEvent(jsonText: String, fallbackType: String) -> ParsedCodexEvent? {
+        guard let data = jsonText.data(using: .utf8),
+              let event = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else { return nil }
+        let type = (event["type"] as? String) ?? fallbackType
+        if type == "error" {
+            var message = "Codex stream error"
+            if let error = event["error"] as? [String: Any], let m = error["message"] as? String { message = m }
+            else if let m = event["message"] as? String { message = m }
+            return ParsedCodexEvent(type: type, delta: nil, completedText: nil, error: message)
+        }
+        var delta: String?
+        if type == "response.output_text.delta" || type == "response.text.delta" {
+            delta = (event["delta"] as? String) ?? (event["text"] as? String)
+        } else if type == "response.output_text.done", let text = event["text"] as? String {
+            delta = text
+        }
+        var completedText: String?
+        var streamError: String?
+        if type == "response.completed" || type == "response.failed" || type == "response.incomplete" {
+            if let resp = event["response"] as? [String: Any] {
+                if let error = resp["error"] as? [String: Any], let msg = error["message"] as? String { streamError = msg }
+                if let output = resp["output"] as? [[String: Any]] {
+                    var chunks: [String] = []
+                    for item in output {
+                        guard (item["type"] as? String) == "message", let content = item["content"] as? [[String: Any]] else { continue }
+                        for part in content where (part["type"] as? String) == "output_text" {
+                            if let text = part["text"] as? String { chunks.append(text) }
+                        }
+                    }
+                    let joined = chunks.joined()
+                    if !joined.isEmpty { completedText = joined }
+                }
+                if let text = resp["output_text"] as? String, completedText == nil { completedText = text }
+            }
+        }
+        if let resp = event["response"] as? [String: Any], let error = resp["error"] as? [String: Any], let msg = error["message"] as? String, !msg.isEmpty {
+            streamError = msg
+        }
+        return ParsedCodexEvent(type: type, delta: delta, completedText: completedText, error: streamError)
+    }
+
+    static func complete(messages: [AgentMessage], model: String, onOutput: (@MainActor (String) -> Void)? = nil, session: URLSession? = nil) async throws -> String {
+        let urlSession = session ?? URLSession(configuration: .default)
+        let requestID = "iosba-\(UUID().uuidString.lowercased())"
+        var modelName = model.trimmingCharacters(in: .whitespacesAndNewlines)
+        if modelName.isEmpty {
+            if let cached = ModelCatalogCache.load(provider: .codex, baseURL: "codex-cli://local"), let pick = automaticModel(from: cached.models.map(\.id)) {
+                modelName = pick
+            } else if let fetched = try? await fetchModels(session: urlSession), let pick = automaticModel(from: fetched) {
+                modelName = pick
+            } else {
+                modelName = defaultModel
+            }
+        }
+        let installation = installationID()
+        let body = codexRequestBody(messages: messages, modelName: modelName, requestID: requestID, installation: installation)
         let payload = try JSONSerialization.data(withJSONObject: body)
         await onOutput?("Using Codex OAuth (ChatGPT subscription) · model \(modelName) — streaming Responses API…")
         let result = try await performResponses(payload: payload, model: modelName, session: urlSession, onOutput: onOutput, allowRefresh: true)
@@ -407,68 +469,47 @@ enum CodexOAuth {
 
         var streamed = ""
         var completedText = ""
-        var blockLines: [String] = []
+        var dataLines: [String] = []
+        var lastEventName = ""
         var streamError = ""
-        func handleBlock() async {
-            guard !blockLines.isEmpty else { return }
-            var eventName = ""
-            var dataLines: [String] = []
-            for line in blockLines {
-                if line.hasPrefix("event:") { eventName = String(line.dropFirst(6)).trimmingCharacters(in: .whitespaces) }
-                else if line.hasPrefix("data:") { dataLines.append(String(line.dropFirst(5)).trimmingCharacters(in: .whitespaces)) }
-            }
-            blockLines.removeAll()
+        func flushEvent() async {
             guard !dataLines.isEmpty else { return }
             let jsonText = dataLines.joined(separator: "\n")
-            guard let jsonData = jsonText.data(using: .utf8), let event = try? JSONSerialization.jsonObject(with: jsonData) as? [String: Any] else { return }
-            let type = (event["type"] as? String) ?? eventName
-            if type == "error" {
-                if let error = event["error"] as? [String: Any] { streamError = (error["message"] as? String) ?? "Codex stream error" }
-                else { streamError = (event["message"] as? String) ?? "Codex stream error" }
-                return
-            }
-            if type == "response.output_text.delta" || type == "response.text.delta" {
-                if let delta = event["delta"] as? String { streamed += delta }
-                else if let text = event["text"] as? String { streamed += text }
-            }
-            if type == "response.output_text.done", let text = event["text"] as? String, streamed.isEmpty {
-                streamed = text
-            }
-            if type == "response.completed" || type == "response.failed" || type == "response.incomplete" {
-                if let resp = event["response"] as? [String: Any] {
-                    if let error = resp["error"] as? [String: Any], let msg = error["message"] as? String { streamError = msg }
-                    if let output = resp["output"] as? [[String: Any]] {
-                        var chunks: [String] = []
-                        for item in output {
-                            guard (item["type"] as? String) == "message", let content = item["content"] as? [[String: Any]] else { continue }
-                            for part in content where (part["type"] as? String) == "output_text" {
-                                if let text = part["text"] as? String { chunks.append(text) }
-                            }
-                        }
-                        completedText = chunks.joined()
-                    }
-                    if let text = resp["output_text"] as? String, completedText.isEmpty { completedText = text }
+            dataLines.removeAll()
+            guard let parsed = parseCodexEvent(jsonText: jsonText, fallbackType: lastEventName) else { return }
+            if let error = parsed.error, !error.isEmpty { streamError = error }
+            if let delta = parsed.delta, !delta.isEmpty {
+                var piece = delta
+                if parsed.type == "response.output_text.delta" || parsed.type == "response.text.delta" {
+                    if streamed.isEmpty { piece = String(piece.drop(while: { $0.isWhitespace })) }
+                    streamed += piece
+                } else if streamed.isEmpty {
+                    streamed = piece
                 }
             }
-            if let resp = event["response"] as? [String: Any], let error = resp["error"] as? [String: Any], let msg = error["message"] as? String, !msg.isEmpty {
-                streamError = msg
-            }
+            if let completed = parsed.completedText, !completed.isEmpty { completedText = completed }
         }
 
         do {
             for try await line in bytes.lines {
                 try Task.checkCancellation()
                 if line.isEmpty {
-                    await handleBlock()
+                    await flushEvent()
                     if !streamError.isEmpty { break }
-                } else {
-                    blockLines.append(line)
-                    if streamed.count > 0, streamed.count % 4000 < line.count {
-                        // light progress pulse without dumping raw code
-                    }
+                    continue
+                }
+                if line.hasPrefix("event:") {
+                    // Flush the previous event even when the server omits blank
+                    // separator lines (URLSession's AsyncBytes.lines may drop
+                    // empty lines), which otherwise merged every data: line
+                    // into one unparseable JSON block.
+                    await flushEvent()
+                    lastEventName = String(line.dropFirst(6)).trimmingCharacters(in: .whitespaces)
+                } else if line.hasPrefix("data:") {
+                    dataLines.append(String(line.dropFirst(5)).trimmingCharacters(in: .whitespaces))
                 }
             }
-            await handleBlock()
+            await flushEvent()
         } catch is CancellationError {
             throw CancellationError()
         } catch {

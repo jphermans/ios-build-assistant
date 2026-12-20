@@ -356,6 +356,21 @@ func runTests() async {
     check(!CodexOAuth.modelsClientVersion().isEmpty && CodexOAuth.modelsClientVersion().contains("."), "Codex models request always includes a client_version (CLI version or 1.0.0 fallback)")
     let codexModelsParsed = try! CodexOAuth.parseModels(Data("{\"models\":[{\"slug\":\"gpt-5.4-codex\"},{\"id\":\"gpt-5.5-codex\"}]}".utf8))
     check(codexModelsParsed == ["gpt-5.4-codex", "gpt-5.5-codex"], "Codex models parser reads only slugs/ids returned by the Codex /models endpoint, alphabetically")
+    let reqMessages = [AgentMessage(role: .system, content: "SYS"), AgentMessage(role: .user, content: "Build app"), AgentMessage(role: .assistant, content: "Working"), AgentMessage(role: .user, content: "Fix it")]
+    let reqBody = CodexOAuth.codexRequestBody(messages: reqMessages, modelName: "gpt-6.3-astra", requestID: "iosba-test", installation: "install-test")
+    check(reqBody["instructions"] == nil && reqBody["model"] as? String == "gpt-6.3-astra" && reqBody["stream"] as? Bool == true && reqBody["store"] as? Bool == false, "Codex request body follows a0lite: no instructions field, model/stream/store set")
+    let reqInput = reqBody["input"] as? [[String: Any]] ?? []
+    let devItem = reqInput.first
+    check(devItem?["role"] as? String == "developer" && devItem?["content"] as? String == "SYS", "Codex request body puts the system prompt in a developer input item like a0lite")
+    let userParts = (reqInput.dropFirst().first?["content"]) as? [[String: Any]]
+    let assistantParts = (reqInput.dropFirst(2).first?["content"]) as? [[String: Any]]
+    check(userParts?.first?["type"] as? String == "input_text" && userParts?.first?["text"] as? String == "Build app" && assistantParts?.first?["type"] as? String == "output_text", "Codex request body uses Responses content parts input_text/output_text")
+    let deltaEvent = CodexOAuth.parseCodexEvent(jsonText: "{\"type\":\"response.output_text.delta\",\"delta\":\"OK\"}", fallbackType: "response.output_text.delta")
+    check(deltaEvent?.type == "response.output_text.delta" && deltaEvent?.delta == "OK", "Codex SSE parser extracts response.output_text.delta text")
+    let completedEvent = CodexOAuth.parseCodexEvent(jsonText: "{\"type\":\"response.completed\",\"response\":{\"output\":[{\"type\":\"message\",\"content\":[{\"type\":\"output_text\",\"text\":\"Hello\"}]}]}}", fallbackType: "response.completed")
+    check(completedEvent?.completedText == "Hello", "Codex SSE parser extracts completed response output text")
+    let errorEvent = CodexOAuth.parseCodexEvent(jsonText: "{\"type\":\"response.failed\",\"response\":{\"error\":{\"message\":\"model unavailable\"}}}", fallbackType: "response.failed")
+    check(errorEvent?.error == "model unavailable", "Codex SSE parser surfaces response.failed errors")
     let autoModel = CodexOAuth.automaticModel(from: ["codex-auto-review", "gpt-5.6-luna", "gpt-6.1-sol", "gpt-6.3-astra", "gpt-reserve"])
     check(autoModel == "gpt-6.3-astra", "Codex automatic model picks the newest offered gpt model and skips auto-review/reserve")
     let usageJSON = Data("{\"rate_limit\":{\"primary_window\":{\"used_percent\":42,\"limit_window_seconds\":18000,\"reset_at\":1800000000},\"secondary_window\":{\"used_percent\":18,\"limit_window_seconds\":604800,\"reset_at\":1800500000}}}".utf8)

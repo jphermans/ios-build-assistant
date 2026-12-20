@@ -67,6 +67,13 @@ That is macOS quarantine, not a corrupted app. After dragging **iOS Build Assist
 
 ---
 
+## 🆕 Version 0.43.1 — Codex responses stream parser fixed (a0lite-compatible request shape)
+
+- **Fixed “Codex OAuth returned no text response” when using a Codex model:** the Codex Responses stream parser depended on blank separator lines that URLSession's `AsyncBytes.lines` can drop, merging every `event:`/`data:` line into one unparseable JSON block. It now flushes each data event on the next `event:` line and on blank lines, extracts `response.output_text.delta` / `.done` / `response.completed` output text and surfaces `response.failed`/error messages. Live verified with the signed-in ChatGPT account and model `gpt-6.3-astra` — returns `OK` end-to-end through `CodexOAuth.complete`.
+- **Request shape now matches a0lite's Codex provider:** non-system messages use Responses content-part arrays (`input_text` / `output_text`), the system prompt is inserted as a `developer` input item instead of an `instructions` field (GPT-6.2+ appends instructions after the cacheable input), plus a0lite-style leading-whitespace trimming of the first delta, `store:false`, `stream:true`, reasoning summary auto, encrypted reasoning include, prompt cache key and client_metadata.
+- **Tests:** new regression tests for the a0lite-shaped request body (no instructions, developer system item, content parts), SSE delta parsing, completed output parsing and failed-response error parsing; all profile/settings/external-agent/Codex OAuth tests pass. Smoke, new_project, version guard 0.43.1 (72), privacy OCR pass.
+- Apple Silicon (arm64), 0.43.1 build 72.
+
 ## 🆕 Version 0.43.0 — connect remote agents on a server or VPS
 
 - **Remote server / VPS built-in preset:** External Agents now seeds a fourth opt-in (disabled) preset **Remote Agent (Server / VPS)** — transport `http_endpoint`, URL `https://your-server.example/v1/chat/completions`, built-in, disabled — via its own one-time flag `externalAgents.seededRemoteBuiltIn.v1` so existing installations receive it without disturbing the original three presets or re-seeding deleted ones.
@@ -584,7 +591,7 @@ The built app is at `.build/Build/Products/Release/iOS Build Assistant.app`. You
 The script regenerates the project, builds an Apple Silicon (arm64) Release app (`ARCHS=arm64`, verified arm64-only with `lipo`), verifies the ad-hoc signature, stages the app with an Applications symlink and volume icon, and creates and verifies:
 
 ```text
-dist/iOS-Build-Assistant-0.43.0.dmg
+dist/iOS-Build-Assistant-0.43.1.dmg
 ```
 
 ### Build an Intel (x86_64) or universal version
