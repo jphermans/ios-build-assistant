@@ -67,6 +67,16 @@ That is macOS quarantine, not a corrupted app. After dragging **iOS Build Assist
 
 ---
 
+## 🆕 Version 0.35.1 — free-tier token check, keep screen awake
+
+- **Free-tier token check with alert:** when you select a free-tier model (a model marked **FREE** in the model picker or a saved choice that is free-tier), the app checks whether an API token is still available for that provider. If the provider needs a key and none is saved or typed, an alert **“No tokens saved for <Provider>”** appears right away:
+  - in AI Settings when picking a FREE model or loading a saved free choice (alert has an **Open key page** button);
+  - in the New Project **Provider & model for this prompt** picker when you select a saved free choice (alert has an **Open AI Settings** button);
+  - in Build & Install’s Fix with AI provider/model picker (same alert with **Open AI Settings**).
+  Keyless providers (Kilo Gateway, OVH AI Endpoints, AI Horde) never alert. Saved profiles now remember their FREE/PAID state from the model list (`AIProfile.isFree`), with a heuristic fallback for older profiles/typed IDs (NVIDIA NIM catalog, Zhipu Flash, SiliconFlow, `:free`/`-free`/`auto:free`).
+- **Keep the screen awake while creating an iOS app:** `App/ScreenAwake.swift` holds a reference-counted IOKit `kIOPMAssertionTypeNoDisplaySleep` assertion for the whole `CodingAgent.generate` run (Create with AI, Edit with AI and Fix with AI, including retries). macOS will not sleep the display while the app is being generated; the assertion is always released on completion, failure, cancellation or Stop. Agent output notes “Display sleep is blocked while the AI works (screen stays awake).”
+- Tests cover `AIProfile.isFreeTierModel` / `isFreeTierWithoutToken` for free/paid/keyless/saved-key/typed/legacy profiles. Help/README updated.
+
 ## 🆕 Version 0.35.0 — all settings in one SQLite3 database
 
 Every persisted setting now lives in a single owner-only SQLite3 database: `~/Library/Application Support/iOS Build Assistant/settings.sqlite3` (mode `0600`, directory `0700`). The app links `libsqlite3` and uses `App/SettingsDatabase.swift` for all reads/writes.
@@ -461,7 +471,7 @@ The built app is at `.build/Build/Products/Release/iOS Build Assistant.app`. You
 The script regenerates the project, builds an Apple Silicon (arm64) Release app (`ARCHS=arm64`, verified arm64-only with `lipo`), verifies the ad-hoc signature, stages the app with an Applications symlink and volume icon, and creates and verifies:
 
 ```text
-dist/iOS-Build-Assistant-0.35.0.dmg
+dist/iOS-Build-Assistant-0.35.1.dmg
 ```
 
 ### Build an Intel (x86_64) or universal version
@@ -623,6 +633,7 @@ App/
   ProjectFileLoader.swift opens .xcodeproj/.xcworkspace or materializes a missing Xcode project from an .iosproject file
   AIProvider.swift    provider catalog, AI settings store, token store, HTTP client
   SettingsDatabase.swift SQLite3 settings database (settings + tokens tables, 0600, legacy migration)
+  ScreenAwake.swift   IOKit no-display-sleep power assertion while an AI run is in progress
   ModelCatalog.swift  live provider model lists, auth/pagination, filters/defaults
   ModelCatalogCache.swift owner-only persistent model-list cache (provider + base URL, 0600)
   AIProfiles.swift    saved provider/model choices (AIProfile, AIProfileStore) used by the per-prompt picker

@@ -91,6 +91,8 @@ enum CodingAgent {
         repairContext: ProjectRepairContext? = nil,
         onOutput: (@MainActor (String) -> Void)? = nil
     ) async throws -> [AgentFile] {
+        ScreenAwake.begin(reason: "iOS Build Assistant is creating or editing an iOS app")
+        defer { ScreenAwake.end() }
         let trimmedPrompt = prompt.trimmingCharacters(in: .whitespacesAndNewlines)
         let skillsStore = SkillsStore()
         let allSkills = skillsStore.load()
@@ -107,6 +109,7 @@ enum CodingAgent {
         let appName = adaptContext?.appName ?? request.name
         await onOutput?("Provider: \(settings.provider.rawValue) · model: \(settings.trimmedModel)")
         await onOutput?("Endpoint: \(settings.trimmedBaseURL)")
+        await onOutput?("Display sleep is blocked while the AI works (screen stays awake).")
         if let repair = repairContext, adaptContext != nil {
             await onOutput?("Task: fix \(repair.errorCount) Swift compiler error\(repair.errorCount == 1 ? "" : "s") in \(appName) — requesting only corrected complete Swift files…")
             await onOutput?("Compiler diagnostics sent to the agent:\n\(repair.diagnostics)")

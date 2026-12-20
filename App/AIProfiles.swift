@@ -9,6 +9,9 @@ struct AIProfile: Codable, Identifiable, Equatable, Hashable {
     var baseURL: String
     var model: String
     var savedAt: Date = Date()
+    /// true/false when the model list said FREE or PAID at save time; nil for
+    /// older profiles or typed model IDs (a small heuristic is used then).
+    var isFree: Bool? = nil
 
     static func normalizedBase(_ value: String) -> String {
         let trimmed = value.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -33,6 +36,30 @@ struct AIProfile: Codable, Identifiable, Equatable, Hashable {
     var baseURLDisplay: String {
         let base = normalizedBaseURL
         return base == provider.defaultBaseURL ? "Default endpoint" : base
+    }
+
+    /// Whether this choice is a free-tier model. Uses the saved model-list
+    /// FREE flag first, then obvious free markers (":free", "-free", "auto:free"
+    /// and providers whose catalog is free like NVIDIA NIM / Zhipu Flash).
+    var isFreeTierModel: Bool {
+        if let isFree { return isFree }
+        let lower = model.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        if lower.hasSuffix(":free") || lower.contains(":free:") || lower.hasSuffix("-free") || lower == "auto:free" { return true }
+        switch provider {
+        case .nvidia:
+            return true
+        case .zhipuAI:
+            return lower.contains("flash") || lower.contains("free")
+        case .siliconFlow:
+            return lower.contains("free")
+        default:
+            return false
+        }
+    }
+
+    /// A free-tier selection that still needs an API token but has none saved.
+    var isFreeTierWithoutToken: Bool {
+        isFreeTierModel && provider.requiresKey && !hasKey
     }
 
     var hasKey: Bool {
@@ -83,14 +110,16 @@ enum AIProfileStore {
     /// Adds a provider/model combination, updating the endpoint/model of an
     /// existing entry with the same key instead of duplicating it.
     @discardableResult
-    static func upsert(provider: AIProviderKind, baseURL: String, model: String) -> [AIProfile] {
+    static func upsert(provider: AIProviderKind, baseURL: String, model: String, isFree: Bool? = nil) -> [AIProfile] {
         let modelName = model.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !modelName.isEmpty else { return load() }
         let base = AIProfile.normalizedBase(baseURL.isEmpty ? provider.defaultBaseURL : baseURL)
         var profiles = load()
-        let candidate = AIProfile(provider: provider, baseURL: base, model: modelName)
+        var candidate = AIProfile(provider: provider, baseURL: base, model: modelName)
+        candidate.isFree = isFree
         if let index = profiles.firstIndex(where: { $0.key == candidate.key }) {
             profiles[index].savedAt = Date()
+            if let isFree { profiles[index].isFree = isFree }
         } else {
             profiles.append(candidate)
         }
@@ -99,8 +128,8 @@ enum AIProfileStore {
     }
 
     @discardableResult
-    static func upsert(settings: AISettings) -> [AIProfile] {
-        upsert(provider: settings.provider, baseURL: settings.trimmedBaseURL, model: settings.trimmedModel)
+    static func upsert(settings: AISettings, isFree: Bool? = nil) -> [AIProfile] {
+        upsert(provider: settings.provider, baseURL: settings.trimmedBaseURL, model: settings.trimmedModel, isFree: isFree)
     }
 
     static func remove(id: UUID) -> [AIProfile] {

@@ -28,6 +28,8 @@ extension Notification.Name {
     @State private var aiKey = ""
     @State private var profiles: [AIProfile] = []
     @State private var selectedProfileID: UUID?
+    @State private var showFreeTokenAlert = false
+    @State private var freeTokenAlertProfileName = ""
     @State private var activity: String?
     @State private var agentOutput: [String] = []
     @State private var agentOutputExpanded = false
@@ -112,6 +114,10 @@ extension Notification.Name {
             selectedProfileID = id
             if let id, let profile = profiles.first(where: { $0.id == id }) {
                 applyPromptProfile(profile)
+                if profile.isFreeTierWithoutToken {
+                    freeTokenAlertProfileName = profile.provider.rawValue
+                    showFreeTokenAlert = true
+                }
             }
         })
     }
@@ -820,6 +826,12 @@ extension Notification.Name {
                 .help("Choose which saved provider and model this prompt uses. Nothing is routed automatically.")
             }
             Spacer(minLength: 4)
+        }
+        .alert("No tokens saved for \(freeTokenAlertProfileName)", isPresented: $showFreeTokenAlert) {
+            Button("Open AI Settings") { AppWindows.showSettings(tab: .ai) }
+            Button("OK", role: .cancel) {}
+        } message: {
+            Text("You selected a free-tier provider/model, but no API token is saved for \(freeTokenAlertProfileName). Add its API key in AI Settings (or All Providers & API Keys) and press Save. This prompt cannot run until a token is available.")
         }
     }
 

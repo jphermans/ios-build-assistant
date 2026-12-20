@@ -49,6 +49,8 @@ enum SettingsTab: String, CaseIterable, Identifiable {
     @State private var showSavedAlert = false
     @State private var savedAlertTitle = "Provider & key saved"
     @State private var savedAlertMessage = ""
+    @State private var showFreeTokenAlert = false
+    @State private var freeTokenAlertProvider: AIProviderKind = .openAI
     @State private var agentMemoryNotes = ""
     @State private var agentMemoryRuns: [AgentMemoryEntry] = []
     @State private var developerName = DeveloperIdentityStore().loadName()
@@ -854,7 +856,21 @@ enum SettingsTab: String, CaseIterable, Identifiable {
         model = id
         showingModelPicker = false
         modelSelectionNote = nil
+        if let item = models.first(where: { $0.id == id }), item.isFree == true {
+            alertIfFreeTierHasNoToken(provider: provider)
+        }
         status = SettingsStatus(message: "Model selected: \(id). Press Save to keep this provider & model choice.", isError: false)
+    }
+
+    /// When selecting a free-tier model, verify an API token is still available
+    /// for its provider; alert when none is stored or entered.
+    private func alertIfFreeTierHasNoToken(provider kind: AIProviderKind) {
+        guard kind.requiresKey else { return }
+        let hasEntered = !trimmedKey.isEmpty
+        let hasStored = AITokenStore.hasToken(account: kind.rawValue)
+        guard !hasEntered && !hasStored else { return }
+        freeTokenAlertProvider = kind
+        showFreeTokenAlert = true
     }
 
     private func modelCategoryBadge(_ category: ModelCategory) -> some View {
@@ -873,6 +889,10 @@ enum SettingsTab: String, CaseIterable, Identifiable {
         apiKey = key
         loadedKey = key.trimmingCharacters(in: .whitespacesAndNewlines)
         storedKeyFingerprint = AITokenStore.fingerprint(key)
+        if profile.isFreeTierWithoutToken {
+            freeTokenAlertProvider = profile.provider
+            showFreeTokenAlert = true
+        }
         status = SettingsStatus(message: "Loaded \(profile.displayName) into the editor. Press Save to update this choice.", isError: false)
         loadModels(settings: profile.settings, token: key, current: profile.model)
     }
@@ -892,6 +912,14 @@ enum SettingsTab: String, CaseIterable, Identifiable {
         }
         .padding(.horizontal, 18)
         .padding(.vertical, 12)
+        .alert("No tokens saved for \(freeTokenAlertProvider.rawValue)", isPresented: $showFreeTokenAlert) {
+            if let url = freeTokenAlertProvider.apiKeyURL {
+                Button("Open key page") { NSWorkspace.shared.open(url) }
+            }
+            Button("OK", role: .cancel) {}
+        } message: {
+            Text("You selected a free-tier model, but no API token is saved for \(freeTokenAlertProvider.rawValue). Paste its key in the API key field and press Test Token / Save, or add it on All Providers & API Keys. The prompt will fail with a missing-key error until a token is saved.")
+        }
     }
 
     private var footerStatus: some View {
@@ -1083,7 +1111,8 @@ enum SettingsTab: String, CaseIterable, Identifiable {
         loadedKey = key
         storedKeyFingerprint = AITokenStore.fingerprint(key)
         modelSelectionNote = nil
-        profiles = AIProfileStore.upsert(provider: provider, baseURL: baseURL, model: model)
+        let selectedIsFree = models.first(where: { $0.id == model })?.isFree
+        profiles = AIProfileStore.upsert(provider: provider, baseURL: baseURL, model: model, isFree: selectedIsFree)
         let keyLine: String
         if key.isEmpty {
             keyLine = provider.requiresKey ? "API key: not saved (empty)" : "API key: not required for \(provider.rawValue)"

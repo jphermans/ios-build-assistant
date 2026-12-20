@@ -477,6 +477,9 @@ import AppKit
                         if !fixProfiles.isEmpty {
                             Picker("Model for this fix prompt", selection: Binding(get: { fixProfileID }, set: { id in
                                 fixProfileID = id
+                                if let id, let profile = fixProfiles.first(where: { $0.id == id }), profile.isFreeTierWithoutToken {
+                                    warnFreeTierHasNoToken(profile)
+                                }
                             })) {
                                 ForEach(fixProfiles) { profile in
                                     Text(profile.displayName + (profile.hasKey ? "" : " (no key)")).tag(Optional(profile.id))
@@ -771,6 +774,18 @@ import AppKit
                     refreshBackupState()
                 }
             }
+        }
+    }
+
+    private func warnFreeTierHasNoToken(_ profile: AIProfile) {
+        let alert = NSAlert()
+        alert.alertStyle = .warning
+        alert.messageText = "No tokens saved for \(profile.provider.rawValue)"
+        alert.informativeText = "You selected a free-tier model, but no API token is saved for \(profile.provider.rawValue). Add its API key in AI Settings (or All Providers & API Keys) and press Save. Fix with AI cannot run until a token is available."
+        alert.addButton(withTitle: "Open AI Settings")
+        alert.addButton(withTitle: "OK")
+        if alert.runModal() == .alertFirstButtonReturn {
+            AppWindows.showSettings(tab: .ai)
         }
     }
 
