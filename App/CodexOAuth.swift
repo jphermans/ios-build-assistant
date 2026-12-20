@@ -276,7 +276,9 @@ enum CodexOAuth {
     static func fetchModels(session: URLSession = .shared) async throws -> [String] {
         let auth = try await validAccessToken(session: session)
         var components = URLComponents(string: "\(upstreamBase)/models")
-        if let version = codexCLIVersionNumber() { components?.queryItems = [URLQueryItem(name: "client_version", value: version)] }
+        // The Codex models endpoint requires client_version (Agent Zero/a0lite pass
+        // the codex CLI version or the a0lite default 1.0.0). Never omit it.
+        components?.queryItems = [URLQueryItem(name: "client_version", value: modelsClientVersion())]
         var request = URLRequest(url: components?.url ?? URL(string: "\(upstreamBase)/models")!)
         request.httpMethod = "GET"
         applyHeaders(&request, access: auth.access, accountID: auth.accountID, sessionID: "iosba-models", threadID: "iosba-models")
@@ -293,7 +295,22 @@ enum CodexOAuth {
         return try parseModels(data)
     }
 
-    private static func parseModels(_ data: Data) throws -> [String] {
+    static func modelsClientVersion() -> String {
+        codexCLIVersionNumber() ?? "1.0.0"
+    }
+
+    /// Chooses the newest available GPT model from the live Codex catalog,
+    /// skipping auxiliary (auto-review/reserve) entries. Used when the model
+    /// field is empty so Codex never requests a model that is not offered.
+    static func automaticModel(from ids: [String]) -> String? {
+        let candidates = ids.filter { id in
+            let lower = id.lowercased()
+            return lower.hasPrefix("gpt-") && !lower.contains("review") && !lower.contains("reserve") && !lower.contains("preview") && !lower.contains("experimental") && !lower.contains("snapshot")
+        }.sorted { $0.localizedStandardCompare($1) == .orderedAscending }
+        return candidates.last
+    }
+
+    static func parseModels(_ data: Data) throws -> [String] {
         guard let payload = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else { throw AgentError.invalidResponse("Codex returned a malformed models response.") }
         let raw = (payload["models"] as? [Any]) ?? (payload["data"] as? [Any]) ?? []
         var slugs: [String] = []
@@ -324,7 +341,16 @@ enum CodexOAuth {
             ["role": message.role == .assistant ? "assistant" : "user", "content": message.content]
         }
         let requestID = "iosba-\(UUID().uuidString.lowercased())"
-        let modelName = model.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? defaultModel : model.trimmingCharacters(in: .whitespacesAndNewlines)
+        var modelName = model.trimmingCharacters(in: .whitespacesAndNewlines)
+        if modelName.isEmpty {
+            if let cached = ModelCatalogCache.load(provider: .codex, baseURL: "codex-cli://local"), let pick = automaticModel(from: cached.models.map(\.id)) {
+                modelName = pick
+            } else if let fetched = try? await fetchModels(session: urlSession), let pick = automaticModel(from: fetched) {
+                modelName = pick
+            } else {
+                modelName = defaultModel
+            }
+        }
         let installation = installationID()
         let body: [String: Any] = [
             "model": modelName,

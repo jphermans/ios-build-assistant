@@ -67,6 +67,15 @@ That is macOS quarantine, not a corrupted app. After dragging **iOS Build Assist
 
 ---
 
+## 🆕 Version 0.41.2 — Codex model list fixed (real OpenAI Codex models, client_version required)
+
+- **Fixed “Could not load Codex models (400): Field required client_version”:** the Codex `/backend-api/codex/models` request now always sends `client_version` — the installed codex CLI version (0.171.0 here) with a 1.0.0 fallback matching a0lite — like Agent Zero's fetch_model_catalog. Live verify with the signed-in ChatGPT account returned 13 real OpenAI Codex subscription models: codex-auto-review, gpt-5.6-luna/sol/terra, gpt-6-astra/luna/sol, gpt-6.1-sol/terra, gpt-6.2-astra/sol, gpt-6.3-astra, gpt-reserve — no third-party models.
+- **Codex models cached:** `ModelCatalog.fetchModels` now stores the Codex list in SQLite `cache.modelCatalog.v1` keyed `.codex|codex-cli://local` so the picker opens from cache; loadModels only lists them when the provider is Codex CLI (local).
+- **No stale other-provider models:** the Codex / ChatGPT card no longer reuses the shared model list while another provider (e.g. DeepSeek/OpenRouter/NVIDIA) is selected. When signed in but provider != Codex, the card shows “Use Codex CLI (local) as provider”; after switching, only the OpenAI Codex models are shown.
+- **Automatic default:** when the model is empty, Codex picks the newest offered gpt model from the live/cached Codex catalog (skips auto-review/reserve); picker shows “Automatic (newest available)”. Explicit model choice still wins and is saved.
+- **Tests:** models client_version always present, Codex models parser (slugs/ids alphabetical), automatic model selection; all previous tests pass. Smoke, new_project, version guard 0.41.2 (69), privacy OCR pass.
+- Apple Silicon (arm64), 0.41.2 build 69. Help/README updated.
+
 ## 🆕 Version 0.41.1 — permission selections are saved with the project; Codex model picker in the ChatGPT card
 
 - **Permissions persist with the project:** ticking permissions in Edit with AI now writes the selection immediately (debounced 300 ms) into the project's `.iosproject` draft `selectedPermissions`, updates `adaptBaseDraft`/`adaptations`, syncs the `.iosproject` into `project_files` in settings.sqlite3 and logs “Permissions selection saved in the project draft and database”. Loading the project from the database restores `declaredPermissions(inProject:)` **unioned with** the draft's saved `selectedPermissions`, writes the merged selection back to the draft and SQLite, so the checkboxes come back checked. `refreshDeclaredPermissions` merges instead of overwriting, and every adaptation/permission-only apply stores the current selection in the draft before writing. The project file is also persisted on view disappear.
@@ -551,7 +560,7 @@ The built app is at `.build/Build/Products/Release/iOS Build Assistant.app`. You
 The script regenerates the project, builds an Apple Silicon (arm64) Release app (`ARCHS=arm64`, verified arm64-only with `lipo`), verifies the ad-hoc signature, stages the app with an Applications symlink and volume icon, and creates and verifies:
 
 ```text
-dist/iOS-Build-Assistant-0.41.1.dmg
+dist/iOS-Build-Assistant-0.41.2.dmg
 ```
 
 ### Build an Intel (x86_64) or universal version

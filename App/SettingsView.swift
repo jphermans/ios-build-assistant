@@ -665,7 +665,7 @@ enum SettingsTab: String, CaseIterable, Identifiable {
                     VStack(alignment: .leading, spacing: 2) {
                         Text(codexOAuthStatus.summary).appFont(.caption, weight: .semibold).foregroundStyle(.primary)
                         if codexOAuthStatus.connected {
-                            Text("Codex models can be loaded with Refresh Models and chosen in the Model field (default \(CodexOAuth.defaultModel)).")
+                            Text("Codex models are loaded from the OpenAI Codex /models endpoint with Refresh Models and chosen in the Codex model picker (automatic when empty).")
                                 .appFont(.caption2).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
                         } else {
                             Text(CodexCLI.status().summary).appFont(.caption2).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
@@ -673,12 +673,22 @@ enum SettingsTab: String, CaseIterable, Identifiable {
                     }
                     Spacer(minLength: 4)
                 }
-                if codexOAuthStatus.connected {
+                if codexOAuthStatus.connected && provider != .codex {
+                    VStack(alignment: .leading, spacing: 5) {
+                        Button("Use Codex CLI (local) as provider") {
+                            providerBinding.wrappedValue = .codex
+                        }
+                        .controlSize(.small)
+                        .buttonStyle(.borderedProminent)
+                        aiCaption("Codex is signed in. Switch the provider to Codex CLI (local) to pick a Codex model here — only Codex/OpenAI subscription models are shown, never another provider's model list.")
+                    }
+                }
+                if codexOAuthStatus.connected && provider == .codex {
                     VStack(alignment: .leading, spacing: 5) {
                         aiLabel("Model to use with Codex")
                         HStack(spacing: 7) {
                             if models.isEmpty {
-                                TextField("Default \(CodexOAuth.defaultModel) or type a Codex model ID", text: $model)
+                                TextField("Automatic (newest available Codex model) or type a model ID", text: $model)
                                     .textFieldStyle(.roundedBorder)
                                     .font(.system(size: 15 * appFontScale, design: .monospaced))
                                     .accessibilityLabel("Codex model")
@@ -691,7 +701,7 @@ enum SettingsTab: String, CaseIterable, Identifiable {
                                         save()
                                     }
                                 )) {
-                                    Text("Default (\(CodexOAuth.defaultModel))").tag("")
+                                    Text("Automatic (newest available)").tag("")
                                     ForEach(models) { item in
                                         Text(item.id).tag(item.id)
                                     }
@@ -705,14 +715,7 @@ enum SettingsTab: String, CaseIterable, Identifiable {
                             .controlSize(.small)
                             .disabled(loadingModels || syncingModels)
                         }
-                        if provider != .codex {
-                            Button("Use Codex CLI (local) as provider") {
-                                providerBinding.wrappedValue = .codex
-                            }
-                            .controlSize(.small)
-                        } else {
-                            aiCaption("This model is used by Codex CLI (local) for prompts using the current AI settings, and is saved with profiles when you press Save.")
-                        }
+                        aiCaption("This model is used by Codex CLI (local) for prompts using the current AI settings, and is saved with profiles when you press Save. Only models returned by the Codex /models endpoint for your ChatGPT subscription are listed.")
                         if let error = modelsError {
                             Text(error).appFont(.caption2).foregroundStyle(.orange).fixedSize(horizontal: false, vertical: true)
                         }
@@ -1014,7 +1017,7 @@ enum SettingsTab: String, CaseIterable, Identifiable {
 
     private var modelPlaceholder: String {
         if loadingModels && models.isEmpty { return "Loading models…" }
-        if provider == .codex { return "Codex model ID (optional — default \(CodexOAuth.defaultModel) for ChatGPT sign-in)" }
+        if provider == .codex { return "Codex model ID (optional — automatic when empty for ChatGPT sign-in)" }
         return provider == .custom ? "Model ID (e.g. llama3.2)" : "Choose or type a model ID"
     }
 
@@ -1035,7 +1038,7 @@ enum SettingsTab: String, CaseIterable, Identifiable {
             return "Codex CLI (local) runs the installed codex CLI with its own model. Leave the model empty for the Codex default, or type a Codex model ID. Sign in with ChatGPT below to load your subscription models."
         }
         if provider == .codex && CodexOAuth.isConnected() && models.isEmpty {
-            return "Signed in with ChatGPT — press Refresh Models to load your Codex subscription models, or type a model ID (default \(CodexOAuth.defaultModel))."
+            return "Signed in with ChatGPT — press Refresh Models to load your OpenAI Codex subscription models, or type a model ID (automatic when empty)."
         }
         if loadingModels { return "Loading models from \(provider.rawValue)…" }
         if syncingModels { return "Syncing models from \(provider.rawValue)… showing cached list." }
