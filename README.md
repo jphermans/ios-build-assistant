@@ -67,6 +67,16 @@ That is macOS quarantine, not a corrupted app. After dragging **iOS Build Assist
 
 ---
 
+## 🆕 Version 0.38.0 — project context Markdown cache; faster repeat Edit with AI runs
+
+- **Project context saved as Markdown:** after an Edit with AI run, `.iosbuildassistant/project-context.md` is written in the project folder. It contains a compact structural digest of every Swift file (path, line/char count, imports, declared types, functions, properties), an `iosba-context-fingerprint` hash of the sources, and editing rules for omitted files. On the next run the saved Markdown is reused when its fingerprint still matches the current files; otherwise it is regenerated from the fresh sources and rewritten.
+- **Second and later runs send far fewer characters:** the first Edit with AI on a large project still sends all existing sources (same as before) and creates `project-context.md`. From the second run on, if the project is larger than 55,000 characters, the agent receives the compact digest plus full contents only of relevant files — always `App/ContentView.swift`, files changed by recent adaptations, and files whose path/content matches the prompt keywords — within a 55k-character budget. Other files are listed by path/symbols as omitted; the agent can reply `NEED_FILES: path1, path2` and the app automatically includes them and retries (up to 3 rounds). The Agent output now shows e.g. `Existing sources sent to the agent: 4 of 15 Swift files (14200 of 145431 chars) — compact context from .../project-context.md; 11 omitted (NEED_FILES enabled).`
+- **Prompt-cache friendly ordering:** existing sources now come before the change request in the adapt user message so providers with automatic prefix caching (DeepSeek/OpenAI-compatible/OpenRouter) can reuse the unchanged source prefix across runs.
+- **Accuracy guard:** the model is told to only edit files included in full (plus new files) and never reconstruct omitted files from the digest; small projects (≤55k chars) still send all files as before; Fix with AI compiler-error repair still sends all sources.
+- **Honest limit:** the AI API is stateless — the model cannot read local files directly, so whatever it needs must still be sent in the request. The Markdown cache makes repeat runs quicker by sending a compact digest + selected files instead of the full 145k-character source dump, and the NEED_FILES protocol preserves access to any omitted file.
+- **Tests:** context digest size/content (types/properties), fingerprint invalidation, context Markdown write/reuse, compact selection (always ContentView, keyword/recent-relevant files, omission of unrelated large files, fewer chars than full dump), small-project full selection, NEED_FILES parsing. All existing project store/icon/settings permissions/tier tests still pass.
+- Apple Silicon (arm64), 0.38.0 build 63. `App/ProjectContextCache.swift` added; Help/README updated.
+
 ## 🆕 Version 0.37.0 — project files and app icons in SQLite; projects load from the database
 
 - **Project library in SQLite:** new `projects(id, name, bundle_id, version, folder_path, created_at, updated_at)` and `project_files(project_id, path, data BLOB, is_binary, byte_count, sha256, updated_at)` tables in `settings.sqlite3`. Every created project is saved to SQLite right after XcodeGen finishes (all Swift sources, project.yml, .gitignore, Assets.xcassets/JSON, AppIcon PNG BLOB, generated .xcodeproj files and .iosproject drafts; build/DerivedData/xcuserdata are excluded, files over 32 MB skipped).
@@ -502,7 +512,7 @@ The built app is at `.build/Build/Products/Release/iOS Build Assistant.app`. You
 The script regenerates the project, builds an Apple Silicon (arm64) Release app (`ARCHS=arm64`, verified arm64-only with `lipo`), verifies the ad-hoc signature, stages the app with an Applications symlink and volume icon, and creates and verifies:
 
 ```text
-dist/iOS-Build-Assistant-0.37.0.dmg
+dist/iOS-Build-Assistant-0.38.0.dmg
 ```
 
 ### Build an Intel (x86_64) or universal version
@@ -582,7 +592,7 @@ The profile/model-cache/tier test is a standalone Swift executable with a mock H
 
 ```bash
 swiftc -swift-version 5 -O -lsqlite3 -o "$TMPDIR/profile_tests" \
-  Tests/quota_tests.swift App/AIProvider.swift App/SettingsDatabase.swift App/ModelCatalogCache.swift App/ModelCatalog.swift App/AIProfiles.swift App/SkillsStore.swift App/TierSwitch.swift App/AppPermissions.swift App/AppIconGenerator.swift App/ProjectFileStore.swift App/SavedIconStore.swift
+  Tests/quota_tests.swift App/AIProvider.swift App/SettingsDatabase.swift App/ModelCatalogCache.swift App/ModelCatalog.swift App/AIProfiles.swift App/SkillsStore.swift App/TierSwitch.swift App/AppPermissions.swift App/AppIconGenerator.swift App/ProjectFileStore.swift App/SavedIconStore.swift App/ProjectContextCache.swift
 "$TMPDIR/profile_tests"
 ```
 
@@ -669,6 +679,7 @@ App/
   AppPermissions.swift 34-type iOS SDK permission catalog, prompt + Swift source API detection, Info.plist usage descriptions, project inspection and agent guidance
   ProjectFileStore.swift projects + project_files BLOB storage, save/update/delete/sync/materialize, scan and import
   ProjectPickerSheet.swift database-backed Open Project picker with delete and Import from Disk
+  ProjectContextCache.swift project-context.md digest cache, compact source selection, NEED_FILES parsing
   TierSwitchSheet.swift dropdown sheet asking which tier to switch to when a free tier runs out
   LegacySettingsMigration.swift startup migration/removal of legacy setting files into SQLite
   ModelCatalog.swift  live provider model lists, auth/pagination, filters/defaults

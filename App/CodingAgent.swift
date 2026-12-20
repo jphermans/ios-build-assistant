@@ -37,6 +37,22 @@ struct ProjectAdaptContext {
     let minimum: String
     let devices: String
     let files: [AgentFile]
+    /// Project folder where `.iosbuildassistant/project-context.md` is cached.
+    var projectFolder: URL? = nil
+    /// Files changed by earlier adaptations (prioritized for full contents).
+    var recentFiles: [String] = []
+
+    func withProjectFolder(_ folder: URL) -> ProjectAdaptContext {
+        var copy = self
+        copy.projectFolder = folder.standardizedFileURL
+        return copy
+    }
+
+    func withRecentFiles(_ paths: [String]) -> ProjectAdaptContext {
+        var copy = self
+        copy.recentFiles = paths
+        return copy
+    }
 
     /// Existing sources embedded in the user message, bounded to keep requests reliable.
     func existingSourcesText(maxChars: Int = 160_000) -> String {
@@ -132,17 +148,53 @@ enum CodingAgent {
             await onOutput?("Reference app analysis: \(referenceText.count) characters included in the prompt as architectural reference context.")
         }
         let systemMessage: AgentMessage
-        let userMessage: AgentMessage
+        var userMessage: AgentMessage
+        var adaptCompact = false
+        var adaptDigest = ""
+        var adaptSelected: [ProjectContextFile] = []
+        var adaptOmitted: [String] = []
+        var adaptContextFiles: [ProjectContextFile] = []
+        var adaptAppName = appName
+        var adaptSourceText = ""
         if let adaptContext {
             var system = adaptSystemPrompt(for: request, context: adaptContext, mcpContext: mcpContext, skills: activeSkills, memoryNotes: memoryNotes, projectMemory: projectMemory, repair: repairContext, userPrompt: effectivePrompt)
             if !referenceSection.isEmpty { system += referenceSection }
             systemMessage = AgentMessage(role: .system, content: system)
-            let sourceText = adaptContext.existingSourcesText()
-            await onOutput?("Existing sources sent to the agent: \(adaptContext.includedFilePaths.count) Swift files (\(sourceText.count) characters).")
-            if let repair = repairContext {
-                userMessage = AgentMessage(role: .user, content: "Fix the following Swift compiler errors in the existing \(adaptContext.appName) app. Return only the corrected complete Swift files for the files that must change.\n\nCompiler errors from xcodebuild:\n\(repair.diagnostics)\n\nExisting app source files (relative to the app source root):\n\(sourceText)")
+            adaptAppName = adaptContext.appName
+            adaptContextFiles = adaptContext.files.map { ProjectContextFile(path: $0.path, contents: $0.contents) }
+            let totalChars = adaptContext.files.reduce(0) { $0 + $1.contents.count }
+            let isRepair = repairContext != nil
+            let contextExisted = ProjectContextCache.hasContextFile(folder: adaptContext.projectFolder)
+            let useCompact = !isRepair && adaptContext.projectFolder != nil && contextExisted && totalChars > ProjectContextCache.defaultFullSourceBudget
+            if isRepair {
+                adaptSourceText = adaptContext.existingSourcesText()
+                await onOutput?("Existing sources sent to the agent: \(adaptContext.includedFilePaths.count) Swift files (\(adaptSourceText.count) characters).")
+            } else if useCompact {
+                adaptCompact = true
+                adaptDigest = ProjectContextCache.context(folder: adaptContext.projectFolder, projectName: adaptContext.appName, bundleID: adaptContext.bundleID, files: adaptContextFiles)
+                let selection = ProjectContextCache.selectSources(prompt: effectivePrompt, files: adaptContextFiles, recentPaths: adaptContext.recentFiles)
+                adaptSelected = selection.selected
+                adaptOmitted = selection.omitted
+                let selectedText = ProjectContextCache.sourcesText(selection.selected)
+                let omittedList = selection.omitted.joined(separator: ", ")
+                adaptSourceText = "Project context digest (from \(ProjectContextCache.relativePath)):\n\(adaptDigest)\n\nFull contents of \(selection.selected.count) of \(adaptContextFiles.count) existing Swift files:\n\(selectedText)\n\nOmitted existing files (full contents not included; request with NEED_FILES if needed): \(omittedList)"
+                let savedPath = adaptContext.projectFolder.map { ProjectContextCache.contextURL(folder: $0).path } ?? ProjectContextCache.relativePath
+                await onOutput?("Existing sources sent to the agent: \(selection.selected.count) of \(adaptContextFiles.count) Swift files (\(adaptSourceText.count) chars vs \(totalChars) total) — compact context from \(savedPath); \(selection.omitted.count) omitted (NEED_FILES enabled).")
             } else {
-                userMessage = AgentMessage(role: .user, content: "Change request for the existing \(adaptContext.appName) app:\n\(effectivePrompt)\n\nExisting app source files (relative to the app source root):\n\(sourceText)")
+                adaptSourceText = adaptContext.existingSourcesText()
+                _ = ProjectContextCache.writeContext(folder: adaptContext.projectFolder, projectName: adaptContext.appName, bundleID: adaptContext.bundleID, files: adaptContextFiles)
+                await onOutput?("Existing sources sent to the agent: \(adaptContext.includedFilePaths.count) Swift files (\(adaptSourceText.count) characters).")
+                if let folder = adaptContext.projectFolder {
+                    let saved = ProjectContextCache.contextURL(folder: folder).path
+                    if totalChars > ProjectContextCache.defaultFullSourceBudget {
+                        await onOutput?("Saved project context Markdown: \(saved) — the next run will reuse it as a compact context instead of resending all \(totalChars) characters.")
+                    }
+                }
+            }
+            if let repair = repairContext {
+                userMessage = AgentMessage(role: .user, content: "Existing app source files (relative to the app source root):\n\(adaptSourceText)\n\nFix the following Swift compiler errors in the existing \(adaptContext.appName) app. Return only the corrected complete Swift files for the files that must change.\n\nCompiler errors from xcodebuild:\n\(repair.diagnostics)")
+            } else {
+                userMessage = AgentMessage(role: .user, content: "Existing app source files (relative to the app source root):\n\(adaptSourceText)\n\nChange request for the existing \(adaptContext.appName) app:\n\(effectivePrompt)")
             }
         } else {
             var system = systemPrompt(for: request, mcpContext: mcpContext, skills: activeSkills, memoryNotes: memoryNotes, projectMemory: projectMemory, userPrompt: effectivePrompt)
@@ -157,6 +209,7 @@ enum CodingAgent {
         var activeSettings = settings
         var activeToken = token
         var attemptedTiers: Set<String> = [TierSwitchPolicy.profile(for: settings).key]
+        var needFileRounds = 0
         for turn in 0..<2 {
             try Task.checkCancellation()
             if turn > 0 {
@@ -199,6 +252,28 @@ enum CodingAgent {
                 }
             }
             guard let raw = rawResult else { throw AgentError.invalidResponse(lastFailure.isEmpty ? "The model returned no response." : lastFailure) }
+            if adaptCompact, let requested = ProjectContextCache.requestedPaths(from: raw) {
+                let matched = requested.compactMap { req -> ProjectContextFile? in
+                    adaptContextFiles.first(where: { $0.path.caseInsensitiveCompare(req) == .orderedSame || $0.path.lowercased().hasSuffix("/" + req.lowercased()) })
+                }.filter { adaptOmitted.contains($0.path) }
+                let uniqueMatched = matched.reduce(into: [ProjectContextFile]()) { acc, file in
+                    if !acc.contains(where: { $0.path == file.path }) { acc.append(file) }
+                }
+                if !uniqueMatched.isEmpty, needFileRounds < 3 {
+                    needFileRounds += 1
+                    adaptSelected.append(contentsOf: uniqueMatched)
+                    let addedPaths = Set(uniqueMatched.map(\.path))
+                    adaptOmitted.removeAll { addedPaths.contains($0) }
+                    let selectedText = ProjectContextCache.sourcesText(adaptSelected)
+                    let omittedList = adaptOmitted.joined(separator: ", ")
+                    adaptSourceText = "Project context digest (from \(ProjectContextCache.relativePath)):\n\(adaptDigest)\n\nFull contents of \(adaptSelected.count) of \(adaptContextFiles.count) existing Swift files:\n\(selectedText)\n\nOmitted existing files (full contents not included; request with NEED_FILES if needed): \(omittedList)"
+                    userMessage = AgentMessage(role: .user, content: "Existing app source files (relative to the app source root):\n\(adaptSourceText)\n\nChange request for the existing \(adaptAppName) app:\n\(effectivePrompt)")
+                    messages = [systemMessage, userMessage]
+                    await onOutput?("Agent requested \(uniqueMatched.count) additional Swift file\(uniqueMatched.count == 1 ? "" : "s"): \(uniqueMatched.map(\.path).joined(separator: ", ")) — including them and retrying.")
+                    rawResult = nil
+                    continue
+                }
+            }
             try Task.checkCancellation()
             let elapsed = Date().timeIntervalSince(started)
             let sizeKB = Double(raw.utf8.count) / 1024.0
@@ -889,6 +964,7 @@ enum CodingAgent {
         - Example — "Add a Leaderboard": add Models/LeaderboardEntry.swift, Store/LeaderboardStore.swift and Views/LeaderboardView.swift, then update the existing game view/store/ContentView only where needed to record scores and show a Leaderboard button/screen. Keep the game playable exactly as before.
         - Example — "change the colour theme" or "add a settings screen": change only the affected files; keep all existing features working and accessible.
         - Never return App/\(context.appName)App.swift, any @main entry point, project.yml, Info.plist, assets, or non-Swift files. The app supplies the entry point; icons are changed separately by the app, not by you.
+        - Some requests include a compact project-context digest and only the full contents of relevant existing files. Only edit files whose full contents are included, or new files. If you need an existing file whose full contents were omitted, reply with ONLY `NEED_FILES: path1, path2` — the app will include those files and retry automatically. Never reconstruct an omitted file from the digest.
         - Use only SwiftUI, Foundation and Observation; no third-party packages, network requests, external assets, images or database files. Use SF Symbols for icons.
         - Keep modern iOS 18 SwiftUI and adaptive iPhone/iPad/iPhone Duo layout rules: no fixed screen sizes, UIScreen.main.bounds or hard-coded geometry; use @Observable, NavigationStack, size classes/geometry, safe areas and state that survives resizing/folding/rotation. Avoid deprecated ObservableObject/NavigationView and unavailable APIs.
         """

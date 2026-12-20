@@ -28,6 +28,7 @@
 		6C20023D40F1A67E649D5A60 /* SkillsStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1E3F2B69BB19DB74BE692D55 /* SkillsStore.swift */; };
 		6F4C911E652F776D525CE3A5 /* ProviderKeysView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 521113F23DC3239760D60EAF /* ProviderKeysView.swift */; };
 		74B8CEB053880EB3C786471D /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = 6E4579C0A9A020295DB693B3 /* Assets.xcassets */; };
+		77A9BE80D013EF43BE5BE7C8 /* ProjectContextCache.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2F8E19C0DEAB0EC3C315064D /* ProjectContextCache.swift */; };
 		7DCEA4AB6306F4CD85EE945D /* ProjectBackupStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9ED5E6C78E6E09F4B42FA1D1 /* ProjectBackupStore.swift */; };
 		835FA766AC62D83092A2C6AD /* ProjectAdapter.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7340ACEA7BB3E6A7F461BA31 /* ProjectAdapter.swift */; };
 		84863279541A8D939D82A1D3 /* ProjectDataCleaner.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7DDA339F189FABFAE7BB97A9 /* ProjectDataCleaner.swift */; };
@@ -78,6 +79,7 @@
 		2BEB2604A3E6AC7280C4D8E6 /* HelpView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HelpView.swift; sourceTree = "<group>"; };
 		2C3210FA7BA7E7E81442FBB1 /* SettingsView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SettingsView.swift; sourceTree = "<group>"; };
 		2D37460FD6D09341949458EE /* AppWindows.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppWindows.swift; sourceTree = "<group>"; };
+		2F8E19C0DEAB0EC3C315064D /* ProjectContextCache.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ProjectContextCache.swift; sourceTree = "<group>"; };
 		3F470844F0C95EF3CC479EFE /* ProjectCreator.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ProjectCreator.swift; sourceTree = "<group>"; };
 		41B79CB3581881DE60C3964B /* TierSwitch.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TierSwitch.swift; sourceTree = "<group>"; };
 		4563B8E4EB54D9143B076DA3 /* TierSwitchSheet.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TierSwitchSheet.swift; sourceTree = "<group>"; };
@@ -167,6 +169,7 @@
 				1ABB0EF219330222F29B9DF3 /* Pipeline.swift */,
 				7340ACEA7BB3E6A7F461BA31 /* ProjectAdapter.swift */,
 				9ED5E6C78E6E09F4B42FA1D1 /* ProjectBackupStore.swift */,
+				2F8E19C0DEAB0EC3C315064D /* ProjectContextCache.swift */,
 				3F470844F0C95EF3CC479EFE /* ProjectCreator.swift */,
 				7DDA339F189FABFAE7BB97A9 /* ProjectDataCleaner.swift */,
 				BB1876D39F5159B8C76EB7DF /* ProjectDraft.swift */,
@@ -325,6 +328,7 @@
 				D43BF2E7D2D857135A99B221 /* Pipeline.swift in Sources */,
 				835FA766AC62D83092A2C6AD /* ProjectAdapter.swift in Sources */,
 				7DCEA4AB6306F4CD85EE945D /* ProjectBackupStore.swift in Sources */,
+				77A9BE80D013EF43BE5BE7C8 /* ProjectContextCache.swift in Sources */,
 				8F7CFF1B42DD23163D603E8C /* ProjectCreator.swift in Sources */,
 				84863279541A8D939D82A1D3 /* ProjectDataCleaner.swift in Sources */,
 				D27EF5FFFD3774A9B878131A /* ProjectDraft.swift in Sources */,
@@ -356,7 +360,7 @@
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
 				ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME = AccentColor;
 				COMBINE_HIDPI_IMAGES = YES;
-				CURRENT_PROJECT_VERSION = 62;
+				CURRENT_PROJECT_VERSION = 63;
 				ENABLE_APP_INTENTS_METADATA = NO;
 				ENABLE_APP_SANDBOX = NO;
 				GENERATE_INFOPLIST_FILE = YES;
@@ -368,7 +372,7 @@
 					"$(inherited)",
 					"@executable_path/../Frameworks",
 				);
-				MARKETING_VERSION = 0.37.0;
+				MARKETING_VERSION = 0.38.0;
 				OTHER_LDFLAGS = "-lsqlite3";
 				PRODUCT_BUNDLE_IDENTIFIER = io.jphsystems.IOSBuildAssistant;
 				PRODUCT_NAME = "iOS Build Assistant";
@@ -447,7 +451,7 @@
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
 				ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME = AccentColor;
 				COMBINE_HIDPI_IMAGES = YES;
-				CURRENT_PROJECT_VERSION = 62;
+				CURRENT_PROJECT_VERSION = 63;
 				ENABLE_APP_INTENTS_METADATA = NO;
 				ENABLE_APP_SANDBOX = NO;
 				GENERATE_INFOPLIST_FILE = YES;
@@ -459,7 +463,7 @@
 					"$(inherited)",
 					"@executable_path/../Frameworks",
 				);
-				MARKETING_VERSION = 0.37.0;
+				MARKETING_VERSION = 0.38.0;
 				OTHER_LDFLAGS = "-lsqlite3";
 				PRODUCT_BUNDLE_IDENTIFIER = io.jphsystems.IOSBuildAssistant;
 				PRODUCT_NAME = "iOS Build Assistant";

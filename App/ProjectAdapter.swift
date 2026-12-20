@@ -28,7 +28,8 @@ struct AdaptableProject {
             bundleID: bundleID,
             minimum: minimum,
             devices: devices.rawValue,
-            files: swiftFiles
+            files: swiftFiles,
+            projectFolder: folder
         )
     }
 

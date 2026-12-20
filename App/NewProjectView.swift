@@ -1156,7 +1156,7 @@ extension Notification.Name {
                             .truncationMode(.middle)
                     }
                     .help("After Apply Changes this .iosproject file is overwritten automatically and the project files are updated in settings.sqlite3 — the original prompt, all earlier adaptation prompts and the new settings are kept.")
-                    Text("The existing app concept, screens and features are kept. The agent returns only new or changed complete files; overwritten files are backed up in Application Support/iOS Build Assistant/Backups first. The project file is updated automatically with the new prompts and settings.")
+                    Text("The existing app concept, screens and features are kept. The agent returns only new or changed complete files; repeat edits reuse a compact .iosbuildassistant/project-context.md digest; overwritten files are backed up in Application Support/iOS Build Assistant/Backups first. The project file is updated automatically with the new prompts and settings.")
                         .appFont(.caption)
                         .foregroundStyle(.secondary)
                         .fixedSize(horizontal: false, vertical: true)
@@ -2898,7 +2898,7 @@ extension Notification.Name {
                     skills: active,
                     memoryNotes: AgentMemoryStore.notes,
                     projectMemory: AgentMemoryStore().load(),
-                    adaptContext: adapted.adaptContext,
+                    adaptContext: adapted.adaptContext.withRecentFiles(adaptations.last?.files ?? []),
                     tierSwitchPrompt: { prompt in
                         await requestTierSwitch(prompt)
                     },
