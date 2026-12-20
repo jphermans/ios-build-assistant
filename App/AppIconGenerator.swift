@@ -57,7 +57,7 @@ enum AppIconGenerator {
     static let aiHordeProviderName = "AI Horde (free fallback)"
     static let aiHordeSubmitURL = URL(string: "https://aihorde.net/api/v2/generate/async")!
     static let aiHordeAnonymousKey = "0000000000"
-    static let aiHordeClientAgent = "iOSBuildAssistant:0.35.1:https://github.com/jphermans/ios-build-assistant"
+    static let aiHordeClientAgent = "iOSBuildAssistant:0.35.2:https://github.com/jphermans/ios-build-assistant"
 
     /// Builds a prompt that follows Apple's Icon Composer / iOS 26 guidance:
     /// a bold, centered, full-bleed symbol without baked-in text, borders or
@@ -450,17 +450,5 @@ enum AppIconGenerator {
         }
 
         """
-    }
-
-    static func pixelDimensions(ofPNG data: Data) -> (width: Int, height: Int, hasAlpha: Bool)? {
-        guard let source = CGImageSourceCreateWithData(data as CFData, nil),
-              let image = CGImageSourceCreateImageAtIndex(source, 0, nil) else { return nil }
-        let alpha = image.alphaInfo
-        let hasAlpha: Bool
-        switch alpha {
-        case .none, .noneSkipFirst, .noneSkipLast: hasAlpha = false
-        default: hasAlpha = true
-        }
-        return (image.width, image.height, hasAlpha)
     }
 }

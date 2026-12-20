@@ -441,8 +441,8 @@ enum SettingsTab: String, CaseIterable, Identifiable {
                                 .disabled(developerLogoPNG == nil)
                         }
                         Text(developerLogoPNG == nil
-                             ? "PNG or JPG · saved in the settings SQLite database and Application Support, never in logs."
-                             : "Saved in the settings SQLite database (and mirrored to Application Support/Developer/DeveloperLogo.png) · never in logs.")
+                             ? "PNG or JPG · saved in the settings SQLite database, never in logs."
+                             : "Saved in the settings SQLite database · never in logs.")
                             .appFont(.caption)
                             .foregroundStyle(.secondary)
                             .fixedSize(horizontal: false, vertical: true)
@@ -573,7 +573,7 @@ enum SettingsTab: String, CaseIterable, Identifiable {
                     .popover(isPresented: $showingModelPicker, arrowEdge: .bottom) { modelPickerPopover }
                 }
                 aiModelStatusRow
-                aiCaption("Model lists are cached in Application Support/iOS Build Assistant/model-cache.json (0600); opening AI Settings reads this cache instantly and starts no network request. Press Refresh Models to sync this provider. You can also type a model ID directly.")
+                aiCaption("Model lists are cached in the settings SQLite database settings.sqlite3 (0600); opening AI Settings reads this cache instantly and starts no network request. Press Refresh Models to sync this provider. You can also type a model ID directly.")
                 Divider().opacity(0.45)
                 aiLabel("API key for \(provider.rawValue)")
                 if let keyURL = provider.apiKeyURL {
@@ -622,7 +622,7 @@ enum SettingsTab: String, CaseIterable, Identifiable {
                         .help("Send a tiny request to verify the provider, model and token")
                     }
                 }
-                aiCaption("Keys are stored in the protected owner-only settings database settings.sqlite3 (mode 0600) and mirrored to ai-tokens.json (mode 0600) in Application Support. They never appear in project files, logs or prompts.")
+                aiCaption("Keys are stored in the protected owner-only settings database settings.sqlite3 (mode 0600, tokens table). They never appear in project files, logs or prompts, and there are no separate key files in Application Support.")
                 Divider().opacity(0.45)
                 HStack(spacing: 8) {
                     Button { showingProviderKeys = true } label: {
@@ -649,11 +649,20 @@ enum SettingsTab: String, CaseIterable, Identifiable {
                                 Image(systemName: profile.hasKey ? "checkmark.circle.fill" : "exclamationmark.circle")
                                     .foregroundStyle(profile.hasKey ? Color.green : Color.orange)
                                 VStack(alignment: .leading, spacing: 2) {
-                                    Text(profile.displayName)
-                                        .font(.system(size: 15 * appFontScale, weight: .semibold))
+                                    HStack(spacing: 6) {
+                                        Text(profile.displayName)
+                                            .font(.system(size: 15 * appFontScale, weight: .semibold))
+                                        if profile.isFreeTierModel {
+                                            Text("FREE")
+                                                .font(.system(size: 9.5 * appFontScale, weight: .bold))
+                                                .padding(.horizontal, 5).padding(.vertical, 2)
+                                                .background(Color.green.opacity(0.14), in: Capsule())
+                                                .foregroundStyle(Color.green)
+                                        }
+                                    }
                                     Text("\(profile.baseURLDisplay) · \(profile.keySource)")
                                         .font(.system(size: 13 * appFontScale))
-                                        .foregroundStyle(.secondary)
+                                        .foregroundStyle(profile.isFreeTierWithoutToken ? Color.orange : Color.secondary)
                                 }
                                 Spacer(minLength: 8)
                                 Button("Edit") { useProfile(profile) }
@@ -673,9 +682,10 @@ enum SettingsTab: String, CaseIterable, Identifiable {
                         }
                     }
                 }
-                aiCaption("Profiles are saved in the settings SQLite database as provider + endpoint + model only. API keys stay in the protected tokens table / ai-tokens.json mirror.")
+                aiCaption("Profiles are saved in the settings SQLite database as provider + endpoint + model only. API keys stay in the protected tokens table of the same database.")
             }
         }
+        .animation(.easeInOut(duration: 0.18), value: profiles)
     }
 
     private var aiModelStatusRow: some View {

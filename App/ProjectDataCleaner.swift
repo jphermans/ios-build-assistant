@@ -16,7 +16,7 @@ enum ProjectDataCleaner {
 
     /// Removes the New Project autosave, saved app-icon library and AI edit/fix
     /// backups. Never touches preferences/UserDefaults, AI settings/tokens,
-    /// saved provider/model choices, developer identity or Skills/MCP files.
+    /// saved provider/model choices, developer identity or Skills/MCP settings in SQLite.
     static func cleanProjectData(log: (String) -> Void = { _ in }) {
         DraftAutosaveStore().clear()
         let fm = FileManager.default

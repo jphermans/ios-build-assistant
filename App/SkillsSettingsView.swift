@@ -7,7 +7,7 @@ extension Notification.Name {
 }
 
 /// Agent Skills settings tab: manage reusable SKILL.md instructions stored in
-/// ~/Library/Application Support/iOS Build Assistant/Skills/.
+/// the skills table of the SQLite settings database.
 @MainActor struct SkillsSettingsView: View {
     @Environment(\.appFontScale) private var appFontScale
     @State private var store = SkillsStore()
@@ -40,7 +40,7 @@ extension Notification.Name {
     private var skillsPanel: some View {
         panel("Agent Skills", icon: "book.closed.fill") {
             VStack(alignment: .leading, spacing: 11) {
-                Text("Skills are reusable `SKILL.md` files with YAML frontmatter. Enabled skills are added to the coding agent's instructions during Create with AI; you can also invoke one with `/skill-name` in the app prompt (invocation works even when the toggle is off). Skills live in ~/Library/Application Support/iOS Build Assistant/Skills/<id>/SKILL.md. Built-in starter skills are seeded once and can be edited, disabled or deleted.")
+                Text("Skills are reusable `SKILL.md` instructions stored in the SQLite settings database (skills table). Enabled skills are added to the coding agent's instructions during Create with AI; you can also invoke one with `/skill-name` in the app prompt (invocation works even when the toggle is off). Skills live in ~/Library/Application Support/iOS Build Assistant/Skills/<id>/SKILL.md. Built-in starter skills are seeded once and can be edited, disabled or deleted.")
                     .appFont(.caption)
                     .foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)

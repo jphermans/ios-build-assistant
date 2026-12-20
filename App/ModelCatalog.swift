@@ -132,31 +132,6 @@ enum ModelCatalog {
             return []
         }
     }
-
-    /// Ranked model IDs from a live list, starting with the current selection
-    /// when present, then provider preferences, then stable models in list order.
-    static func rankedModelIDs(for provider: AIProviderKind, from models: [ProviderModel], current: String = "", limit: Int = 4) -> [String] {
-        guard limit > 0 else { return [] }
-        let ids = Set(models.map(\.id))
-        var result: [String] = []
-        let trimmedCurrent = current.trimmingCharacters(in: .whitespacesAndNewlines)
-        if !trimmedCurrent.isEmpty, ids.contains(trimmedCurrent) { result.append(trimmedCurrent) }
-        for candidate in preferredModelIDs(for: provider) where ids.contains(candidate) && !result.contains(candidate) {
-            result.append(candidate)
-        }
-        let stable = models.filter {
-            let lower = $0.id.lowercased()
-            return !lower.contains("preview") && !lower.contains("experimental") && !lower.contains("snapshot")
-        }
-        for model in stable where !result.contains(model.id) {
-            result.append(model.id)
-        }
-        for model in models where !result.contains(model.id) {
-            result.append(model.id)
-        }
-        return Array(result.prefix(limit))
-    }
-
     /// Uses the saved model when it is still offered, otherwise returns the
     /// first preferred model that exists in the loaded list. Preferences are
     /// only preferences — they are always verified against the live list.

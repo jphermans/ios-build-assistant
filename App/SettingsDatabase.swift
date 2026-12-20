@@ -7,8 +7,10 @@ private let settingsSQLiteTransient = unsafeBitCast(-1, to: sqlite3_destructor_t
 /// - `settings` table: app preferences, appearance, AI settings, saved
 ///   provider/model profiles, agent memory notes/entries, developer identity,
 ///   MCP server configuration, skills seed marker and build behaviour;
-/// - `tokens` table: provider API keys (mirrored to the protected owner-only
-///   ai-tokens.json file, which is never deleted).
+/// - `tokens` table: provider API keys (the legacy ai-tokens.json file is
+///   imported and removed once verified);
+/// - `skills` table: Agent Skills (legacy Skills/<id>/SKILL.md files are
+///   imported and removed once verified).
 ///
 /// The database file lives at
 /// `~/Library/Application Support/iOS Build Assistant/settings.sqlite3`
@@ -87,6 +89,7 @@ enum SettingsDatabase {
         exec(db, "PRAGMA synchronous=NORMAL;")
         exec(db, "CREATE TABLE IF NOT EXISTS settings (key TEXT PRIMARY KEY NOT NULL, value BLOB NOT NULL, updated_at REAL NOT NULL);")
         exec(db, "CREATE TABLE IF NOT EXISTS tokens (account TEXT PRIMARY KEY NOT NULL, value TEXT NOT NULL, updated_at REAL NOT NULL);")
+        exec(db, "CREATE TABLE IF NOT EXISTS skills (id TEXT PRIMARY KEY NOT NULL, name TEXT NOT NULL, description TEXT NOT NULL DEFAULT '', instructions TEXT NOT NULL, enabled INTEGER NOT NULL DEFAULT 1, built_in INTEGER NOT NULL DEFAULT 0, updated_at REAL NOT NULL);")
         if !isIsolatedTestProcess {
             try? fm.setAttributes([.posixPermissions: 0o600], ofItemAtPath: path)
         } else {
@@ -173,7 +176,7 @@ enum SettingsDatabase {
         return keys
     }
 
-    // MARK: - Tokens API (mirrored with protected ai-tokens.json)
+    // MARK: - Tokens API (SQLite tokens table)
 
     static func token(account: String) -> String? {
         lock.lock(); defer { lock.unlock() }
@@ -266,6 +269,91 @@ enum SettingsDatabase {
             sqlite3_exec(db, "ROLLBACK;", nil, nil, nil)
         }
         return ok
+    }
+
+    // MARK: - Skills API (Agent Skills registry)
+
+    struct SkillRow: Equatable {
+        var id: String
+        var name: String
+        var description: String
+        var instructions: String
+        var enabled: Bool
+        var builtIn: Bool
+    }
+
+    static func allSkills() -> [SkillRow] {
+        lock.lock(); defer { lock.unlock() }
+        guard let db = openIfNeeded() else { return [] }
+        var rows: [SkillRow] = []
+        let sql = "SELECT id, name, description, instructions, enabled, built_in FROM skills ORDER BY id COLLATE NOCASE;"
+        var statement: OpaquePointer?
+        guard sqlite3_prepare_v2(db, sql, -1, &statement, nil) == SQLITE_OK, let statement else { return [] }
+        defer { sqlite3_finalize(statement) }
+        while sqlite3_step(statement) == SQLITE_ROW {
+            func text(_ index: Int32) -> String {
+                guard let cString = sqlite3_column_text(statement, index) else { return "" }
+                return String(cString: cString)
+            }
+            rows.append(SkillRow(
+                id: text(0),
+                name: text(1),
+                description: text(2),
+                instructions: text(3),
+                enabled: sqlite3_column_int(statement, 4) != 0,
+                builtIn: sqlite3_column_int(statement, 5) != 0
+            ))
+        }
+        return rows
+    }
+
+    static func skillExists(id: String) -> Bool {
+        lock.lock(); defer { lock.unlock() }
+        guard let db = openIfNeeded() else { return false }
+        let sql = "SELECT 1 FROM skills WHERE id = ? LIMIT 1;"
+        var statement: OpaquePointer?
+        guard sqlite3_prepare_v2(db, sql, -1, &statement, nil) == SQLITE_OK, let statement else { return false }
+        defer { sqlite3_finalize(statement) }
+        sqlite3_bind_text(statement, 1, id, -1, settingsSQLiteTransient)
+        return sqlite3_step(statement) == SQLITE_ROW
+    }
+
+    @discardableResult
+    static func saveSkill(id: String, name: String, description: String, instructions: String, enabled: Bool, builtIn: Bool) -> Bool {
+        lock.lock(); defer { lock.unlock() }
+        guard let db = openIfNeeded() else { return false }
+        let sql = "INSERT INTO skills (id, name, description, instructions, enabled, built_in, updated_at) VALUES (?, ?, ?, ?, ?, ?, strftime('%s','now')) ON CONFLICT(id) DO UPDATE SET name = excluded.name, description = excluded.description, instructions = excluded.instructions, enabled = excluded.enabled, built_in = excluded.built_in, updated_at = excluded.updated_at;"
+        var statement: OpaquePointer?
+        guard sqlite3_prepare_v2(db, sql, -1, &statement, nil) == SQLITE_OK, let statement else { return false }
+        defer { sqlite3_finalize(statement) }
+        sqlite3_bind_text(statement, 1, id, -1, settingsSQLiteTransient)
+        sqlite3_bind_text(statement, 2, name, -1, settingsSQLiteTransient)
+        sqlite3_bind_text(statement, 3, description, -1, settingsSQLiteTransient)
+        sqlite3_bind_text(statement, 4, instructions, -1, settingsSQLiteTransient)
+        sqlite3_bind_int(statement, 5, enabled ? 1 : 0)
+        sqlite3_bind_int(statement, 6, builtIn ? 1 : 0)
+        return sqlite3_step(statement) == SQLITE_DONE
+    }
+
+    static func deleteSkill(id: String) {
+        lock.lock(); defer { lock.unlock() }
+        guard let db = openIfNeeded() else { return }
+        let sql = "DELETE FROM skills WHERE id = ?;"
+        var statement: OpaquePointer?
+        guard sqlite3_prepare_v2(db, sql, -1, &statement, nil) == SQLITE_OK, let statement else { return }
+        defer { sqlite3_finalize(statement) }
+        sqlite3_bind_text(statement, 1, id, -1, settingsSQLiteTransient)
+        sqlite3_step(statement)
+    }
+
+    static var skillCount: Int {
+        lock.lock(); defer { lock.unlock() }
+        guard let db = openIfNeeded() else { return 0 }
+        let sql = "SELECT COUNT(*) FROM skills;"
+        var statement: OpaquePointer?
+        guard sqlite3_prepare_v2(db, sql, -1, &statement, nil) == SQLITE_OK, let statement else { return 0 }
+        defer { sqlite3_finalize(statement) }
+        return sqlite3_step(statement) == SQLITE_ROW ? Int(sqlite3_column_int(statement, 0)) : 0
     }
 
     // MARK: - Low-level helpers
@@ -361,6 +449,7 @@ enum SettingsDatabase {
         guard let db = openIfNeeded() else { return }
         sqlite3_exec(db, "DELETE FROM settings;", nil, nil, nil)
         sqlite3_exec(db, "DELETE FROM tokens;", nil, nil, nil)
+        sqlite3_exec(db, "DELETE FROM skills;", nil, nil, nil)
     }
 
     static func destroyFile() {

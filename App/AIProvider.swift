@@ -493,11 +493,14 @@ enum AISettingsStore {
     }
 }
 
+/// Provider keys live in the SQLite tokens table; the legacy ai-tokens.json
+/// file is imported and removed once verified.
 enum AITokenStore {
     private static let folderName = "iOS Build Assistant"
     private static let fileName = "ai-tokens.json"
 
-    static var fileURL: URL {
+    /// Legacy protected JSON token file (migrated into SQLite and removed).
+    static var legacyFileURL: URL {
         if let override = ProcessInfo.processInfo.environment["IOSBA_TOKEN_FILE_PATH"], !override.isEmpty {
             return URL(fileURLWithPath: override)
         }
@@ -509,10 +512,6 @@ enum AITokenStore {
         let base = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first
             ?? FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Library/Application Support", isDirectory: true)
         return base.appendingPathComponent(folderName, isDirectory: true).appendingPathComponent(fileName, isDirectory: false)
-    }
-
-    private static var isIsolatedTestProcess: Bool {
-        Bundle.main.bundleIdentifier == nil && ProcessInfo.processInfo.environment["IOSBA_TOKEN_FILE_PATH"] == nil
     }
 
     static func read(account: String) -> String? {
@@ -560,61 +559,44 @@ enum AITokenStore {
         return String(trimmed.suffix(4))
     }
 
-    static var filePermissions: String? {
-        guard let attributes = try? FileManager.default.attributesOfItem(atPath: fileURL.path),
-              let permissions = attributes[.posixPermissions] as? NSNumber else { return nil }
-        return String(format: "%04o", permissions.intValue)
-    }
-
-    /// Reads tokens from the settings SQLite database, importing any keys from
-    /// a legacy protected ai-tokens.json file (the file is never deleted) and
-    /// keeping the protected JSON mirror in sync.
+    /// Reads provider keys from the SQLite tokens table. If a legacy protected
+    /// ai-tokens.json file still exists, its keys are imported into SQLite,
+    /// verified, and only then is the legacy file removed — no setting files
+    /// remain in Application Support.
     private static func loadAll() -> [String: String] {
-        var tokens = SettingsDatabase.allTokens()
-        var fileTokens: [String: String] = [:]
-        if let data = try? Data(contentsOf: fileURL),
-           let decoded = try? JSONDecoder().decode([String: String].self, from: data) {
-            fileTokens = decoded
-        }
-        var changed = false
-        for (account, value) in fileTokens where tokens[account] == nil {
-            tokens[account] = value
-            changed = true
-        }
-        // Import legacy file keys into SQLite once, or restore the protected
-        // mirror when the database has newer keys than the file.
-        if changed || (tokens != fileTokens && !fileTokens.isEmpty) {
-            _ = SettingsDatabase.replaceTokens(tokens)
-            changed = false
-        }
-        if tokens != fileTokens {
-            writeMirrorFile(tokens)
-        }
-        return tokens
+        migrateLegacyFileIfNeeded()
+        return SettingsDatabase.allTokens()
     }
 
-    @discardableResult
-    private static func writeMirrorFile(_ tokens: [String: String]) -> Bool {
+    private static func migrateLegacyFileIfNeeded() {
+        let fileURL = legacyFileURL
         let fm = FileManager.default
-        let directory = fileURL.deletingLastPathComponent()
-        do {
-            try fm.createDirectory(at: directory, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
-            if !isIsolatedTestProcess {
-                try? fm.setAttributes([.posixPermissions: 0o700], ofItemAtPath: directory.path)
+        guard fm.fileExists(atPath: fileURL.path) else { return }
+        guard let data = try? Data(contentsOf: fileURL),
+              let fileTokens = try? JSONDecoder().decode([String: String].self, from: data) else {
+            return
+        }
+        var tokens = SettingsDatabase.allTokens()
+        for (account, value) in fileTokens {
+            let trimmed = value.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !account.isEmpty, !trimmed.isEmpty else { continue }
+            if tokens[account] == nil {
+                tokens[account] = trimmed
             }
-            let data = try JSONEncoder().encode(tokens)
-            try data.write(to: fileURL, options: .atomic)
-            try fm.setAttributes([.posixPermissions: 0o600], ofItemAtPath: fileURL.path)
-            return true
-        } catch {
-            return false
+        }
+        guard SettingsDatabase.replaceTokens(tokens) else { return }
+        let stored = SettingsDatabase.allTokens()
+        let verified = fileTokens.allSatisfy { account, value in
+            let trimmed = value.trimmingCharacters(in: .whitespacesAndNewlines)
+            return trimmed.isEmpty || stored[account] != nil
+        }
+        if verified {
+            try? fm.removeItem(at: fileURL)
         }
     }
 
     private static func saveAll(_ tokens: [String: String]) -> Bool {
-        let dbOK = SettingsDatabase.replaceTokens(tokens)
-        let fileOK = writeMirrorFile(tokens)
-        return dbOK && fileOK
+        SettingsDatabase.replaceTokens(tokens)
     }
 }
 

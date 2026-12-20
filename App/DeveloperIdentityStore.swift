@@ -32,9 +32,9 @@ struct DeveloperIdentity: Equatable {
 /// Persists the developer / studio name and logo chosen in App Settings.
 ///
 /// The name is stored in the SQLite settings database (`app.developerName.v1`).
-/// The logo is normalized to PNG (max 1024 px, transparency preserved), stored as
-/// a BLOB in the same protected settings database (`app.developerLogo.png`) and
-/// mirrored to `~/Library/Application Support/iOS Build Assistant/Developer/DeveloperLogo.png`.
+/// The logo is normalized to PNG (max 1024 px, transparency preserved) and stored
+/// only as a BLOB in the same protected settings database (`app.developerLogo.png`).
+/// A legacy Developer/DeveloperLogo.png file is imported and removed once.
 /// Saved `.iosproject` drafts embed a snapshot of both values so a draft can be
 /// restored on another Mac; loading a draft writes the logo back.
 struct DeveloperIdentityStore {
@@ -75,20 +75,30 @@ struct DeveloperIdentityStore {
 
     func loadLogoPNG() -> Data? {
         if let data = SettingsDatabase.data(forKey: Self.logoDBKey), !data.isEmpty {
+            removeLegacyLogoFile()
             return data
         }
-        // Import a legacy DeveloperLogo.png into the settings database once.
+        // Import a legacy DeveloperLogo.png into the settings database once and
+        // remove the old PNG so no setting files remain in Application Support.
         if let data = try? Data(contentsOf: logoFileURL), !data.isEmpty {
-            _ = SettingsDatabase.set(data, forKey: Self.logoDBKey)
+            if SettingsDatabase.set(data, forKey: Self.logoDBKey) {
+                removeLegacyLogoFile()
+            }
             return data
         }
         return nil
     }
 
-    func loadIdentity() -> DeveloperIdentity {
-        DeveloperIdentity(name: loadName(), logoPNG: loadLogoPNG())
+    private func removeLegacyLogoFile() {
+        let fm = FileManager.default
+        if fm.fileExists(atPath: logoFileURL.path) {
+            try? fm.removeItem(at: logoFileURL)
+        }
+        // Remove the now-empty Developer folder (ignore failures).
+        if let contents = try? fm.contentsOfDirectory(atPath: developerDirectory.path), contents.isEmpty {
+            try? fm.removeItem(at: developerDirectory)
+        }
     }
-
     func saveName(_ name: String) {
         SettingsDatabase.set(name, forKey: Self.nameKey)
         NotificationCenter.default.post(name: .developerIdentityChanged, object: nil)
@@ -122,9 +132,7 @@ struct DeveloperIdentityStore {
     func setLogo(data: Data) throws -> Data {
         let png = try Self.normalizedLogoPNG(from: data)
         _ = SettingsDatabase.set(png, forKey: Self.logoDBKey)
-        try FileManager.default.createDirectory(at: developerDirectory, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
-        try png.write(to: logoFileURL, options: .atomic)
-        try? FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: logoFileURL.path)
+        removeLegacyLogoFile()
         NotificationCenter.default.post(name: .developerIdentityChanged, object: nil)
         return png
     }
@@ -144,7 +152,7 @@ struct DeveloperIdentityStore {
 
     func removeLogo() {
         SettingsDatabase.remove(forKey: Self.logoDBKey)
-        try? FileManager.default.removeItem(at: logoFileURL)
+        removeLegacyLogoFile()
         NotificationCenter.default.post(name: .developerIdentityChanged, object: nil)
     }
 

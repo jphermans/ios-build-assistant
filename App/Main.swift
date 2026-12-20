@@ -73,8 +73,9 @@ import SwiftUI
             print("baseURL=\(settings.trimmedBaseURL)")
             print("model=\(settings.trimmedModel)")
             print("key=\(key.isEmpty ? "missing" : "stored, ends in " + (AITokenStore.fingerprint(key) ?? ""))")
-            print("tokenFile=\(AITokenStore.fileURL.path)")
-            print("tokenPermissions=\(AITokenStore.filePermissions ?? "none")")
+            print("settingsDatabase=\(SettingsDatabase.fileURL.path)")
+            print("settingsDatabasePermissions=\(SettingsDatabase.filePermissions ?? "none")")
+            print("tokenCount=\(SettingsDatabase.tokenCount)")
             print("configured=\(settings.validationError(token: key) == nil)")
             exit(0)
         }
@@ -231,6 +232,9 @@ import SwiftUI
 struct IOSBuildAssistant: App {
     init() {
         AppearanceStore.applyCurrent()
+        Task { @MainActor in
+            LegacySettingsMigration.run()
+        }
         // Screenshot/automation hooks: open Help or About at launch without
         // driving the menu bar (used by the release screenshot capture).
         let args = CommandLine.arguments

@@ -482,7 +482,7 @@ import AppKit
                                 }
                             })) {
                                 ForEach(fixProfiles) { profile in
-                                    Text(profile.displayName + (profile.hasKey ? "" : " (no key)")).tag(Optional(profile.id))
+                                    Text(profile.displayName + (profile.isFreeTierModel ? " · FREE" : "") + (profile.hasKey ? "" : " · no token")).tag(Optional(profile.id))
                                 }
                             }
                             .labelsHidden()
@@ -692,6 +692,9 @@ import AppKit
                     skills: nil,
                     memoryNotes: AgentMemoryStore.notes,
                     projectMemory: AgentMemoryStore().load(),
+                    tierSwitchPrompt: { prompt in
+                        await requestTierSwitch(prompt)
+                    },
                     onOutput: { line in
                         appendFixOutput(line)
                     }
@@ -775,6 +778,28 @@ import AppKit
                 }
             }
         }
+    }
+
+    @MainActor private func requestTierSwitch(_ prompt: TierSwitchPrompt) async -> AIProfile? {
+        let alert = NSAlert()
+        alert.alertStyle = .warning
+        alert.messageText = "Free tier ran out of tokens"
+        alert.informativeText = "\(prompt.failedLabel) ran out of tokens.\n\(prompt.reason)\n\nChoose another valid tier to finish fixing the app. The dropdown lists saved tiers with a saved API token (or keyless) and valid paid tiers."
+        let popup = NSPopUpButton(frame: NSRect(x: 0, y: 0, width: 420, height: 26), pullsDown: false)
+        for option in prompt.options {
+            popup.addItem(withTitle: TierSwitchPolicy.tierLabel(for: option))
+        }
+        alert.accessoryView = popup
+        alert.addButton(withTitle: "Switch tier")
+        alert.addButton(withTitle: "Cancel")
+        guard alert.runModal() == .alertFirstButtonReturn, !prompt.options.isEmpty else {
+            appendFixOutput("Free tier ran out of tokens — tier switch cancelled.")
+            return nil
+        }
+        let index = max(0, min(popup.indexOfSelectedItem, prompt.options.count - 1))
+        let chosen = prompt.options[index]
+        appendFixOutput("Free tier switch — using \(TierSwitchPolicy.tierLabel(for: chosen)) for the rest of this fix.")
+        return chosen
     }
 
     private func warnFreeTierHasNoToken(_ profile: AIProfile) {
@@ -1096,16 +1121,6 @@ import AppKit
             }
         }
     }
-
-    private func compactSetupSummary(_ report: SetupReport) -> String {
-        let missingOptional = report.optional.filter { $0.status != .ready }.map(\.title)
-        let optional = missingOptional.isEmpty ? "optional tools installed" : "optional not installed: " + missingOptional.joined(separator: ", ")
-        if report.requiredReady {
-            return "Xcode and iOS SDK ready · \(optional)"
-        }
-        return "Missing: " + report.missingRequired.map(\.title).joined(separator: ", ") + " · \(optional)"
-    }
-
     private func setupColor(_ status: SetupItem.Status) -> Color {
         switch status {
         case .ready: return .green

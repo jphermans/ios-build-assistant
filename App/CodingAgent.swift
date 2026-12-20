@@ -89,6 +89,7 @@ enum CodingAgent {
         projectMemory: [AgentMemoryEntry] = [],
         adaptContext: ProjectAdaptContext? = nil,
         repairContext: ProjectRepairContext? = nil,
+        tierSwitchPrompt: (@MainActor (TierSwitchPrompt) async -> AIProfile?)? = nil,
         onOutput: (@MainActor (String) -> Void)? = nil
     ) async throws -> [AgentFile] {
         ScreenAwake.begin(reason: "iOS Build Assistant is creating or editing an iOS app")
@@ -153,24 +154,51 @@ enum CodingAgent {
 
         var messages = [systemMessage, userMessage]
         var lastFailure = ""
+        var activeSettings = settings
+        var activeToken = token
+        var attemptedTiers: Set<String> = [TierSwitchPolicy.profile(for: settings).key]
         for turn in 0..<2 {
             try Task.checkCancellation()
             if turn > 0 {
-                await onOutput?("Retrying with a correction prompt (attempt 2 of 2) using the same provider and model…")
+                await onOutput?("Retrying with a correction prompt (attempt 2 of 2) using \(activeSettings.provider.rawValue) · \(activeSettings.trimmedModel)…")
             }
             let started = Date()
-            let raw: String
-            do {
-                raw = try await client.complete(messages: messages, settings: settings, token: token)
-            } catch {
-                if isCancellation(error) {
-                    await onOutput?("Stopped by user — cancelling the in-flight request.")
-                    throw CancellationError()
+            var rawResult: String?
+            while rawResult == nil {
+                try Task.checkCancellation()
+                do {
+                    rawResult = try await client.complete(messages: messages, settings: activeSettings, token: activeToken)
+                } catch {
+                    if isCancellation(error) {
+                        await onOutput?("Stopped by user — cancelling the in-flight request.")
+                        throw CancellationError()
+                    }
+                    let activeProfile = TierSwitchPolicy.profile(for: activeSettings)
+                    if activeProfile.isFreeTierModel, TierSwitchPolicy.isTokenExhaustion(error) {
+                        let options = TierSwitchPolicy.switchOptions(current: activeSettings, attempted: attemptedTiers)
+                        if let tierSwitchPrompt, !options.isEmpty {
+                            await onOutput?("Free tier \(activeProfile.displayName) ran out of tokens — asking which tier to switch to…")
+                            let prompt = TierSwitchPrompt(failedLabel: activeProfile.displayName, reason: error.localizedDescription, options: options)
+                            if let chosen = await tierSwitchPrompt(prompt) {
+                                attemptedTiers.insert(activeProfile.key)
+                                activeSettings = chosen.settings
+                                activeToken = chosen.token
+                                attemptedTiers.insert(chosen.key)
+                                await onOutput?("Switching from \(activeProfile.displayName) to \(TierSwitchPolicy.tierLabel(for: chosen))…")
+                                continue
+                            } else {
+                                await onOutput?("Tier switch cancelled — stopping without using another tier.")
+                            }
+                        } else if options.isEmpty {
+                            await onOutput?("Free tier \(activeProfile.displayName) ran out of tokens and no other valid tier with a saved token is available.")
+                        }
+                    }
+                    lastFailure = error.localizedDescription
+                    await onOutput?("Request failed: \(lastFailure)")
+                    throw error
                 }
-                lastFailure = error.localizedDescription
-                await onOutput?("Request failed: \(lastFailure)")
-                throw error
             }
+            guard let raw = rawResult else { throw AgentError.invalidResponse(lastFailure.isEmpty ? "The model returned no response." : lastFailure) }
             try Task.checkCancellation()
             let elapsed = Date().timeIntervalSince(started)
             let sizeKB = Double(raw.utf8.count) / 1024.0
@@ -215,38 +243,6 @@ enum CodingAgent {
         }
         throw AgentError.invalidResponse(lastFailure.isEmpty ? "The model returned no usable files." : lastFailure)
     }
-
-    /// Incremental "Edit with AI" entry point: sends the existing project's
-    /// Swift tree and source contents with the user's change request and returns
-    /// only modified or newly created complete files.
-    static func editExistingProject(
-        request: NewProjectRequest,
-        instruction: String,
-        settings: AISettings,
-        token: String,
-        adaptContext: ProjectAdaptContext,
-        skills: [AgentSkill]? = nil,
-        session: URLSession? = nil,
-        referenceAnalysisContext: String? = nil,
-        memoryNotes: String = "",
-        projectMemory: [AgentMemoryEntry] = [],
-        onOutput: (@MainActor (String) -> Void)? = nil
-    ) async throws -> [AgentFile] {
-        try await generate(
-            request: request,
-            prompt: instruction,
-            settings: settings,
-            token: token,
-            skills: skills,
-            session: session,
-            referenceAnalysisContext: referenceAnalysisContext,
-            memoryNotes: memoryNotes,
-            projectMemory: projectMemory,
-            adaptContext: adaptContext,
-            onOutput: onOutput
-        )
-    }
-
     /// Dedicated "Fix with AI" repair turn: sends the exact compiler
     /// diagnostics (file, line, message) and the project's Swift sources to the
     /// selected provider/model. Returns only corrected complete Swift files.
@@ -261,6 +257,7 @@ enum CodingAgent {
         referenceAnalysisContext: String? = nil,
         memoryNotes: String = "",
         projectMemory: [AgentMemoryEntry] = [],
+        tierSwitchPrompt: (@MainActor (TierSwitchPrompt) async -> AIProfile?)? = nil,
         onOutput: (@MainActor (String) -> Void)? = nil
     ) async throws -> [AgentFile] {
         guard !errors.isEmpty else {
@@ -291,6 +288,7 @@ enum CodingAgent {
             projectMemory: projectMemory,
             adaptContext: adaptContext,
             repairContext: repair,
+            tierSwitchPrompt: tierSwitchPrompt,
             onOutput: onOutput
         )
     }

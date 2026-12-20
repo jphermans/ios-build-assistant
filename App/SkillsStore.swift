@@ -13,6 +13,7 @@ enum SkillsStoreError: LocalizedError {
     case invalidID(String)
     case invalidMarkdown(String)
     case unreadable(String)
+    case storage(String)
 
     var errorDescription: String? {
         switch self {
@@ -22,12 +23,16 @@ enum SkillsStoreError: LocalizedError {
             return "The skill file could not be used: \(detail)"
         case .unreadable(let detail):
             return "The skill file could not be read: \(detail)"
+        case .storage(let detail):
+            return "The skill could not be saved in the settings database: \(detail)"
         }
     }
 }
 
-/// Reusable Agent Skills stored as `SKILL.md` files with YAML frontmatter in
-/// `~/Library/Application Support/iOS Build Assistant/Skills/<id>/SKILL.md`.
+/// Reusable Agent Skills stored in the `skills` table of the settings SQLite
+/// database (`~/Library/Application Support/iOS Build Assistant/settings.sqlite3`).
+/// Markdown with YAML frontmatter is still accepted for editing/importing, and
+/// legacy `Skills/<id>/SKILL.md` files are imported into SQLite and removed.
 /// Enabled skills (and skills invoked as `/skill-id` in the app prompt) are
 /// injected into the coding agent's system prompt during Create with AI.
 struct SkillsStore {
@@ -43,6 +48,14 @@ struct SkillsStore {
     }
 
     static var defaultDirectory: URL {
+        if let override = ProcessInfo.processInfo.environment["IOSBA_SKILLS_DIR"], !override.isEmpty {
+            return URL(fileURLWithPath: override)
+        }
+        // Command-line tests use a throwaway legacy folder and never touch the
+        // user's Application Support.
+        if Bundle.main.bundleIdentifier == nil {
+            return FileManager.default.temporaryDirectory.appendingPathComponent("iosba-skills-tests-\(ProcessInfo.processInfo.processIdentifier)", isDirectory: true)
+        }
         let base = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first
             ?? URL(fileURLWithPath: NSHomeDirectory()).appendingPathComponent("Library/Application Support", isDirectory: true)
         return base.appendingPathComponent(outputDirectoryName, isDirectory: true)
@@ -101,18 +114,41 @@ struct SkillsStore {
         )
     ]
 
-    // MARK: - Reading and writing skills
+    // MARK: - Reading and writing skills (SQLite skills table)
+
+    /// Imports any legacy Skills/<id>/SKILL.md files into the SQLite skills
+    /// table and removes the old folder after every valid file is stored.
+    private func migrateLegacySkillsIfNeeded() {
+        let fm = FileManager.default
+        guard let entries = try? fm.contentsOfDirectory(at: directory, includingPropertiesForKeys: [.isDirectoryKey], options: [.skipsHiddenFiles]), !entries.isEmpty else { return }
+        var allImported = true
+        for entry in entries {
+            var isDirectory: ObjCBool = false
+            guard fm.fileExists(atPath: entry.path, isDirectory: &isDirectory), isDirectory.boolValue else { continue }
+            let id = entry.lastPathComponent
+            let url = entry.appendingPathComponent(Self.skillFileName)
+            guard let markdown = try? String(contentsOf: url, encoding: .utf8),
+                  let skill = try? Self.parseSkillMarkdown(markdown, id: id),
+                  Self.isValidID(skill.id) else {
+                allImported = false
+                continue
+            }
+            let saved = SettingsDatabase.saveSkill(id: skill.id, name: skill.name, description: skill.description, instructions: skill.instructions, enabled: skill.enabled, builtIn: skill.builtIn)
+            if !saved { allImported = false }
+        }
+        if allImported {
+            try? fm.removeItem(at: directory)
+        }
+    }
 
     /// Ensures the built-in starter skills exist on first launch. The seeding
     /// marker means deleting or editing a built-in skill is remembered.
     func seedBuiltInsIfNeeded() {
+        migrateLegacySkillsIfNeeded()
         guard !SettingsDatabase.bool(forKey: Self.seededDefaultsKey) else { return }
         SettingsDatabase.set(true, forKey: Self.seededDefaultsKey)
-        for builtIn in Self.builtIns {
-            let url = fileURL(for: builtIn.id)
-            guard !FileManager.default.fileExists(atPath: url.path) else { continue }
-            let skill = AgentSkill(id: builtIn.id, name: builtIn.name, description: builtIn.description, instructions: builtIn.instructions, enabled: builtIn.enabled, builtIn: true)
-            try? write(skill)
+        for builtIn in Self.builtIns where !SettingsDatabase.skillExists(id: builtIn.id) {
+            _ = SettingsDatabase.saveSkill(id: builtIn.id, name: builtIn.name, description: builtIn.description, instructions: builtIn.instructions, enabled: builtIn.enabled, builtIn: true)
         }
     }
 
@@ -123,29 +159,19 @@ struct SkillsStore {
         return allSkills()
     }
 
-    /// Reads every valid `SKILL.md` without seeding or touching UserDefaults.
+    /// Reads every valid skill from the SQLite skills table without seeding.
     func allSkills() -> [AgentSkill] {
-        let fm = FileManager.default
-        guard let entries = try? fm.contentsOfDirectory(at: directory, includingPropertiesForKeys: [.isDirectoryKey], options: [.skipsHiddenFiles]) else {
-            return []
+        migrateLegacySkillsIfNeeded()
+        return SettingsDatabase.allSkills().map { row in
+            AgentSkill(id: row.id, name: row.name, description: row.description, instructions: row.instructions, enabled: row.enabled, builtIn: row.builtIn)
         }
-        var skills: [AgentSkill] = []
-        for entry in entries.sorted(by: { $0.lastPathComponent.localizedCaseInsensitiveCompare($1.lastPathComponent) == .orderedAscending }) {
-            var isDirectory: ObjCBool = false
-            guard fm.fileExists(atPath: entry.path, isDirectory: &isDirectory), isDirectory.boolValue else { continue }
-            let id = entry.lastPathComponent
-            let url = entry.appendingPathComponent(Self.skillFileName)
-            guard let markdown = try? String(contentsOf: url, encoding: .utf8) else { continue }
-            guard let skill = try? Self.parseSkillMarkdown(markdown, id: id) else { continue }
-            skills.append(skill)
-        }
-        return skills
     }
 
     func skill(id: String) -> AgentSkill? {
         allSkills().first(where: { $0.id == id })
     }
 
+    /// Legacy on-disk location (kept only for migrating old SKILL.md folders).
     func fileURL(for id: String) -> URL {
         directory.appendingPathComponent(id, isDirectory: true).appendingPathComponent(Self.skillFileName)
     }
@@ -159,15 +185,17 @@ struct SkillsStore {
         guard Self.isValidID(prepared.id) else { throw SkillsStoreError.invalidID(prepared.id) }
         guard !prepared.name.isEmpty else { throw SkillsStoreError.invalidMarkdown("add a skill name.") }
         guard !prepared.instructions.isEmpty else { throw SkillsStoreError.invalidMarkdown("add instructions for the agent.") }
-        try write(prepared)
+        guard SettingsDatabase.saveSkill(id: prepared.id, name: prepared.name, description: prepared.description, instructions: prepared.instructions, enabled: prepared.enabled, builtIn: prepared.builtIn) else {
+            throw SkillsStoreError.storage("SQLite write failed")
+        }
         return prepared
     }
 
     @discardableResult
     func create(name: String, description: String, instructions: String, enabled: Bool = true) throws -> AgentSkill {
+        migrateLegacySkillsIfNeeded()
         let cleanedName = name.trimmingCharacters(in: .whitespacesAndNewlines)
         let id = uniqueID(from: Self.slug(for: cleanedName.isEmpty ? "custom-skill" : cleanedName))
-        try ensureDirectory()
         let skill = AgentSkill(
             id: id,
             name: cleanedName.isEmpty ? "Custom Skill" : cleanedName,
@@ -179,17 +207,6 @@ struct SkillsStore {
         return try save(skill)
     }
 
-    private func write(_ skill: AgentSkill) throws {
-        try ensureDirectory()
-        let folder = fileURL(for: skill.id).deletingLastPathComponent()
-        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
-        try Self.serialize(skill).write(to: fileURL(for: skill.id), atomically: true, encoding: .utf8)
-    }
-
-    private func ensureDirectory() throws {
-        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
-    }
-
     func setEnabled(_ enabled: Bool, id: String) throws {
         guard var skill = skill(id: id) else { throw SkillsStoreError.invalidID(id) }
         skill.enabled = enabled
@@ -198,16 +215,14 @@ struct SkillsStore {
 
     func delete(id: String) throws {
         guard Self.isValidID(id) else { throw SkillsStoreError.invalidID(id) }
-        let folder = directory.appendingPathComponent(id, isDirectory: true)
-        if FileManager.default.fileExists(atPath: folder.path) {
-            try FileManager.default.removeItem(at: folder)
-        }
+        SettingsDatabase.deleteSkill(id: id)
     }
 
-    /// Imports a Markdown `SKILL.md` from disk. Frontmatter `builtIn` is ignored;
-    /// imported skills are always user skills. Duplicate ids get a `-2` suffix.
+    /// Imports a Markdown `SKILL.md` from disk into the SQLite skills table.
+    /// Frontmatter `builtIn` is ignored; imported skills are always user skills.
     @discardableResult
     func importSkill(from url: URL) throws -> AgentSkill {
+        migrateLegacySkillsIfNeeded()
         let data: Data
         do {
             data = try Data(contentsOf: url)
@@ -219,7 +234,6 @@ struct SkillsStore {
         }
         let parsed = try Self.parseSkillMarkdown(markdown, id: "imported")
         let base = Self.slug(for: parsed.name.isEmpty ? url.deletingPathExtension().lastPathComponent : parsed.name)
-        try ensureDirectory()
         let id = uniqueID(from: base.isEmpty ? "skill" : base)
         let skill = AgentSkill(id: id, name: parsed.name.isEmpty ? id : parsed.name, description: parsed.description, instructions: parsed.instructions, enabled: true, builtIn: false)
         return try save(skill)
@@ -253,7 +267,7 @@ struct SkillsStore {
         let cleaned = base.isEmpty ? "skill" : base
         var candidate = cleaned
         var counter = 2
-        while FileManager.default.fileExists(atPath: directory.appendingPathComponent(candidate).path) {
+        while SettingsDatabase.skillExists(id: candidate) {
             candidate = "\(cleaned)-\(counter)"
             counter += 1
         }
@@ -315,23 +329,6 @@ struct SkillsStore {
             builtIn: boolValue("builtin", default: false)
         )
     }
-
-    static func serialize(_ skill: AgentSkill) -> String {
-        let name = skill.name.replacingOccurrences(of: "\n", with: " ").trimmingCharacters(in: .whitespaces)
-        let description = skill.description.replacingOccurrences(of: "\n", with: " ").trimmingCharacters(in: .whitespaces)
-        return """
-        ---
-        name: \(name)
-        description: \(description)
-        enabled: \(skill.enabled)
-        builtIn: \(skill.builtIn)
-        ---
-
-        \(skill.instructions.trimmingCharacters(in: .whitespacesAndNewlines))
-
-        """
-    }
-
     // MARK: - Prompt invocation and injection
 
     /// Slash tokens such as `/swiftdata-persistence` in the prompt. Matching is

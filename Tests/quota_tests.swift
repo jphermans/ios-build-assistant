@@ -69,22 +69,26 @@ func runTests() async {
     SettingsDatabase.set(Data("legacy-token".utf8), forKey: "test.legacy")
     check(SettingsDatabase.allTokens().isEmpty, "tokens table starts empty")
 
-    // MARK: Protected token file (mirrored with SQLite tokens table)
+    // MARK: Tokens (SQLite tokens table + legacy file migration/cleanup)
     AITokenStore.delete(account: "Groq")
     AITokenStore.delete(account: "OpenRouter")
-    check(AITokenStore.fileURL.path.contains("iosba-tokens-tests"), "command-line tests use an isolated throwaway token file")
-    check(AITokenStore.save("synthetic-test-key-groq", account: "Groq"), "saving a key to the protected token file succeeds")
-    check(AITokenStore.read(account: "Groq") == "synthetic-test-key-groq", "saved key reads back from the protected token file")
+    check(AITokenStore.legacyFileURL.path.contains("iosba-tokens-tests"), "command-line tests use an isolated throwaway legacy token path")
+    // Legacy ai-tokens.json is imported into SQLite, verified, then removed.
+    try? fm.createDirectory(at: AITokenStore.legacyFileURL.deletingLastPathComponent(), withIntermediateDirectories: true)
+    try? Data("{\"Groq\":\"synthetic-test-key-groq\"}".utf8).write(to: AITokenStore.legacyFileURL, options: .atomic)
+    check(AITokenStore.read(account: "Groq") == "synthetic-test-key-groq", "legacy ai-tokens.json key is imported into SQLite and read back")
+    check(SettingsDatabase.token(account: "Groq") == "synthetic-test-key-groq" && SettingsDatabase.tokenCount == 1, "legacy token is stored in the SQLite tokens table")
+    check(!fm.fileExists(atPath: AITokenStore.legacyFileURL.path), "legacy ai-tokens.json is removed after verified SQLite import")
     check(AITokenStore.fingerprint("synthetic-test-key-groq") == "groq", "key fingerprint shows only the last 4 characters")
     check(AITokenStore.hasToken(account: "Groq"), "hasToken reports saved provider")
     check(AITokenStore.accountsWithTokens().contains("Groq"), "accountsWithTokens lists providers with saved keys")
-    check(AITokenStore.filePermissions == "0600", "protected token file is owner-only (0600)")
-    check(SettingsDatabase.token(account: "Groq") == "synthetic-test-key-groq", "provider key is stored in the SQLite tokens table")
-    check(SettingsDatabase.tokenCount == 1, "SQLite tokens table holds the saved provider key")
+    check(SettingsDatabase.filePermissions == "0600", "settings database holding the tokens is owner-only (0600)")
+    check(AITokenStore.save("synthetic-test-key-groq2", account: "Groq"), "saving a key to the SQLite tokens table succeeds")
+    check(AITokenStore.read(account: "Groq") == "synthetic-test-key-groq2" && SettingsDatabase.token(account: "Groq") == "synthetic-test-key-groq2", "updated key reads back from SQLite")
     check(AITokenStore.save("   ", account: "Groq"), "saving an empty value clears the key entry")
-    check(AITokenStore.read(account: "Groq") == nil, "cleared key is removed from the token file")
-    check(SettingsDatabase.token(account: "Groq") == nil && SettingsDatabase.tokenCount == 0, "cleared key is removed from the SQLite tokens table")
-    check(fm.fileExists(atPath: AITokenStore.fileURL.path), "protected token file is never deleted when keys are cleared")
+    check(AITokenStore.read(account: "Groq") == nil, "cleared key is removed from SQLite")
+    check(SettingsDatabase.token(account: "Groq") == nil && SettingsDatabase.tokenCount == 0, "cleared key leaves no token row")
+    check(!fm.fileExists(atPath: AITokenStore.legacyFileURL.path), "no legacy token file is recreated by saving/clearing keys")
     AITokenStore.delete(account: "Groq")
 
     // MARK: Saved provider/model profiles (explicit per-prompt choice, no routing)
@@ -147,24 +151,27 @@ func runTests() async {
     AITokenStore.delete(account: "NVIDIA NIM")
     AITokenStore.delete(account: "OpenRouter")
 
-    // MARK: Persistent model cache
+    // MARK: Persistent model cache (SQLite settings DB + legacy file cleanup)
     ModelCatalogCache.resetAll()
     let cacheModel = ProviderModel(id: "z-ai/free-a:free", name: "Free A", isFree: true, category: .code)
     let paidModel = ProviderModel(id: "paid-model", name: "Paid", isFree: false, category: .other)
     let nowCache = Date()
-    ModelCatalogCache.save(provider: .openRouter, baseURL: "https://openrouter.ai/api/v1/", models: [cacheModel, paidModel], fetchedAt: nowCache, now: nowCache)
-    let cacheURL = ModelCatalogCache.fileURL
-    let cachePerms = (try? fm.attributesOfItem(atPath: cacheURL.path)[.posixPermissions] as? NSNumber)?.intValue
-    check(fm.fileExists(atPath: cacheURL.path) && cachePerms == 0o600, "model cache is persisted owner-only (0600)")
-    check(cacheURL.path.contains("iosba-model-cache-tests"), "command-line tests use a throwaway model cache file")
-    let fresh = ModelCatalogCache.load(provider: .openRouter, baseURL: "https://openrouter.ai/api/v1", now: nowCache.addingTimeInterval(60))
-    check(fresh?.models == [cacheModel, paidModel] && fresh?.isStale == false, "model cache keeps all loaded models — free and paid — with flags and category")
+    let legacyEntry = ModelCatalogCache.Entry(provider: "OpenRouter", baseURL: "https://openrouter.ai/api/v1", fetchedAt: nowCache, models: [cacheModel, paidModel])
+    let legacyEntries = ["OpenRouter|https://openrouter.ai/api/v1": legacyEntry]
+    if let legacyData = try? JSONEncoder().encode(legacyEntries) {
+        try? legacyData.write(to: ModelCatalogCache.legacyFileURL, options: .atomic)
+    }
+    let migrated = ModelCatalogCache.load(provider: .openRouter, baseURL: "https://openrouter.ai/api/v1", now: nowCache.addingTimeInterval(60))
+    check(migrated?.models == [cacheModel, paidModel] && migrated?.isStale == false, "legacy model-cache.json is imported into SQLite and keeps free + paid models with flags and category")
+    check(!fm.fileExists(atPath: ModelCatalogCache.legacyFileURL.path), "legacy model-cache.json is removed after SQLite import")
+    check(SettingsDatabase.data(forKey: ModelCatalogCache.storageKey) != nil, "model cache is stored in the settings SQLite database")
     let stale = ModelCatalogCache.load(provider: .openRouter, baseURL: "https://openrouter.ai/api/v1", now: nowCache.addingTimeInterval(ModelCatalogCache.maxAge + 60))
     check(stale?.isStale == true, "model cache marks entries stale after the sync age")
+    ModelCatalogCache.save(provider: .openRouter, baseURL: "https://openrouter.ai/api/v1/", models: [cacheModel, paidModel], fetchedAt: nowCache, now: nowCache)
     check(ModelCatalogCache.load(provider: .groq, baseURL: AIProviderKind.groq.defaultBaseURL) == nil, "model cache is keyed by provider and base URL")
     check(ModelCatalogCache.entryCount() == 1, "model cache stores one entry per provider/base URL")
     ModelCatalogCache.resetAll()
-    check(ModelCatalogCache.entryCount() == 0, "model cache reset clears persisted entries")
+    check(ModelCatalogCache.entryCount() == 0 && SettingsDatabase.data(forKey: ModelCatalogCache.storageKey) == nil, "model cache reset clears persisted SQLite entries")
 
     // Fetching models saves them to the cache and returns every model (free or paid).
     MockURLProtocol.handler = { request in
@@ -186,6 +193,70 @@ func runTests() async {
     }
     MockURLProtocol.handler = nil
     ModelCatalogCache.resetAll()
+
+    // MARK: Tier switch policy (quota exhaustion dropdown options)
+    AIProfileStore.reset()
+    SettingsDatabase.resetAll()
+    AITokenStore.save("synthetic-openrouter-key", account: "OpenRouter")
+    AITokenStore.save("synthetic-nvidia-key", account: "NVIDIA NIM")
+    AITokenStore.save("synthetic-openai-key", account: "OpenAI")
+    let currentFreeSettings = AISettings(provider: .openRouter, baseURL: "https://openrouter.ai/api/v1", model: "z-ai/free-a:free")
+    _ = AIProfileStore.upsert(provider: .openRouter, baseURL: "https://openrouter.ai/api/v1", model: "z-ai/free-a:free", isFree: true)
+    _ = AIProfileStore.upsert(provider: .groq, baseURL: AIProviderKind.groq.defaultBaseURL, model: "llama-3.3-70b-versatile", isFree: false)
+    _ = AIProfileStore.upsert(provider: .nvidia, baseURL: AIProviderKind.nvidia.defaultBaseURL, model: "z-ai/glm-5.3-flash", isFree: true)
+    _ = AIProfileStore.upsert(provider: .openAI, baseURL: AIProviderKind.openAI.defaultBaseURL, model: "gpt-4o-mini", isFree: false)
+    _ = AIProfileStore.upsert(provider: .anthropic, baseURL: AIProviderKind.anthropic.defaultBaseURL, model: "claude-sonnet-4-20250514", isFree: false)
+    _ = AIProfileStore.upsert(provider: .kilo, baseURL: AIProviderKind.kilo.defaultBaseURL, model: "free-model:free", isFree: true)
+    let currentKey = TierSwitchPolicy.profile(for: currentFreeSettings).key
+    let switchOptions = TierSwitchPolicy.switchOptions(current: currentFreeSettings, attempted: [currentKey])
+    check(switchOptions.first?.provider == .openAI, "paid tier with a saved token is listed first in the switch dropdown")
+    check(switchOptions.contains { $0.provider == .nvidia } && switchOptions.contains { $0.provider == .kilo }, "other free tiers that still have a token (or are keyless) are listed")
+    check(switchOptions.contains { $0.provider == .openAI }, "valid paid tier is listed in the switch dropdown")
+    check(!switchOptions.contains { $0.provider == .openRouter }, "the exhausted current tier is excluded from the switch dropdown")
+    check(!switchOptions.contains { $0.provider == .groq } && !switchOptions.contains { $0.provider == .anthropic }, "tiers without a saved API token are excluded from the switch dropdown")
+    let withoutNvidia = TierSwitchPolicy.switchOptions(current: currentFreeSettings, attempted: [currentKey, AIProfile(provider: .nvidia, baseURL: AIProviderKind.nvidia.defaultBaseURL, model: "z-ai/glm-5.3-flash").key])
+    check(!withoutNvidia.contains { $0.provider == .nvidia }, "tiers already tried this run are excluded from the switch dropdown")
+    check(TierSwitchPolicy.isTokenExhaustion(AgentError.providerHTTP(ProviderHTTPError(status: 402, message: "Insufficient credits", retryAfter: nil, rateLimitReset: nil, hasRateLimitHeaders: false, errorType: nil, providerCode: nil, bodyText: "insufficient credits"))), "HTTP 402 credits error is classified as token exhaustion")
+    check(TierSwitchPolicy.isTokenExhaustion(AgentError.providerHTTP(ProviderHTTPError(status: 429, message: "Too Many Requests", retryAfter: nil, rateLimitReset: nil, hasRateLimitHeaders: false, errorType: nil, providerCode: nil, bodyText: "rate limit exceeded"))), "HTTP 429 rate-limit error is classified as token exhaustion")
+    check(!TierSwitchPolicy.isTokenExhaustion(AgentError.providerHTTP(ProviderHTTPError(status: 401, message: "Invalid API key", retryAfter: nil, rateLimitReset: nil, hasRateLimitHeaders: false, errorType: nil, providerCode: nil, bodyText: "unauthorized"))), "HTTP 401 invalid key is not classified as token exhaustion")
+    check(!TierSwitchPolicy.isTokenExhaustion(AgentError.http("The model returned invalid JSON")), "malformed response is not classified as token exhaustion")
+    check(TierSwitchPolicy.tierLabel(for: AIProfile(provider: .openAI, baseURL: AIProviderKind.openAI.defaultBaseURL, model: "gpt-4o-mini", isFree: false)) == "OpenAI · gpt-4o-mini · Paid tier", "paid tier label is shown as Paid tier")
+    check(TierSwitchPolicy.tierLabel(for: AIProfile(provider: .nvidia, baseURL: AIProviderKind.nvidia.defaultBaseURL, model: "z-ai/glm-5.3-flash", isFree: true)) == "NVIDIA NIM · z-ai/glm-5.3-flash · Free tier", "free tier label is shown as Free tier")
+    AITokenStore.delete(account: "OpenRouter")
+    AITokenStore.delete(account: "NVIDIA NIM")
+    AITokenStore.delete(account: "OpenAI")
+    AIProfileStore.reset()
+    SettingsDatabase.resetAll()
+
+    // MARK: Skills in SQLite (migration + CRUD)
+    SettingsDatabase.resetAll()
+    let skillsStore = SkillsStore()
+    try? fm.removeItem(at: skillsStore.directory)
+    let legacySkillURL = skillsStore.fileURL(for: "legacy-skill")
+    try? fm.createDirectory(at: legacySkillURL.deletingLastPathComponent(), withIntermediateDirectories: true)
+    let legacyMarkdown = "---\nname: Legacy Skill\ndescription: Imported from an old SKILL.md\nenabled: false\nbuiltIn: false\n---\n\nAlways keep legacy features working.\n"
+    try? legacyMarkdown.write(to: legacySkillURL, atomically: true, encoding: .utf8)
+    let allSkills = skillsStore.load()
+    check(SettingsDatabase.skillCount == 4, "SkillsStore seeds 3 built-ins and imports legacy SKILL.md into SQLite skills table")
+    check(allSkills.contains { $0.id == "legacy-skill" && $0.instructions.contains("legacy features") && $0.enabled == false }, "legacy SKILL.md content, enabled flag and builtIn flag are preserved in SQLite")
+    check(!fm.fileExists(atPath: skillsStore.directory.path), "legacy Skills folder is removed after SQLite import")
+    check(allSkills.contains { $0.id == "iphone-duo-adaptive-layout" && $0.builtIn && $0.enabled }, "built-in starter skills are stored in SQLite with enabled state")
+    let created = try? skillsStore.create(name: "My Custom Skill", description: "Test skill", instructions: "Do the custom thing.", enabled: true)
+    check(created?.id == "my-custom-skill" && SettingsDatabase.skillExists(id: "my-custom-skill"), "creating a skill saves a row in the SQLite skills table")
+    if let created {
+        try? skillsStore.setEnabled(false, id: created.id)
+        check(skillsStore.skill(id: created.id)?.enabled == false, "toggling a skill persists enabled state in SQLite")
+        try? skillsStore.delete(id: created.id)
+        check(!SettingsDatabase.skillExists(id: created.id) && skillsStore.skill(id: created.id) == nil, "deleting a skill removes its SQLite row")
+    }
+    let imported = try? skillsStore.importSkill(from: legacySkillURL)
+    check(imported == nil, "legacy skill file is gone after import so re-import fails gracefully")
+    // Create a separate SKILL.md file to verify import still works from any path.
+    let externalURL = fm.temporaryDirectory.appendingPathComponent("iosba-import-test-\(ProcessInfo.processInfo.processIdentifier).md")
+    try? legacyMarkdown.write(to: externalURL, atomically: true, encoding: .utf8)
+    let importedSkill = try? skillsStore.importSkill(from: externalURL)
+    check(importedSkill != nil && importedSkill?.builtIn == false && importedSkill?.id == "legacy-skill-2" && SettingsDatabase.skillCount == 5, "importing a SKILL.md file from disk stores a duplicate-safe skill row in SQLite")
+    try? fm.removeItem(at: externalURL)
 
     // MARK: Model category + settings validation
     check(ModelCatalog.classifyCategory(id: "gpt-image-1", name: nil, description: nil) == .image, "image models are classified Image")
@@ -214,6 +285,7 @@ func runTests() async {
     AIProfileStore.reset()
     ModelCatalogCache.resetAll()
     for raw in AIProviderKind.allCases.map(\.rawValue) { AITokenStore.delete(account: raw) }
+    try? fm.removeItem(at: SkillsStore().directory)
     SettingsDatabase.resetAll()
     SettingsDatabase.destroyFile()
 

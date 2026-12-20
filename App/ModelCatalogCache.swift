@@ -1,11 +1,12 @@
 import Foundation
 
 /// Persistent cache of each provider's live model list so AI Settings opens
-/// instantly instead of waiting on `/models`. Entries are keyed by provider +
-/// base URL, refreshed manually or whenever live models are fetched, and
-/// written owner-only (0600).
+/// instantly instead of waiting on `/models`. Entries are stored in the
+/// settings SQLite database (`cache.modelCatalog.v1`), keyed by provider +
+/// base URL; a legacy model-cache.json file is imported and removed once.
 enum ModelCatalogCache {
     static let maxAge: TimeInterval = 12 * 3600
+    static let storageKey = "cache.modelCatalog.v1"
     private static let lock = NSLock()
 
     struct Entry: Codable {
@@ -15,9 +16,8 @@ enum ModelCatalogCache {
         var models: [ProviderModel]
     }
 
-    /// Command-line unit tests use a throwaway temp cache so they never read or
-    /// modify the app's real model cache. IOSBA_MODEL_CACHE_PATH overrides.
-    static var fileURL: URL {
+    /// Legacy file location (only read once for migration, then removed).
+    static var legacyFileURL: URL {
         if let override = ProcessInfo.processInfo.environment["IOSBA_MODEL_CACHE_PATH"], !override.isEmpty {
             return URL(fileURLWithPath: override)
         }
@@ -27,10 +27,6 @@ enum ModelCatalogCache {
         let base = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first
             ?? FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Library/Application Support", isDirectory: true)
         return base.appendingPathComponent("iOS Build Assistant", isDirectory: true).appendingPathComponent("model-cache.json")
-    }
-
-    private static var isIsolatedTestProcess: Bool {
-        Bundle.main.bundleIdentifier == nil && ProcessInfo.processInfo.environment["IOSBA_MODEL_CACHE_PATH"] == nil
     }
 
     private static func normalizedBase(_ baseURL: String) -> String {
@@ -43,25 +39,39 @@ enum ModelCatalogCache {
     }
 
     private static func loadAll() -> [String: Entry] {
-        guard let data = try? Data(contentsOf: fileURL),
-              let entries = try? JSONDecoder().decode([String: Entry].self, from: data) else { return [:] }
-        return entries
+        if let data = SettingsDatabase.data(forKey: storageKey),
+           let entries = try? JSONDecoder().decode([String: Entry].self, from: data) {
+            removeLegacyFileIfPresent()
+            return entries
+        }
+        let fileURL = legacyFileURL
+        if let data = try? Data(contentsOf: fileURL),
+           let entries = try? JSONDecoder().decode([String: Entry].self, from: data) {
+            saveAll(entries)
+            try? FileManager.default.removeItem(at: fileURL)
+            return entries
+        }
+        return [:]
     }
 
     private static func saveAll(_ entries: [String: Entry]) {
-        let fm = FileManager.default
-        let directory = fileURL.deletingLastPathComponent()
-        do {
-            try fm.createDirectory(at: directory, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
-            if !isIsolatedTestProcess {
-                try? fm.setAttributes([.posixPermissions: 0o700], ofItemAtPath: directory.path)
-            }
-            let data = try JSONEncoder().encode(entries)
-            try data.write(to: fileURL, options: .atomic)
-            try fm.setAttributes([.posixPermissions: 0o600], ofItemAtPath: fileURL.path)
-        } catch {
-            // Cache write failures are non-fatal: the next successful fetch retries.
+        guard let data = try? JSONEncoder().encode(entries) else { return }
+        SettingsDatabase.set(data, forKey: storageKey)
+    }
+
+    private static func removeLegacyFileIfPresent() {
+        let fileURL = legacyFileURL
+        guard FileManager.default.fileExists(atPath: fileURL.path) else { return }
+        if let data = try? Data(contentsOf: fileURL),
+           let legacy = try? JSONDecoder().decode([String: Entry].self, from: data),
+           let currentData = SettingsDatabase.data(forKey: storageKey),
+           let current = try? JSONDecoder().decode([String: Entry].self, from: currentData) {
+            // Merge any legacy-only entries into the database before removing the file.
+            var merged = current
+            for (k, v) in legacy where merged[k] == nil { merged[k] = v }
+            saveAll(merged)
         }
+        try? FileManager.default.removeItem(at: fileURL)
     }
 
     struct Lookup {
@@ -81,7 +91,6 @@ enum ModelCatalogCache {
             models: models
         )
         entries[key(provider: provider, baseURL: baseURL)] = entry
-        // Drop very old unused entries to keep the cache small.
         let cutoff = now.addingTimeInterval(-30 * 86_400)
         entries = entries.filter { $0.value.fetchedAt >= cutoff || $0.key == key(provider: provider, baseURL: baseURL) }
         saveAll(entries)
@@ -95,18 +104,10 @@ enum ModelCatalogCache {
         let age = max(0, now.timeIntervalSince(entry.fetchedAt))
         return Lookup(models: entry.models, fetchedAt: entry.fetchedAt, isStale: age > maxAge)
     }
-
-    static func invalidate(provider: AIProviderKind, baseURL: String) {
-        lock.lock()
-        var entries = loadAll()
-        entries.removeValue(forKey: key(provider: provider, baseURL: baseURL))
-        saveAll(entries)
-        lock.unlock()
-    }
-
     static func resetAll() {
         lock.lock()
-        try? FileManager.default.removeItem(at: fileURL)
+        SettingsDatabase.remove(forKey: storageKey)
+        try? FileManager.default.removeItem(at: legacyFileURL)
         lock.unlock()
         NotificationCenter.default.post(name: .modelCatalogCacheChanged, object: nil)
     }

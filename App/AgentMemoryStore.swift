@@ -53,9 +53,15 @@ struct AgentMemoryStore {
     /// a legacy agent-memory.json file is imported once when no DB row exists).
     func load() -> [AgentMemoryEntry] {
         var data = SettingsDatabase.data(forKey: Self.entriesKey)
-        if data == nil, let legacy = try? Data(contentsOf: fileURL), !legacy.isEmpty {
+        let fm = FileManager.default
+        if data != nil {
+            // Database already holds memory; remove any leftover legacy file.
+            if fm.fileExists(atPath: fileURL.path) { try? fm.removeItem(at: fileURL) }
+        } else if let legacy = try? Data(contentsOf: fileURL), !legacy.isEmpty {
             data = legacy
-            SettingsDatabase.set(legacy, forKey: Self.entriesKey)
+            if SettingsDatabase.set(legacy, forKey: Self.entriesKey) {
+                try? fm.removeItem(at: fileURL)
+            }
         }
         guard let data else { return [] }
         let decoder = JSONDecoder()

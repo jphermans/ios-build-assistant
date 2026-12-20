@@ -30,6 +30,10 @@ extension Notification.Name {
     @State private var selectedProfileID: UUID?
     @State private var showFreeTokenAlert = false
     @State private var freeTokenAlertProfileName = ""
+    @State private var tierSwitchPrompt: TierSwitchPrompt?
+    @State private var tierSwitchSelection: UUID?
+    @State private var showingTierSwitch = false
+    @State private var tierSwitchContinuation: CheckedContinuation<AIProfile?, Never>?
     @State private var activity: String?
     @State private var agentOutput: [String] = []
     @State private var agentOutputExpanded = false
@@ -817,7 +821,7 @@ extension Notification.Name {
             } else {
                 Picker("Provider & model for this prompt", selection: profileSelectionBinding) {
                     ForEach(profiles) { profile in
-                        Text(profile.displayName + (profile.hasKey ? "" : " (no key)")).tag(Optional(profile.id))
+                        Text(profile.displayName + (profile.isFreeTierModel ? " · FREE" : "") + (profile.hasKey ? "" : " · no token")).tag(Optional(profile.id))
                     }
                 }
                 .labelsHidden()
@@ -827,12 +831,48 @@ extension Notification.Name {
             }
             Spacer(minLength: 4)
         }
+        .animation(.easeInOut(duration: 0.18), value: profiles)
         .alert("No tokens saved for \(freeTokenAlertProfileName)", isPresented: $showFreeTokenAlert) {
             Button("Open AI Settings") { AppWindows.showSettings(tab: .ai) }
             Button("OK", role: .cancel) {}
         } message: {
             Text("You selected a free-tier provider/model, but no API token is saved for \(freeTokenAlertProfileName). Add its API key in AI Settings (or All Providers & API Keys) and press Save. This prompt cannot run until a token is available.")
         }
+        .sheet(isPresented: $showingTierSwitch) {
+            if let tierSwitchPrompt {
+                TierSwitchSheet(prompt: tierSwitchPrompt, selection: $tierSwitchSelection, onCancel: {
+                    resolveTierSwitch(nil)
+                }, onConfirm: { profile in
+                    resolveTierSwitch(profile)
+                })
+            }
+        }
+        .onChange(of: showingTierSwitch) { _, showing in
+            if !showing, tierSwitchContinuation != nil {
+                resolveTierSwitch(nil)
+            }
+        }
+    }
+
+    @MainActor private func requestTierSwitch(_ prompt: TierSwitchPrompt) async -> AIProfile? {
+        await withCheckedContinuation { continuation in
+            tierSwitchContinuation = continuation
+            tierSwitchPrompt = prompt
+            tierSwitchSelection = prompt.options.first?.id
+            showingTierSwitch = true
+        }
+    }
+
+    private func resolveTierSwitch(_ profile: AIProfile?) {
+        guard let continuation = tierSwitchContinuation else {
+            showingTierSwitch = false
+            return
+        }
+        tierSwitchContinuation = nil
+        showingTierSwitch = false
+        tierSwitchPrompt = nil
+        tierSwitchSelection = nil
+        continuation.resume(returning: profile)
     }
 
     private var aiTitle: String {
@@ -1797,11 +1837,6 @@ extension Notification.Name {
         }
         return Color(red: 0.90, green: 0.93, blue: 0.97)
     }
-
-    private func isProblemLogLine(_ line: String) -> Bool {
-        line.contains("rejected") || line.contains("Stopped:") || line.contains("Error")
-    }
-
     private func loadHelloWorldExample() {
         name = "HelloWorld"
         organization = "com.example"
@@ -2085,6 +2120,9 @@ extension Notification.Name {
         appendAgentOutput("Stop requested — cancelling the in-flight request and stopping model retries/failover…")
         agentTask?.cancel()
         agentTask = nil
+        if tierSwitchContinuation != nil {
+            resolveTierSwitch(nil)
+        }
         handleAgentStopped(adapt: adaptMode)
     }
 
@@ -2796,6 +2834,9 @@ extension Notification.Name {
                     memoryNotes: AgentMemoryStore.notes,
                     projectMemory: AgentMemoryStore().load(),
                     adaptContext: adapted.adaptContext,
+                    tierSwitchPrompt: { prompt in
+                        await requestTierSwitch(prompt)
+                    },
                     onOutput: { line in
                         appendAgentOutput(line)
                     }
@@ -3036,6 +3077,9 @@ extension Notification.Name {
                     referenceAnalysisContext: referenceAnalysisContext,
                     memoryNotes: AgentMemoryStore.notes,
                     projectMemory: AgentMemoryStore().load(),
+                    tierSwitchPrompt: { prompt in
+                        await requestTierSwitch(prompt)
+                    },
                     onOutput: { line in
                         appendAgentOutput(line)
                     }
