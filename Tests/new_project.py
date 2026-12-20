@@ -90,6 +90,20 @@ with tempfile.TemporaryDirectory(prefix='ios-builder-newproject-') as tmp:
     )
     assert duplicate.returncode == 1 and 'already exists' in duplicate.stdout, duplicate.stdout + duplicate.stderr
 
+    # A folder that only contains the saved .iosproject draft (created by Save
+    # Project Draft in the destination) must not block Create Project / Create with AI.
+    draft_root = tmp / 'draftonly'
+    draft_folder = draft_root / 'DraftApp'
+    draft_folder.mkdir(parents=True)
+    saved_draft = draft_folder / 'DraftApp.iosproject'
+    saved_draft.write_text('{"name":"DraftApp"}')
+    draft_create = subprocess.run(
+        [str(exe), '--create-project', 'DraftApp', 'com.example', '18.0', str(draft_root)],
+        check=True, capture_output=True, text=True,
+    )
+    assert (draft_folder / 'DraftApp.xcodeproj').is_dir(), draft_create.stdout + draft_create.stderr
+    assert saved_draft.is_file() and saved_draft.read_text() == '{"name":"DraftApp"}', 'saved draft must be preserved'
+
     build = subprocess.run(
         [str(exe), '--verify-simulator', str(project), 'StarterApp', str(tmp / 'out')] + ([a.simulator] if a.simulator else []),
         check=True, text=True, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,

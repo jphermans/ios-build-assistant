@@ -58,7 +58,15 @@ struct NewProjectRequest {
             return "The selected location is not a folder."
         }
         if !allowExistingFolder, fileManager.fileExists(atPath: folder.path) {
-            return "A folder named \(name) already exists there. Choose another name or location."
+            // Saving the New Project draft into the destination creates
+            // <Destination>/<Name>/<Name>.iosproject. That folder only holds
+            // our own draft, so creating the app there is safe and preserves it.
+            let contents = (try? fileManager.contentsOfDirectory(atPath: folder.path)) ?? []
+            let meaningful = contents.filter { $0 != ".DS_Store" }
+            let draftOnly = meaningful.allSatisfy { $0.lowercased().hasSuffix(".iosproject") }
+            if !draftOnly {
+                return "A folder named \(name) already exists there and contains other files. Choose another name or location."
+            }
         }
         return nil
     }

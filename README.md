@@ -67,6 +67,12 @@ That is macOS quarantine, not a corrupted app. After dragging **iOS Build Assist
 
 ---
 
+## 🆕 Version 0.43.2 — Create with AI works when the saved draft folder already exists
+
+- **Fixed disabled “Create with AI” (folder already exists):** saving a New Project draft into the destination (for example `/Users/you/Developer/ZakenKaart/ZakenKaart.iosproject`) created a folder with that app name; `NewProjectRequest.validationError()` then refused creation with “A folder named ZakenKaart already exists there”, disabling Create with AI/Create Project. Validation now allows an existing folder that is empty or contains only `.iosproject` draft files — the draft is preserved and the app files/XcodeGen project are written alongside it. Folders containing any other files are still refused with a clearer message (“…and contains other files. Choose another name or location.”).
+- **Tests:** headless `--create-project` regression creates a project inside a folder that already contains its `.iosproject` draft, verifies the Xcode project is generated and the draft is preserved; duplicate non-draft folders still fail. Smoke, new_project, version guard 0.43.2 (73), privacy OCR pass.
+- Apple Silicon (arm64), 0.43.2 build 73.
+
 ## 🆕 Version 0.43.1 — Codex responses stream parser fixed (a0lite-compatible request shape)
 
 - **Fixed “Codex OAuth returned no text response” when using a Codex model:** the Codex Responses stream parser depended on blank separator lines that URLSession's `AsyncBytes.lines` can drop, merging every `event:`/`data:` line into one unparseable JSON block. It now flushes each data event on the next `event:` line and on blank lines, extracts `response.output_text.delta` / `.done` / `response.completed` output text and surfaces `response.failed`/error messages. Live verified with the signed-in ChatGPT account and model `gpt-6.3-astra` — returns `OK` end-to-end through `CodexOAuth.complete`.
@@ -591,7 +597,7 @@ The built app is at `.build/Build/Products/Release/iOS Build Assistant.app`. You
 The script regenerates the project, builds an Apple Silicon (arm64) Release app (`ARCHS=arm64`, verified arm64-only with `lipo`), verifies the ad-hoc signature, stages the app with an Applications symlink and volume icon, and creates and verifies:
 
 ```text
-dist/iOS-Build-Assistant-0.43.1.dmg
+dist/iOS-Build-Assistant-0.43.2.dmg
 ```
 
 ### Build an Intel (x86_64) or universal version
