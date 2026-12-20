@@ -19,6 +19,7 @@ struct AgentMemoryStore {
     static let outputDirectoryName = "iOS Build Assistant"
     static let fileName = "agent-memory.json"
     static let notesKey = "ai.agentMemoryNotes.v1"
+    static let entriesKey = "ai.agentMemoryEntries.v1"
     static let maxEntries = 12
     static let maxPromptCharacters = 280
 
@@ -37,20 +38,26 @@ struct AgentMemoryStore {
 
     /// Free-form instructions the user wants the agent to remember for every run.
     static var notes: String {
-        get { UserDefaults.standard.string(forKey: notesKey) ?? "" }
+        get { SettingsDatabase.string(forKey: notesKey) ?? "" }
         set {
             let trimmed = newValue.trimmingCharacters(in: .whitespacesAndNewlines)
             if trimmed.isEmpty {
-                UserDefaults.standard.removeObject(forKey: notesKey)
+                SettingsDatabase.remove(forKey: notesKey)
             } else {
-                UserDefaults.standard.set(String(trimmed.prefix(2_000)), forKey: notesKey)
+                SettingsDatabase.set(String(trimmed.prefix(2_000)), forKey: notesKey)
             }
         }
     }
 
-    /// Recent successful runs, newest first.
+    /// Recent successful runs, newest first (stored in the settings SQLite DB;
+    /// a legacy agent-memory.json file is imported once when no DB row exists).
     func load() -> [AgentMemoryEntry] {
-        guard let data = try? Data(contentsOf: fileURL) else { return [] }
+        var data = SettingsDatabase.data(forKey: Self.entriesKey)
+        if data == nil, let legacy = try? Data(contentsOf: fileURL), !legacy.isEmpty {
+            data = legacy
+            SettingsDatabase.set(legacy, forKey: Self.entriesKey)
+        }
+        guard let data else { return [] }
         let decoder = JSONDecoder()
         decoder.dateDecodingStrategy = .millisecondsSince1970
         guard let decoded = try? decoder.decode([AgentMemoryEntry].self, from: data) else { return [] }
@@ -82,20 +89,14 @@ struct AgentMemoryStore {
         if entries.count > Self.maxEntries {
             entries = Array(entries.prefix(Self.maxEntries))
         }
-        do {
-            let folder = fileURL.deletingLastPathComponent()
-            try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
-            let encoder = JSONEncoder()
-            encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
-            encoder.dateEncodingStrategy = .millisecondsSince1970
-            try encoder.encode(entries).write(to: fileURL, options: .atomic)
-            return entry
-        } catch {
-            return nil
-        }
+        let encoder = JSONEncoder()
+        encoder.dateEncodingStrategy = .millisecondsSince1970
+        guard let data = try? encoder.encode(entries) else { return nil }
+        return SettingsDatabase.set(data, forKey: Self.entriesKey) ? entry : nil
     }
 
     func clear() {
+        SettingsDatabase.remove(forKey: Self.entriesKey)
         try? FileManager.default.removeItem(at: fileURL)
     }
 

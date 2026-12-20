@@ -62,20 +62,20 @@ struct AIProfile: Codable, Identifiable, Equatable, Hashable {
     }
 }
 
-/// Persistent ordered list of provider/model choices (UserDefaults key
-/// `ai.profiles.v1`, no secrets inside: keys stay in AITokenStore).
+/// Persistent ordered list of provider/model choices (SQLite settings table key
+/// `ai.profiles.v1`, no secrets inside: keys stay in AITokenStore / tokens table).
 enum AIProfileStore {
     static let storageKey = "ai.profiles.v1"
 
     static func load() -> [AIProfile] {
-        guard let data = UserDefaults.standard.data(forKey: storageKey),
+        guard let data = SettingsDatabase.data(forKey: storageKey),
               let profiles = try? JSONDecoder().decode([AIProfile].self, from: data) else { return [] }
         return profiles
     }
 
     static func save(_ profiles: [AIProfile]) {
         if let data = try? JSONEncoder().encode(profiles) {
-            UserDefaults.standard.set(data, forKey: storageKey)
+            SettingsDatabase.set(data, forKey: storageKey)
         }
         NotificationCenter.default.post(name: .aiProfilesChanged, object: nil)
     }
@@ -123,7 +123,7 @@ enum AIProfileStore {
     }
 
     static func reset() {
-        UserDefaults.standard.removeObject(forKey: storageKey)
+        SettingsDatabase.remove(forKey: storageKey)
         NotificationCenter.default.post(name: .aiProfilesChanged, object: nil)
     }
 }

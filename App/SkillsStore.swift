@@ -105,9 +105,9 @@ struct SkillsStore {
 
     /// Ensures the built-in starter skills exist on first launch. The seeding
     /// marker means deleting or editing a built-in skill is remembered.
-    func seedBuiltInsIfNeeded(defaults: UserDefaults = .standard) {
-        guard !defaults.bool(forKey: Self.seededDefaultsKey) else { return }
-        defaults.set(true, forKey: Self.seededDefaultsKey)
+    func seedBuiltInsIfNeeded() {
+        guard !SettingsDatabase.bool(forKey: Self.seededDefaultsKey) else { return }
+        SettingsDatabase.set(true, forKey: Self.seededDefaultsKey)
         for builtIn in Self.builtIns {
             let url = fileURL(for: builtIn.id)
             guard !FileManager.default.fileExists(atPath: url.path) else { continue }
@@ -116,9 +116,9 @@ struct SkillsStore {
         }
     }
 
-    func load(seedDefaultsIfNeeded: Bool = true, defaults: UserDefaults = .standard) -> [AgentSkill] {
+    func load(seedDefaultsIfNeeded: Bool = true) -> [AgentSkill] {
         if seedDefaultsIfNeeded {
-            seedBuiltInsIfNeeded(defaults: defaults)
+            seedBuiltInsIfNeeded()
         }
         return allSkills()
     }

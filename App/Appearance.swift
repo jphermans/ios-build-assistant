@@ -29,14 +29,14 @@ enum AppearanceStore {
     private static let storageKey = "app.appearance.v1"
 
     static func load() -> AppAppearance {
-        guard let raw = UserDefaults.standard.string(forKey: storageKey),
+        guard let raw = SettingsDatabase.string(forKey: storageKey),
               let appearance = AppAppearance(rawValue: raw) else { return .system }
         return appearance
     }
 
     @MainActor
     static func save(_ appearance: AppAppearance) {
-        UserDefaults.standard.set(appearance.rawValue, forKey: storageKey)
+        SettingsDatabase.set(appearance.rawValue, forKey: storageKey)
         apply(appearance)
     }
 

@@ -31,15 +31,15 @@ struct DeveloperIdentity: Equatable {
 
 /// Persists the developer / studio name and logo chosen in App Settings.
 ///
-/// The name is a small preference in UserDefaults (`app.developerName.v1`). The
-/// logo image itself is never put in UserDefaults, generated project files or
-/// logs: it is normalized to PNG (max 1024 px, transparency preserved) and stored
-/// in `~/Library/Application Support/iOS Build Assistant/Developer/DeveloperLogo.png`.
+/// The name is stored in the SQLite settings database (`app.developerName.v1`).
+/// The logo is normalized to PNG (max 1024 px, transparency preserved), stored as
+/// a BLOB in the same protected settings database (`app.developerLogo.png`) and
+/// mirrored to `~/Library/Application Support/iOS Build Assistant/Developer/DeveloperLogo.png`.
 /// Saved `.iosproject` drafts embed a snapshot of both values so a draft can be
-/// restored on another Mac; loading a draft writes the logo back to Application
-/// Support.
+/// restored on another Mac; loading a draft writes the logo back.
 struct DeveloperIdentityStore {
     static let nameKey = "app.developerName.v1"
+    static let logoDBKey = "app.developerLogo.png"
     static let logoFileName = "DeveloperLogo.png"
     static let developerDirectoryName = "Developer"
     static let defaultApplicationSupportFolder = "iOS Build Assistant"
@@ -70,12 +70,19 @@ struct DeveloperIdentityStore {
     }
 
     func loadName() -> String {
-        defaults.string(forKey: Self.nameKey) ?? ""
+        SettingsDatabase.string(forKey: Self.nameKey) ?? ""
     }
 
     func loadLogoPNG() -> Data? {
-        guard let data = try? Data(contentsOf: logoFileURL), !data.isEmpty else { return nil }
-        return data
+        if let data = SettingsDatabase.data(forKey: Self.logoDBKey), !data.isEmpty {
+            return data
+        }
+        // Import a legacy DeveloperLogo.png into the settings database once.
+        if let data = try? Data(contentsOf: logoFileURL), !data.isEmpty {
+            _ = SettingsDatabase.set(data, forKey: Self.logoDBKey)
+            return data
+        }
+        return nil
     }
 
     func loadIdentity() -> DeveloperIdentity {
@@ -83,7 +90,7 @@ struct DeveloperIdentityStore {
     }
 
     func saveName(_ name: String) {
-        defaults.set(name, forKey: Self.nameKey)
+        SettingsDatabase.set(name, forKey: Self.nameKey)
         NotificationCenter.default.post(name: .developerIdentityChanged, object: nil)
     }
 
@@ -114,6 +121,7 @@ struct DeveloperIdentityStore {
     @discardableResult
     func setLogo(data: Data) throws -> Data {
         let png = try Self.normalizedLogoPNG(from: data)
+        _ = SettingsDatabase.set(png, forKey: Self.logoDBKey)
         try FileManager.default.createDirectory(at: developerDirectory, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
         try png.write(to: logoFileURL, options: .atomic)
         try? FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: logoFileURL.path)
@@ -135,6 +143,7 @@ struct DeveloperIdentityStore {
     }
 
     func removeLogo() {
+        SettingsDatabase.remove(forKey: Self.logoDBKey)
         try? FileManager.default.removeItem(at: logoFileURL)
         NotificationCenter.default.post(name: .developerIdentityChanged, object: nil)
     }

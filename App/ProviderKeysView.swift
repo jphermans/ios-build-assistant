@@ -2,7 +2,8 @@ import SwiftUI
 
 /// Extra complete page listing every AI provider with a secure text field to
 /// enter/replace its API key when needed. Keys are written only to the
-/// owner-only protected token file (ai-tokens.json, 0600); existing keys are
+/// owner-only protected SQLite settings database (tokens table) mirrored to
+/// ai-tokens.json (0600); existing keys are
 /// never read into the UI — only a short fingerprint is shown.
 struct ProviderKeysView: View {
     @Environment(\.dismiss) private var dismiss
@@ -116,7 +117,7 @@ struct ProviderKeysView: View {
         HStack(spacing: 10) {
             Image(systemName: "lock.shield")
                 .foregroundStyle(.secondary)
-            Text("Keys are stored only in the protected owner-only file ~/Library/Application Support/iOS Build Assistant/ai-tokens.json (mode 0600). They never appear in logs, project files, prompts or UserDefaults and are not shown after saving — only the last 4 characters.")
+            Text("Keys are stored in the protected owner-only settings database ~/Library/Application Support/iOS Build Assistant/settings.sqlite3 (mode 0600) and mirrored to ai-tokens.json (mode 0600). They never appear in logs, project files, prompts or API responses and are not shown after saving — only the last 4 characters.")
                 .appFont(.caption2)
                 .foregroundStyle(.secondary)
                 .fixedSize(horizontal: false, vertical: true)
@@ -262,10 +263,4 @@ struct ProviderKeysView: View {
         revision += 1
     }
 
-    private func formatTokens(_ count: Int) -> String {
-        if count >= 1_000_000_000 { return String(format: "%.2fB", Double(count) / 1_000_000_000) }
-        if count >= 1_000_000 { return String(format: "%.1fM", Double(count) / 1_000_000) }
-        if count >= 1_000 { return String(format: "%.1fK", Double(count) / 1_000) }
-        return "\(count)"
-    }
 }

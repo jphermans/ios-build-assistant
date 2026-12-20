@@ -16,8 +16,8 @@ struct MCPServerConfig: Codable, Equatable, Identifiable {
 
 /// MCP servers configured by the user. Only remote Streamable HTTP endpoints
 /// are needed for the built-in Context7 server and typical docs/tool servers.
-/// Non-secret settings live in UserDefaults as JSON Data; each server's API
-/// token lives in the protected AITokenStore under `mcp.<id>`.
+/// Non-secret settings live in the SQLite settings database as JSON Data; each
+/// server's API token lives in the protected AITokenStore under `mcp.<id>`.
 enum MCPStore {
     static let storageKey = "ai.mcpServers.v1"
     static let useKey = "ai.useMCPServers.v1"
@@ -35,16 +35,16 @@ enum MCPStore {
 
     /// Master switch for using enabled MCP servers during Create with AI.
     static var useDuringGeneration: Bool {
-        (UserDefaults.standard.object(forKey: useKey) as? Bool) ?? true
+        SettingsDatabase.bool(forKey: useKey, default: true)
     }
 
     static func setUseDuringGeneration(_ enabled: Bool) {
-        UserDefaults.standard.set(enabled, forKey: useKey)
+        SettingsDatabase.set(enabled, forKey: useKey)
     }
 
     static func load() -> [MCPServerConfig] {
         var servers: [MCPServerConfig]
-        if let data = UserDefaults.standard.data(forKey: storageKey),
+        if let data = SettingsDatabase.data(forKey: storageKey),
            let decoded = try? JSONDecoder().decode([MCPServerConfig].self, from: data) {
             servers = decoded
         } else {
@@ -60,7 +60,7 @@ enum MCPStore {
 
     static func save(_ servers: [MCPServerConfig]) {
         guard let data = try? JSONEncoder().encode(servers) else { return }
-        UserDefaults.standard.set(data, forKey: storageKey)
+        SettingsDatabase.set(data, forKey: storageKey)
     }
 
     static func enabledServers() -> [MCPServerConfig] {

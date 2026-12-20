@@ -54,7 +54,7 @@ enum AppPreferencesStore {
     private static let storageKey = "app.preferences.v1"
 
     static func load() -> AppPreferences {
-        guard let data = UserDefaults.standard.data(forKey: storageKey),
+        guard let data = SettingsDatabase.data(forKey: storageKey),
               let decoded = try? JSONDecoder().decode(AppPreferences.self, from: data) else {
             return AppPreferences()
         }
@@ -63,7 +63,7 @@ enum AppPreferencesStore {
 
     static func save(_ preferences: AppPreferences) {
         guard let data = try? JSONEncoder().encode(preferences) else { return }
-        UserDefaults.standard.set(data, forKey: storageKey)
+        SettingsDatabase.set(data, forKey: storageKey)
     }
 }
 

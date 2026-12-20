@@ -40,7 +40,6 @@ enum SettingsTab: String, CaseIterable, Identifiable {
     @State private var showingModelPicker = false
     @State private var modelSearch = ""
     @State private var modelLoadID = UUID()
-    @State private var keyDebounce: DispatchWorkItem?
     @State private var showingProviderKeys = false
     @State private var showFreeOnlyModels = false
     @State private var profiles: [AIProfile] = []
@@ -440,8 +439,8 @@ enum SettingsTab: String, CaseIterable, Identifiable {
                                 .disabled(developerLogoPNG == nil)
                         }
                         Text(developerLogoPNG == nil
-                             ? "PNG or JPG · saved in Application Support, not UserDefaults or logs."
-                             : "Saved in Application Support/Developer/DeveloperLogo.png · not in UserDefaults or logs.")
+                             ? "PNG or JPG · saved in the settings SQLite database and Application Support, never in logs."
+                             : "Saved in the settings SQLite database (and mirrored to Application Support/Developer/DeveloperLogo.png) · never in logs.")
                             .appFont(.caption)
                             .foregroundStyle(.secondary)
                             .fixedSize(horizontal: false, vertical: true)
@@ -621,7 +620,7 @@ enum SettingsTab: String, CaseIterable, Identifiable {
                         .help("Send a tiny request to verify the provider, model and token")
                     }
                 }
-                aiCaption("Keys are stored only in the protected owner-only file ai-tokens.json (mode 0600) in Application Support. They never appear in project files, logs or UserDefaults.")
+                aiCaption("Keys are stored in the protected owner-only settings database settings.sqlite3 (mode 0600) and mirrored to ai-tokens.json (mode 0600) in Application Support. They never appear in project files, logs or prompts.")
                 Divider().opacity(0.45)
                 HStack(spacing: 8) {
                     Button { showingProviderKeys = true } label: {
@@ -672,7 +671,7 @@ enum SettingsTab: String, CaseIterable, Identifiable {
                         }
                     }
                 }
-                aiCaption("Profiles are saved in UserDefaults as provider + endpoint + model only. API keys remain only in the protected token file.")
+                aiCaption("Profiles are saved in the settings SQLite database as provider + endpoint + model only. API keys stay in the protected tokens table / ai-tokens.json mirror.")
             }
         }
     }
@@ -971,7 +970,6 @@ enum SettingsTab: String, CaseIterable, Identifiable {
     }
 
     private func selectProvider(_ newProvider: AIProviderKind) {
-        keyDebounce?.cancel()
         provider = newProvider
         baseURL = newProvider.defaultBaseURL
         model = ""

@@ -282,23 +282,6 @@ enum AIProviderKind: String, CaseIterable, Identifiable, Codable {
         }
     }
 
-    /// Providers that publish no per-model pricing/free flags in /models but
-    /// still expose a free-tier catalogue. Used only for labelling.
-    var supportsRouterWithoutPricing: Bool {
-        if isExtendedGateway { return true }
-        switch self {
-        case .cloudflareWorkersAI, .cohere, .huggingFace: return true
-        default: return false
-        }
-    }
-
-    /// Providers whose /models list includes known free ($0 / Flash / free)
-    /// models that can be identified even when pricing metadata is absent.
-    var hasFreeFlashOrFreeModels: Bool {
-        self == .zhipuAI || self == .siliconFlow
-    }
-
-    var isCloudflareWorkersAI: Bool { self == .cloudflareWorkersAI }
     /// The literal placeholder the user must replace in the Cloudflare base URL.
     static let cloudflareAccountPlaceholder = "{account_id}"
 
@@ -493,7 +476,7 @@ enum AISettingsStore {
     private static let storageKey = "ai.provider.settings.v1"
 
     static func load() -> AISettings {
-        guard let data = UserDefaults.standard.data(forKey: storageKey),
+        guard let data = SettingsDatabase.data(forKey: storageKey),
               let settings = try? JSONDecoder().decode(AISettings.self, from: data) else {
             return .default
         }
@@ -502,7 +485,7 @@ enum AISettingsStore {
 
     static func save(_ settings: AISettings) {
         guard let data = try? JSONEncoder().encode(settings) else { return }
-        UserDefaults.standard.set(data, forKey: storageKey)
+        SettingsDatabase.set(data, forKey: storageKey)
     }
 
     static func apiKey(for settings: AISettings) -> String {
@@ -583,13 +566,35 @@ enum AITokenStore {
         return String(format: "%04o", permissions.intValue)
     }
 
+    /// Reads tokens from the settings SQLite database, importing any keys from
+    /// a legacy protected ai-tokens.json file (the file is never deleted) and
+    /// keeping the protected JSON mirror in sync.
     private static func loadAll() -> [String: String] {
-        guard let data = try? Data(contentsOf: fileURL),
-              let tokens = try? JSONDecoder().decode([String: String].self, from: data) else { return [:] }
+        var tokens = SettingsDatabase.allTokens()
+        var fileTokens: [String: String] = [:]
+        if let data = try? Data(contentsOf: fileURL),
+           let decoded = try? JSONDecoder().decode([String: String].self, from: data) {
+            fileTokens = decoded
+        }
+        var changed = false
+        for (account, value) in fileTokens where tokens[account] == nil {
+            tokens[account] = value
+            changed = true
+        }
+        // Import legacy file keys into SQLite once, or restore the protected
+        // mirror when the database has newer keys than the file.
+        if changed || (tokens != fileTokens && !fileTokens.isEmpty) {
+            _ = SettingsDatabase.replaceTokens(tokens)
+            changed = false
+        }
+        if tokens != fileTokens {
+            writeMirrorFile(tokens)
+        }
         return tokens
     }
 
-    private static func saveAll(_ tokens: [String: String]) -> Bool {
+    @discardableResult
+    private static func writeMirrorFile(_ tokens: [String: String]) -> Bool {
         let fm = FileManager.default
         let directory = fileURL.deletingLastPathComponent()
         do {
@@ -604,6 +609,12 @@ enum AITokenStore {
         } catch {
             return false
         }
+    }
+
+    private static func saveAll(_ tokens: [String: String]) -> Bool {
+        let dbOK = SettingsDatabase.replaceTokens(tokens)
+        let fileOK = writeMirrorFile(tokens)
+        return dbOK && fileOK
     }
 }
 

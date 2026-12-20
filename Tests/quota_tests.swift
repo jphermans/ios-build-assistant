@@ -48,7 +48,28 @@ let defaults = UserDefaults.standard
 let fm = FileManager.default
 
 func runTests() async {
-    // MARK: Protected token file
+    // MARK: Settings SQLite database
+    SettingsDatabase.destroyFile()
+    SettingsDatabase.resetAll()
+    check(SettingsDatabase.fileURL.path.contains("iosba-settings-tests"), "command-line tests use an isolated throwaway settings database")
+    check(SettingsDatabase.filePermissions == "0600", "settings SQLite database is owner-only (0600)")
+    check(SettingsDatabase.set("hello-settings", forKey: "test.string"), "settings string is written to SQLite")
+    check(SettingsDatabase.string(forKey: "test.string") == "hello-settings", "settings string reads back from SQLite")
+    check(SettingsDatabase.set(true, forKey: "test.bool"), "settings bool is written to SQLite")
+    check(SettingsDatabase.bool(forKey: "test.bool", default: false) == true && SettingsDatabase.bool(forKey: "test.missing", default: true) == true, "settings bool defaults and reads back from SQLite")
+    let blob = Data([0, 1, 2, 255, 7])
+    check(SettingsDatabase.set(blob, forKey: "test.blob") && SettingsDatabase.data(forKey: "test.blob") == blob, "settings BLOB (PNG/JSON) round-trips through SQLite")
+    check(SettingsDatabase.keys().contains("test.string") && SettingsDatabase.contains(key: "test.bool"), "settings keys and contains query SQLite table")
+    SettingsDatabase.remove(forKey: "test.string")
+    check(SettingsDatabase.string(forKey: "test.string") == nil && !SettingsDatabase.contains(key: "test.string"), "removing a setting deletes its SQLite row")
+    let dbSettings = AISettings(provider: .groq, baseURL: "https://api.groq.com/openai/v1", model: "llama-3.3-70b-versatile")
+    AISettingsStore.save(dbSettings)
+    check(AISettingsStore.load() == dbSettings, "AISettingsStore persists and reads back from SQLite")
+    check(SettingsDatabase.data(forKey: "ai.provider.settings.v1") != nil, "AI settings row exists in settings table")
+    SettingsDatabase.set(Data("legacy-token".utf8), forKey: "test.legacy")
+    check(SettingsDatabase.allTokens().isEmpty, "tokens table starts empty")
+
+    // MARK: Protected token file (mirrored with SQLite tokens table)
     AITokenStore.delete(account: "Groq")
     AITokenStore.delete(account: "OpenRouter")
     check(AITokenStore.fileURL.path.contains("iosba-tokens-tests"), "command-line tests use an isolated throwaway token file")
@@ -58,13 +79,16 @@ func runTests() async {
     check(AITokenStore.hasToken(account: "Groq"), "hasToken reports saved provider")
     check(AITokenStore.accountsWithTokens().contains("Groq"), "accountsWithTokens lists providers with saved keys")
     check(AITokenStore.filePermissions == "0600", "protected token file is owner-only (0600)")
+    check(SettingsDatabase.token(account: "Groq") == "synthetic-test-key-groq", "provider key is stored in the SQLite tokens table")
+    check(SettingsDatabase.tokenCount == 1, "SQLite tokens table holds the saved provider key")
     check(AITokenStore.save("   ", account: "Groq"), "saving an empty value clears the key entry")
     check(AITokenStore.read(account: "Groq") == nil, "cleared key is removed from the token file")
+    check(SettingsDatabase.token(account: "Groq") == nil && SettingsDatabase.tokenCount == 0, "cleared key is removed from the SQLite tokens table")
+    check(fm.fileExists(atPath: AITokenStore.fileURL.path), "protected token file is never deleted when keys are cleared")
     AITokenStore.delete(account: "Groq")
 
     // MARK: Saved provider/model profiles (explicit per-prompt choice, no routing)
     AIProfileStore.reset()
-    defaults.removeObject(forKey: AIProfileStore.storageKey)
     check(AIProfileStore.load().isEmpty, "profile store starts empty after reset")
 
     let seedSettings = AISettings(provider: .groq, baseURL: "https://api.groq.com/openai/v1", model: "llama-3.3-70b-versatile")
@@ -79,7 +103,7 @@ func runTests() async {
     check(profiles.count == 2 && profiles.filter { $0.provider == .openRouter }.count == 1, "saving the same provider/model again updates instead of duplicating")
     profiles = AIProfileStore.upsert(provider: .openAI, baseURL: "https://api.openai.com/v1", model: "gpt-4o-mini")
     check(profiles.count == 3, "paid and free provider choices can coexist in the same saved list")
-    check(AIProfileStore.load().count == 3, "saved profiles persist in UserDefaults")
+    check(AIProfileStore.load().count == 3, "saved profiles persist in the SQLite settings database")
     let openRouterProfile = profiles.first { $0.provider == .openRouter }!
     check(openRouterProfile.baseURLDisplay == "Default endpoint", "default endpoint is shown as Default endpoint")
     check(openRouterProfile.key.contains("openrouter.ai/api/v1") && openRouterProfile.key.contains("z-ai/free-a:free"), "profile key identifies provider, base URL and model")
@@ -97,7 +121,7 @@ func runTests() async {
     let removed = AIProfileStore.remove(id: openRouterProfile.id)
     check(removed.count == 2 && !removed.contains(where: { $0.id == openRouterProfile.id }), "removing a saved profile deletes only that choice")
     AIProfileStore.reset()
-    defaults.removeObject(forKey: AIProfileStore.storageKey)
+    check(SettingsDatabase.data(forKey: AIProfileStore.storageKey) == nil, "profile reset clears the SQLite settings row")
     AITokenStore.delete(account: "OpenRouter")
 
     // MARK: Persistent model cache
@@ -164,13 +188,11 @@ func runTests() async {
     check(linkedProviders.allSatisfy { ($0.apiKeyURL?.scheme ?? "") == "https" && ($0.apiKeyURL?.host ?? "").isEmpty == false }, "all provider key links are valid https URLs")
 
     // MARK: cleanup
-    for key in ["ai.profile.settings.v1", "ai.profiles.v1", "ai.provider.settings.v1"] {
-        defaults.removeObject(forKey: key)
-    }
     AIProfileStore.reset()
-    defaults.removeObject(forKey: AIProfileStore.storageKey)
     ModelCatalogCache.resetAll()
     for raw in AIProviderKind.allCases.map(\.rawValue) { AITokenStore.delete(account: raw) }
+    SettingsDatabase.resetAll()
+    SettingsDatabase.destroyFile()
 
     if failures > 0 {
         print("\n\(failures) test(s) failed")

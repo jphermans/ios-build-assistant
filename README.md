@@ -67,6 +67,27 @@ That is macOS quarantine, not a corrupted app. After dragging **iOS Build Assist
 
 ---
 
+## 🆕 Version 0.35.0 — all settings in one SQLite3 database
+
+Every persisted setting now lives in a single owner-only SQLite3 database: `~/Library/Application Support/iOS Build Assistant/settings.sqlite3` (mode `0600`, directory `0700`). The app links `libsqlite3` and uses `App/SettingsDatabase.swift` for all reads/writes.
+
+- **Tables**
+  - `settings(key TEXT PRIMARY KEY, value BLOB, updated_at REAL)` — JSON / UTF-8 / BLOB settings:
+    - App Settings preferences (`app.preferences.v1`: font size, log font size, confirm before build, reveal output, auto rebuild after fix),
+    - Appearance (`app.appearance.v1`),
+    - AI Settings provider/model/key references (`ai.provider.settings.v1`),
+    - Saved provider/model choices (`ai.profiles.v1` — provider + endpoint + model only, never a key),
+    - Agent memory notes (`ai.agentMemoryNotes.v1`) and recent-run summaries (`ai.agentMemoryEntries.v1`),
+    - Developer name (`app.developerName.v1`) and Developer logo PNG BLOB (`app.developerLogo.png`),
+    - MCP server configuration and master switch (`ai.mcpServers.v1`, `ai.useMCPServers.v1`),
+    - Skills built-in seed marker (`skills.seededBuiltIns.v1`) and Builder auto-rebuild (`build.autoRebuildAfterFix`).
+  - `tokens(account TEXT PRIMARY KEY, value TEXT, updated_at REAL)` — provider API keys (including MCP server tokens).
+- **Protected token mirror preserved:** when keys are saved, cleared or updated, the same tokens are written to both the `tokens` table and the existing protected owner-only `ai-tokens.json` (mode `0600`). **`ai-tokens.json` is never deleted**; legacy keys in the file are imported into SQLite on first use and the file stays as a protected mirror.
+- **Automatic migration from the old storage:** on first launch of 0.35.0, existing `UserDefaults` settings (app preferences, appearance, AI settings, saved profiles, agent memory notes, developer name, MCP config, Skills seed marker, auto-rebuild) are copied into `settings.sqlite3` and removed from `UserDefaults`; legacy `agent-memory.json` and `DeveloperLogo.png` are imported and the token file is imported without deleting it.
+- **What stays as files:** `model-cache.json` (disposable model-list cache, not a setting), project drafts `.iosproject` / autosave, saved app icons, Skills `SKILL.md` files, project backups, the usage ledger and `DeveloperLogo.png` mirror remain files as before.
+- **Security:** the settings database is chmod `0600` with a `0700` folder and is written atomically through SQLite (`journal_mode=DELETE`, `synchronous=NORMAL`). API keys are stored only in the protected database tokens table and the protected `ai-tokens.json` mirror; UI shows only the last 4 characters. Command-line tests use a throwaway temp database (`IOSBA_SETTINGS_DB_PATH` overrides the path) and temp token file.
+- **New file:** `App/SettingsDatabase.swift`. Help has a new **Settings database (SQLite3)** topic; AI/App Settings captions and README are updated.
+
 ## 🆕 Version 0.34.0 — explicit providers, models and per-prompt choice
 
 **The automatic router, FreeLLMAPI catalog, Free Router dashboard, Fast Helper routing and Paid Models approval flow were removed.** iOS Build Assistant now uses an explicit, user-controlled provider/model setup:
@@ -79,7 +100,7 @@ That is macOS quarantine, not a corrupted app. After dragging **iOS Build Assist
 - **No FreeLLMAPI dependency:** the app never contacts `api.freellmapi.co`, stores no FreeLLMAPI catalog, and contains no `FreeLLMCatalog`, `FreeSmartRouter`, `FreeRouterView`, `FreeModelRouter`, `FreeQuota`, `PaidTier` or `PaidModelsView` Swift files.
 - **Free tiers still available:** providers that publish free pricing/flags mark free models with a FREE badge; the model picker has a **Free only** toggle, and free models can be saved and selected like any other model. There is no forced free-only mode and no paid-approval dialog — selecting a paid model explicitly calls that model.
 - **Model-list cache remains:** `~/Library/Application Support/iOS Build Assistant/model-cache.json` (mode 0600) stores full model lists (free and paid, with Code/Image/Other category) per provider + base URL; opening AI Settings reads the cache instantly with no network; **Refresh Models** is the only sync action in AI Settings.
-- **Protected keys unchanged:** tokens stay per provider in owner-only `ai-tokens.json` (0600). Saved profiles store only provider + endpoint + model in UserDefaults.
+- **Protected keys (unchanged guarantee, now also in SQLite in 0.35.0):** tokens stay per provider in the protected owner-only settings database `settings.sqlite3` (0600) and the never-deleted `ai-tokens.json` mirror (0600). Saved profiles store only provider + endpoint + model.
 - **New file:** `App/AIProfiles.swift` (`AIProfile`, `AIProfileStore` upsert/remove/loadOrSeed). Removed files: `FreeLLMCatalog.swift`, `FreeSmartRouter.swift`, `FreeRouterView.swift`, `FreeModelRouter.swift`, `FreeQuota.swift`, `PaidTier.swift`, `PaidModelsView.swift`.
 
 ## ✨ At a glance
@@ -100,7 +121,7 @@ That is macOS quarantine, not a corrupted app. After dragging **iOS Build Assist
 - **Save / Load project drafts (`.iosproject`):** **Save** in the New Project header writes the whole draft — app name, organization, minimum iOS, initial version, device support, destination, AI prompt, icon description, icon generator setting, any generated icon preview with its Use icon / Keep current decision, used Agent Skills snapshots, enabled MCP servers, the MCP master switch, the AI provider/model selection (never API tokens) and Developer identity (name + logo PNG snapshot) — to a versioned JSON `.iosproject` file. **Load** restores every field, the embedded preview, used skills, MCP servers, AI provider/model selection and Developer identity (writing the logo back to Application Support) so you can resume the project later. Files from a newer format version or with invalid values are rejected with a clear message.
 - **Icon-preview persistence and safe fallback:** accepted icons are saved for later use and are never cleared just because another field changed; changing the app name, icon description or other settings keeps the accepted icon selected, and **Saved icons** lets you reuse a previous icon in later drafts without regenerating it.
 - **Appearance:** System, Light or Dark from App Settings, applied immediately to every page and remembered.
-- **Developer identity:** App Settings has a compact **Developer** name field and **Developer logo** picker (PNG/JPG) with preview, Replace and Remove. Both persist across launches; the logo is normalized to PNG (max 1024 px) and stored in `~/Library/Application Support/iOS Build Assistant/Developer/DeveloperLogo.png` — never in UserDefaults, generated project files or logs. Both are included in named `.iosproject` drafts and the New Project auto-save.
+- **Developer identity:** App Settings has a compact **Developer** name field and **Developer logo** picker (PNG/JPG) with preview, Replace and Remove. Both persist across launches in the SQLite settings database (logo PNG BLOB, also mirrored to `~/Library/Application Support/iOS Build Assistant/Developer/DeveloperLogo.png`) — never in generated project files or logs. Both are included in named `.iosproject` drafts and the New Project auto-save.
 - **Step-by-step Build setup:** Build & Install opens with a calm **progress wizard**: Environment status at the top, then Project → Build → Signing & export (skipped for Simulator) → Output, install and build. One large card asks only the current step, Back/Continue moves through the flow, the last card shows your choices and the Build button, and the Build Log takes over after starting with a **Change setup** button.
 - **Step-by-step New Project & Adapt wizards:** the New Project page now opens as a calm step wizard with a progress bar, Back / Continue and a final review card, matching Build & Install. **Create New:** 1 App (name, organization, bundle ID, optional free icon generator) → 2 AI (idea prompt, skills, MCP, provider/model) → 3 Target (device support, iOS target, initial version, folder) → 4 Review & create (summary + Create Project / Create with AI). **Adapt Existing:** 1 Project → 2 Change → 3 Icon → 4 Review & apply (summary + Apply Changes). The live project preview stays alongside each screen.
 - **Edit with AI — iterative project edits (in place):** Build & Install has an **Edit with AI…** button in the header and next to the loaded project in the wizard. It opens the single-window Edit with AI overlay (⌘W / Cancel closes back to Build & Install). New Project also has a **Create New / Edit with AI** switch. Load an existing `.iosproject`, `.xcodeproj` or `.xcworkspace`, then ask for a change — for example “Add a Leaderboard screen with local high scores” — and the agent receives the existing Swift sources with instructions to keep the original concept, screens and features. It returns only new or changed complete files; every path is validated, `swiftc -parse` runs before writing, overwritten originals are snapshotted under `~/Library/Application Support/iOS Build Assistant/Backups/<project-hash>/<timestamp>/`, XcodeGen refreshes the project and a failed refresh rolls everything back. **Revert Last AI Edit** restores overwritten files, removes newly created files, refreshes the Xcode project and marks the backup reverted. You can also generate and accept a replacement icon and press **Apply Changes** without a prompt to change only the icon; the Builder reloads schemes after an edit. Use **Open in Build & Install** afterwards. Re-enter Edit with AI with another prompt to refine the app iteratively.
@@ -118,7 +139,7 @@ That is macOS quarantine, not a corrupted app. After dragging **iOS Build Assist
 - **Automatic task-sized version bumps:** each applied Edit with AI task updates the project version: small/localized edits, icon replacements and Fix with AI repairs bump **MINOR** (e.g. 0.1.0 → 0.2.0); complex/multi-file or new-screen edits bump **MAJOR** (e.g. 0.2.0 → 1.0.0, resetting minor and patch). `ProjectVersionResolver.bump` computes the version; `ProjectAdapter.apply` writes it to `project.yml` (or `project.pbxproj` when there is no `project.yml`) before XcodeGen regenerates, so the preview and generated app use the new version; the `.iosproject` stores it (`versionBumpedForTasks`) and the change is backed up/revertible. Existing projects at the initial 0.1.0 with recorded adaptations are migrated once on open by replaying each task (minor for small edits, major for complex ones); tested with unit tests plus a real XcodeGen project fixture (0.1.0 → 0.2.0 migration, then major task → 1.0.0).
 - **Editing keeps the current app version:** `ProjectAdapter.load` now reads `MARKETING_VERSION` from both `project.yml` and the generated `.xcodeproj/project.pbxproj`, choosing the newest valid version (for example 0.1.1 rather than a stale 0.1.0). When an existing `.iosproject` draft is loaded for Edit with AI, the live project version overrides the draft version, and `ProjectCreator.syncMarketingVersion` writes that current version back to `project.yml` before XcodeGen regenerates the project so the version is never downgraded.
 - **Clean Project for a completely fresh start:** **Clean Project…** in the New Project header (with confirmation) resets all New Project fields, prompt, icon preview/selection and Agent output, clears `Autosave.iosproject`, and removes the saved app-icon library (`SavedIcons/`) and AI edit/fix backups (`Backups/`). App Settings (appearance, fonts, build behavior, developer identity), AI Settings/tokens, MCP/Skills and router/helper configuration are kept. The same action is available as **Clean Project Data…** in App Settings › Reset. Implemented in `App/ProjectDataCleaner.swift`.
-- **Developer identity persistence & About-screen checkbox:** the Developer name (UserDefaults) and logo (`Application Support/Developer/DeveloperLogo.png`) persist across restarts until explicitly changed/removed in App Settings; restoring a draft/autosave with empty developer fields no longer erases them (`DeveloperIdentityStore.restoreFromDraft`). When an identity is saved, New Project shows a **Use developer identity in an About screen** checkbox; checked it automatically appends “Create an About screen with this identity and logo.” to the AI prompt (and works even with an empty app idea), persisted in the project draft/autosave. Tests cover empty-draft preservation and draft checkbox persistence.
+- **Developer identity persistence & About-screen checkbox:** the Developer name (SQLite settings database) and logo (database BLOB mirrored to `Application Support/Developer/DeveloperLogo.png`) persist across restarts until explicitly changed/removed in App Settings; restoring a draft/autosave with empty developer fields no longer erases them (`DeveloperIdentityStore.restoreFromDraft`). When an identity is saved, New Project shows a **Use developer identity in an About screen** checkbox; checked it automatically appends “Create an About screen with this identity and logo.” to the AI prompt (and works even with an empty app idea), persisted in the project draft/autosave. Tests cover empty-draft preservation and draft checkbox persistence.
 - **Build destinations:** the Build & Install Destination picker offers **iPhone & iPhone Duo**, **iPad**, **iPhone & iPad** and **Simulator**; the first three use the generic iOS device destination (iPhone covers iPhone Duo; iPhone & iPad lists paired devices of both families for install) and Simulator skips signing. New Project device support uses the same labels.
 - **Fix with AI when a build fails:** `xcodebuild` logs are parsed for Swift compiler `error:` diagnostics (file, line, optional column, message), filtered strictly to `.swift` files inside the loaded project (traversal and outside paths rejected, duplicates deduplicated) and shown in the Build Log. The Fix with AI button sends the diagnostics plus the project’s Swift sources to the provider/model picked in the prompt picker; Agent Skills, MCP mentions and agent memory are reused. Returned complete files (`===FILE: paths===`) are path-validated and checked with `swiftc -parse` before anything is written; overwritten files go to `Application Support/iOS Build Assistant/Backups/<project-hash>/<timestamp>/` for Revert AI Fix. If the fix fails again, new compiler errors are parsed and shown; nothing is applied unless all files parse cleanly.
 
@@ -277,7 +298,7 @@ All pages open in the **same single fixed-size main window** (1100 × 880): New 
 **App Settings** — applied immediately and remembered; nothing is sent over the network:
 
 - **Appearance** — System, Light or Dark.
-- **Developer identity** — a **Developer** name field and a **Developer logo** image picker (PNG/JPG) with a square preview plus **Replace…** and **Remove** buttons. The name saves immediately in preferences; the logo is normalized to PNG (max 1024 px, transparency preserved) and stored at `~/Library/Application Support/iOS Build Assistant/Developer/DeveloperLogo.png`, never in UserDefaults, generated project files or logs. Both survive relaunch and are included in `.iosproject` drafts and the New Project auto-save.
+- **Developer identity** — a **Developer** name field and a **Developer logo** image picker (PNG/JPG) with a square preview plus **Replace…** and **Remove** buttons. The name and normalized PNG logo (max 1024 px, transparency preserved) are stored in the SQLite settings database; the logo is also mirrored to `~/Library/Application Support/iOS Build Assistant/Developer/DeveloperLogo.png`. Never in generated project files or logs. Both survive relaunch and are included in `.iosproject` drafts and the New Project auto-save.
 - **Build behavior** — **Confirm before starting a build** (show the Start the build? summary alert when pressing Build; when off, Build starts immediately) and **Reveal output folder after a successful build** (open the timestamped run folder in Finder). Explanations live in hover tooltips instead of extra paragraphs.
 - **Text, display &amp; reset** (collapsed by default) — **Font size** (Small, Default, Large, Extra Large) scales interface text; **Build log &amp; Agent output** sets Small/Default/Large for monospaced logs; **Reset App Settings** restores appearance, font sizes and build behaviour only — Developer identity and AI providers/models/profiles/keys are kept.
 
@@ -440,7 +461,7 @@ The built app is at `.build/Build/Products/Release/iOS Build Assistant.app`. You
 The script regenerates the project, builds an Apple Silicon (arm64) Release app (`ARCHS=arm64`, verified arm64-only with `lipo`), verifies the ad-hoc signature, stages the app with an Applications symlink and volume icon, and creates and verifies:
 
 ```text
-dist/iOS-Build-Assistant-0.34.0.dmg
+dist/iOS-Build-Assistant-0.35.0.dmg
 ```
 
 ### Build an Intel (x86_64) or universal version
@@ -519,8 +540,8 @@ python3 Tests/smoke.py '.build/Build/Products/Debug/iOS Build Assistant.app' \
 The profile/model-cache test is a standalone Swift executable with a mock HTTP layer; it verifies the protected token file isolation and 0600 permissions, saved provider/model profiles (load/seed/upsert/dedupe/remove, key status and validation, free and paid choices coexisting), the persistent model-list cache (owner-only 0600, keyed by provider + base URL, all models kept with free flags and category, stale age, reset), mock `/models` fetch saving to cache, model categories (Code/Image/Other), settings validation and API key links for all 90 non-Custom providers:
 
 ```bash
-swiftc -swift-version 5 -O -o "$TMPDIR/profile_tests" \
-  Tests/quota_tests.swift App/AIProvider.swift App/ModelCatalogCache.swift App/ModelCatalog.swift App/AIProfiles.swift
+swiftc -swift-version 5 -O -lsqlite3 -o "$TMPDIR/profile_tests" \
+  Tests/quota_tests.swift App/AIProvider.swift App/SettingsDatabase.swift App/ModelCatalogCache.swift App/ModelCatalog.swift App/AIProfiles.swift
 "$TMPDIR/profile_tests"
 ```
 
@@ -600,7 +621,8 @@ App/
   Resources/AboutHero.png futuristic About page artwork shown under the credits text
   ProjectDraft.swift  .iosproject save/load model (fields, icon preview, skills/MCP/AI snapshots, schema validation) and continuous autosave store
   ProjectFileLoader.swift opens .xcodeproj/.xcworkspace or materializes a missing Xcode project from an .iosproject file
-  AIProvider.swift    provider catalog, AI settings store, token file, HTTP client
+  AIProvider.swift    provider catalog, AI settings store, token store, HTTP client
+  SettingsDatabase.swift SQLite3 settings database (settings + tokens tables, 0600, legacy migration)
   ModelCatalog.swift  live provider model lists, auth/pagination, filters/defaults
   ModelCatalogCache.swift owner-only persistent model-list cache (provider + base URL, 0600)
   AIProfiles.swift    saved provider/model choices (AIProfile, AIProfileStore) used by the per-prompt picker
@@ -628,7 +650,7 @@ App/
   Resources/          AppIcon, AccentColor
 Tests/
   smoke.py            real-Xcode pipeline smoke test
-  quota_tests.swift   profile/model-cache/token/key-link/validation tests (explicit provider/model setup)
+  quota_tests.swift   SQLite settings/tokens + profile/model-cache/key-link/validation tests
   new_project.py      project creation + standard-icon fallback + generated starter/icon build + custom --version test
   Fixture/            minimal SwiftUI project used by the smoke test
 Tools/
@@ -649,7 +671,7 @@ docs/
 - **Device signing** requires an Apple account in Xcode's Settings › Accounts, or a valid manual profile and certificate.
 - App Store Connect export prepares an `.ipa`; uploading to App Store Connect is not part of this app.
 - The app is sandbox-disabled so it can read projects anywhere in your home folder and invoke Xcode tools. It has no account or analytics. Local Xcode tools stay on this Mac; the AI builder contacts only the provider and base URL configured in AI Settings, sending your prompt, project details and chosen model with your token from the protected file.
-- **BYOK tokens are stored per provider in a protected file** with owner-only permissions (`0600`, directory `0700`) at `~/Library/Application Support/iOS Build Assistant/ai-tokens.json`. The file is readable and writable by this app, never written to UserDefaults, project files, logs or the README, and is not encrypted at rest. Custom OpenAI-compatible endpoints may be used without a token for local servers.
+- **BYOK tokens are stored per provider in the protected settings SQLite database** (`settings.sqlite3`, tokens table, owner-only `0600`, directory `0700`) and mirrored to a protected file (`ai-tokens.json`, `0600`) at `~/Library/Application Support/iOS Build Assistant/. The file is readable and writable by this app, never written to UserDefaults, project files, logs or the README, and is not encrypted at rest. Custom OpenAI-compatible endpoints may be used without a token for local servers.
 - **AI-generated apps are model output.** The app validates paths, file types, file count, `App/ContentView.swift` and the scaffold folders, but you should review generated Swift before shipping and build it in Build & Install.
 - Built-in Help is also available with **⌘?** or the **Help** button.
 

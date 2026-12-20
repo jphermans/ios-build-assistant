@@ -55,7 +55,7 @@ import AppKit
     @State private var fixError: String?
     @State private var fixProfiles: [AIProfile] = []
     @State private var fixProfileID: UUID?
-    @AppStorage("build.autoRebuildAfterFix") private var autoRebuildAfterFix = false
+    @State private var autoRebuildAfterFix = SettingsDatabase.bool(forKey: "build.autoRebuildAfterFix", default: false)
 
     private enum WizardStep: Int, CaseIterable, Hashable {
         case project = 0, settings, signing, review
@@ -504,7 +504,10 @@ import AppKit
                         .keyboardShortcut("f", modifiers: [.command, .option])
                         .help("Send the exact compiler errors and the affected Swift files to the AI agent, validate the corrected files and apply them (backed up and revertible).")
                         .accessibilityLabel("Fix with AI, \(buildErrors.count) compiler error\(buildErrors.count == 1 ? "" : "s")")
-                        Toggle("Rebuild after fix", isOn: $autoRebuildAfterFix)
+                        Toggle("Rebuild after fix", isOn: Binding(get: { autoRebuildAfterFix }, set: { value in
+                                autoRebuildAfterFix = value
+                                SettingsDatabase.set(value, forKey: "build.autoRebuildAfterFix")
+                            }))
                             .toggleStyle(.checkbox)
                             .controlSize(.small)
                             .help("Automatically start a new build right after the AI fix has been applied.")
