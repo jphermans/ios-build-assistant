@@ -343,6 +343,10 @@ func runTests() async {
     let keylessSettings = AISettings(provider: .kilo, baseURL: AIProviderKind.kilo.defaultBaseURL, model: "some-model")
     check(keylessSettings.validationError(token: "") == nil, "keyless provider validates without a token")
 
+    AppPermissionSelectionStore.save(Set([.camera, .contacts]))
+    check(AppPermissionSelectionStore.load() == Set([.camera, .contacts]), "selected permissions are saved in settings.sqlite3 and load back checked")
+    AppPermissionSelectionStore.save([])
+    check(AppPermissionSelectionStore.load().isEmpty, "clearing permissions removes them from the saved selection")
     // MARK: Codex OAuth (Agent Zero-style device login + usage windows)
     let fakePayload = Data("{\"email\":\"user@example.com\",\"https://api.openai.com/auth\":{\"chatgpt_account_id\":\"acct-123456\",\"chatgpt_plan_type\":\"plus\"}}".utf8).base64EncodedString().replacingOccurrences(of: "=", with: "").replacingOccurrences(of: "+", with: "-").replacingOccurrences(of: "/", with: "_")
     let fakeJWT = "eyJhbGciOiJub25lIn0.\(fakePayload).sig"

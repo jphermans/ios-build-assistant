@@ -61,6 +61,7 @@ extension Notification.Name {
     @State private var showingAdaptPicker = false
     @State private var selectedPermissions: Set<AppPermission> = []
     @State private var permissionsLoaded = false
+    @State private var permissionPersistTask: Task<Void, Never>?
     @State private var projectDeclaredPermissionKeys: Set<String> = []
     @State private var adaptError: String?
     @State private var adaptSuccess: String?
@@ -395,6 +396,7 @@ extension Notification.Name {
         }
         .onDisappear {
             if autosaveReady && !adaptMode { saveAutosaveNow() }
+            if adaptMode && adaptedProject != nil { persistPermissionsToAdaptProject() }
         }
         .onReceive(NotificationCenter.default.publisher(for: .aiSettingsChanged)) { _ in
             refreshAI()
@@ -2746,6 +2748,51 @@ extension Notification.Name {
         if autosaveReady && !adaptMode {
             scheduleAutosave(currentDraft)
         }
+        if adaptMode && adaptedProject != nil {
+            // Remember manual ticks in the project's .iosproject draft and the
+            // project_files table immediately (debounced), so loading the
+            // project again restores the same checked permissions.
+            permissionPersistTask?.cancel()
+            permissionPersistTask = Task {
+                try? await Task.sleep(nanoseconds: 300_000_000)
+                guard !Task.isCancelled else { return }
+                persistPermissionsToAdaptProject()
+            }
+        }
+    }
+
+    private func adaptDraftIncludingSelectedPermissions() -> ProjectDraft? {
+        guard let project = adaptedProject else { return nil }
+        var draft: ProjectDraft
+        if let existing = adaptBaseDraft {
+            draft = existing
+        } else if let onDisk = try? ProjectDraft.decode(contentsOf: project.projectFileURL) {
+            draft = onDisk
+        } else {
+            draft = ProjectDraft(
+                name: project.name,
+                organization: project.organization,
+                minimum: project.minimum,
+                version: project.version,
+                devices: project.devices,
+                destinationPath: project.folder.deletingLastPathComponent().path
+            )
+        }
+        draft.selectedPermissions = selectedPermissions.isEmpty ? nil : selectedPermissions.map(\.rawValue).sorted()
+        return draft
+    }
+
+    private func persistPermissionsToAdaptProject() {
+        guard adaptMode, let project = adaptedProject, let draft = adaptDraftIncludingSelectedPermissions() else { return }
+        do {
+            try draft.encoded().write(to: project.projectFileURL, options: .atomic)
+            adaptBaseDraft = draft
+            adaptations = draft.adaptations ?? []
+            syncAdaptedProjectToDatabase(folder: project.folder)
+            appendAgentOutput("Permissions selection saved in the project draft and database: \(selectedPermissions.isEmpty ? "none selected" : selectedPermissions.map(\.displayName).sorted().joined(separator: ", ")).")
+        } catch {
+            appendAgentOutput("Warning: could not save the permission selection in the project draft: \(error.localizedDescription)")
+        }
     }
 
     private func syncAdaptedProjectToDatabase(folder: URL) {
@@ -2827,12 +2874,19 @@ extension Notification.Name {
                     )
                 }
                 adaptedProject = loaded
-                adaptBaseDraft = baseDraft
                 adaptations = baseDraft.adaptations ?? []
                 let declaredSet = AppPermission.declaredPermissions(inProject: loaded.folder)
                 projectDeclaredPermissionKeys = AppPermission.inspectProject(folder: loaded.folder).declaredKeys
-                selectedPermissions = declaredSet
-                AppPermissionSelectionStore.save(declaredSet)
+                let savedDraftPermissions = Set((baseDraft.selectedPermissions ?? []).compactMap { AppPermission(rawValue: $0) })
+                let restoredPermissions = declaredSet.union(savedDraftPermissions)
+                var mergedBaseDraft = baseDraft
+                if restoredPermissions != savedDraftPermissions {
+                    mergedBaseDraft.selectedPermissions = restoredPermissions.isEmpty ? nil : restoredPermissions.map(\.rawValue).sorted()
+                    if fileExists { try? mergedBaseDraft.encoded().write(to: loaded.projectFileURL, options: .atomic) }
+                }
+                adaptBaseDraft = mergedBaseDraft
+                selectedPermissions = restoredPermissions
+                AppPermissionSelectionStore.save(restoredPermissions)
                 appendAgentOutput("Loaded \(loaded.name) from the project database — \(loaded.swiftFiles.count) Swift files, \(loaded.iconURL == nil ? "no custom icon" : "custom app icon").")
                 appendAgentOutput("Source folder: \(loaded.sourceRoot.path)")
                 appendAgentOutput("Project file: \(loaded.projectFileURL.path) — \(fileExists ? "existing prompts and settings will be kept and overwritten automatically after each adaptation" : "will be created and saved automatically after each adaptation").")
@@ -2851,8 +2905,12 @@ extension Notification.Name {
             let keys = AppPermission.inspectProject(folder: folder).declaredKeys
             await MainActor.run {
                 self.projectDeclaredPermissionKeys = keys
-                self.selectedPermissions = declared
-                AppPermissionSelectionStore.save(declared)
+                let merged = self.selectedPermissions.union(declared)
+                self.selectedPermissions = merged
+                AppPermissionSelectionStore.save(merged)
+                if self.adaptBaseDraft != nil {
+                    self.adaptBaseDraft?.selectedPermissions = merged.isEmpty ? nil : merged.map(\.rawValue).sorted()
+                }
             }
         }
     }
@@ -3073,6 +3131,7 @@ extension Notification.Name {
         draft.aiModel = aiSettings.model
         draft.developerName = DeveloperIdentityStore().loadName()
         draft.developerLogoPNG = DeveloperIdentityStore().loadLogoPNG() ?? Data()
+        draft.selectedPermissions = selectedPermissions.isEmpty ? nil : selectedPermissions.map(\.rawValue).sorted()
         if let appliedIconPNG, AppIconGenerator.isUsableIconPNG(appliedIconPNG) {
             draft.generateIcon = true
             if draft.iconDescription.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {

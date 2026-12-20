@@ -673,6 +673,51 @@ enum SettingsTab: String, CaseIterable, Identifiable {
                     }
                     Spacer(minLength: 4)
                 }
+                if codexOAuthStatus.connected {
+                    VStack(alignment: .leading, spacing: 5) {
+                        aiLabel("Model to use with Codex")
+                        HStack(spacing: 7) {
+                            if models.isEmpty {
+                                TextField("Default \(CodexOAuth.defaultModel) or type a Codex model ID", text: $model)
+                                    .textFieldStyle(.roundedBorder)
+                                    .font(.system(size: 15 * appFontScale, design: .monospaced))
+                                    .accessibilityLabel("Codex model")
+                                    .onSubmit { save() }
+                            } else {
+                                Picker("Codex model", selection: Binding(
+                                    get: { models.contains(where: { $0.id == model }) ? model : "" },
+                                    set: { newValue in
+                                        model = newValue
+                                        save()
+                                    }
+                                )) {
+                                    Text("Default (\(CodexOAuth.defaultModel))").tag("")
+                                    ForEach(models) { item in
+                                        Text(item.id).tag(item.id)
+                                    }
+                                }
+                                .labelsHidden()
+                                .accessibilityLabel("Codex model")
+                            }
+                            Button(loadingModels || syncingModels ? "Loading…" : "Refresh Models") {
+                                loadModels(settings: currentSettings, token: trimmedKey, current: model, forceRefresh: true)
+                            }
+                            .controlSize(.small)
+                            .disabled(loadingModels || syncingModels)
+                        }
+                        if provider != .codex {
+                            Button("Use Codex CLI (local) as provider") {
+                                providerBinding.wrappedValue = .codex
+                            }
+                            .controlSize(.small)
+                        } else {
+                            aiCaption("This model is used by Codex CLI (local) for prompts using the current AI settings, and is saved with profiles when you press Save.")
+                        }
+                        if let error = modelsError {
+                            Text(error).appFont(.caption2).foregroundStyle(.orange).fixedSize(horizontal: false, vertical: true)
+                        }
+                    }
+                }
                 HStack(spacing: 8) {
                     if codexOAuthStatus.connected {
                         Button("Refresh usage") { loadCodexUsage() }
@@ -726,6 +771,9 @@ enum SettingsTab: String, CaseIterable, Identifiable {
         .onAppear {
             codexOAuthStatus = CodexOAuth.status()
             if codexUsage == nil { codexUsage = CodexUsage.cached() }
+            if codexOAuthStatus.connected && provider == .codex && models.isEmpty {
+                loadModels(settings: currentSettings, token: trimmedKey, current: model)
+            }
         }
         .sheet(isPresented: $showCodexLoginSheet, onDismiss: {
             codexLoginTask?.cancel()

@@ -67,6 +67,13 @@ That is macOS quarantine, not a corrupted app. After dragging **iOS Build Assist
 
 ---
 
+## 🆕 Version 0.41.1 — permission selections are saved with the project; Codex model picker in the ChatGPT card
+
+- **Permissions persist with the project:** ticking permissions in Edit with AI now writes the selection immediately (debounced 300 ms) into the project's `.iosproject` draft `selectedPermissions`, updates `adaptBaseDraft`/`adaptations`, syncs the `.iosproject` into `project_files` in settings.sqlite3 and logs “Permissions selection saved in the project draft and database”. Loading the project from the database restores `declaredPermissions(inProject:)` **unioned with** the draft's saved `selectedPermissions`, writes the merged selection back to the draft and SQLite, so the checkboxes come back checked. `refreshDeclaredPermissions` merges instead of overwriting, and every adaptation/permission-only apply stores the current selection in the draft before writing. The project file is also persisted on view disappear.
+- **Codex model selection made direct:** the Codex / ChatGPT subscription card now contains a **Model to use with Codex** picker. After signing in: press **Refresh Models** (loads `/backend-api/codex/models`, cached in SQLite), choose any Codex model or leave Default (gpt-5.5); selecting a model saves the AI settings immediately. If the provider is not yet Codex, a **Use Codex CLI (local) as provider** button switches it for you. Before models are loaded, a plain text field accepts Default gpt-5.5 or any Codex model ID. The shared Model field / Browse list and saved provider & model profiles work with Codex as well.
+- **Tests:** permission selection round-trip in settings.sqlite3 (save/load/clear), plus all Codex OAuth/usage, provider, project store, context cache, permission tests; smoke, new_project, version guard 0.41.1 (68) and privacy OCR pass.
+- Apple Silicon (arm64), 0.41.1 build 68. Help/README updated.
+
 ## 🆕 Version 0.41.0 — Codex OAuth (ChatGPT subscription) and usage progress from Agent Zero's setup
 
 - **Agent Zero / a0lite Codex OAuth ported:** AI Settings has a **Codex / ChatGPT subscription** card. It implements the same device-code sign-in flow as Agent Zero's Codex OAuth provider: client id app_EMoamEEZ73f0CkXaXp7hrann, POST auth.openai.com/api/accounts/deviceauth/usercode, show https://auth.openai.com/codex/device + code, poll /api/accounts/deviceauth/token, exchange the authorization code at /oauth/token, derive chatgpt_account_id from the id_token claims, refresh tokens when the access token is near expiry (5-minute margin) or older than 55 minutes. Tokens (access/refresh/id) are stored only in the protected SQLite tokens table (settings.sqlite3, 0600); account email/plan metadata and a reconnect-required flag live in settings; no auth.json is written.
@@ -544,7 +551,7 @@ The built app is at `.build/Build/Products/Release/iOS Build Assistant.app`. You
 The script regenerates the project, builds an Apple Silicon (arm64) Release app (`ARCHS=arm64`, verified arm64-only with `lipo`), verifies the ad-hoc signature, stages the app with an Applications symlink and volume icon, and creates and verifies:
 
 ```text
-dist/iOS-Build-Assistant-0.41.0.dmg
+dist/iOS-Build-Assistant-0.41.1.dmg
 ```
 
 ### Build an Intel (x86_64) or universal version
