@@ -11,10 +11,12 @@ enum LegacySettingsMigration {
         _ = AgentMemoryStore().load()               // agent-memory.json -> settings table, remove file
         _ = DeveloperIdentityStore().loadLogoPNG()  // Developer/DeveloperLogo.png -> BLOB, remove file
         _ = ModelCatalogCache.entryCount()          // model-cache.json -> cache.modelCatalog.v1, remove file
-        // Remove an empty legacy Developer or Skills folder if it remains.
+        _ = SavedIconStore().load()                 // SavedIcons/* -> saved_icons BLOBs, remove folder
+        _ = DraftAutosaveStore().load()             // Autosave.iosproject -> project.autosave.v1, remove file
+        // Remove an empty legacy Developer/Skills/SavedIcons folder if it remains.
         let fm = FileManager.default
         let root = SettingsDatabase.fileURL.deletingLastPathComponent()
-        for name in ["Developer", "Skills"] {
+        for name in ["Developer", "Skills", "SavedIcons"] {
             let folder = root.appendingPathComponent(name, isDirectory: true)
             if let items = try? fm.contentsOfDirectory(atPath: folder.path), items.isEmpty {
                 try? fm.removeItem(at: folder)

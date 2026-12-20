@@ -4,6 +4,40 @@ import SwiftUI
     @MainActor
     static func main() {
         let args = CommandLine.arguments
+        if args.count == 3 && args[1] == "--db-import-project" {
+            do {
+                let sync = try ProjectFileStore.importProject(from: URL(fileURLWithPath: args[2], isDirectory: true), log: { print($0, terminator: "") })
+                print("projectID=\(sync.project.id)")
+                print("name=\(sync.project.name)")
+                print("files=\(sync.project.fileCount) inserted=\(sync.inserted) updated=\(sync.updated) deleted=\(sync.deleted)")
+                exit(0)
+            } catch {
+                print(error.localizedDescription)
+                exit(1)
+            }
+        }
+        if args.count == 4 && args[1] == "--db-load-project" {
+            do {
+                let materialized = try ProjectFileStore.materialize(projectID: args[2], into: URL(fileURLWithPath: args[3], isDirectory: true), log: { print($0, terminator: "") })
+                print("loaded=\(materialized.filesWritten) folder=\(materialized.folder.path)")
+                print("xcodeproj=\(materialized.xcodeProject?.path ?? "none")")
+                exit(materialized.xcodeProject == nil ? 1 : 0)
+            } catch {
+                print(error.localizedDescription)
+                exit(1)
+            }
+        }
+        if args.count == 2 && args[1] == "--db-list-projects" {
+            for project in ProjectFileStore.projects() {
+                print("\(project.id) | \(project.name) | \(project.version) | \(project.fileCount) files | \(project.sizeLabel) | \(project.folderPath)")
+            }
+            exit(0)
+        }
+        if args.count == 3 && args[1] == "--db-delete-project" {
+            let ok = ProjectFileStore.deleteProject(id: args[2])
+            print("deleted=\(ok)")
+            exit(ok ? 0 : 1)
+        }
         if args.count == 3 && args[1] == "--check-permissions" {
             var url = URL(fileURLWithPath: args[2], isDirectory: true)
             if url.pathExtension == "xcodeproj" || url.pathExtension == "xcworkspace" {

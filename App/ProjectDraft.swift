@@ -229,6 +229,16 @@ struct ProjectDraft: Codable, Equatable {
         }
     }
 
+    static func decode(data: Data) throws -> ProjectDraft {
+        do {
+            return try JSONDecoder().decode(ProjectDraft.self, from: data)
+        } catch let error as ProjectDraftError {
+            throw error
+        } catch {
+            throw ProjectDraftError.unreadable(error.localizedDescription)
+        }
+    }
+
     static func decode(contentsOf url: URL) throws -> ProjectDraft {
         let data = try Data(contentsOf: url)
         return try decode(data)
@@ -274,7 +284,9 @@ struct ProjectDraft: Codable, Equatable {
 struct DraftAutosaveStore {
     static let outputDirectoryName = "iOS Build Assistant"
     static let fileName = "Autosave.iosproject"
+    static let storageKey = "project.autosave.v1"
 
+    /// Legacy file path (imported once into SQLite and then removed).
     let fileURL: URL
 
     init(fileURL: URL = DraftAutosaveStore.defaultFileURL) {
@@ -282,24 +294,44 @@ struct DraftAutosaveStore {
     }
 
     static var defaultFileURL: URL {
+        if ProcessInfo.processInfo.environment["IOSBA_SETTINGS_DB_PATH"] != nil || Bundle.main.bundleIdentifier == nil {
+            return FileManager.default.temporaryDirectory.appendingPathComponent("iosba-autosave-tests-\(ProcessInfo.processInfo.processIdentifier).iosproject")
+        }
         let base = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first
             ?? URL(fileURLWithPath: NSHomeDirectory()).appendingPathComponent("Library/Application Support", isDirectory: true)
         return base.appendingPathComponent(outputDirectoryName, isDirectory: true)
             .appendingPathComponent(fileName)
     }
 
+    /// Loads the autosaved draft from the settings SQLite database. A legacy
+    /// Autosave.iosproject file is imported into SQLite and removed once stored.
     func load() -> ProjectDraft? {
-        guard FileManager.default.fileExists(atPath: fileURL.path) else { return nil }
-        return try? ProjectDraft.decode(contentsOf: fileURL)
+        let fm = FileManager.default
+        if let data = SettingsDatabase.data(forKey: Self.storageKey) {
+            if fm.fileExists(atPath: fileURL.path) { try? fm.removeItem(at: fileURL) }
+            return try? ProjectDraft.decode(data: data)
+        }
+        if let legacy = try? Data(contentsOf: fileURL) {
+            if let draft = try? ProjectDraft.decode(data: legacy) {
+                if SettingsDatabase.set(legacy, forKey: Self.storageKey) {
+                    try? fm.removeItem(at: fileURL)
+                }
+                return draft
+            }
+        }
+        return nil
     }
 
     func write(_ draft: ProjectDraft) throws {
-        let folder = fileURL.deletingLastPathComponent()
-        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
-        try draft.encoded().write(to: fileURL, options: .atomic)
+        let data = try draft.encoded()
+        guard SettingsDatabase.set(data, forKey: Self.storageKey) else {
+            throw ProjectDraftError.unreadable("could not write the autosave to the settings database.")
+        }
+        try? FileManager.default.removeItem(at: fileURL)
     }
 
     func clear() {
+        SettingsDatabase.remove(forKey: Self.storageKey)
         try? FileManager.default.removeItem(at: fileURL)
     }
 }

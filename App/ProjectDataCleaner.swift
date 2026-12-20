@@ -19,6 +19,7 @@ enum ProjectDataCleaner {
     /// saved provider/model choices, developer identity or Skills/MCP settings in SQLite.
     static func cleanProjectData(log: (String) -> Void = { _ in }) {
         DraftAutosaveStore().clear()
+        SavedIconStore().deleteAll()
         let fm = FileManager.default
         for folder in ["SavedIcons", "Backups"] {
             let url = applicationSupportRoot.appendingPathComponent(folder, isDirectory: true)
@@ -27,7 +28,7 @@ enum ProjectDataCleaner {
                 log("Cleared Application Support/\(folder).")
             }
         }
-        log("Cleared the New Project autosave.")
+        log("Cleared the New Project autosave and saved app icons from the settings database.")
         NotificationCenter.default.post(name: .projectDataCleaned, object: nil)
     }
 }

@@ -10,7 +10,11 @@ private let settingsSQLiteTransient = unsafeBitCast(-1, to: sqlite3_destructor_t
 /// - `tokens` table: provider API keys (the legacy ai-tokens.json file is
 ///   imported and removed once verified);
 /// - `skills` table: Agent Skills (legacy Skills/<id>/SKILL.md files are
-///   imported and removed once verified).
+///   imported and removed once verified);
+/// - `projects` / `project_files` tables: project library and every project
+///   file stored as BLOBs (Swift sources, project.yml, assets, icons, Xcode
+///   project files) with save/update/delete;
+/// - `saved_icons` table: reusable app icons stored as PNG BLOBs.
 ///
 /// The database file lives at
 /// `~/Library/Application Support/iOS Build Assistant/settings.sqlite3`
@@ -90,6 +94,9 @@ enum SettingsDatabase {
         exec(db, "CREATE TABLE IF NOT EXISTS settings (key TEXT PRIMARY KEY NOT NULL, value BLOB NOT NULL, updated_at REAL NOT NULL);")
         exec(db, "CREATE TABLE IF NOT EXISTS tokens (account TEXT PRIMARY KEY NOT NULL, value TEXT NOT NULL, updated_at REAL NOT NULL);")
         exec(db, "CREATE TABLE IF NOT EXISTS skills (id TEXT PRIMARY KEY NOT NULL, name TEXT NOT NULL, description TEXT NOT NULL DEFAULT '', instructions TEXT NOT NULL, enabled INTEGER NOT NULL DEFAULT 1, built_in INTEGER NOT NULL DEFAULT 0, updated_at REAL NOT NULL);")
+        exec(db, "CREATE TABLE IF NOT EXISTS projects (id TEXT PRIMARY KEY NOT NULL, name TEXT NOT NULL, bundle_id TEXT NOT NULL DEFAULT '', version TEXT NOT NULL DEFAULT '', folder_path TEXT NOT NULL DEFAULT '', created_at REAL NOT NULL, updated_at REAL NOT NULL);")
+        exec(db, "CREATE TABLE IF NOT EXISTS project_files (project_id TEXT NOT NULL, path TEXT NOT NULL, data BLOB NOT NULL, is_binary INTEGER NOT NULL DEFAULT 0, byte_count INTEGER NOT NULL DEFAULT 0, sha256 TEXT NOT NULL DEFAULT '', updated_at REAL NOT NULL, PRIMARY KEY (project_id, path));")
+        exec(db, "CREATE TABLE IF NOT EXISTS saved_icons (id TEXT PRIMARY KEY NOT NULL, app_name TEXT NOT NULL DEFAULT '', description TEXT NOT NULL DEFAULT '', variation INTEGER NOT NULL DEFAULT 0, png BLOB NOT NULL, saved_at REAL NOT NULL, updated_at REAL NOT NULL);")
         if !isIsolatedTestProcess {
             try? fm.setAttributes([.posixPermissions: 0o600], ofItemAtPath: path)
         } else {
@@ -356,6 +363,337 @@ enum SettingsDatabase {
         return sqlite3_step(statement) == SQLITE_ROW ? Int(sqlite3_column_int(statement, 0)) : 0
     }
 
+    // MARK: - Projects + project files API (BLOB storage for save/update/delete)
+
+    struct ProjectRecord: Equatable {
+        var id: String
+        var name: String
+        var bundleID: String
+        var version: String
+        var folderPath: String
+        var createdAt: Double
+        var updatedAt: Double
+    }
+
+    struct ProjectFileRecord: Equatable {
+        var projectID: String
+        var path: String
+        var data: Data
+        var isBinary: Bool
+        var byteCount: Int
+        var sha256: String
+        var updatedAt: Double
+    }
+
+    private static func columnText(_ statement: OpaquePointer, _ index: Int32) -> String {
+        guard let cString = sqlite3_column_text(statement, index) else { return "" }
+        return String(cString: cString)
+    }
+
+    static func allProjects() -> [ProjectRecord] {
+        lock.lock(); defer { lock.unlock() }
+        guard let db = openIfNeeded() else { return [] }
+        let sql = "SELECT id, name, bundle_id, version, folder_path, created_at, updated_at FROM projects ORDER BY updated_at DESC, name COLLATE NOCASE;"
+        var statement: OpaquePointer?
+        guard sqlite3_prepare_v2(db, sql, -1, &statement, nil) == SQLITE_OK, let statement else { return [] }
+        defer { sqlite3_finalize(statement) }
+        var rows: [ProjectRecord] = []
+        while sqlite3_step(statement) == SQLITE_ROW {
+            rows.append(ProjectRecord(
+                id: columnText(statement, 0),
+                name: columnText(statement, 1),
+                bundleID: columnText(statement, 2),
+                version: columnText(statement, 3),
+                folderPath: columnText(statement, 4),
+                createdAt: sqlite3_column_double(statement, 5),
+                updatedAt: sqlite3_column_double(statement, 6)
+            ))
+        }
+        return rows
+    }
+
+    static func project(id: String) -> ProjectRecord? {
+        lock.lock(); defer { lock.unlock() }
+        guard let db = openIfNeeded() else { return nil }
+        let sql = "SELECT id, name, bundle_id, version, folder_path, created_at, updated_at FROM projects WHERE id = ? LIMIT 1;"
+        var statement: OpaquePointer?
+        guard sqlite3_prepare_v2(db, sql, -1, &statement, nil) == SQLITE_OK, let statement else { return nil }
+        defer { sqlite3_finalize(statement) }
+        sqlite3_bind_text(statement, 1, id, -1, settingsSQLiteTransient)
+        guard sqlite3_step(statement) == SQLITE_ROW else { return nil }
+        return ProjectRecord(
+            id: columnText(statement, 0), name: columnText(statement, 1), bundleID: columnText(statement, 2),
+            version: columnText(statement, 3), folderPath: columnText(statement, 4),
+            createdAt: sqlite3_column_double(statement, 5), updatedAt: sqlite3_column_double(statement, 6)
+        )
+    }
+
+    static func project(folderPath: String) -> ProjectRecord? {
+        lock.lock(); defer { lock.unlock() }
+        guard let db = openIfNeeded() else { return nil }
+        let sql = "SELECT id, name, bundle_id, version, folder_path, created_at, updated_at FROM projects WHERE folder_path = ? LIMIT 1;"
+        var statement: OpaquePointer?
+        guard sqlite3_prepare_v2(db, sql, -1, &statement, nil) == SQLITE_OK, let statement else { return nil }
+        defer { sqlite3_finalize(statement) }
+        sqlite3_bind_text(statement, 1, folderPath, -1, settingsSQLiteTransient)
+        guard sqlite3_step(statement) == SQLITE_ROW else { return nil }
+        return ProjectRecord(
+            id: columnText(statement, 0), name: columnText(statement, 1), bundleID: columnText(statement, 2),
+            version: columnText(statement, 3), folderPath: columnText(statement, 4),
+            createdAt: sqlite3_column_double(statement, 5), updatedAt: sqlite3_column_double(statement, 6)
+        )
+    }
+
+    @discardableResult
+    static func upsertProject(id: String, name: String, bundleID: String, version: String, folderPath: String) -> Bool {
+        lock.lock(); defer { lock.unlock() }
+        guard let db = openIfNeeded() else { return false }
+        let sql = "INSERT INTO projects (id, name, bundle_id, version, folder_path, created_at, updated_at) VALUES (?, ?, ?, ?, ?, strftime('%s','now'), strftime('%s','now')) ON CONFLICT(id) DO UPDATE SET name = excluded.name, bundle_id = excluded.bundle_id, version = excluded.version, folder_path = excluded.folder_path, updated_at = excluded.updated_at;"
+        var statement: OpaquePointer?
+        guard sqlite3_prepare_v2(db, sql, -1, &statement, nil) == SQLITE_OK, let statement else { return false }
+        defer { sqlite3_finalize(statement) }
+        sqlite3_bind_text(statement, 1, id, -1, settingsSQLiteTransient)
+        sqlite3_bind_text(statement, 2, name, -1, settingsSQLiteTransient)
+        sqlite3_bind_text(statement, 3, bundleID, -1, settingsSQLiteTransient)
+        sqlite3_bind_text(statement, 4, version, -1, settingsSQLiteTransient)
+        sqlite3_bind_text(statement, 5, folderPath, -1, settingsSQLiteTransient)
+        return sqlite3_step(statement) == SQLITE_DONE
+    }
+
+    @discardableResult
+    static func deleteProject(id: String) -> Bool {
+        lock.lock(); defer { lock.unlock() }
+        guard let db = openIfNeeded() else { return false }
+        exec(db, "BEGIN IMMEDIATE;")
+        let ok1 = { () -> Bool in
+            var statement: OpaquePointer?
+            guard sqlite3_prepare_v2(db, "DELETE FROM project_files WHERE project_id = ?;", -1, &statement, nil) == SQLITE_OK, let statement else { return false }
+            defer { sqlite3_finalize(statement) }
+            sqlite3_bind_text(statement, 1, id, -1, settingsSQLiteTransient)
+            return sqlite3_step(statement) == SQLITE_DONE
+        }()
+        let ok2 = { () -> Bool in
+            var statement: OpaquePointer?
+            guard sqlite3_prepare_v2(db, "DELETE FROM projects WHERE id = ?;", -1, &statement, nil) == SQLITE_OK, let statement else { return false }
+            defer { sqlite3_finalize(statement) }
+            sqlite3_bind_text(statement, 1, id, -1, settingsSQLiteTransient)
+            return sqlite3_step(statement) == SQLITE_DONE
+        }()
+        if ok1 && ok2 { exec(db, "COMMIT;"); return true }
+        exec(db, "ROLLBACK;")
+        return false
+    }
+
+    static func projectFiles(projectID: String) -> [ProjectFileRecord] {
+        lock.lock(); defer { lock.unlock() }
+        guard let db = openIfNeeded() else { return [] }
+        let sql = "SELECT project_id, path, data, is_binary, byte_count, sha256, updated_at FROM project_files WHERE project_id = ? ORDER BY path COLLATE NOCASE;"
+        var statement: OpaquePointer?
+        guard sqlite3_prepare_v2(db, sql, -1, &statement, nil) == SQLITE_OK, let statement else { return [] }
+        defer { sqlite3_finalize(statement) }
+        sqlite3_bind_text(statement, 1, projectID, -1, settingsSQLiteTransient)
+        var rows: [ProjectFileRecord] = []
+        while sqlite3_step(statement) == SQLITE_ROW {
+            let count = Int(sqlite3_column_bytes(statement, 2))
+            var data = Data()
+            if let blob = sqlite3_column_blob(statement, 2), count > 0 {
+                data = Data(bytes: blob, count: count)
+            }
+            rows.append(ProjectFileRecord(
+                projectID: columnText(statement, 0), path: columnText(statement, 1), data: data,
+                isBinary: sqlite3_column_int(statement, 3) != 0, byteCount: Int(sqlite3_column_int(statement, 4)),
+                sha256: columnText(statement, 5), updatedAt: sqlite3_column_double(statement, 6)
+            ))
+        }
+        return rows
+    }
+
+    static func projectFile(projectID: String, path: String) -> ProjectFileRecord? {
+        lock.lock(); defer { lock.unlock() }
+        guard let db = openIfNeeded() else { return nil }
+        let sql = "SELECT project_id, path, data, is_binary, byte_count, sha256, updated_at FROM project_files WHERE project_id = ? AND path = ? LIMIT 1;"
+        var statement: OpaquePointer?
+        guard sqlite3_prepare_v2(db, sql, -1, &statement, nil) == SQLITE_OK, let statement else { return nil }
+        defer { sqlite3_finalize(statement) }
+        sqlite3_bind_text(statement, 1, projectID, -1, settingsSQLiteTransient)
+        sqlite3_bind_text(statement, 2, path, -1, settingsSQLiteTransient)
+        guard sqlite3_step(statement) == SQLITE_ROW else { return nil }
+        let count = Int(sqlite3_column_bytes(statement, 2))
+        var data = Data()
+        if let blob = sqlite3_column_blob(statement, 2), count > 0 { data = Data(bytes: blob, count: count) }
+        return ProjectFileRecord(
+            projectID: columnText(statement, 0), path: columnText(statement, 1), data: data,
+            isBinary: sqlite3_column_int(statement, 3) != 0, byteCount: Int(sqlite3_column_int(statement, 4)),
+            sha256: columnText(statement, 5), updatedAt: sqlite3_column_double(statement, 6)
+        )
+    }
+
+    @discardableResult
+    static func upsertProjectFile(projectID: String, path: String, data: Data, isBinary: Bool, sha256: String) -> Bool {
+        lock.lock(); defer { lock.unlock() }
+        guard let db = openIfNeeded() else { return false }
+        let sql = "INSERT INTO project_files (project_id, path, data, is_binary, byte_count, sha256, updated_at) VALUES (?, ?, ?, ?, ?, ?, strftime('%s','now')) ON CONFLICT(project_id, path) DO UPDATE SET data = excluded.data, is_binary = excluded.is_binary, byte_count = excluded.byte_count, sha256 = excluded.sha256, updated_at = excluded.updated_at;"
+        var statement: OpaquePointer?
+        guard sqlite3_prepare_v2(db, sql, -1, &statement, nil) == SQLITE_OK, let statement else { return false }
+        defer { sqlite3_finalize(statement) }
+        sqlite3_bind_text(statement, 1, projectID, -1, settingsSQLiteTransient)
+        sqlite3_bind_text(statement, 2, path, -1, settingsSQLiteTransient)
+        data.withUnsafeBytes { raw in
+            _ = sqlite3_bind_blob(statement, 3, raw.baseAddress, Int32(data.count), settingsSQLiteTransient)
+        }
+        sqlite3_bind_int(statement, 4, isBinary ? 1 : 0)
+        sqlite3_bind_int(statement, 5, Int32(data.count))
+        sqlite3_bind_text(statement, 6, sha256, -1, settingsSQLiteTransient)
+        return sqlite3_step(statement) == SQLITE_DONE
+    }
+
+    @discardableResult
+    static func deleteProjectFile(projectID: String, path: String) -> Bool {
+        lock.lock(); defer { lock.unlock() }
+        guard let db = openIfNeeded() else { return false }
+        let sql = "DELETE FROM project_files WHERE project_id = ? AND path = ?;"
+        var statement: OpaquePointer?
+        guard sqlite3_prepare_v2(db, sql, -1, &statement, nil) == SQLITE_OK, let statement else { return false }
+        defer { sqlite3_finalize(statement) }
+        sqlite3_bind_text(statement, 1, projectID, -1, settingsSQLiteTransient)
+        sqlite3_bind_text(statement, 2, path, -1, settingsSQLiteTransient)
+        return sqlite3_step(statement) == SQLITE_DONE
+    }
+
+    static func projectFileCount(projectID: String) -> Int {
+        lock.lock(); defer { lock.unlock() }
+        guard let db = openIfNeeded() else { return 0 }
+        let sql = "SELECT COUNT(*) FROM project_files WHERE project_id = ?;"
+        var statement: OpaquePointer?
+        guard sqlite3_prepare_v2(db, sql, -1, &statement, nil) == SQLITE_OK, let statement else { return 0 }
+        defer { sqlite3_finalize(statement) }
+        sqlite3_bind_text(statement, 1, projectID, -1, settingsSQLiteTransient)
+        return sqlite3_step(statement) == SQLITE_ROW ? Int(sqlite3_column_int(statement, 0)) : 0
+    }
+
+    static func projectFileTotalBytes(projectID: String) -> Int {
+        lock.lock(); defer { lock.unlock() }
+        guard let db = openIfNeeded() else { return 0 }
+        let sql = "SELECT COALESCE(SUM(byte_count), 0) FROM project_files WHERE project_id = ?;"
+        var statement: OpaquePointer?
+        guard sqlite3_prepare_v2(db, sql, -1, &statement, nil) == SQLITE_OK, let statement else { return 0 }
+        defer { sqlite3_finalize(statement) }
+        sqlite3_bind_text(statement, 1, projectID, -1, settingsSQLiteTransient)
+        return sqlite3_step(statement) == SQLITE_ROW ? Int(sqlite3_column_int64(statement, 0)) : 0
+    }
+
+    // MARK: - Saved icons API (PNG BLOBs with insert/update/delete)
+
+    struct SavedIconRecord: Equatable {
+        var id: String
+        var appName: String
+        var description: String
+        var variation: Int
+        var png: Data
+        var savedAt: Double
+        var updatedAt: Double
+    }
+
+    static func allSavedIcons() -> [SavedIconRecord] {
+        lock.lock(); defer { lock.unlock() }
+        guard let db = openIfNeeded() else { return [] }
+        let sql = "SELECT id, app_name, description, variation, png, saved_at, updated_at FROM saved_icons ORDER BY saved_at DESC;"
+        var statement: OpaquePointer?
+        guard sqlite3_prepare_v2(db, sql, -1, &statement, nil) == SQLITE_OK, let statement else { return [] }
+        defer { sqlite3_finalize(statement) }
+        var rows: [SavedIconRecord] = []
+        while sqlite3_step(statement) == SQLITE_ROW {
+            let count = Int(sqlite3_column_bytes(statement, 4))
+            var data = Data()
+            if let blob = sqlite3_column_blob(statement, 4), count > 0 { data = Data(bytes: blob, count: count) }
+            rows.append(SavedIconRecord(
+                id: columnText(statement, 0), appName: columnText(statement, 1), description: columnText(statement, 2),
+                variation: Int(sqlite3_column_int(statement, 3)), png: data,
+                savedAt: sqlite3_column_double(statement, 5), updatedAt: sqlite3_column_double(statement, 6)
+            ))
+        }
+        return rows
+    }
+
+    static func savedIcon(id: String) -> SavedIconRecord? {
+        lock.lock(); defer { lock.unlock() }
+        guard let db = openIfNeeded() else { return nil }
+        let sql = "SELECT id, app_name, description, variation, png, saved_at, updated_at FROM saved_icons WHERE id = ? LIMIT 1;"
+        var statement: OpaquePointer?
+        guard sqlite3_prepare_v2(db, sql, -1, &statement, nil) == SQLITE_OK, let statement else { return nil }
+        defer { sqlite3_finalize(statement) }
+        sqlite3_bind_text(statement, 1, id, -1, settingsSQLiteTransient)
+        guard sqlite3_step(statement) == SQLITE_ROW else { return nil }
+        let count = Int(sqlite3_column_bytes(statement, 4))
+        var data = Data()
+        if let blob = sqlite3_column_blob(statement, 4), count > 0 { data = Data(bytes: blob, count: count) }
+        return SavedIconRecord(
+            id: columnText(statement, 0), appName: columnText(statement, 1), description: columnText(statement, 2),
+            variation: Int(sqlite3_column_int(statement, 3)), png: data,
+            savedAt: sqlite3_column_double(statement, 5), updatedAt: sqlite3_column_double(statement, 6)
+        )
+    }
+
+    @discardableResult
+    static func insertSavedIcon(id: String, appName: String, description: String, variation: Int, png: Data, savedAt: Double) -> Bool {
+        lock.lock(); defer { lock.unlock() }
+        guard let db = openIfNeeded() else { return false }
+        let sql = "INSERT INTO saved_icons (id, app_name, description, variation, png, saved_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, strftime('%s','now')) ON CONFLICT(id) DO UPDATE SET app_name = excluded.app_name, description = excluded.description, variation = excluded.variation, png = excluded.png, saved_at = excluded.saved_at, updated_at = excluded.updated_at;"
+        var statement: OpaquePointer?
+        guard sqlite3_prepare_v2(db, sql, -1, &statement, nil) == SQLITE_OK, let statement else { return false }
+        defer { sqlite3_finalize(statement) }
+        sqlite3_bind_text(statement, 1, id, -1, settingsSQLiteTransient)
+        sqlite3_bind_text(statement, 2, appName, -1, settingsSQLiteTransient)
+        sqlite3_bind_text(statement, 3, description, -1, settingsSQLiteTransient)
+        sqlite3_bind_int(statement, 4, Int32(variation))
+        png.withUnsafeBytes { raw in
+            _ = sqlite3_bind_blob(statement, 5, raw.baseAddress, Int32(png.count), settingsSQLiteTransient)
+        }
+        sqlite3_bind_double(statement, 6, savedAt)
+        return sqlite3_step(statement) == SQLITE_DONE
+    }
+
+    @discardableResult
+    static func updateSavedIcon(id: String, appName: String, description: String, variation: Int, png: Data) -> Bool {
+        lock.lock(); defer { lock.unlock() }
+        guard let db = openIfNeeded() else { return false }
+        let sql = "UPDATE saved_icons SET app_name = ?, description = ?, variation = ?, png = ?, updated_at = strftime('%s','now') WHERE id = ?;"
+        var statement: OpaquePointer?
+        guard sqlite3_prepare_v2(db, sql, -1, &statement, nil) == SQLITE_OK, let statement else { return false }
+        defer { sqlite3_finalize(statement) }
+        sqlite3_bind_text(statement, 1, appName, -1, settingsSQLiteTransient)
+        sqlite3_bind_text(statement, 2, description, -1, settingsSQLiteTransient)
+        sqlite3_bind_int(statement, 3, Int32(variation))
+        png.withUnsafeBytes { raw in
+            _ = sqlite3_bind_blob(statement, 4, raw.baseAddress, Int32(png.count), settingsSQLiteTransient)
+        }
+        sqlite3_bind_text(statement, 5, id, -1, settingsSQLiteTransient)
+        guard sqlite3_step(statement) == SQLITE_DONE else { return false }
+        return sqlite3_changes(db) > 0
+    }
+
+    @discardableResult
+    static func deleteSavedIcon(id: String) -> Bool {
+        lock.lock(); defer { lock.unlock() }
+        guard let db = openIfNeeded() else { return false }
+        let sql = "DELETE FROM saved_icons WHERE id = ?;"
+        var statement: OpaquePointer?
+        guard sqlite3_prepare_v2(db, sql, -1, &statement, nil) == SQLITE_OK, let statement else { return false }
+        defer { sqlite3_finalize(statement) }
+        sqlite3_bind_text(statement, 1, id, -1, settingsSQLiteTransient)
+        return sqlite3_step(statement) == SQLITE_DONE
+    }
+
+    static func savedIconCount() -> Int {
+        lock.lock(); defer { lock.unlock() }
+        guard let db = openIfNeeded() else { return 0 }
+        let sql = "SELECT COUNT(*) FROM saved_icons;"
+        var statement: OpaquePointer?
+        guard sqlite3_prepare_v2(db, sql, -1, &statement, nil) == SQLITE_OK, let statement else { return 0 }
+        defer { sqlite3_finalize(statement) }
+        return sqlite3_step(statement) == SQLITE_ROW ? Int(sqlite3_column_int(statement, 0)) : 0
+    }
+
     // MARK: - Low-level helpers
 
     private static func readData(_ db: OpaquePointer, key: String) -> Data? {
@@ -450,6 +788,9 @@ enum SettingsDatabase {
         sqlite3_exec(db, "DELETE FROM settings;", nil, nil, nil)
         sqlite3_exec(db, "DELETE FROM tokens;", nil, nil, nil)
         sqlite3_exec(db, "DELETE FROM skills;", nil, nil, nil)
+        sqlite3_exec(db, "DELETE FROM project_files;", nil, nil, nil)
+        sqlite3_exec(db, "DELETE FROM projects;", nil, nil, nil)
+        sqlite3_exec(db, "DELETE FROM saved_icons;", nil, nil, nil)
     }
 
     static func destroyFile() {

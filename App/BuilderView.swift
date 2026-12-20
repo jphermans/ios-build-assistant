@@ -10,6 +10,8 @@ import AppKit
     @State private var project: URL?
     @State private var projectChoices: [URL] = []
     @State private var chooseProject = false
+    @State private var showingProjectPicker = false
+    @State private var importingProject = false
     @State private var schemes: [String] = []
     @State private var scheme = ""
     @State private var configuration = "Release"
@@ -175,7 +177,7 @@ import AppKit
             .onChange(of: install) { if install { loadDevices() } }
             .onChange(of: export) { if !allowsInstall { install = false } }
             .onReceive(NotificationCenter.default.publisher(for: .openCreatedProject)) { notification in
-                if let url = notification.object as? URL { loadSchemes(url) }
+                if let url = notification.object as? URL { openProjectURL(url) }
             }
             .onReceive(NotificationCenter.default.publisher(for: .aiEditApplied)) { _ in
                 refreshBackupState()
@@ -205,6 +207,21 @@ import AppKit
                     }.frame(maxHeight: 260)
                     Button("Cancel") { chooseProject = false }.keyboardShortcut(.cancelAction)
                 }.padding(22).frame(width: 440)
+            }
+            .sheet(isPresented: $showingProjectPicker) {
+                ProjectPickerSheet(
+                    title: "Open Project from Database",
+                    subtitle: "Projects are loaded from settings.sqlite3, not from project files on disk",
+                    onOpen: { stored in
+                        showingProjectPicker = false
+                        openStoredProject(id: stored.id)
+                    },
+                    onImport: {
+                        showingProjectPicker = false
+                        importProjectFromDisk()
+                    },
+                    onClose: { showingProjectPicker = false }
+                )
             }
     }
 
@@ -910,7 +927,7 @@ import AppKit
                 Button("Open Project…") { openProject() }
                     .help("Open an .iosproject project file, an .xcodeproj or an .xcworkspace. A project file without an Xcode project creates one so you can continue building.")
                     .disabled(materializingProjectFile)
-                Button("Scan Folder…") { scanFolder() }
+                Button("Import Folder…") { scanFolder() }
                     .disabled(materializingProjectFile)
             }
             if materializingProjectFile {
@@ -1377,38 +1394,69 @@ import AppKit
     }
 
     private func openProject() {
-        let panel = NSOpenPanel()
-        panel.message = "Select an .iosproject project file, an .xcodeproj or an .xcworkspace"
-        panel.prompt = "Open"
-        panel.allowedContentTypes = ["iosproject", "xcodeproj", "xcworkspace"].compactMap { .init(filenameExtension: $0) }
-        panel.canChooseFiles = true
-        panel.canChooseDirectories = false
-        panel.allowsMultipleSelection = false
-        panel.treatsFilePackagesAsDirectories = false
-        if panel.runModal() == .OK, let url = panel.url { openProjectURL(url) }
+        showingProjectPicker = true
     }
 
-    /// Opens an Xcode project immediately, or materializes a saved
-    /// `.iosproject` file (creating the scaffold and Xcode project if needed)
-    /// and then loads its schemes so building can continue.
+    /// Explicit one-time import of an existing project from disk into SQLite,
+    /// then opening it from the database.
+    private func importProjectFromDisk() {
+        let panel = NSOpenPanel()
+        panel.message = "Import an existing project folder, .xcodeproj, .xcworkspace or .iosproject into settings.sqlite3"
+        panel.prompt = "Import"
+        panel.canChooseFiles = true
+        panel.canChooseDirectories = true
+        panel.allowsMultipleSelection = false
+        panel.treatsFilePackagesAsDirectories = false
+        if panel.runModal() == .OK, let url = panel.url { importProject(url) }
+    }
+
+    private func importProject(_ url: URL) {
+        importingProject = true
+        failure = false
+        status = "Importing \(url.lastPathComponent) into the database…"
+        DispatchQueue.global(qos: .userInitiated).async {
+            let result = Result { try ProjectFileStore.importProject(from: url) }
+            DispatchQueue.main.async {
+                importingProject = false
+                switch result {
+                case .success(let sync):
+                    log += "Imported \(sync.project.name): \(sync.inserted) new, \(sync.updated) updated, \(sync.unchanged) unchanged files into settings.sqlite3 (project \(sync.project.id)).\n"
+                    openStoredProject(id: sync.project.id)
+                case .failure(let error):
+                    setError(error.localizedDescription)
+                }
+            }
+        }
+    }
+
+    /// Resolves a project URL/folder to its database row (importing once when
+    /// it is a newly created or external project) and loads it from SQLite.
     private func openProjectURL(_ url: URL) {
         let ext = url.pathExtension.lowercased()
+        let folder: URL
         if ext == "xcodeproj" || ext == "xcworkspace" {
-            loadSchemes(url)
-            return
+            folder = url.deletingLastPathComponent()
+        } else if ext == ProjectDraft.fileExtension {
+            folder = url.deletingLastPathComponent()
+        } else {
+            folder = url
         }
-        guard ext == ProjectDraft.fileExtension else {
-            setError("Choose an .iosproject project file, an .xcodeproj or an .xcworkspace.")
-            return
+        if let stored = ProjectFileStore.project(folder: folder) {
+            openStoredProject(id: stored.id)
+        } else {
+            importProject(url)
         }
+    }
+
+    /// Loads a project from the SQLite project library: files are read from
+    /// settings.sqlite3 and materialized into the working folder, then schemes
+    /// are read from the restored Xcode project.
+    private func openStoredProject(id: String) {
         materializingProjectFile = true
         failure = false
-        status = "Opening \(url.lastPathComponent)…"
-        let fileName = url.lastPathComponent
+        status = "Loading project from database…"
         DispatchQueue.global(qos: .userInitiated).async {
-            let opened = Result {
-                try ProjectFileLoader(log: { text in DispatchQueue.main.async { log += text } }).open(url)
-            }
+            let opened = Result { try ProjectFileStore.materialize(projectID: id, log: { text in DispatchQueue.main.async { if !log.isEmpty, !log.hasSuffix("\n") { log += "\n" }; log += text } }) }
             DispatchQueue.main.async {
                 materializingProjectFile = false
                 switch opened {
@@ -1416,8 +1464,12 @@ import AppKit
                     let note = details.messages.joined(separator: "\n")
                     if !log.isEmpty, !log.hasSuffix("\n") { log += "\n" }
                     log += note + "\n"
-                    status = details.createdScaffold ? "Created project from \(fileName) — reading schemes…" : (details.generatedXcodeProject ? "Generated missing Xcode project — reading schemes…" : "Opened \(fileName) — reading schemes…")
-                    loadSchemes(details.project)
+                    guard let xcode = details.xcodeProject else {
+                        setError("The project \(details.project.name) has no .xcodeproj in the database. Use Repair or Edit with AI / XcodeGen to regenerate it.")
+                        return
+                    }
+                    status = "Loaded \(details.project.name) from database — reading schemes…"
+                    loadSchemes(xcode)
                 case .failure(let error):
                     setError(error.localizedDescription)
                 }
@@ -1435,17 +1487,8 @@ import AppKit
     }
 
     private func scanFolder() {
-        guard let directory = folderPanel(message: "Scan a folder for Xcode projects and .iosproject files") else { return }
-        do {
-            var items = try BuildTools().discoverProjects(in: directory)
-            let drafts = ((try? FileManager.default.contentsOfDirectory(at: directory, includingPropertiesForKeys: nil, options: [.skipsHiddenFiles])) ?? [])
-                .filter { $0.pathExtension.lowercased() == ProjectDraft.fileExtension }
-                .sorted { $0.lastPathComponent.localizedStandardCompare($1.lastPathComponent) == .orderedAscending }
-            items += drafts
-            if items.isEmpty { setError("No .xcworkspace, .xcodeproj or .iosproject found in that folder.") }
-            else if items.count == 1 { openProjectURL(items[0]) }
-            else { projectChoices = items; chooseProject = true }
-        } catch { setError(error.localizedDescription) }
+        guard let directory = folderPanel(message: "Import a project folder into the database") else { return }
+        importProject(directory)
     }
 
     private func loadSchemes(_ url: URL) {
@@ -1457,6 +1500,7 @@ import AppKit
             let repaired = (try? ProjectCreator.repairAppIconSetup(in: root, log: { repairLog += $0 })) ?? false
             if repaired {
                 _ = try? ProjectCreator.regenerateXcodeProject(in: root, log: { repairLog += $0 })
+                _ = try? ProjectFileStore.syncProject(folder: root)
             }
             let details = Result { try tools().schemes(url) }
             DispatchQueue.main.async {

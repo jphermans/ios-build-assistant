@@ -67,6 +67,17 @@ That is macOS quarantine, not a corrupted app. After dragging **iOS Build Assist
 
 ---
 
+## 🆕 Version 0.37.0 — project files and app icons in SQLite; projects load from the database
+
+- **Project library in SQLite:** new `projects(id, name, bundle_id, version, folder_path, created_at, updated_at)` and `project_files(project_id, path, data BLOB, is_binary, byte_count, sha256, updated_at)` tables in `settings.sqlite3`. Every created project is saved to SQLite right after XcodeGen finishes (all Swift sources, project.yml, .gitignore, Assets.xcassets/JSON, AppIcon PNG BLOB, generated .xcodeproj files and .iosproject drafts; build/DerivedData/xcuserdata are excluded, files over 32 MB skipped).
+- **Save / update / delete:** `ProjectFileStore.saveProject` inserts new files, updates changed files by SHA-256, deletes rows for files removed from disk (sync after Edit with AI, Fix with AI, revert and icon repair); `updateFile`/`deleteFile`/`deleteProject` operate directly on SQLite; `materialize` restores project files from SQLite into the working folder and removes stale managed files.
+- **Loading a project loads from the database:** Build & Install **Open Project…** and New Project **Edit with AI → Open Project…** now open a database-backed project picker (`ProjectPickerSheet`) listing projects stored in SQLite with file count, size and update time. Opening materializes the files from `settings.sqlite3` (not from project files on disk) and reads schemes from the restored `.xcodeproj`. Projects can be removed from the database (trash/context menu; working folder untouched). **Import from Disk…** / **Import Folder…** is the explicit one-time path to bring an existing folder/.xcodeproj/.xcworkspace/.iosproject into SQLite; created projects open from DB automatically via the same materialize path.
+- **App icons as BLOB in SQLite:** new `saved_icons(id, app_name, description, variation, png BLOB, saved_at, updated_at)` table; `SavedIconStore` now supports save, update (replace PNG BLOB and/or metadata), delete, deleteAll and list. Legacy `SavedIcons/<id>/AppIcon-1024.png` + metadata.json folders are imported into SQLite and the folder is removed. Generated project icons (AppIcon-1024.png) are also BLOB rows in `project_files`.
+- **Autosave in SQLite:** `DraftAutosaveStore` now stores the New Project autosave under settings key `project.autosave.v1`; a legacy `Autosave.iosproject` is imported into SQLite and removed.
+- **Application Support cleanup:** after launch/migration the folder contains only `settings.sqlite3` plus the user project backups folder; legacy `SavedIcons/` and `Autosave.iosproject` are gone. Saved app icons survive Clean Project only when not cleared; Clean Project clears autosave and saved-icons rows from SQLite and removes backups.
+- **Tests:** project store SQLite tests (save/insert 4 files, metadata parse from project.yml, BLOB icon readback, update changed file + insert new + delete removed, direct updateFile/deleteFile, materialize from SQLite into a clean folder with deleted files not resurrected, deleteProject clears rows); saved icons tests (legacy folder import/removal, PNG BLOB readback, save, update PNG+metadata, delete, deleteAll); all existing settings/tokens/skills/permissions/tier tests still pass. Help/README/project layout updated.
+- Apple Silicon (arm64), 0.37.0 build 62. `App/ProjectFileStore.swift`, `App/ProjectPickerSheet.swift` added; `SavedIconStore.swift` rewritten for SQLite BLOB storage.
+
 ## 🆕 Version 0.36.0 — permissions requested in the prompt are added to the created app
 
 - **Prompt-aware privacy permissions:** when a New Project prompt asks for a permission-backed capability, the generated `project.yml` now gets the matching Info.plist usage descriptions (`INFOPLIST_KEY_NSCameraUsageDescription`, `INFOPLIST_KEY_NSLocationWhenInUseUsageDescription`, `INFOPLIST_KEY_NSMicrophoneUsageDescription`, photo library read/add, contacts, calendars, reminders, health, Bluetooth, motion, speech, Face ID, tracking, local network, Siri, NFC, HomeKit, Apple Music, etc.) with a clear app-specific purpose string. The coding agent is told exactly which permission was requested and which real API to use (for example `AVCaptureDevice.requestAccess(for: .video)` or `CLLocationManager.requestWhenInUseAuthorization()`) with denial handling and a Settings fallback; notifications get `UNUserNotificationCenter.requestAuthorization` guidance and need no Info.plist key.
@@ -114,7 +125,7 @@ Every persisted setting now lives in a single owner-only SQLite3 database: `~/Li
   - `tokens(account TEXT PRIMARY KEY, value TEXT, updated_at REAL)` — provider API keys (including MCP server tokens).
 - **Tokens in SQLite (0.35.2):** keys are written only to the `tokens` table in `settings.sqlite3` (owner-only `0600`). Legacy `ai-tokens.json` keys are imported, verified against the table, and the file is removed; no mirror file is kept.
 - **Automatic migration from the old storage:** on first launch of 0.35.0+ (and 0.35.2 for Skills/model cache/tokens/logo), existing `UserDefaults` settings (app preferences, appearance, AI settings, saved profiles, agent memory notes, developer name, MCP config, Skills seed marker, auto-rebuild) are copied into `settings.sqlite3` and removed from `UserDefaults`; legacy `agent-memory.json` and `DeveloperLogo.png` are imported and the token file is imported without deleting it.
-- **What stays as files (0.35.2):** only user project data remains as files: project drafts `.iosproject` / autosave, saved app icons (`SavedIcons/`) and project backups (`Backups/`). Model-list cache, Skills, memory, logo, MCP configuration and tokens all live in `settings.sqlite3`; legacy JSON/PNG/SKILL files are imported and removed.
+- **What stays as files (0.37.0):** explicit `.iosproject` drafts saved by the user and project edit backups (`Backups/`) remain files; generated projects keep a materialized working folder on disk for XcodeGen/xcodebuild while their canonical project files, autosave, saved app icons, model-list cache, Skills, memory, logo, MCP configuration and tokens live in `settings.sqlite3`. Loading a project reads its files from SQLite.
 - **Security:** the settings database is chmod `0600` with a `0700` folder and written through SQLite (`journal_mode=DELETE`, `synchronous=NORMAL`). API keys live only in the protected database tokens table; UI shows only the last 4 characters. Command-line tests use throwaway temp paths (`IOSBA_SETTINGS_DB_PATH`, `IOSBA_SKILLS_DIR`, `IOSBA_MODEL_CACHE_PATH` overrides).
 - **New file:** `App/SettingsDatabase.swift`. Help has a new **Settings database (SQLite3)** topic; AI/App Settings captions and README are updated.
 
@@ -491,7 +502,7 @@ The built app is at `.build/Build/Products/Release/iOS Build Assistant.app`. You
 The script regenerates the project, builds an Apple Silicon (arm64) Release app (`ARCHS=arm64`, verified arm64-only with `lipo`), verifies the ad-hoc signature, stages the app with an Applications symlink and volume icon, and creates and verifies:
 
 ```text
-dist/iOS-Build-Assistant-0.36.0.dmg
+dist/iOS-Build-Assistant-0.37.0.dmg
 ```
 
 ### Build an Intel (x86_64) or universal version
@@ -571,7 +582,7 @@ The profile/model-cache/tier test is a standalone Swift executable with a mock H
 
 ```bash
 swiftc -swift-version 5 -O -lsqlite3 -o "$TMPDIR/profile_tests" \
-  Tests/quota_tests.swift App/AIProvider.swift App/SettingsDatabase.swift App/ModelCatalogCache.swift App/ModelCatalog.swift App/AIProfiles.swift App/SkillsStore.swift App/TierSwitch.swift App/AppPermissions.swift
+  Tests/quota_tests.swift App/AIProvider.swift App/SettingsDatabase.swift App/ModelCatalogCache.swift App/ModelCatalog.swift App/AIProfiles.swift App/SkillsStore.swift App/TierSwitch.swift App/AppPermissions.swift App/AppIconGenerator.swift App/ProjectFileStore.swift App/SavedIconStore.swift
 "$TMPDIR/profile_tests"
 ```
 
@@ -656,6 +667,8 @@ App/
   ScreenAwake.swift   IOKit no-display-sleep power assertion while an AI run is in progress
   TierSwitch.swift    free-tier exhaustion detection + valid tier switch options/tier labels
   AppPermissions.swift 34-type iOS SDK permission catalog, prompt + Swift source API detection, Info.plist usage descriptions, project inspection and agent guidance
+  ProjectFileStore.swift projects + project_files BLOB storage, save/update/delete/sync/materialize, scan and import
+  ProjectPickerSheet.swift database-backed Open Project picker with delete and Import from Disk
   TierSwitchSheet.swift dropdown sheet asking which tier to switch to when a free tier runs out
   LegacySettingsMigration.swift startup migration/removal of legacy setting files into SQLite
   ModelCatalog.swift  live provider model lists, auth/pagination, filters/defaults

@@ -58,6 +58,7 @@ extension Notification.Name {
     @State private var adaptMode = false
     @State private var adaptedProject: AdaptableProject?
     @State private var adaptLoading = false
+    @State private var showingAdaptPicker = false
     @State private var adaptError: String?
     @State private var adaptSuccess: String?
     @State private var adaptResultChanged: [String] = []
@@ -445,7 +446,7 @@ extension Notification.Name {
                     .appFont(.caption2)
                     .foregroundStyle(.secondary)
                     .lineLimit(1)
-                    .help("Your New Project fields and icon preview are saved automatically to Application Support/iOS Build Assistant/Autosave.iosproject so you can continue later.")
+                    .help("Your New Project fields and icon preview are saved automatically in the settings SQLite database (settings table, project.autosave.v1) so you can continue later.")
                 HStack(spacing: 8) {
                     Button { saveProjectDraft() } label: {
                         Label("Save", systemImage: "square.and.arrow.down")
@@ -1112,7 +1113,7 @@ extension Notification.Name {
                     Button("Open Project…") { chooseAdaptProject() }
                         .controlSize(.small)
                         .disabled(busy || adaptLoading)
-                        .help("Choose an .iosproject, .xcodeproj or .xcworkspace file of the app you want to adapt")
+                        .help("Open a project from the SQLite database (or import an existing project from disk once)")
                     if adaptLoading {
                         ProgressView().controlSize(.small)
                         Text("Reading project…").appFont(.caption).foregroundStyle(.secondary)
@@ -1154,7 +1155,7 @@ extension Notification.Name {
                             .lineLimit(1)
                             .truncationMode(.middle)
                     }
-                    .help("After Apply Changes this .iosproject file is overwritten automatically — the original prompt, all earlier adaptation prompts and the new settings are kept.")
+                    .help("After Apply Changes this .iosproject file is overwritten automatically and the project files are updated in settings.sqlite3 — the original prompt, all earlier adaptation prompts and the new settings are kept.")
                     Text("The existing app concept, screens and features are kept. The agent returns only new or changed complete files; overwritten files are backed up in Application Support/iOS Build Assistant/Backups first. The project file is updated automatically with the new prompts and settings.")
                         .appFont(.caption)
                         .foregroundStyle(.secondary)
@@ -1182,7 +1183,23 @@ extension Notification.Name {
                 }
             }
         }
-    }
+    
+        .sheet(isPresented: $showingAdaptPicker) {
+            ProjectPickerSheet(
+                title: "Open Project from Database",
+                subtitle: "Existing projects are loaded from settings.sqlite3, not from project files on disk",
+                onOpen: { stored in
+                    showingAdaptPicker = false
+                    loadAdaptProjectFromDatabase(id: stored.id)
+                },
+                onImport: {
+                    showingAdaptPicker = false
+                    importAdaptProjectFromDisk()
+                },
+                onClose: { showingAdaptPicker = false }
+            )
+        }
+}
 
     @ViewBuilder private func adaptCurrentIconView(size: CGFloat) -> some View {
         if let data = adaptedProject?.currentIconData, let image = NSImage(data: data) {
@@ -2646,16 +2663,63 @@ extension Notification.Name {
     // MARK: - Adapt existing project
 
     private func chooseAdaptProject() {
+        showingAdaptPicker = true
+    }
+
+    private func loadAdaptProjectFromDatabase(id: String) {
+        adaptLoading = true
+        adaptError = nil
+        adaptSuccess = nil
+        Task {
+            do {
+                let materialized = try await Task.detached(priority: .userInitiated) {
+                    try ProjectFileStore.materialize(projectID: id, log: { line in Task { @MainActor in appendAgentOutput(line) } })
+                }.value
+                adaptLoading = false
+                let target = materialized.xcodeProject ?? materialized.folder
+                loadAdaptProject(url: target)
+            } catch {
+                adaptLoading = false
+                adaptError = error.localizedDescription
+                appendAgentOutput("Could not load project from database: \(error.localizedDescription)")
+            }
+        }
+    }
+
+    private func importAdaptProjectFromDisk() {
         let panel = NSOpenPanel()
-        panel.message = "Select an existing project to adapt"
-        panel.prompt = "Load"
-        panel.allowedContentTypes = ["iosproject", "xcodeproj", "xcworkspace"].compactMap { .init(filenameExtension: $0) }
+        panel.message = "Import an existing project folder, .xcodeproj, .xcworkspace or .iosproject into settings.sqlite3"
+        panel.prompt = "Import"
         panel.canChooseFiles = true
-        panel.canChooseDirectories = false
+        panel.canChooseDirectories = true
         panel.allowsMultipleSelection = false
         panel.treatsFilePackagesAsDirectories = false
         if panel.runModal() == .OK, let url = panel.url {
-            loadAdaptProject(url: url)
+            adaptLoading = true
+            adaptError = nil
+            Task {
+                do {
+                    let sync = try await Task.detached(priority: .userInitiated) {
+                        try ProjectFileStore.importProject(from: url, log: { line in Task { @MainActor in appendAgentOutput(line) } })
+                    }.value
+                    appendAgentOutput("Imported \(sync.project.name) into settings.sqlite3: \(sync.inserted) new, \(sync.updated) updated, \(sync.unchanged) unchanged files.")
+                    adaptLoading = false
+                    loadAdaptProjectFromDatabase(id: sync.project.id)
+                } catch {
+                    adaptLoading = false
+                    adaptError = error.localizedDescription
+                }
+            }
+        }
+    }
+
+    private func syncAdaptedProjectToDatabase(folder: URL) {
+        do {
+            if let synced = try ProjectFileStore.syncProject(folder: folder) {
+                appendAgentOutput("Project database updated: \(synced.project.fileCount) files in settings.sqlite3 (\(synced.inserted) new, \(synced.updated) updated, \(synced.deleted) deleted).")
+            }
+        } catch {
+            appendAgentOutput("Warning: could not update the project in the database: \(error.localizedDescription)")
         }
     }
 
@@ -2730,9 +2794,10 @@ extension Notification.Name {
                 adaptedProject = loaded
                 adaptBaseDraft = baseDraft
                 adaptations = baseDraft.adaptations ?? []
-                appendAgentOutput("Loaded \(loaded.name) — \(loaded.swiftFiles.count) Swift files, \(loaded.iconURL == nil ? "no custom icon" : "custom app icon").")
+                appendAgentOutput("Loaded \(loaded.name) from the project database — \(loaded.swiftFiles.count) Swift files, \(loaded.iconURL == nil ? "no custom icon" : "custom app icon").")
                 appendAgentOutput("Source folder: \(loaded.sourceRoot.path)")
                 appendAgentOutput("Project file: \(loaded.projectFileURL.path) — \(fileExists ? "existing prompts and settings will be kept and overwritten automatically after each adaptation" : "will be created and saved automatically after each adaptation").")
+                syncAdaptedProjectToDatabase(folder: loaded.folder)
             } catch {
                 adaptLoading = false
                 adaptError = error.localizedDescription
@@ -2934,6 +2999,7 @@ extension Notification.Name {
             adaptBaseDraft = draft
             adaptations = draft.adaptations ?? []
             appendAgentOutput("Project file updated automatically: \(project.projectFileURL.path) — kept the original prompt and \(draft.adaptations?.count ?? 0) adaptation prompt\(draft.adaptations?.count == 1 ? "" : "s").")
+            syncAdaptedProjectToDatabase(folder: project.folder)
         } catch {
             adaptError = "Changes applied, but the project file could not be saved: \(error.localizedDescription)"
             appendAgentOutput("Project file save failed: \(error.localizedDescription)")
@@ -2980,6 +3046,7 @@ extension Notification.Name {
                 adaptResultChanged = result.restoredFiles + result.removedFiles.map { "removed \($0)" }
                 adaptSuccess = "Reverted last AI edit — restored \(result.restoredFiles.count) file\(result.restoredFiles.count == 1 ? "" : "s") and removed \(result.removedFiles.count) new file\(result.removedFiles.count == 1 ? "" : "s")."
                 NotificationCenter.default.post(name: .aiEditApplied, object: adapted.folder)
+                syncAdaptedProjectToDatabase(folder: adapted.folder)
             } catch {
                 busy = false
                 activity = nil
@@ -3032,6 +3099,11 @@ extension Notification.Name {
                         try ProjectCreator(log: { message in Task { @MainActor in appendAgentOutput(message) } })
                             .create(request, appIconPNG: iconPNG, permissions: permissions)
                     }.value
+                    if let synced = try? ProjectFileStore.saveProject(folder: created.folder, name: request.name, bundleID: request.bundleID, version: request.version) {
+                        appendAgentOutput("Saved \(synced.project.fileCount) project files to settings.sqlite3 (project \(synced.project.id), \(synced.inserted) new, \(synced.unchanged) unchanged).")
+                    } else {
+                        appendAgentOutput("Warning: project created on disk but could not be saved to the database.")
+                    }
                     finish(.success(created))
                 } catch {
                     if isStopError(error) || Task.isCancelled {
@@ -3091,6 +3163,11 @@ extension Notification.Name {
                 let created = try await Task.detached(priority: .userInitiated) {
                     try ProjectCreator().create(request, generatedFiles: files, appIconPNG: iconPNG, permissions: permissions)
                 }.value
+                if let synced = try? ProjectFileStore.saveProject(folder: created.folder, name: request.name, bundleID: request.bundleID, version: request.version) {
+                    appendAgentOutput("Saved \(synced.project.fileCount) project files to settings.sqlite3 (project \(synced.project.id), \(synced.inserted) new, \(synced.unchanged) unchanged).")
+                } else {
+                    appendAgentOutput("Warning: project created on disk but could not be saved to the database.")
+                }
                 AgentMemoryStore().add(appName: request.name, prompt: idea, files: files, provider: settings.provider.rawValue, model: settings.trimmedModel)
                 appendAgentOutput("XcodeGen created \(created.project.lastPathComponent) · scheme \(created.scheme).")
                 finish(.success(created))

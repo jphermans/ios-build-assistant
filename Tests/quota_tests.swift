@@ -1,4 +1,7 @@
 import Foundation
+import AppKit
+import CoreGraphics
+import ImageIO
 
 // Headless tests for the explicit provider/model profile setup:
 // - protected token file (isolated temp file for CLI tests)
@@ -325,6 +328,85 @@ func runTests() async {
     check(AIProviderKind.ollamaCloud.apiKeyURL?.absoluteString == "https://ollama.com/settings/keys", "Ollama Cloud key link points to its settings keys page")
     check(AIProviderKind.modelScope.apiKeyURL?.absoluteString == "https://modelscope.cn/my/myaccesstoken", "ModelScope key link points to its access-token page")
     check(linkedProviders.allSatisfy { ($0.apiKeyURL?.scheme ?? "") == "https" && ($0.apiKeyURL?.host ?? "").isEmpty == false }, "all provider key links are valid https URLs")
+
+    // MARK: Project files + saved icons in SQLite (save / update / delete)
+    SettingsDatabase.resetAll()
+    let projBase = fm.temporaryDirectory.appendingPathComponent("iosba-project-store-\(ProcessInfo.processInfo.processIdentifier)", isDirectory: true)
+    try? fm.removeItem(at: projBase)
+    let working = projBase.appendingPathComponent("Working/StoreApp", isDirectory: true)
+    try? fm.createDirectory(at: working.appendingPathComponent("StoreApp/App", isDirectory: true), withIntermediateDirectories: true)
+    try? fm.createDirectory(at: working.appendingPathComponent("StoreApp/Resources/Assets.xcassets/AppIcon.appiconset", isDirectory: true), withIntermediateDirectories: true)
+    let v1 = "import SwiftUI\nstruct ContentView: View { var body: some View { Text(\"v1\") } }\n"
+    try? v1.write(to: working.appendingPathComponent("StoreApp/App/ContentView.swift"), atomically: true, encoding: .utf8)
+    try? "name: StoreApp\n    settings:\n      base:\n        PRODUCT_BUNDLE_IDENTIFIER: com.example.StoreApp\n        MARKETING_VERSION: 0.1.0\n".write(to: working.appendingPathComponent("project.yml"), atomically: true, encoding: .utf8)
+    try? Data([0x89, 0x50, 0x4E, 0x47, 0x00, 0x01, 0x02]).write(to: working.appendingPathComponent("StoreApp/Resources/Assets.xcassets/AppIcon.appiconset/AppIcon-1024.png"))
+    try? "remove me".write(to: working.appendingPathComponent("StoreApp/OldFile.swift"), atomically: true, encoding: .utf8)
+    let savedProject = try! ProjectFileStore.saveProject(folder: working)
+    check(savedProject.project.name == "StoreApp" && savedProject.project.bundleID == "com.example.StoreApp" && savedProject.project.version == "0.1.0", "project metadata is parsed from project.yml and saved in SQLite")
+    check(savedProject.project.fileCount == 4 && savedProject.inserted == 4, "all project files are inserted as BLOBs in project_files")
+    check(ProjectFileStore.fileText(projectID: savedProject.project.id, path: "StoreApp/App/ContentView.swift") == v1, "project Swift file read back from SQLite matches the saved content")
+    check(ProjectFileStore.fileData(projectID: savedProject.project.id, path: "StoreApp/Resources/Assets.xcassets/AppIcon.appiconset/AppIcon-1024.png")?.count == 7, "project app icon PNG is stored as a BLOB in SQLite")
+    check(ProjectFileStore.projects().count == 1, "project library lists the saved project")
+    // Update: change one file, delete one, add one; sync updates/inserts/deletes rows.
+    let v2 = "import SwiftUI\nstruct ContentView: View { var body: some View { Text(\"v2\") } }\n"
+    try? v2.write(to: working.appendingPathComponent("StoreApp/App/ContentView.swift"), atomically: true, encoding: .utf8)
+    try? fm.removeItem(at: working.appendingPathComponent("StoreApp/OldFile.swift"))
+    try? fm.createDirectory(at: working.appendingPathComponent("StoreApp/Store"), withIntermediateDirectories: true)
+    try? "struct NewView: View { var body: some View { Text(\"new\") } }\n".write(to: working.appendingPathComponent("StoreApp/Store/NewView.swift"), atomically: true, encoding: .utf8)
+    let syncedProject = try! ProjectFileStore.syncProject(folder: working)!
+    check(syncedProject.updated == 1 && syncedProject.inserted == 1 && syncedProject.deleted == 1 && syncedProject.project.fileCount == 4, "sync updates changed files, inserts new files and deletes removed files in SQLite")
+    check(ProjectFileStore.fileText(projectID: savedProject.project.id, path: "StoreApp/App/ContentView.swift") == v2, "updated file content is reflected in SQLite")
+    check(ProjectFileStore.fileText(projectID: savedProject.project.id, path: "StoreApp/OldFile.swift") == nil, "deleted project file row is removed from SQLite")
+    check(ProjectFileStore.updateFile(projectID: savedProject.project.id, path: "StoreApp/App/ContentView.swift", data: Data("direct update".utf8)), "direct SQLite file update succeeds")
+    check(ProjectFileStore.fileText(projectID: savedProject.project.id, path: "StoreApp/App/ContentView.swift") == "direct update", "direct SQLite file update reads back")
+    check(ProjectFileStore.deleteFile(projectID: savedProject.project.id, path: "StoreApp/Store/NewView.swift") && ProjectFileStore.filePaths(projectID: savedProject.project.id).count == 3, "direct SQLite file delete removes only that file")
+    // Materialize from SQLite into a clean folder (loading a project from the DB).
+    let restored = projBase.appendingPathComponent("Restored/StoreApp", isDirectory: true)
+    let materialized = try! ProjectFileStore.materialize(projectID: savedProject.project.id, into: restored)
+    check(materialized.filesWritten == 3 && (try? String(contentsOf: restored.appendingPathComponent("StoreApp/App/ContentView.swift"), encoding: .utf8)) == "direct update", "materialize loads project files from SQLite into the working folder")
+    check((try? String(contentsOf: restored.appendingPathComponent("project.yml"), encoding: .utf8))?.contains("PRODUCT_BUNDLE_IDENTIFIER: com.example.StoreApp") == true, "materialize restores project.yml from SQLite")
+    check(!fm.fileExists(atPath: restored.appendingPathComponent("StoreApp/App/OldFile.swift").path), "materialize does not resurrect deleted files")
+    check(ProjectFileStore.deleteProject(id: savedProject.project.id) && ProjectFileStore.projects().isEmpty && SettingsDatabase.projectFileCount(projectID: savedProject.project.id) == 0, "deleteProject removes the project and all its file rows")
+    try? fm.removeItem(at: projBase)
+
+    // Saved app icons: SQLite BLOB save/update/delete + legacy folder migration.
+    func testPNG(_ red: CGFloat) -> Data {
+        let space = CGColorSpaceCreateDeviceRGB()
+        let ctx = CGContext(data: nil, width: 1024, height: 1024, bitsPerComponent: 8, bytesPerRow: 0, space: space, bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue)!
+        ctx.setFillColor(CGColor(red: red, green: 0.35, blue: 0.65, alpha: 1))
+        ctx.fill(CGRect(x: 0, y: 0, width: 1024, height: 1024))
+        let image = ctx.makeImage()!
+        let out = NSMutableData()
+        let dest = CGImageDestinationCreateWithData(out as CFMutableData, "public.png" as CFString, 1, nil)!
+        CGImageDestinationAddImage(dest, image, nil)
+        CGImageDestinationFinalize(dest)
+        return out as Data
+    }
+    SettingsDatabase.resetAll()
+    let iconLegacyDir = fm.temporaryDirectory.appendingPathComponent("iosba-saved-icons-legacy-\(ProcessInfo.processInfo.processIdentifier)", isDirectory: true)
+    try? fm.removeItem(at: iconLegacyDir)
+    let legacyIconID = "legacy-icon-1"
+    let legacyFolder = iconLegacyDir.appendingPathComponent(legacyIconID, isDirectory: true)
+    try? fm.createDirectory(at: legacyFolder, withIntermediateDirectories: true)
+    let legacyPNG = testPNG(0.2)
+    try? legacyPNG.write(to: legacyFolder.appendingPathComponent("AppIcon-1024.png"))
+    let legacyIcon = SavedIcon(id: legacyIconID, appName: "Legacy App", description: "Legacy icon", variation: 1, savedAt: Date(timeIntervalSince1970: 1_700_000_000))
+    let iconEncoder = JSONEncoder(); iconEncoder.dateEncodingStrategy = .millisecondsSince1970
+    try? iconEncoder.encode(legacyIcon).write(to: legacyFolder.appendingPathComponent("metadata.json"))
+    let iconStore = SavedIconStore(directory: iconLegacyDir)
+    let migratedIcons = iconStore.load()
+    check(migratedIcons.count == 1 && migratedIcons.first?.id == legacyIconID && SettingsDatabase.savedIconCount() == 1, "legacy SavedIcons folder is imported into the saved_icons SQLite table")
+    check(!fm.fileExists(atPath: iconLegacyDir.path), "legacy SavedIcons folder is removed after SQLite import")
+    check(iconStore.iconData(for: legacyIconID) == legacyPNG, "saved app icon PNG BLOB reads back from SQLite")
+    let addedIcon = try! iconStore.save(pngData: testPNG(0.7), appName: "New App", description: "Brand new", variation: 2)
+    check(SettingsDatabase.savedIconCount() == 2 && iconStore.load().first?.id == addedIcon.id, "saving a new app icon inserts a PNG BLOB row and lists it newest first")
+    let replacementPNG = testPNG(0.9)
+    let updatedIcon = try! iconStore.update(id: addedIcon.id, pngData: replacementPNG, appName: "Updated App", description: "Updated description", variation: 5)
+    check(updatedIcon.appName == "Updated App" && updatedIcon.variation == 5 && iconStore.iconData(for: addedIcon.id) == replacementPNG, "updating a saved icon replaces its PNG BLOB and metadata in SQLite")
+    try? iconStore.delete(id: addedIcon.id)
+    check(SettingsDatabase.savedIcon(id: addedIcon.id) == nil && SettingsDatabase.savedIconCount() == 1 && iconStore.load().count == 1, "deleting a saved icon removes only its SQLite row")
+    iconStore.deleteAll()
+    check(SettingsDatabase.savedIconCount() == 0, "deleteAll clears saved icons from SQLite")
 
     // MARK: cleanup
     AIProfileStore.reset()
