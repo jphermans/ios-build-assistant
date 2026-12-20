@@ -92,6 +92,7 @@ struct ProjectDraft: Codable, Equatable {
     var developerName: String?
     var developerLogoPNG: Data?
     var useDeveloperIdentityInAbout: Bool?
+    var selectedPermissions: [String]?
     var adaptations: [AdaptationSnapshot]?
 
     init(
@@ -119,6 +120,7 @@ struct ProjectDraft: Codable, Equatable {
         developerName: String? = nil,
         developerLogoPNG: Data? = nil,
         useDeveloperIdentityInAbout: Bool? = nil,
+        selectedPermissions: [String]? = nil,
         adaptations: [AdaptationSnapshot]? = nil
     ) {
         self.schemaVersion = Self.currentSchemaVersion
@@ -146,6 +148,7 @@ struct ProjectDraft: Codable, Equatable {
         self.developerName = developerName
         self.developerLogoPNG = developerLogoPNG
         self.useDeveloperIdentityInAbout = useDeveloperIdentityInAbout
+        self.selectedPermissions = selectedPermissions
         self.adaptations = adaptations
     }
 
@@ -175,6 +178,7 @@ struct ProjectDraft: Codable, Equatable {
         case developerName
         case developerLogoPNG
         case useDeveloperIdentityInAbout
+        case selectedPermissions
         case adaptations
     }
 
@@ -205,6 +209,7 @@ struct ProjectDraft: Codable, Equatable {
         try container.encodeIfPresent(developerName, forKey: .developerName)
         try container.encodeIfPresent(developerLogoPNG, forKey: .developerLogoPNG)
         try container.encodeIfPresent(useDeveloperIdentityInAbout, forKey: .useDeveloperIdentityInAbout)
+        try container.encodeIfPresent(selectedPermissions, forKey: .selectedPermissions)
         try container.encodeIfPresent(adaptations, forKey: .adaptations)
     }
 
@@ -381,6 +386,7 @@ extension ProjectDraft {
         developerName = try container.decodeIfPresent(String.self, forKey: .developerName)
         developerLogoPNG = try container.decodeIfPresent(Data.self, forKey: .developerLogoPNG)
         useDeveloperIdentityInAbout = try container.decodeIfPresent(Bool.self, forKey: .useDeveloperIdentityInAbout)
+        selectedPermissions = try container.decodeIfPresent([String].self, forKey: .selectedPermissions)
         adaptations = try container.decodeIfPresent([AdaptationSnapshot].self, forKey: .adaptations)
     }
 }

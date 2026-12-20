@@ -97,6 +97,7 @@ enum AIProviderKind: String, CaseIterable, Identifiable, Codable {
     case apinex = "APINex"
     case beatAPI = "BeatAPI"
     case blazeAPI = "BlazeAPI"
+    case codex = "Codex CLI (local)"
     case custom = "Custom (OpenAI-compatible)"
 
     var id: String { rawValue }
@@ -115,7 +116,7 @@ enum AIProviderKind: String, CaseIterable, Identifiable, Codable {
     /// Providers that work without an API key (keyless public tiers).
     var isKeylessProvider: Bool {
         switch self {
-        case .kilo, .ovhAI, .aiHorde:
+        case .kilo, .ovhAI, .aiHorde, .codex:
             return true
         default:
             return false
@@ -241,6 +242,7 @@ enum AIProviderKind: String, CaseIterable, Identifiable, Codable {
         case .apinex: return "https://api.apinex.bond/v1"
         case .beatAPI: return "https://api.beatapi.io/v1"
         case .blazeAPI: return "https://api.blazeapi.org/paid/v1"
+        case .codex: return "codex-cli://local"
         case .custom: return "http://localhost:11434/v1"
         }
     }
@@ -256,6 +258,7 @@ enum AIProviderKind: String, CaseIterable, Identifiable, Codable {
         case .nvidia, .mistral, .deepSeek, .together, .cerebras, .sambaNova, .fireworks, .nebius, .moonshot, .qwen,
              .zhipuAI, .cloudflareWorkersAI, .cohere, .huggingFace, .siliconFlow:
             return ""
+        case .codex: return ""
         case .custom: return ""
         default: return ""
         }
@@ -314,6 +317,7 @@ enum AIProviderKind: String, CaseIterable, Identifiable, Codable {
         case .cohere: return "Cohere API key"
         case .huggingFace: return "hf_…"
         case .siliconFlow: return "sk-…"
+        case .codex: return "Optional — uses Codex CLI login"
         case .custom: return "Optional for local servers"
         case .kilo, .ovhAI: return "Optional — keyless free tier"
         case .aiHorde: return "Optional — anonymous key used when empty"
@@ -414,6 +418,7 @@ enum AIProviderKind: String, CaseIterable, Identifiable, Codable {
         case .apinex: return URL(string: "https://apinex.bond/")
         case .beatAPI: return URL(string: "https://beatapi.io/")
         case .blazeAPI: return URL(string: "https://blazeapi.org/")
+        case .codex: return URL(string: "https://platform.openai.com/api-keys")
         case .custom: return nil
         }
     }
@@ -436,6 +441,7 @@ enum AIProviderKind: String, CaseIterable, Identifiable, Codable {
         case .cohere: return "Cohere compatibility API: /chat/completions and /models (trial tier free)."
         case .huggingFace: return "Hugging Face Inference OpenAI-compatible API: /chat/completions and /models (free inference tier when available)."
         case .siliconFlow: return "SiliconFlow OpenAI-compatible API: /chat/completions and /models ($0 open-weight free models)."
+        case .codex: return "Local Codex CLI backend — no base URL is used."
         case .custom: return "Any OpenAI-compatible /chat/completions endpoint; key is optional."
         default: return "OpenAI-compatible base URL, usually ending in /v1."
         }
@@ -453,6 +459,17 @@ struct AISettings: Codable, Equatable {
     var trimmedModel: String { model.trimmingCharacters(in: .whitespacesAndNewlines) }
 
     func validationError(token: String) -> String? {
+        if provider == .codex {
+            let status = CodexCLI.status()
+            guard status.installed else {
+                return "Codex CLI is not installed. Install it with `npm install -g @openai/codex` (or `brew install codex`) or choose another provider."
+            }
+            let savedKey = token.trimmingCharacters(in: .whitespacesAndNewlines)
+            if !status.ready && savedKey.isEmpty {
+                return "Codex CLI is installed but not signed in. Run `codex login` in Terminal, or enter an OpenAI API key below and press Save."
+            }
+            return nil
+        }
         if trimmedModel.isEmpty {
             return provider == .custom ? "Enter a model ID for your endpoint." : "Enter a model ID."
         }

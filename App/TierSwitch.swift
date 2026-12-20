@@ -5,9 +5,52 @@ import Foundation
 /// (those that still have an API token, plus paid tiers) and returns the one
 /// the user picks, or nil to stop.
 struct TierSwitchPrompt {
+    enum Kind {
+        case exhausted
+        case slowFreeTier
+    }
+
     let failedLabel: String
     let reason: String
     let options: [AIProfile]
+    let kind: Kind
+
+    init(failedLabel: String, reason: String, options: [AIProfile], kind: Kind = .exhausted) {
+        self.failedLabel = failedLabel
+        self.reason = reason
+        self.options = options
+        self.kind = kind
+    }
+
+    var title: String {
+        switch kind {
+        case .exhausted: return "Free tier ran out of tokens"
+        case .slowFreeTier: return "Free tier is taking too long"
+        }
+    }
+
+    var message: String {
+        switch kind {
+        case .exhausted:
+            return "This model could not continue because its free tokens are exhausted. Choose another valid tier to finish the iOS app. The dropdown lists only saved tiers that have a saved API token (or are keyless) and valid paid tiers."
+        case .slowFreeTier:
+            return "This free-tier model is still working on the adaptation. Switch to a paid tier to go faster and finish the task sooner. The dropdown lists only valid paid tiers with a saved API token."
+        }
+    }
+
+    var pickerLabel: String {
+        switch kind {
+        case .exhausted: return "Switch to tier"
+        case .slowFreeTier: return "Switch to paid tier"
+        }
+    }
+
+    var confirmTitle: String {
+        switch kind {
+        case .exhausted: return "Switch tier"
+        case .slowFreeTier: return "Switch to paid tier"
+        }
+    }
 }
 
 enum TierSwitchPolicy {
@@ -58,6 +101,32 @@ enum TierSwitchPolicy {
             if lhs.isFreeTierModel != rhs.isFreeTierModel { return !lhs.isFreeTierModel }
             return lhs.displayName.localizedCaseInsensitiveCompare(rhs.displayName) == .orderedAscending
         }
+    }
+
+    /// How long a free-tier adaptation may run before offering a switch to a
+    /// paid tier. 10 minutes by default; IOSBA_SLOW_FREE_TIER_SECONDS overrides
+    /// the value for automated tests.
+    static var slowFreeTierDelay: TimeInterval {
+        if let raw = ProcessInfo.processInfo.environment["IOSBA_SLOW_FREE_TIER_SECONDS"], let value = Double(raw), value > 0 {
+            return value
+        }
+        return 600
+    }
+
+    static func slowFreeTierDelayLabel(_ seconds: TimeInterval = slowFreeTierDelay) -> String {
+        if seconds >= 60 {
+            let minutes = seconds / 60
+            if minutes == minutes.rounded() { return "\(Int(minutes)) minute\(Int(minutes) == 1 ? "" : "s")" }
+            return String(format: "%.1f minutes", minutes)
+        }
+        return "\(Int(seconds)) second\(Int(seconds) == 1 ? "" : "s")"
+    }
+
+    /// Valid paid saved tiers with a token that the user can switch to when a
+    /// free-tier adaptation is taking too long. Excludes current/attempted and
+    /// free tiers; only paid profiles that pass validation (saved API token).
+    static func paidSwitchOptions(current: AISettings, attempted: Set<String>) -> [AIProfile] {
+        switchOptions(current: current, attempted: attempted).filter { !$0.isFreeTierModel }
     }
 
     static func tierLabel(for profile: AIProfile) -> String {

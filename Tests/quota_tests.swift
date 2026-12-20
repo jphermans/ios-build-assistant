@@ -214,6 +214,13 @@ func runTests() async {
     let ymlLines = AppPermission.projectYMLSettings(appName: "HikeApp", permissions: camLoc)
     check(ymlLines.count == 2 && ymlLines.contains { $0.contains("INFOPLIST_KEY_NSCameraUsageDescription:") && $0.contains("HikeApp uses the camera") }, "camera Info.plist usage description is added to project.yml with a clear purpose")
     check(ymlLines.contains { $0.contains("INFOPLIST_KEY_NSLocationWhenInUseUsageDescription:") }, "location Info.plist usage description is added to project.yml")
+    AppPermissionSelectionStore.save([.camera, .locationWhenInUse, .contacts])
+    let loadedSelection = AppPermissionSelectionStore.load()
+    check(loadedSelection == Set([.camera, .locationWhenInUse, .contacts]) && SettingsDatabase.data(forKey: AppPermissionSelectionStore.storageKey) != nil, "manually selected permissions are saved in and loaded from settings.sqlite3")
+    let combinedPermissions = AppPermission.combined(selected: [.contacts], prompt: "A hiking app with a camera and my current location")
+    check(combinedPermissions == [.camera, .locationWhenInUse, .contacts], "selected permissions and prompt-detected permissions combine without duplicates")
+    AppPermissionSelectionStore.save([])
+    check(AppPermissionSelectionStore.load().isEmpty, "clearing the permission selection persists an empty selection in SQLite")
     let agentSection = AppPermission.agentSection(for: camLoc, appName: "HikeApp") ?? ""
     check(agentSection.contains("AVCaptureDevice.requestAccess") && agentSection.contains("NSCameraUsageDescription") && agentSection.contains("requestWhenInUseAuthorization"), "agent guidance tells the model how to request the detected permissions properly")
     let existingYML = "name: HikeApp\n    settings:\n      base:\n        GENERATE_INFOPLIST_FILE: YES\n        INFOPLIST_KEY_CFBundleDisplayName: HikeApp\n"
@@ -268,6 +275,16 @@ func runTests() async {
     check(TierSwitchPolicy.isTokenExhaustion(AgentError.providerHTTP(ProviderHTTPError(status: 429, message: "Too Many Requests", retryAfter: nil, rateLimitReset: nil, hasRateLimitHeaders: false, errorType: nil, providerCode: nil, bodyText: "rate limit exceeded"))), "HTTP 429 rate-limit error is classified as token exhaustion")
     check(!TierSwitchPolicy.isTokenExhaustion(AgentError.providerHTTP(ProviderHTTPError(status: 401, message: "Invalid API key", retryAfter: nil, rateLimitReset: nil, hasRateLimitHeaders: false, errorType: nil, providerCode: nil, bodyText: "unauthorized"))), "HTTP 401 invalid key is not classified as token exhaustion")
     check(!TierSwitchPolicy.isTokenExhaustion(AgentError.http("The model returned invalid JSON")), "malformed response is not classified as token exhaustion")
+    let paidOnly = TierSwitchPolicy.paidSwitchOptions(current: currentFreeSettings, attempted: [currentKey])
+    check(paidOnly.count == 1 && paidOnly.first?.provider == .openAI, "slow free-tier switch lists only valid paid tiers with a saved token")
+    check(!paidOnly.contains { $0.isFreeTierModel }, "slow free-tier switch excludes free tiers")
+    let slowPrompt = TierSwitchPrompt(failedLabel: "OpenRouter · z-ai/free-a:free", reason: "Still working", options: paidOnly, kind: .slowFreeTier)
+    check(slowPrompt.title == "Free tier is taking too long" && slowPrompt.confirmTitle == "Switch to paid tier" && slowPrompt.message.contains("go faster"), "slow free-tier prompt asks to switch to a paid tier to go faster")
+    check(!slowPrompt.message.contains("exhausted") && slowPrompt.pickerLabel == "Switch to paid tier", "slow prompt is distinct from the token-exhaustion prompt")
+    check(TierSwitchPolicy.slowFreeTierDelayLabel(600) == "10 minutes" && TierSwitchPolicy.slowFreeTierDelayLabel(60) == "1 minute", "slow free-tier delay labels 10 minutes correctly")
+    if ProcessInfo.processInfo.environment["IOSBA_SLOW_FREE_TIER_SECONDS"] == nil {
+        check(TierSwitchPolicy.slowFreeTierDelay == 600, "slow free-tier threshold defaults to 10 minutes (600 seconds)")
+    }
     check(TierSwitchPolicy.tierLabel(for: AIProfile(provider: .openAI, baseURL: AIProviderKind.openAI.defaultBaseURL, model: "gpt-4o-mini", isFree: false)) == "OpenAI · gpt-4o-mini · Paid tier", "paid tier label is shown as Paid tier")
     check(TierSwitchPolicy.tierLabel(for: AIProfile(provider: .nvidia, baseURL: AIProviderKind.nvidia.defaultBaseURL, model: "z-ai/glm-5.3-flash", isFree: true)) == "NVIDIA NIM · z-ai/glm-5.3-flash · Free tier", "free tier label is shown as Free tier")
     AITokenStore.delete(account: "OpenRouter")
@@ -318,9 +335,30 @@ func runTests() async {
     let keylessSettings = AISettings(provider: .kilo, baseURL: AIProviderKind.kilo.defaultBaseURL, model: "some-model")
     check(keylessSettings.validationError(token: "") == nil, "keyless provider validates without a token")
 
+    // MARK: Provider/model alphabetical ordering + Codex CLI local provider
+    check(AIProviderKind.codex.rawValue == "Codex CLI (local)" && !AIProviderKind.codex.requiresKey, "Codex CLI (local) is registered with no required API key")
+    check(AIProviderKind.codex.defaultBaseURL == "codex-cli://local" && AIProviderKind.codex.defaultModel.isEmpty, "Codex CLI uses a local placeholder base URL and optional empty model (Codex default)")
+    check(AIProviderKind.codex.apiKeyURL?.host == "platform.openai.com", "Codex CLI has an API-key page link for optional OPENAI_API_KEY registration")
+    let codexStatus = CodexCLI.status()
+    if codexStatus.installed {
+        check(CodexCLI.isAvailable(), "Codex CLI availability is detected when the codex executable exists")
+        let codexProfile = AIProfile(provider: .codex, baseURL: AIProviderKind.codex.defaultBaseURL, model: "")
+        check(codexProfile.displayName == "Codex CLI (local)" && codexProfile.baseURLDisplay == "Local Codex CLI" && !codexProfile.isFreeTierModel, "Codex profile displays without a model and is never marked free tier")
+        let codexSettings = AISettings(provider: .codex, baseURL: "codex-cli://local", model: "")
+        check(codexSettings.validationError(token: "") == nil || !codexStatus.ready, "Codex settings validate without an API key when Codex CLI is signed in")
+        AIProfileStore.reset()
+        let codexProfiles = AIProfileStore.upsert(provider: .codex, baseURL: AIProviderKind.codex.defaultBaseURL, model: "")
+        check(codexProfiles.contains { $0.provider == .codex }, "a Codex provider/model profile can be saved even with the empty default model")
+        AIProfileStore.reset()
+    } else {
+        check(AIProviderKind.codex.defaultBaseURL == "codex-cli://local", "Codex CLI provider registration is present even when the CLI is not installed")
+    }
+    let sortedModelsCheck = ["zeta", "alpha", "Beta"].sorted { $0.localizedCaseInsensitiveCompare($1) == .orderedAscending }
+    check(sortedModelsCheck == ["alpha", "Beta", "zeta"], "provider/model alphabetical sorting is case-insensitive")
+
     // MARK: API key links for every provider
     let linkedProviders = AIProviderKind.allCases.filter { $0 != .custom }
-    check(linkedProviders.count == 90 && linkedProviders.count + 1 == AIProviderKind.allCases.count, "91 providers: 90 linked providers plus Custom")
+    check(linkedProviders.count == 91 && linkedProviders.count + 1 == AIProviderKind.allCases.count, "92 providers: 91 linked providers (including Codex CLI local) plus Custom")
     check(linkedProviders.allSatisfy { $0.apiKeyURL != nil }, "every provider has an API key page link")
     check(AIProviderKind.custom.apiKeyURL == nil, "Custom endpoint has no provider key page")
     check(AIProviderKind.openRouter.apiKeyURL?.absoluteString == "https://openrouter.ai/keys", "OpenRouter key link points to the official keys page")

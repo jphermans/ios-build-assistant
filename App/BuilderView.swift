@@ -498,7 +498,7 @@ import AppKit
                                     warnFreeTierHasNoToken(profile)
                                 }
                             })) {
-                                ForEach(fixProfiles) { profile in
+                                ForEach(fixProfiles.sorted { $0.displayName.localizedCaseInsensitiveCompare($1.displayName) == .orderedAscending }) { profile in
                                     Text(profile.displayName + (profile.isFreeTierModel ? " · FREE" : "") + (profile.hasKey ? "" : " · no token")).tag(Optional(profile.id))
                                 }
                             }
@@ -800,17 +800,17 @@ import AppKit
     @MainActor private func requestTierSwitch(_ prompt: TierSwitchPrompt) async -> AIProfile? {
         let alert = NSAlert()
         alert.alertStyle = .warning
-        alert.messageText = "Free tier ran out of tokens"
-        alert.informativeText = "\(prompt.failedLabel) ran out of tokens.\n\(prompt.reason)\n\nChoose another valid tier to finish fixing the app. The dropdown lists saved tiers with a saved API token (or keyless) and valid paid tiers."
+        alert.messageText = prompt.title
+        alert.informativeText = "\(prompt.failedLabel)\n\(prompt.reason)\n\n\(prompt.message)"
         let popup = NSPopUpButton(frame: NSRect(x: 0, y: 0, width: 420, height: 26), pullsDown: false)
         for option in prompt.options {
             popup.addItem(withTitle: TierSwitchPolicy.tierLabel(for: option))
         }
         alert.accessoryView = popup
-        alert.addButton(withTitle: "Switch tier")
+        alert.addButton(withTitle: prompt.confirmTitle)
         alert.addButton(withTitle: "Cancel")
         guard alert.runModal() == .alertFirstButtonReturn, !prompt.options.isEmpty else {
-            appendFixOutput("Free tier ran out of tokens — tier switch cancelled.")
+            appendFixOutput("\(prompt.title) — tier switch cancelled.")
             return nil
         }
         let index = max(0, min(popup.indexOfSelectedItem, prompt.options.count - 1))

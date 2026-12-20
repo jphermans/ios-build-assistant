@@ -18,7 +18,7 @@ struct ProviderKeysView: View {
     @State private var savedAlertMessage = ""
 
     private var allProviders: [AIProviderKind] {
-        AIProviderKind.allCases
+        AIProviderKind.allCases.sorted { $0.rawValue.localizedCaseInsensitiveCompare($1.rawValue) == .orderedAscending }
     }
 
     private var filteredProviders: [AIProviderKind] {
@@ -28,13 +28,7 @@ struct ProviderKeysView: View {
                 || kind.defaultBaseURL.lowercased().contains(query)
         }
         return base.sorted { lhs, rhs in
-            let lHas = AITokenStore.hasToken(account: lhs.rawValue)
-            let rHas = AITokenStore.hasToken(account: rhs.rawValue)
-            if lHas != rHas { return lHas && !rHas }
-            if lhs.supportsFreeTierFallback != rhs.supportsFreeTierFallback {
-                return lhs.supportsFreeTierFallback && !rhs.supportsFreeTierFallback
-            }
-            return lhs.rawValue.localizedCaseInsensitiveCompare(rhs.rawValue) == .orderedAscending
+            lhs.rawValue.localizedCaseInsensitiveCompare(rhs.rawValue) == .orderedAscending
         }
     }
 

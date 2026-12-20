@@ -93,6 +93,48 @@ enum CodingAgent {
         return AgentClient.isCancellationError(error)
     }
 
+    private final class CompletionRaceBox: @unchecked Sendable {
+        let lock = NSLock()
+        var finished = false
+    }
+
+    /// Starts the request as an unstructured task and races it against an
+    /// optional timeout. Returns whether the timeout fired first; the request
+    /// task keeps running if the timeout wins so the caller can offer a tier
+    /// switch or continue waiting for it.
+    private static func startRequest(_ client: AgentClient, messages: [AgentMessage], settings: AISettings, token: String, timeout: TimeInterval?) async -> (task: Task<String, Error>, timedOut: Bool) {
+        let task = Task { try await client.complete(messages: messages, settings: settings, token: token) }
+        guard let timeout, timeout > 0 else { return (task, false) }
+        let box = CompletionRaceBox()
+        let timedOut = await withCheckedContinuation { (continuation: CheckedContinuation<Bool, Never>) in
+            Task {
+                _ = await task.result
+                box.lock.lock()
+                let resume = !box.finished
+                if resume { box.finished = true }
+                box.lock.unlock()
+                if resume { continuation.resume(returning: false) }
+            }
+            Task {
+                try? await Task.sleep(nanoseconds: UInt64(timeout * 1_000_000_000))
+                box.lock.lock()
+                let resume = !box.finished
+                if resume { box.finished = true }
+                box.lock.unlock()
+                if resume { continuation.resume(returning: true) }
+            }
+        }
+        return (task, timedOut)
+    }
+
+    private static func awaitRequest(_ task: Task<String, Error>) async throws -> String {
+        try await withTaskCancellationHandler {
+            try await task.value
+        } onCancel: {
+            task.cancel()
+        }
+    }
+
     static func generate(
         request: NewProjectRequest,
         prompt: String,
@@ -106,6 +148,7 @@ enum CodingAgent {
         adaptContext: ProjectAdaptContext? = nil,
         repairContext: ProjectRepairContext? = nil,
         tierSwitchPrompt: (@MainActor (TierSwitchPrompt) async -> AIProfile?)? = nil,
+        selectedPermissions: [AppPermission] = [],
         onOutput: (@MainActor (String) -> Void)? = nil
     ) async throws -> [AgentFile] {
         ScreenAwake.begin(reason: "iOS Build Assistant is creating or editing an iOS app")
@@ -157,7 +200,7 @@ enum CodingAgent {
         var adaptAppName = appName
         var adaptSourceText = ""
         if let adaptContext {
-            var system = adaptSystemPrompt(for: request, context: adaptContext, mcpContext: mcpContext, skills: activeSkills, memoryNotes: memoryNotes, projectMemory: projectMemory, repair: repairContext, userPrompt: effectivePrompt)
+            var system = adaptSystemPrompt(for: request, context: adaptContext, mcpContext: mcpContext, skills: activeSkills, memoryNotes: memoryNotes, projectMemory: projectMemory, repair: repairContext, userPrompt: effectivePrompt, selectedPermissions: selectedPermissions)
             if !referenceSection.isEmpty { system += referenceSection }
             systemMessage = AgentMessage(role: .system, content: system)
             adaptAppName = adaptContext.appName
@@ -197,7 +240,7 @@ enum CodingAgent {
                 userMessage = AgentMessage(role: .user, content: "Existing app source files (relative to the app source root):\n\(adaptSourceText)\n\nChange request for the existing \(adaptContext.appName) app:\n\(effectivePrompt)")
             }
         } else {
-            var system = systemPrompt(for: request, mcpContext: mcpContext, skills: activeSkills, memoryNotes: memoryNotes, projectMemory: projectMemory, userPrompt: effectivePrompt)
+            var system = systemPrompt(for: request, mcpContext: mcpContext, skills: activeSkills, memoryNotes: memoryNotes, projectMemory: projectMemory, userPrompt: effectivePrompt, selectedPermissions: selectedPermissions)
             if !referenceSection.isEmpty { system += referenceSection }
             systemMessage = AgentMessage(role: .system, content: system)
             userMessage = AgentMessage(role: .user, content: "App idea:\n\(effectivePrompt)")
@@ -210,6 +253,7 @@ enum CodingAgent {
         var activeToken = token
         var attemptedTiers: Set<String> = [TierSwitchPolicy.profile(for: settings).key]
         var needFileRounds = 0
+        var slowFreeTierPrompted = false
         for turn in 0..<2 {
             try Task.checkCancellation()
             if turn > 0 {
@@ -220,7 +264,60 @@ enum CodingAgent {
             while rawResult == nil {
                 try Task.checkCancellation()
                 do {
-                    rawResult = try await client.complete(messages: messages, settings: activeSettings, token: activeToken)
+                    let activeBefore = TierSwitchPolicy.profile(for: activeSettings)
+                    let slowEligible = adaptContext != nil && activeBefore.isFreeTierModel && !slowFreeTierPrompted
+                    if activeSettings.provider == .codex {
+                        let transcript = messages.map { message in
+                            "[\(message.role.rawValue.uppercased())]\n\(message.content)"
+                        }.joined(separator: "\n\n")
+                        await onOutput?("Using Codex CLI (local) — codex exec --sandbox read-only in a temporary folder; model: \(activeSettings.trimmedModel.isEmpty ? "Codex default" : activeSettings.trimmedModel)…")
+                        rawResult = try await CodexCLI.complete(
+                            prompt: transcript,
+                            model: activeSettings.trimmedModel,
+                            apiKey: activeToken,
+                            onLine: { line in
+                                guard let onOutput else { return }
+                                Task { @MainActor in onOutput("codex: \(line)") }
+                            }
+                        )
+                    } else if slowEligible {
+                        let delay = TierSwitchPolicy.slowFreeTierDelay
+                        let startedRequest = await startRequest(client, messages: messages, settings: activeSettings, token: activeToken, timeout: delay)
+                        if startedRequest.timedOut {
+                            slowFreeTierPrompted = true
+                            let delayLabel = TierSwitchPolicy.slowFreeTierDelayLabel(delay)
+                            let paidOptions = TierSwitchPolicy.paidSwitchOptions(current: activeSettings, attempted: attemptedTiers)
+                            if let tierSwitchPrompt, !paidOptions.isEmpty {
+                                await onOutput?("Free tier \(activeBefore.displayName) is still working after \(delayLabel) — asking whether to switch to a paid tier to go faster…")
+                                let prompt = TierSwitchPrompt(
+                                    failedLabel: activeBefore.displayName,
+                                    reason: "The free-tier request has been running for \(delayLabel) without finishing. A paid tier is usually much faster.",
+                                    options: paidOptions,
+                                    kind: .slowFreeTier
+                                )
+                                if let chosen = await tierSwitchPrompt(prompt) {
+                                    startedRequest.task.cancel()
+                                    attemptedTiers.insert(activeBefore.key)
+                                    activeSettings = chosen.settings
+                                    activeToken = chosen.token
+                                    attemptedTiers.insert(chosen.key)
+                                    await onOutput?("Switching from \(activeBefore.displayName) to \(TierSwitchPolicy.tierLabel(for: chosen)) to go faster…")
+                                    continue
+                                } else {
+                                    await onOutput?("Keeping the free-tier request running — continuing to wait.")
+                                }
+                            } else if paidOptions.isEmpty {
+                                await onOutput?("Free tier \(activeBefore.displayName) has been running for \(delayLabel), but no valid paid tier with a saved API token is set up to switch to.")
+                            }
+                        }
+                        if Task.isCancelled {
+                            startedRequest.task.cancel()
+                            throw CancellationError()
+                        }
+                        rawResult = try await awaitRequest(startedRequest.task)
+                    } else {
+                        rawResult = try await client.complete(messages: messages, settings: activeSettings, token: activeToken)
+                    }
                 } catch {
                     if isCancellation(error) {
                         await onOutput?("Stopped by user — cancelling the in-flight request.")
@@ -933,7 +1030,7 @@ enum CodingAgent {
         """
     }
 
-    private static func adaptSystemPrompt(for request: NewProjectRequest, context: ProjectAdaptContext, mcpContext: String = "", skills: [AgentSkill] = [], memoryNotes: String = "", projectMemory: [AgentMemoryEntry] = [], repair: ProjectRepairContext? = nil, userPrompt: String = "") -> String {
+    private static func adaptSystemPrompt(for request: NewProjectRequest, context: ProjectAdaptContext, mcpContext: String = "", skills: [AgentSkill] = [], memoryNotes: String = "", projectMemory: [AgentMemoryEntry] = [], repair: ProjectRepairContext? = nil, userPrompt: String = "", selectedPermissions: [AppPermission] = []) -> String {
         let base = """
         You are an expert SwiftUI engineer adapting an EXISTING iOS 18 app in place. The app already works and the user wants to add or change something without starting over. Preserve the original concept, visual identity, screens, data and behaviour; make the smallest coherent set of changes that satisfies the request.
 
@@ -969,7 +1066,8 @@ enum CodingAgent {
         - Keep modern iOS 18 SwiftUI and adaptive iPhone/iPad/iPhone Duo layout rules: no fixed screen sizes, UIScreen.main.bounds or hard-coded geometry; use @Observable, NavigationStack, size classes/geometry, safe areas and state that survives resizing/folding/rotation. Avoid deprecated ObservableObject/NavigationView and unavailable APIs.
         """
         var combined = base
-        if let permissionSection = AppPermission.agentSection(for: AppPermission.detect(in: userPrompt), appName: context.appName) {
+        let permissions = AppPermission.allCases.filter { selectedPermissions.contains($0) || AppPermission.detect(in: userPrompt).contains($0) }
+        if let permissionSection = AppPermission.agentSection(for: permissions, appName: context.appName) {
             combined += permissionSection
         }
         if let repair {
@@ -999,7 +1097,7 @@ enum CodingAgent {
         """
     }
 
-    private static func systemPrompt(for request: NewProjectRequest, mcpContext: String = "", skills: [AgentSkill] = [], memoryNotes: String = "", projectMemory: [AgentMemoryEntry] = [], userPrompt: String = "") -> String {
+    private static func systemPrompt(for request: NewProjectRequest, mcpContext: String = "", skills: [AgentSkill] = [], memoryNotes: String = "", projectMemory: [AgentMemoryEntry] = [], userPrompt: String = "", selectedPermissions: [AppPermission] = []) -> String {
         let base = """
         You are an expert SwiftUI engineer building a complete, modern iOS 18 app. Return only source files for the app; the app shell and Xcode project are supplied separately.
 
@@ -1055,7 +1153,8 @@ enum CodingAgent {
         - Make the UI polished and genuinely useful: clear hierarchy, generous spacing, system colours/materials, rounded cards, accessible labels and sensible state.
         """
         var combined = base
-        if let permissionSection = AppPermission.agentSection(for: AppPermission.detect(in: userPrompt), appName: request.name) {
+        let permissions = AppPermission.allCases.filter { selectedPermissions.contains($0) || AppPermission.detect(in: userPrompt).contains($0) }
+        if let permissionSection = AppPermission.agentSection(for: permissions, appName: request.name) {
             combined += permissionSection
         }
         let skillSection = SkillsStore.promptSection(for: skills)

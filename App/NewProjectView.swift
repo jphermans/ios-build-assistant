@@ -59,6 +59,8 @@ extension Notification.Name {
     @State private var adaptedProject: AdaptableProject?
     @State private var adaptLoading = false
     @State private var showingAdaptPicker = false
+    @State private var selectedPermissions: Set<AppPermission> = []
+    @State private var permissionsLoaded = false
     @State private var adaptError: String?
     @State private var adaptSuccess: String?
     @State private var adaptResultChanged: [String] = []
@@ -98,6 +100,8 @@ extension Notification.Name {
     }
 
     private var trimmedPrompt: String { prompt.trimmingCharacters(in: .whitespacesAndNewlines) }
+    private var autoDetectedPermissions: [AppPermission] { AppPermission.detect(in: trimmedPrompt) }
+    private var effectivePermissions: [AppPermission] { AppPermission.combined(selected: selectedPermissions, prompt: trimmedPrompt) }
     private var trimmedIconDescription: String { iconDescription.trimmingCharacters(in: .whitespacesAndNewlines) }
     private var developerIdentityAvailable: Bool {
         !developerIdentityName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || developerIdentityHasLogo
@@ -344,6 +348,8 @@ extension Notification.Name {
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background(canvas)
         .task {
+            selectedPermissions = AppPermissionSelectionStore.load()
+            permissionsLoaded = true
             refreshTools()
             refreshAI()
             refreshSkills()
@@ -393,10 +399,6 @@ extension Notification.Name {
         .onChange(of: busy) { _, working in
             if working && usingAI { agentOutputExpanded = true }
         }
-        .onReceive(NotificationCenter.default.publisher(for: .developerIdentityChanged)) { _ in
-            refreshDeveloperIdentity()
-            if autosaveReady && !adaptMode { scheduleAutosave(currentDraft) }
-        }
         .onChange(of: name) {
             errorMessage = nil
             // An accepted icon is saved for later use and is intentionally kept
@@ -409,6 +411,9 @@ extension Notification.Name {
         .onChange(of: devices) { errorMessage = nil }
         .onChange(of: destination) { errorMessage = nil }
         .onChange(of: prompt) { errorMessage = nil }
+        .onChange(of: selectedPermissions) { _, newValue in
+            handlePermissionsChanged(newValue)
+        }
         .onChange(of: currentDraft) { _, draft in
             guard !adaptMode else { return }
             scheduleAutosave(draft)
@@ -665,6 +670,7 @@ extension Notification.Name {
                 .overlay(RoundedRectangle(cornerRadius: 8, style: .continuous).strokeBorder(.primary.opacity(0.10)))
 
                 promptProfilePickerRow
+                PermissionPickerView(selected: $selectedPermissions, autoDetected: autoDetectedPermissions)
                 HStack(alignment: .top, spacing: 7) {
                     Image(systemName: aiReady ? "checkmark.circle.fill" : "exclamationmark.triangle.fill")
                         .foregroundStyle(aiReady ? Color.green : Color.orange)
@@ -821,7 +827,7 @@ extension Notification.Name {
                     .foregroundStyle(.orange)
             } else {
                 Picker("Provider & model for this prompt", selection: profileSelectionBinding) {
-                    ForEach(profiles) { profile in
+                    ForEach(profiles.sorted { $0.displayName.localizedCaseInsensitiveCompare($1.displayName) == .orderedAscending }) { profile in
                         Text(profile.displayName + (profile.isFreeTierModel ? " · FREE" : "") + (profile.hasKey ? "" : " · no token")).tag(Optional(profile.id))
                     }
                 }
@@ -2488,6 +2494,7 @@ extension Notification.Name {
         } else {
             choice = nil
         }
+        let permissionValues: [String]? = selectedPermissions.isEmpty ? nil : selectedPermissions.map(\.rawValue).sorted()
         return ProjectDraft(
             name: name,
             organization: organization,
@@ -2512,6 +2519,7 @@ extension Notification.Name {
             developerName: DeveloperIdentityStore().loadName(),
             developerLogoPNG: DeveloperIdentityStore().loadLogoPNG() ?? Data(),
             useDeveloperIdentityInAbout: useDeveloperIdentityInAbout ? true : nil,
+            selectedPermissions: permissionValues,
             adaptations: adaptations.isEmpty ? nil : adaptations
         )
     }
@@ -2569,6 +2577,10 @@ extension Notification.Name {
         prompt = draft.prompt
         iconDescription = draft.iconDescription
         generateIcon = draft.generateIcon
+        if let raw = draft.selectedPermissions {
+            selectedPermissions = Set(raw.compactMap { AppPermission(rawValue: $0) })
+            AppPermissionSelectionStore.save(selectedPermissions)
+        }
         adaptations = draft.adaptations ?? []
         restoreDraftEnvironment(draft)
         clearIconPreview()
@@ -2713,6 +2725,19 @@ extension Notification.Name {
         }
     }
 
+    private func autosaveDraftForCurrentChange() {
+        guard autosaveReady, !adaptMode else { return }
+        scheduleAutosave(currentDraft)
+    }
+
+    private func handlePermissionsChanged(_ value: Set<AppPermission>) {
+        guard permissionsLoaded else { return }
+        AppPermissionSelectionStore.save(value)
+        if autosaveReady && !adaptMode {
+            scheduleAutosave(currentDraft)
+        }
+    }
+
     private func syncAdaptedProjectToDatabase(folder: URL) {
         do {
             if let synced = try ProjectFileStore.syncProject(folder: folder) {
@@ -2830,11 +2855,12 @@ extension Notification.Name {
             agentStartedAt = Date()
             activity = "Replacing the app icon of \(adapted.name)…"
             appendAgentOutput("Starting app icon replacement for \(adapted.name)…")
+            let iconPermissions = effectivePermissions
             agentTask = Task {
                 do {
                     let result = try await Task.detached(priority: .userInitiated) {
                         try ProjectAdapter(project: adapted, log: { line in Task { @MainActor in appendAgentOutput(line) } })
-                            .apply(files: [], appIconPNG: iconPNG, versionBump: .minor)
+                            .apply(files: [], appIconPNG: iconPNG, versionBump: .minor, permissions: iconPermissions)
                     }.value
                     try Task.checkCancellation()
                     finishAdapt(result, project: adapted, iconOnly: true, appliedPrompt: "", appliedIconPNG: iconPNG, appliedIconDescription: trimmedIconDescription, appliedIconVariation: iconPreviewVariation, provider: aiSettings.provider.rawValue, model: aiSettings.trimmedModel)
@@ -2864,6 +2890,10 @@ extension Notification.Name {
         let key = aiKey
         let idea = trimmedPrompt
         let active = activeSkills
+        let adaptPermissions = effectivePermissions
+        if !adaptPermissions.isEmpty {
+            appendAgentOutput("Permissions selected/detected: \(adaptPermissions.map(\.displayName).joined(separator: ", "))")
+        }
         let request = NewProjectRequest(
             name: adapted.name,
             organization: adapted.organization,
@@ -2902,6 +2932,7 @@ extension Notification.Name {
                     tierSwitchPrompt: { prompt in
                         await requestTierSwitch(prompt)
                     },
+                    selectedPermissions: adaptPermissions,
                     onOutput: { line in
                         appendAgentOutput(line)
                     }
@@ -2910,7 +2941,7 @@ extension Notification.Name {
                 activity = "Applying \(files.count) file change\(files.count == 1 ? "" : "s") to \(adapted.name)…"
                 let result = try await Task.detached(priority: .userInitiated) {
                     try ProjectAdapter(project: adapted, log: { line in Task { @MainActor in appendAgentOutput(line) } })
-                        .apply(files: files, appIconPNG: iconPNG, versionBump: versionBump, permissions: AppPermission.detect(in: idea))
+                        .apply(files: files, appIconPNG: iconPNG, versionBump: versionBump, permissions: adaptPermissions)
                 }.value
                 AgentMemoryStore().add(appName: adapted.name, prompt: idea, files: files, provider: settings.provider.rawValue, model: settings.trimmedModel)
                 finishAdapt(result, project: adapted, iconOnly: false, appliedPrompt: idea, appliedIconPNG: iconPNG, appliedIconDescription: iconPNG != nil ? trimmedIconDescription : "", appliedIconVariation: iconPreviewVariation, provider: settings.provider.rawValue, model: settings.trimmedModel)
@@ -3081,7 +3112,7 @@ extension Notification.Name {
         let iconPNG = approvedIconPNG
         let active = activeSkills
         let idea = generationPrompt
-        let permissions = AppPermission.detect(in: idea)
+        let permissions = effectivePermissions
         if idea.isEmpty {
             busy = true
             activity = iconPNG != nil ? "Creating project with the accepted app icon…" : "Creating project…"
@@ -3153,6 +3184,7 @@ extension Notification.Name {
                     tierSwitchPrompt: { prompt in
                         await requestTierSwitch(prompt)
                     },
+                    selectedPermissions: permissions,
                     onOutput: { line in
                         appendAgentOutput(line)
                     }

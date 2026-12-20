@@ -265,6 +265,13 @@ enum AppPermission: String, CaseIterable, Codable, Hashable, Identifiable {
         return AppPermission.allCases.filter { found.contains($0) }
     }
 
+    /// Union of manually selected permissions (UI) and permissions detected in
+    /// the prompt, in canonical order.
+    static func combined(selected: Set<AppPermission>, prompt: String) -> [AppPermission] {
+        let detected = detect(in: prompt)
+        return allCases.filter { selected.contains($0) || detected.contains($0) }
+    }
+
     /// YAML/build-setting lines appended to the generated project.yml. Each key
     /// becomes an Info.plist usage description through GENERATE_INFOPLIST_FILE.
     static func projectYMLSettings(appName: String, permissions: [AppPermission]) -> [String] {
@@ -441,5 +448,27 @@ enum AppPermission: String, CaseIterable, Codable, Hashable, Identifiable {
             !permission.infoPlistKeys.isEmpty && permission.infoPlistKeys.contains { !declared.contains($0) }
         }
         return ProjectPermissionReport(required: required, declaredKeys: declared, missing: missing, swiftFileCount: fileCount)
+    }
+}
+
+
+/// Persists the user's manually selected permissions in the settings SQLite
+/// database (`project.permissions.selected.v1`). The New Project autosave/draft
+/// stores the same selection; generated Info.plist keys are stored in project.yml
+/// and in the project_files table.
+enum AppPermissionSelectionStore {
+    static let storageKey = "project.permissions.selected.v1"
+
+    static func load() -> Set<AppPermission> {
+        guard let data = SettingsDatabase.data(forKey: storageKey),
+              let raw = try? JSONDecoder().decode([String].self, from: data) else { return [] }
+        return Set(raw.compactMap { AppPermission(rawValue: $0) })
+    }
+
+    @discardableResult
+    static func save(_ selected: Set<AppPermission>) -> Bool {
+        let raw = selected.map(\.rawValue).sorted()
+        guard let data = try? JSONEncoder().encode(raw) else { return false }
+        return SettingsDatabase.set(data, forKey: storageKey)
     }
 }

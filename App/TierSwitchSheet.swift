@@ -27,11 +27,11 @@ struct TierSwitchSheet: View {
                     .foregroundStyle(.orange)
                     .font(.system(size: 20 * appFontScale, weight: .semibold))
                 VStack(alignment: .leading, spacing: 2) {
-                    Text("Free tier ran out of tokens").appFont(.title3, weight: .bold)
+                    Text(prompt.title).appFont(.title3, weight: .bold)
                     Text(prompt.failedLabel).appFont(.caption, weight: .semibold).foregroundStyle(.secondary)
                 }
             }
-            Text("This model could not continue because its free tokens are exhausted. Choose another valid tier to finish the iOS app. The dropdown lists only saved tiers that have a saved API token (or are keyless) and valid paid tiers.")
+            Text(prompt.message)
                 .appFont(.callout)
                 .foregroundStyle(.primary.opacity(0.86))
                 .fixedSize(horizontal: false, vertical: true)
@@ -45,8 +45,8 @@ struct TierSwitchSheet: View {
                     .background(.primary.opacity(0.045), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
             }
             VStack(alignment: .leading, spacing: 5) {
-                Text("Switch to tier").appFont(.caption, weight: .semibold).foregroundStyle(.secondary)
-                Picker("Switch to tier", selection: $selection) {
+                Text(prompt.pickerLabel).appFont(.caption, weight: .semibold).foregroundStyle(.secondary)
+                Picker(prompt.pickerLabel, selection: $selection) {
                     ForEach(prompt.options) { profile in
                         Text(TierSwitchPolicy.tierLabel(for: profile) + (profile.hasKey ? " · token ready" : "")).tag(Optional(profile.id))
                     }
@@ -73,7 +73,7 @@ struct TierSwitchSheet: View {
                 Spacer()
                 Button("Cancel") { onCancel() }
                     .keyboardShortcut(.cancelAction)
-                Button("Switch tier") {
+                Button(prompt.confirmTitle) {
                     if let selectedProfile { onConfirm(selectedProfile) }
                 }
                 .buttonStyle(.borderedProminent)

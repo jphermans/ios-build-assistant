@@ -34,6 +34,7 @@ struct AIProfile: Codable, Identifiable, Equatable, Hashable {
     }
 
     var baseURLDisplay: String {
+        if provider == .codex { return "Local Codex CLI" }
         let base = normalizedBaseURL
         return base == provider.defaultBaseURL ? "Default endpoint" : base
     }
@@ -42,6 +43,7 @@ struct AIProfile: Codable, Identifiable, Equatable, Hashable {
     /// FREE flag first, then obvious free markers (":free", "-free", "auto:free"
     /// and providers whose catalog is free like NVIDIA NIM / Zhipu Flash).
     var isFreeTierModel: Bool {
+        if provider == .codex { return false }
         if let isFree { return isFree }
         let lower = model.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
         if lower.hasSuffix(":free") || lower.contains(":free:") || lower.hasSuffix("-free") || lower == "auto:free" { return true }
@@ -68,6 +70,10 @@ struct AIProfile: Codable, Identifiable, Equatable, Hashable {
     }
 
     var keySource: String {
+        if provider == .codex {
+            let stored = (AITokenStore.read(account: provider.rawValue) ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+            return stored.isEmpty ? "Codex CLI login" : "Optional key saved · ends in \(String(stored.suffix(4)))"
+        }
         if !provider.requiresKey { return "Keyless" }
         if let stored = AITokenStore.read(account: provider.rawValue)?.trimmingCharacters(in: .whitespacesAndNewlines), !stored.isEmpty {
             let suffix = String(stored.suffix(4))
@@ -112,7 +118,7 @@ enum AIProfileStore {
     @discardableResult
     static func upsert(provider: AIProviderKind, baseURL: String, model: String, isFree: Bool? = nil) -> [AIProfile] {
         let modelName = model.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !modelName.isEmpty else { return load() }
+        guard !modelName.isEmpty || provider == .codex else { return load() }
         let base = AIProfile.normalizedBase(baseURL.isEmpty ? provider.defaultBaseURL : baseURL)
         var profiles = load()
         var candidate = AIProfile(provider: provider, baseURL: base, model: modelName)
@@ -143,7 +149,7 @@ enum AIProfileStore {
     /// Settings when the list is empty (first run after upgrading).
     static func loadOrSeed(from settings: AISettings = AISettingsStore.load()) -> [AIProfile] {
         var profiles = load()
-        if profiles.isEmpty, !settings.trimmedModel.isEmpty {
+        if profiles.isEmpty, !settings.trimmedModel.isEmpty || settings.provider == .codex {
             let base = settings.trimmedBaseURL.isEmpty ? settings.provider.defaultBaseURL : settings.trimmedBaseURL
             profiles.append(AIProfile(provider: settings.provider, baseURL: base, model: settings.trimmedModel))
             save(profiles)

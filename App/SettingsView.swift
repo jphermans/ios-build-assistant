@@ -84,6 +84,7 @@ enum SettingsTab: String, CaseIterable, Identifiable {
     private var canTest: Bool { !testing && currentSettings.validationError(token: trimmedKey) == nil }
     private var showsTestButton: Bool { !trimmedKey.isEmpty || !provider.requiresKey }
     private var testButtonTitle: String {
+        if provider == .codex { return "Check Codex CLI" }
         if provider.requiresKey { return "Test Token" }
         return trimmedKey.isEmpty ? "Test Endpoint" : "Test Token"
     }
@@ -543,20 +544,29 @@ enum SettingsTab: String, CaseIterable, Identifiable {
                 aiCaption("Free-tier models are still available: providers that publish free pricing or free models are shown with a FREE badge and can be chosen like any other model.")
                 aiLabel("Provider")
                 Picker("Provider", selection: providerBinding) {
-                    ForEach(AIProviderKind.allCases) { kind in
+                    ForEach(AIProviderKind.allCases.sorted { $0.rawValue.localizedCaseInsensitiveCompare($1.rawValue) == .orderedAscending }) { kind in
                         Text(kind.rawValue).tag(kind)
                     }
                 }
                 .labelsHidden()
                 .controlSize(.regular)
                 .accessibilityLabel("Provider")
-                aiLabel(provider == .custom ? "Base URL" : "Base URL (optional override)")
-                TextField(provider.defaultBaseURL, text: $baseURL)
-                    .textFieldStyle(.roundedBorder)
-                    .font(.system(size: 15 * appFontScale))
-                    .accessibilityLabel("Base URL")
-                    .focused($focusedField, equals: .baseURL)
-                    .onSubmit { loadModels(settings: currentSettings, token: trimmedKey, current: model, forceRefresh: true) }
+                if provider == .codex {
+                    aiLabel("Codex CLI status")
+                    Text(CodexCLI.status().summary)
+                        .appFont(.caption)
+                        .foregroundStyle(CodexCLI.status().ready ? Color.green : Color.orange)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .textSelection(.enabled)
+                } else {
+                    aiLabel(provider == .custom ? "Base URL" : "Base URL (optional override)")
+                    TextField(provider.defaultBaseURL, text: $baseURL)
+                        .textFieldStyle(.roundedBorder)
+                        .font(.system(size: 15 * appFontScale))
+                        .accessibilityLabel("Base URL")
+                        .focused($focusedField, equals: .baseURL)
+                        .onSubmit { loadModels(settings: currentSettings, token: trimmedKey, current: model, forceRefresh: true) }
+                }
                 aiLabel("Model")
                 HStack(spacing: 6) {
                     TextField(modelPlaceholder, text: $model)
@@ -644,7 +654,7 @@ enum SettingsTab: String, CaseIterable, Identifiable {
                     aiCaption("No saved choices yet. Fill in a provider and model above and press Save.")
                 } else {
                     VStack(alignment: .leading, spacing: 6) {
-                        ForEach(profiles) { profile in
+                        ForEach(profiles.sorted { $0.displayName.localizedCaseInsensitiveCompare($1.displayName) == .orderedAscending }) { profile in
                             HStack(alignment: .center, spacing: 8) {
                                 Image(systemName: profile.hasKey ? "checkmark.circle.fill" : "exclamationmark.circle")
                                     .foregroundStyle(profile.hasKey ? Color.green : Color.orange)
@@ -716,17 +726,20 @@ enum SettingsTab: String, CaseIterable, Identifiable {
                 }
             }
             Spacer(minLength: 6)
-            Button { loadModels(settings: currentSettings, token: trimmedKey, current: model, forceRefresh: true) } label: {
-                Label(loadingModels ? "Loading…" : (syncingModels ? "Syncing…" : "Refresh Models"), systemImage: "arrow.clockwise")
+            if provider != .codex {
+                Button { loadModels(settings: currentSettings, token: trimmedKey, current: model, forceRefresh: true) } label: {
+                    Label(loadingModels ? "Loading…" : (syncingModels ? "Syncing…" : "Refresh Models"), systemImage: "arrow.clockwise")
+                }
+                .controlSize(.regular)
+                .disabled(loadingModels || syncingModels || testing)
+                .help("Fetch this provider's live model list and update the cache")
             }
-            .controlSize(.regular)
-            .disabled(loadingModels || syncingModels || testing)
-            .help("Fetch this provider's live model list and update the cache")
         }
     }
 
     private var modelPlaceholder: String {
         if loadingModels && models.isEmpty { return "Loading models…" }
+        if provider == .codex { return "Codex model ID (optional — empty = CLI default)" }
         return provider == .custom ? "Model ID (e.g. llama3.2)" : "Choose or type a model ID"
     }
 
@@ -743,6 +756,9 @@ enum SettingsTab: String, CaseIterable, Identifiable {
     }
 
     private var modelStatusText: String {
+        if provider == .codex {
+            return "Codex CLI (local) runs the installed codex CLI with its own model. Leave the model empty for the Codex default, or type a Codex model ID."
+        }
         if loadingModels { return "Loading models from \(provider.rawValue)…" }
         if syncingModels { return "Syncing models from \(provider.rawValue)… showing cached list." }
         if let modelsError {
@@ -773,8 +789,8 @@ enum SettingsTab: String, CaseIterable, Identifiable {
 
     private var filteredModels: [ProviderModel] {
         let query = modelSearch.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-        guard !query.isEmpty else { return visibleModels }
-        return visibleModels.filter { $0.searchText.contains(query) }
+        let base = query.isEmpty ? visibleModels : visibleModels.filter { $0.searchText.contains(query) }
+        return base.sorted { $0.id.localizedCaseInsensitiveCompare($1.id) == .orderedAscending }
     }
 
     private var modelPickerPopover: some View {
@@ -1043,6 +1059,17 @@ enum SettingsTab: String, CaseIterable, Identifiable {
     private func loadModels(settings override: AISettings? = nil, token overrideToken: String? = nil, current: String? = nil, forceRefresh: Bool = false) {
         let settings = override ?? currentSettings
         let requestedProvider = settings.provider
+        if requestedProvider == .codex {
+            models = []
+            modelsError = nil
+            modelSelectionNote = nil
+            modelCacheDate = nil
+            loadingModels = false
+            syncingModels = false
+            modelsLoadedOnce = true
+            showingModelPicker = false
+            return
+        }
         let key = (overrideToken ?? trimmedKey).trimmingCharacters(in: .whitespacesAndNewlines)
         let desired = (current ?? model).trimmingCharacters(in: .whitespacesAndNewlines)
         let requestID = UUID()
@@ -1142,6 +1169,12 @@ enum SettingsTab: String, CaseIterable, Identifiable {
     private func testConnection() {
         let settings = currentSettings
         let key = trimmedKey
+        if provider == .codex {
+            CodexCLI.invalidateStatusCache()
+            let status = CodexCLI.status()
+            self.status = SettingsStatus(message: status.summary, isError: !status.installed)
+            return
+        }
         if let issue = settings.validationError(token: key) {
             status = SettingsStatus(message: issue, isError: true)
             return
