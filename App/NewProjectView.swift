@@ -1110,7 +1110,7 @@ extension Notification.Name {
                 reviewRow("App", "\(previewName) · \(previewBundleID)", help: "App name and bundle ID that will be written into project.yml")
                 reviewRow("Version", "Version \(previewVersion) (build 1) · iOS \(previewMinimum)+ · \(devices.rawValue)", help: "Initial version, minimum iOS deployment target and supported device families")
                 reviewRow("Location", previewFolder.path, help: previewFolder.path)
-                reviewRow("App icon", approvedIconPNG != nil ? "Custom icon accepted — written as AppIcon-1024.png" : (generateIcon ? "Icon generator on — choose Use icon or Keep current on the previous step" : "Standard app icon — App/Resources/DefaultAppIcon.png (same artwork as Tools/icon-master-1024.png)"), help: "The app icon that will be written into the project")
+                reviewRow("App icon", approvedIconPNG != nil ? "Custom icon accepted — written as AppIcon-1024.png" : (generateIcon ? "Icon generator on — choose Use icon or Keep current on the previous step" : "Standard app icon — bundled icon-master-1024.png (preview shown on the right); written as AppIcon-1024.png"), help: "The app icon that will be written into the project")
                 reviewRow("AI", usingAI ? "\(aiSettings.provider.rawValue) · \(aiSettings.trimmedModel)" : "SwiftUI starter (no AI prompt)", help: "How the app code will be created")
                 if usingAI {
                     VStack(alignment: .leading, spacing: 3) {
@@ -1420,12 +1420,17 @@ extension Notification.Name {
         .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).strokeBorder(.primary.opacity(0.09)))
     }
 
+    private var standardAppIconImage: NSImage? {
+        guard let data = AppIconGenerator.defaultAppIconPNG(bundle: Bundle.main), let image = NSImage(data: data) else { return nil }
+        return image
+    }
+
     private var previewPanel: some View {
         VStack(alignment: .leading, spacing: 14) {
             Label("Project preview", systemImage: "doc.text")
                 .appFont(.headline)
 
-            if generateIcon { iconPreviewPanel }
+            iconPreviewPanel
 
             HStack(alignment: .top, spacing: 18) {
                 miniPhone
@@ -1495,6 +1500,13 @@ extension Notification.Name {
                 if iconGenerating {
                     ProgressView().controlSize(.small)
                     Text("Generating…").appFont(.caption).foregroundStyle(.secondary)
+                } else if !generateIcon {
+                    Text("Standard")
+                        .appFont(.caption2, weight: .semibold)
+                        .foregroundStyle(.secondary)
+                        .padding(.horizontal, 7)
+                        .padding(.vertical, 3)
+                        .background(Color.secondary.opacity(0.12), in: Capsule())
                 } else if iconPreviewImage != nil {
                     Text(iconPreviewBadge)
                         .appFont(.caption2, weight: .semibold)
@@ -1510,7 +1522,9 @@ extension Notification.Name {
                 .disabled(busy || iconGenerating)
                 .help("Choose an app icon you saved earlier with Use icon — no need to regenerate it")
             }
-            if let image = iconPreviewImage {
+            if !generateIcon, let standardImage = standardAppIconImage {
+                standardIconPreview(standardImage)
+            } else if let image = iconPreviewImage {
                 HStack(alignment: .center, spacing: 12) {
                     iconPreviewTile(image: image, dark: true)
                     iconPreviewTile(image: image, dark: false)
@@ -1572,6 +1586,22 @@ extension Notification.Name {
         .frame(maxWidth: .infinity, alignment: .leading)
         .background(.primary.opacity(0.035), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
         .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).strokeBorder(.primary.opacity(0.09)))
+    }
+
+    private func standardIconPreview(_ image: NSImage) -> some View {
+        HStack(alignment: .center, spacing: 12) {
+            iconPreviewTile(image: image, dark: true)
+            iconPreviewTile(image: image, dark: false)
+            VStack(alignment: .leading, spacing: 4) {
+                Text("Standard app icon")
+                    .appFont(.callout, weight: .semibold)
+                Text("No custom icon is generated, so this bundled 1024×1024 opaque icon (the image from icon-master-1024.png) is used — nothing is left blank. When the project is created it is written to Resources/Assets.xcassets/AppIcon.appiconset/AppIcon-1024.png and project.yml sets ASSETCATALOG_COMPILER_APPICON_NAME to AppIcon. Turn on “Generate app icon with free image generator” above to create a custom icon instead.")
+                    .appFont(.caption)
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            Spacer(minLength: 0)
+        }
     }
 
     private func iconPreviewTile(image: NSImage, dark: Bool) -> some View {

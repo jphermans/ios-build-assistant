@@ -67,6 +67,13 @@ That is macOS quarantine, not a corrupted app. After dragging **iOS Build Assist
 
 ---
 
+## 🆕 Version 0.43.3 — standard app icon always previewed (never blank when no icon is generated)
+
+- **Why nothing showed as icon:** the New Project “Project preview” only rendered the App icon preview panel while the AI icon generator toggle was on. With the generator off (or no custom icon preview), the preview area showed no icon at all even though the bundled fallback icon was written on creation. The preview now always includes an **App icon preview**: when no custom icon is generated it shows the bundled standard icon on dark and light tiles with a “Standard” badge and explains that this 1024×1024 opaque image (your `icon-master-1024.png`) is written as `Resources/Assets.xcassets/AppIcon.appiconset/AppIcon-1024.png` and `ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon` is set.
+- **Fallback already in place and verified:** the bundled resource `App/Resources/DefaultAppIcon.png` is byte-identical to `/Users/jphermans/Downloads/png/icon-master-1024.png` and `Tools/icon-master-1024.png` (SHA-256 592037863a0e2a6d6eb41421ca636d335214586db429e41d804228dfa3240c4c). A fresh headless project and the ZakenKaart project both contain `AppIcon-1024.png` with that exact hash and `ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon`; the archived ZakenKaart.app contains `AppIcon60x60@2x.png` and `Assets.car` with the artwork. If the Simulator still shows a blank icon, delete the app from the Simulator and rebuild/reinstall to refresh SpringBoard's icon cache.
+- **Tests:** all profile/settings/Codex/External Agents tests, smoke, new_project (default icon written into AppIcon.appiconset), version guard 0.43.3 (74) and privacy OCR pass.
+- Apple Silicon (arm64), 0.43.3 build 74.
+
 ## 🆕 Version 0.43.2 — Create with AI works when the saved draft folder already exists
 
 - **Fixed disabled “Create with AI” (folder already exists):** saving a New Project draft into the destination (for example `/Users/you/Developer/ZakenKaart/ZakenKaart.iosproject`) created a folder with that app name; `NewProjectRequest.validationError()` then refused creation with “A folder named ZakenKaart already exists there”, disabling Create with AI/Create Project. Validation now allows an existing folder that is empty or contains only `.iosproject` draft files — the draft is preserved and the app files/XcodeGen project are written alongside it. Folders containing any other files are still refused with a clearer message (“…and contains other files. Choose another name or location.”).
@@ -597,7 +604,7 @@ The built app is at `.build/Build/Products/Release/iOS Build Assistant.app`. You
 The script regenerates the project, builds an Apple Silicon (arm64) Release app (`ARCHS=arm64`, verified arm64-only with `lipo`), verifies the ad-hoc signature, stages the app with an Applications symlink and volume icon, and creates and verifies:
 
 ```text
-dist/iOS-Build-Assistant-0.43.2.dmg
+dist/iOS-Build-Assistant-0.43.3.dmg
 ```
 
 ### Build an Intel (x86_64) or universal version
