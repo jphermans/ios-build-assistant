@@ -67,6 +67,14 @@ That is macOS quarantine, not a corrupted app. After dragging **iOS Build Assist
 
 ---
 
+## 🆕 Version 0.40.0 — add or change permissions after the first build (no AI prompt needed)
+
+- **Existing project permissions are loaded into the selector:** when you open a project in Edit with AI (from the SQLite project picker), the **Permissions to implement** grid is pre-selected from the usage-description keys already declared in its project.yml/Info.plist (via `AppPermission.declaredPermissions(inProject:)`). Existing permissions show as selected; you can tick any missing permission the first build forgot.
+- **Permission-only update without an AI prompt:** if the prompt field is empty and no new icon is accepted, **Apply Changes** is enabled whenever selected permissions would add missing Info.plist keys. `ProjectAdapter.apply` supports a permissions-only change (previously it required Swift files or an icon): it backs up project.yml, adds the missing `INFOPLIST_KEY_…` lines, runs XcodeGen, updates the .iosproject history, syncs project_files in SQLite and refreshes the selector. The footer/review show “Ready to update permissions” / “Not needed for a permissions update”; the agent is not called and no AI key is needed.
+- **After any AI edit/icon update/permission-only apply** the declared permissions are re-read from the updated project.yml and saved in settings.sqlite3 (`project.permissions.selected.v1`) and the project draft.
+- **Tests:** declared-permission detection from project.yml, adding permissions to an existing project.yml then re-detecting them, alongside all prior permission selector/store/combiner tests. All project store/icon/context cache/Codex/permission/tier/settings tests pass.
+- Apple Silicon (arm64), 0.40.0 build 65. Help/README updated.
+
 ## 🆕 Version 0.39.0 — codex provider, permission selector, slow free-tier switch, alphabetical providers/models
 
 - **Codex CLI registered as a provider + local runner:** `Codex CLI (local)` is now a selectable provider in AI Settings, All Providers & API Keys, and the per-prompt provider/model profile picker. It needs no HTTP base URL or API key: the optional API key field (stored in the SQLite tokens table) is passed to `codex exec` as `OPENAI_API_KEY`, otherwise the CLI's existing login (`~/.codex/auth.json`) is used. When selected, `CodingAgent` runs `codex exec --sandbox read-only --skip-git-repo-check --ephemeral --color never` in a fresh temporary folder (prompt via stdin, Codex output last-message file) and parses its `===FILE===` response with the same validation/correction pipeline as API providers. Codex availability/status is shown in AI Settings with a Check Codex CLI button; missing CLI/auth gives clear install (`npm install -g @openai/codex` or brew) or `codex login` guidance. Verified locally against codex-cli 0.171.0 (`CODEX_OK` smoke run).
@@ -521,7 +529,7 @@ The built app is at `.build/Build/Products/Release/iOS Build Assistant.app`. You
 The script regenerates the project, builds an Apple Silicon (arm64) Release app (`ARCHS=arm64`, verified arm64-only with `lipo`), verifies the ad-hoc signature, stages the app with an Applications symlink and volume icon, and creates and verifies:
 
 ```text
-dist/iOS-Build-Assistant-0.39.0.dmg
+dist/iOS-Build-Assistant-0.40.0.dmg
 ```
 
 ### Build an Intel (x86_64) or universal version

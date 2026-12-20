@@ -202,8 +202,12 @@ struct ProjectAdapter {
         if appIconPNG != nil && usableIcon == nil {
             throw BuildError("The replacement icon is not a usable 1024×1024 opaque PNG; no changes were applied.")
         }
-        guard !validated.isEmpty || usableIcon != nil else {
-            throw BuildError("There is nothing to apply. Describe a change, or generate and accept a new app icon first.")
+        let projectYMLURL = project.folder.appendingPathComponent("project.yml")
+        let currentProjectYML = (try? String(contentsOf: projectYMLURL, encoding: .utf8)) ?? ""
+        let permissionChange = !permissions.isEmpty && fm.fileExists(atPath: projectYMLURL.path)
+            && AppPermission.addingProjectYMLSettings(currentProjectYML, appName: project.name, permissions: permissions) != currentProjectYML
+        guard !validated.isEmpty || usableIcon != nil || permissionChange else {
+            throw BuildError("There is nothing to apply. Describe a change, select missing permissions, or generate and accept a new app icon first.")
         }
 
         let rootPath = project.sourceRoot.standardizedFileURL.path + "/"

@@ -385,6 +385,19 @@ enum AppPermission: String, CaseIterable, Codable, Hashable, Identifiable {
         return allCases.filter { found.contains($0) }
     }
 
+    /// Permissions already declared in the project's project.yml/Info.plist
+    /// (for pre-selecting the selector when editing an existing project).
+    static func declaredPermissions(inProject folder: URL, fileManager: FileManager = .default) -> Set<AppPermission> {
+        let report = inspectProject(folder: folder, fileManager: fileManager)
+        var found = Set<AppPermission>()
+        for permission in allCases where !permission.infoPlistKeys.isEmpty {
+            if permission.infoPlistKeys.contains(where: { report.declaredKeys.contains($0) }) {
+                found.insert(permission)
+            }
+        }
+        return found
+    }
+
     struct ProjectPermissionReport {
         let required: [AppPermission]
         let declaredKeys: Set<String>

@@ -61,6 +61,7 @@ extension Notification.Name {
     @State private var showingAdaptPicker = false
     @State private var selectedPermissions: Set<AppPermission> = []
     @State private var permissionsLoaded = false
+    @State private var projectDeclaredPermissionKeys: Set<String> = []
     @State private var adaptError: String?
     @State private var adaptSuccess: String?
     @State private var adaptResultChanged: [String] = []
@@ -102,6 +103,12 @@ extension Notification.Name {
     private var trimmedPrompt: String { prompt.trimmingCharacters(in: .whitespacesAndNewlines) }
     private var autoDetectedPermissions: [AppPermission] { AppPermission.detect(in: trimmedPrompt) }
     private var effectivePermissions: [AppPermission] { AppPermission.combined(selected: selectedPermissions, prompt: trimmedPrompt) }
+    private var pendingPermissionKeys: [AppPermission] {
+        effectivePermissions.filter { permission in
+            permission.infoPlistKeys.contains { !projectDeclaredPermissionKeys.contains($0) }
+        }
+    }
+    private var hasPendingPermissionChanges: Bool { adaptMode && adaptedProject != nil && !pendingPermissionKeys.isEmpty }
     private var trimmedIconDescription: String { iconDescription.trimmingCharacters(in: .whitespacesAndNewlines) }
     private var developerIdentityAvailable: Bool {
         !developerIdentityName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || developerIdentityHasLogo
@@ -176,7 +183,7 @@ extension Notification.Name {
     private var adaptCanApply: Bool {
         guard adaptedProject != nil, !busy, !iconGenerating, iconIssue == nil else { return false }
         if trimmedPrompt.isEmpty {
-            return approvedIconPNG != nil
+            return approvedIconPNG != nil || hasPendingPermissionChanges
         }
         return effectivePrompt.count >= 4 && aiReady
     }
@@ -1087,8 +1094,8 @@ extension Notification.Name {
             VStack(alignment: .leading, spacing: 10) {
                 if let adapted = adaptedProject {
                     reviewRow("Project", "\(adapted.name) · \(adapted.folder.path)", help: adapted.folder.path)
-                    reviewRow("Change", trimmedPrompt.isEmpty ? "Icon-only update (no source changes)" : trimmedPrompt, help: trimmedPrompt.isEmpty ? "Only the app icon will be replaced." : trimmedPrompt)
-                    reviewRow("AI", trimmedPrompt.isEmpty ? "Not needed for an icon-only update" : "\(aiSettings.provider.rawValue) · \(aiSettings.trimmedModel)", help: "The provider and model that will apply the change")
+                    reviewRow("Change", trimmedPrompt.isEmpty ? (approvedIconPNG != nil ? "Icon-only update (no source changes)" : (hasPendingPermissionChanges ? "Permissions update: \(pendingPermissionKeys.map(\.displayName).joined(separator: ", "))" : "No change selected")) : trimmedPrompt, help: trimmedPrompt.isEmpty ? "Only the app icon and/or missing Info.plist permissions will be updated." : trimmedPrompt)
+                    reviewRow("AI", trimmedPrompt.isEmpty ? (approvedIconPNG != nil ? "Not needed for an icon-only update" : (hasPendingPermissionChanges ? "Not needed for a permissions update" : "Not needed")) : "\(aiSettings.provider.rawValue) · \(aiSettings.trimmedModel)", help: "The provider and model that will apply the change")
                     reviewRow("New icon", approvedIconPNG != nil ? "Replace AppIcon-1024.png with the accepted preview" : "Keep the current app icon", help: "The icon that will be used after applying")
                     reviewRow("Project file", "Overwritten automatically: \(displayPath(adapted.projectFileURL))", help: "After Apply Changes this .iosproject file is overwritten automatically. The original prompt, all earlier adaptation prompts and the new settings are kept.")
                     reviewRow("Safety", "Only new or changed Swift files are written. Overwritten files and the old icon are backed up under .iosbuildassistant-backups/<timestamp>/; XcodeGen refreshes the project or the change is rolled back.", help: "Backup and rollback behaviour")
@@ -2059,7 +2066,10 @@ extension Notification.Name {
                 if approvedIconPNG != nil {
                     return ("checkmark.circle.fill", .green, "Ready to replace the app icon", "Only AppIcon-1024.png will change; source files stay untouched.")
                 }
-                return ("circle", .secondary, "Describe what to add or change", "For \(adapted.name): e.g. “Add a Leaderboard screen with local high scores.” Or turn on a replacement icon below.")
+                if hasPendingPermissionChanges {
+                    return ("checkmark.circle.fill", .green, "Ready to update permissions", "Adds Info.plist usage descriptions for: \(pendingPermissionKeys.map(\.displayName).joined(separator: ", ")). No AI prompt needed.")
+                }
+                return ("circle", .secondary, "Describe what to add or change", "For \(adapted.name): e.g. “Add a Leaderboard screen with local high scores.” Or select missing permissions in the AI panel / turn on a replacement icon below.")
             }
             if effectivePrompt.count < 4 {
                 return ("circle", .secondary, "Describe the change a bit more", "A few words are enough — for example “Add a Leaderboard”.")
@@ -2819,6 +2829,10 @@ extension Notification.Name {
                 adaptedProject = loaded
                 adaptBaseDraft = baseDraft
                 adaptations = baseDraft.adaptations ?? []
+                let declaredSet = AppPermission.declaredPermissions(inProject: loaded.folder)
+                projectDeclaredPermissionKeys = AppPermission.inspectProject(folder: loaded.folder).declaredKeys
+                selectedPermissions = declaredSet
+                AppPermissionSelectionStore.save(declaredSet)
                 appendAgentOutput("Loaded \(loaded.name) from the project database — \(loaded.swiftFiles.count) Swift files, \(loaded.iconURL == nil ? "no custom icon" : "custom app icon").")
                 appendAgentOutput("Source folder: \(loaded.sourceRoot.path)")
                 appendAgentOutput("Project file: \(loaded.projectFileURL.path) — \(fileExists ? "existing prompts and settings will be kept and overwritten automatically after each adaptation" : "will be created and saved automatically after each adaptation").")
@@ -2827,6 +2841,54 @@ extension Notification.Name {
                 adaptLoading = false
                 adaptError = error.localizedDescription
                 appendAgentOutput("Could not load project: \(error.localizedDescription)")
+            }
+        }
+    }
+
+    private func refreshDeclaredPermissions(for folder: URL) {
+        Task.detached(priority: .userInitiated) { [folder] in
+            let declared = AppPermission.declaredPermissions(inProject: folder)
+            let keys = AppPermission.inspectProject(folder: folder).declaredKeys
+            await MainActor.run {
+                self.projectDeclaredPermissionKeys = keys
+                self.selectedPermissions = declared
+                AppPermissionSelectionStore.save(declared)
+            }
+        }
+    }
+
+    private func applyPermissionsOnly(for adapted: AdaptableProject) {
+        let permissions = effectivePermissions
+        guard !permissions.isEmpty else { return }
+        errorMessage = nil
+        adaptError = nil
+        adaptSuccess = nil
+        busy = true
+        focusedField = nil
+        agentOutput = []
+        agentStartedAt = Date()
+        activity = "Updating Info.plist permissions for \(adapted.name)…"
+        appendAgentOutput("Applying permissions without an AI prompt: \(permissions.map(\.displayName).joined(separator: ", "))")
+        let permissionSummary = permissions.map(\.displayName).joined(separator: ", ")
+        agentTask = Task {
+            do {
+                let result = try await Task.detached(priority: .userInitiated) {
+                    try ProjectAdapter(project: adapted, log: { line in Task { @MainActor in appendAgentOutput(line) } })
+                        .apply(files: [], appIconPNG: nil, versionBump: nil, permissions: permissions)
+                }.value
+                try Task.checkCancellation()
+                refreshDeclaredPermissions(for: adapted.folder)
+                finishAdapt(result, project: adapted, iconOnly: false, appliedPrompt: "Update Info.plist permissions: \(permissionSummary)", appliedIconPNG: nil, appliedIconDescription: "", appliedIconVariation: 0, provider: "Local", model: "Info.plist permissions")
+            } catch {
+                if isStopError(error) || Task.isCancelled {
+                    handleAgentStopped(adapt: true)
+                    return
+                }
+                busy = false
+                activity = nil
+                agentStartedAt = nil
+                adaptError = error.localizedDescription
+                appendAgentOutput("Stopped: \(error.localizedDescription)")
             }
         }
     }
@@ -2845,8 +2907,12 @@ extension Notification.Name {
         }
         let iconPNG = approvedIconPNG
         if trimmedPrompt.isEmpty {
-            guard let iconPNG else {
-                errorMessage = "Describe the change you want, or turn on a replacement icon, preview it and choose Use icon."
+            if iconPNG == nil {
+                guard hasPendingPermissionChanges else {
+                    errorMessage = "Describe the change you want, select missing permissions in the AI panel, or turn on a replacement icon and choose Use icon."
+                    return
+                }
+                applyPermissionsOnly(for: adapted)
                 return
             }
             busy = true
@@ -3031,6 +3097,7 @@ extension Notification.Name {
             adaptations = draft.adaptations ?? []
             appendAgentOutput("Project file updated automatically: \(project.projectFileURL.path) — kept the original prompt and \(draft.adaptations?.count ?? 0) adaptation prompt\(draft.adaptations?.count == 1 ? "" : "s").")
             syncAdaptedProjectToDatabase(folder: project.folder)
+            refreshDeclaredPermissions(for: project.folder)
         } catch {
             adaptError = "Changes applied, but the project file could not be saved: \(error.localizedDescription)"
             appendAgentOutput("Project file save failed: \(error.localizedDescription)")
