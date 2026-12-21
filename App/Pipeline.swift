@@ -438,6 +438,39 @@ struct BuildCompilerError: Identifiable, Hashable, Codable {
         }
         return result
     }
+
+    /// Extracts a compact, actionable excerpt from a failed xcodebuild log
+    /// when no Swift compiler diagnostics could be parsed (for example asset
+    /// catalog, linker, signing, simulator/device install or destination
+    /// failures). Used by Fix with AI so the button is available for every
+    /// build failure, not only Swift `error:` lines with a file and line.
+    static func failureExcerpt(_ output: String, maxLines: Int = 100, maxChars: Int = 6000) -> String {
+        let rawLines = output.components(separatedBy: .newlines)
+            .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+            .filter { !$0.isEmpty }
+        guard !rawLines.isEmpty else { return "" }
+        var picked: [String] = []
+        var seen = Set<String>()
+        func add(_ line: String) {
+            guard seen.insert(line).inserted else { return }
+            picked.append(line)
+        }
+        for line in rawLines {
+            let lower = line.lowercased()
+            if lower.contains("error:") || lower.contains("failed") || lower.contains("failure") ||
+                lower.contains("unable to") || lower.contains("cannot ") || lower.contains("could not") ||
+                lower.contains("fatal") || lower.contains("** build") || lower.contains("the following build commands failed") ||
+                lower.contains("command ") && lower.contains(" exited with ") {
+                add(line)
+            }
+        }
+        // Also keep the tail of the log so context around the final failure is available.
+        for line in rawLines.suffix(24) { add(line) }
+        if picked.isEmpty { picked = Array(rawLines.suffix(maxLines)) }
+        var text = picked.suffix(maxLines).joined(separator: "\n")
+        if text.count > maxChars { text = String(text.suffix(maxChars)) }
+        return text.trimmingCharacters(in: .whitespacesAndNewlines)
+    }
 }
 
 

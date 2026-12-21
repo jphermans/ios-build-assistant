@@ -189,8 +189,13 @@ enum CodingAgent {
         }
         await onOutput?("Display sleep is blocked while the AI works (screen stays awake).")
         if let repair = repairContext, adaptContext != nil {
-            await onOutput?("Task: fix \(repair.errorCount) Swift compiler error\(repair.errorCount == 1 ? "" : "s") in \(appName) — requesting only corrected complete Swift files…")
-            await onOutput?("Compiler diagnostics sent to the agent:\n\(repair.diagnostics)")
+            if repair.errorCount > 0 {
+                await onOutput?("Task: fix \(repair.errorCount) Swift compiler error\(repair.errorCount == 1 ? "" : "s") in \(appName) — requesting only corrected complete Swift files…")
+                await onOutput?("Compiler diagnostics sent to the agent:\n\(repair.diagnostics)")
+            } else {
+                await onOutput?("Task: fix the xcodebuild build failure in \(appName) — no Swift compiler diagnostics were parsed; requesting only corrected complete Swift files…")
+                await onOutput?("Build failure excerpt sent to the agent:\n\(repair.diagnostics)")
+            }
         } else if adaptContext != nil {
             await onOutput?("Task: adapt existing app \(appName) — requesting only the Swift files that change…")
             await onOutput?("Change request: \(effectivePrompt.count) characters — preserving the existing app concept and features.")
@@ -262,7 +267,11 @@ enum CodingAgent {
                 }
             }
             if let repair = repairContext {
-                userMessage = AgentMessage(role: .user, content: "Existing app source files (relative to the app source root):\n\(adaptSourceText)\n\nFix the following Swift compiler errors in the existing \(adaptContext.appName) app. Return only the corrected complete Swift files for the files that must change.\n\nCompiler errors from xcodebuild:\n\(repair.diagnostics)\n\n\(AppPermission.promptSection(for: selectedPermissionList))\(AppleCapability.promptSection(for: selectedCapabilityList, appName: appName))")
+                if repair.errorCount > 0 {
+                    userMessage = AgentMessage(role: .user, content: "Existing app source files (relative to the app source root):\n\(adaptSourceText)\n\nFix the following Swift compiler errors in the existing \(adaptContext.appName) app. Return only the corrected complete Swift files for the files that must change.\n\nCompiler errors from xcodebuild:\n\(repair.diagnostics)\n\n\(AppPermission.promptSection(for: selectedPermissionList))\(AppleCapability.promptSection(for: selectedCapabilityList, appName: appName))")
+                } else {
+                    userMessage = AgentMessage(role: .user, content: "Existing app source files (relative to the app source root):\n\(adaptSourceText)\n\nDiagnose and fix the xcodebuild build failure in the existing \(adaptContext.appName) app. No Swift compiler diagnostics with file and line were parsed, so use the build log excerpt below together with the sources to find the cause. Return only the corrected complete Swift files for the files that must change.\n\nBuild failure from xcodebuild:\n\(repair.diagnostics)\n\n\(AppPermission.promptSection(for: selectedPermissionList))\(AppleCapability.promptSection(for: selectedCapabilityList, appName: appName))")
+                }
             } else {
                 userMessage = AgentMessage(role: .user, content: "Existing app source files (relative to the app source root):\n\(adaptSourceText)\n\nChange request for the existing \(adaptContext.appName) app:\n\(effectivePromptWithPermissions)")
             }
@@ -487,6 +496,7 @@ enum CodingAgent {
         request: NewProjectRequest,
         adaptContext: ProjectAdaptContext,
         errors: [BuildCompilerError],
+        buildFailureExcerpt: String = "",
         settings: AISettings,
         token: String,
         skills: [AgentSkill]? = nil,
@@ -498,8 +508,9 @@ enum CodingAgent {
         externalAgent: ExternalAgent? = nil,
         onOutput: (@MainActor (String) -> Void)? = nil
     ) async throws -> [AgentFile] {
-        guard !errors.isEmpty else {
-            throw AgentError.invalidPrompt("There are no Swift compiler errors to repair.")
+        let excerpt = buildFailureExcerpt.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !errors.isEmpty || !excerpt.isEmpty else {
+            throw AgentError.invalidPrompt("There are no Swift compiler errors or build failure log to repair.")
         }
         let sourcePaths = adaptContext.includedFilePaths
         func sourcePath(for relative: String) -> String {
@@ -507,13 +518,23 @@ enum CodingAgent {
             for candidate in sourcePaths where relative.hasSuffix("/" + candidate) { return candidate }
             return relative
         }
-        let diagnostics = errors.map { error in
-            let path = sourcePath(for: error.relativePath)
-            return "- \(path):\(error.line)\(error.column.map { ":\($0)" } ?? ""): error: \(error.message)"
-        }.joined(separator: "\n")
+        let isCompilerFailure = !errors.isEmpty
+        let diagnostics: String
+        if isCompilerFailure {
+            let lines = errors.map { error in
+                let path = sourcePath(for: error.relativePath)
+                return "- \(path):\(error.line)\(error.column.map { ":\($0)" } ?? ""): error: \(error.message)"
+            }.joined(separator: "\n")
+            diagnostics = lines
+        } else {
+            let clipped = excerpt.count > 5000 ? String(excerpt.suffix(5000)) : excerpt
+            diagnostics = "No Swift compiler diagnostics were parsed. Build log excerpt from xcodebuild:\n\(clipped)"
+        }
         let uniqueReferenced = Set(errors.map { sourcePath(for: $0.relativePath) })
-        let repair = ProjectRepairContext(diagnostics: diagnostics, errorCount: errors.count, referencedFileCount: uniqueReferenced.count)
-        let instruction = "Fix the \(errors.count) Swift compiler error\(errors.count == 1 ? "" : "s") reported by xcodebuild and return only the corrected complete Swift files."
+        let repair = ProjectRepairContext(diagnostics: diagnostics, errorCount: errors.count, referencedFileCount: max(1, uniqueReferenced.count))
+        let instruction = isCompilerFailure
+            ? "Fix the \(errors.count) Swift compiler error\(errors.count == 1 ? "" : "s") reported by xcodebuild and return only the corrected complete Swift files."
+            : "Diagnose the xcodebuild build failure from the build log excerpt and the project's Swift sources, then return only the corrected complete Swift files that must change."
         return try await generate(
             request: request,
             prompt: instruction,
@@ -1145,12 +1166,24 @@ enum CodingAgent {
             combined += """
 
             Repair task (Fix with AI):
+            """
+            if repair.errorCount > 0 {
+                combined += """
             - xcodebuild failed with \(repair.errorCount) Swift compiler error\(repair.errorCount == 1 ? "" : "s"). The exact compiler diagnostics are included in the user message.
             - Fix every reported error with the smallest coherent change. Return ONLY the complete corrected `.swift` files that need to change, in the exact `===FILE: path===` / `===END FILE===` format; do not resend untouched files and do not change the app's architecture, bundle ID or `@main` entry point.
             - If a reported error is caused by another file, you may also return that file, but keep changes minimal and preserve all existing features and UI.
             - Compiler errors:
             \(repair.diagnostics)
             """
+            } else {
+                combined += """
+            - xcodebuild failed, but no Swift compiler diagnostics with file and line were parsed. The build log excerpt (which may include asset catalog, linker, signing, destination, simulator/device install or other build phases) is included in the user message.
+            - Diagnose the root cause from the build log excerpt and the existing Swift sources, then return ONLY the complete corrected `.swift` files that must change in the exact `===FILE: path===` / `===END FILE===` format; do not resend untouched files and do not change the app's architecture, bundle ID or `@main` entry point.
+            - If the excerpt points to a non-Swift resource or configuration problem that the Swift code can avoid or compensate for, make that minimal Swift change. Never return empty files or unrelated rewrites; preserve all existing features and UI.
+            - Build failure excerpt:
+            \(repair.diagnostics)
+            """
+            }
         }
         let skillSection = SkillsStore.promptSection(for: skills)
         if !skillSection.isEmpty { combined += "\n\n" + skillSection }

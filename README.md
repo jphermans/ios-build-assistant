@@ -67,6 +67,14 @@ That is macOS quarantine, not a corrupted app. After dragging **iOS Build Assist
 
 ---
 
+## 🆕 Version 0.51.1 — Fix with AI for every build failure (including non-Swift and unparsed failures)
+
+- **Fix with AI now appears for any failed build**, not only when Swift compiler `file:line: error:` diagnostics are parsed. If xcodebuild fails without parsed Swift diagnostics — linker errors, asset catalog problems, signing/destination failures, or simulator/device install failures such as “the app is still open / in use” — the Build Log shows Fix with AI with a **Log** badge instead of hiding it.
+- **Build failure excerpt for the agent:** `BuildCompilerError.failureExcerpt` collects error/failure/unable/could-not lines plus the final log tail (bounded to 100 lines / 6000 characters). Fix with AI sends that excerpt together with the project’s Swift sources using a dedicated repair prompt branch; Agent output shows “Build failure excerpt sent to the agent…” and the memory entry records the failure.
+- **Swift compiler path unchanged:** parsed Swift diagnostics still show Fix with AI with the error-count badge and send the exact diagnostics; Build failure status now explains when no Swift diagnostics were parsed and that Fix with AI will inspect the build log.
+- Help (Errors & recovery and Fix with AI topics), README, About/Help screenshots and banner refreshed for 0.51.1 (86).
+- **Verified:** profile tests cover Swift diagnostic parsing, non-Swift failure (no fake Swift errors), bounded asset-catalog excerpt, empty log and install/failure excerpt; UI verified with a real linker failure (undefined symbol) — Build Log showed the orange “Fix with AI Log” button, status “Build failed — no Swift compiler diagnostics were parsed. Use Fix with AI to inspect the build log and repair it.”, and clicking it opened the AI provider configuration alert. Build, smoke, version guard and OCR pass.
+
 ## 🆕 Version 0.51.0 — change the app icon directly from Edit with AI
 
 - **Change App Icon… button on the Edit with AI Project step:** as soon as an existing project is loaded, a new Change App Icon… button appears next to Open Project… and jumps straight to the App icon step — no change prompt needed. From there you can generate an AI replacement, upload your own image (converted to the iOS 26+ spec), reuse a Saved icon, then press Apply Changes to write Light, Dark and Tinted variants.
@@ -505,7 +513,7 @@ The demo app uses five SwiftUI files — `App/ContentView.swift`, `Models/Greeti
 ### 📖 Built-in Help & About
 
 <p align="center">
-  <img src="docs/screenshots/help.png" alt="Built-in Help page showing the New project topic with Edit with AI icon-change guidance and Version 0.51.0 (85) footer" width="620">
+  <img src="docs/screenshots/help.png" alt="Built-in Help page showing the Fix with AI topic with Swift diagnostics and build-log-excerpt repair notes and Version 0.51.1 (86) footer" width="620">
   <br>
   <sub>Help → iOS Build Assistant Help (⌘?) opens in the same window and covers new projects, the tool check, destinations, signing, export methods and troubleshooting.</sub>
 </p>
@@ -702,7 +710,7 @@ The built app is at `.build/Build/Products/Release/iOS Build Assistant.app`. You
 The script regenerates the project, builds an Apple Silicon (arm64) Release app (`ARCHS=arm64`, verified arm64-only with `lipo`), verifies the ad-hoc signature, stages the app with an Applications symlink and volume icon, and creates and verifies:
 
 ```text
-dist/iOS-Build-Assistant-0.51.0.dmg
+dist/iOS-Build-Assistant-0.51.1.dmg
 ```
 
 ### Build an Intel (x86_64) or universal version

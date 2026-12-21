@@ -1055,6 +1055,37 @@ func runTests() async {
     check(!ModelCatalog.supportsVision(provider: .deepSeek, modelID: "deepseek-chat"), "vision detection flags text-only DeepSeek chat")
     check(!ModelCatalog.supportsVision(provider: .openAI, modelID: "gpt-3.5-turbo"), "vision detection flags legacy text-only models")
 
+    // Build failure diagnostics fallback: Swift errors still parse, and any
+    // other xcodebuild failure produces an excerpt for Fix with AI.
+    let projectRoot = URL(fileURLWithPath: "/tmp/IosbaFailureFixture", isDirectory: true)
+    let swiftFailureLog = """
+    note: Using new build system
+    /tmp/IosbaFailureFixture/App/ContentView.swift:12:9: error: cannot find 'missingSymbol' in scope
+    ** BUILD FAILED **
+    """
+    let parsedSwiftErrors = BuildCompilerError.parse(swiftFailureLog, projectDirectory: projectRoot)
+    check(parsedSwiftErrors.count == 1 && parsedSwiftErrors.first?.relativePath == "App/ContentView.swift" && parsedSwiftErrors.first?.line == 12, "Swift compiler diagnostics still parse from xcodebuild logs")
+
+    let nonSwiftFailureLog = """
+    CompileAssetCatalog /Users/x/DerivedData/Build/Products/Debug-iphoneos/App.app/Assets.car /tmp/App/Assets.xcassets
+    error: The app icon set "AppIcon" has an unassigned child
+    ** BUILD FAILED **
+    The following build commands failed:
+        CompileAssetCatalog /Users/x/DerivedData/Build/Products/Debug-iphoneos/App.app/Assets.car
+        CompileSwift normal arm64
+    Command CompileAssetCatalog failed with a nonzero exit code
+    """
+    check(BuildCompilerError.parse(nonSwiftFailureLog, projectDirectory: projectRoot).isEmpty, "non-Swift build failures produce no fake Swift compiler diagnostics")
+    let assetExcerpt = BuildCompilerError.failureExcerpt(nonSwiftFailureLog)
+    check(assetExcerpt.contains("** BUILD FAILED **") && assetExcerpt.contains("error: The app icon set") && assetExcerpt.contains("CompileAssetCatalog"), "non-Swift build failure excerpt keeps errors, failed command and builder tail")
+    check(assetExcerpt.count < 6000 && BuildCompilerError.failureExcerpt("").isEmpty, "build failure excerpt is bounded and empty logs stay empty")
+    let installFailureLog = """
+    Unable to install /tmp/App.app on the device because the app is still open or in use.
+    ** BUILD FAILED **
+    """
+    let installExcerpt = BuildCompilerError.failureExcerpt(installFailureLog)
+    check(installExcerpt.contains("Unable to install") && installExcerpt.contains("** BUILD FAILED **"), "install/device build failure excerpt is produced for Fix with AI")
+
     // MARK: cleanup
     AIProfileStore.reset()
     ModelCatalogCache.resetAll()

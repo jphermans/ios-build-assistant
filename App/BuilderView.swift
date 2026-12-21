@@ -48,6 +48,8 @@ import AppKit
     @State private var availableUpdate: AppUpdateInfo?
     @State private var revertibleBackup: ProjectEditBackup?
     @State private var buildErrors: [BuildCompilerError] = []
+    @State private var buildFailureExcerpt = ""
+    @State private var buildFailureSummary = ""
     @State private var fixingWithAI = false
     @State private var fixTask: Task<Void, Never>?
     @State private var fixOutput: [String] = []
@@ -481,6 +483,15 @@ import AppKit
         }
     }
 
+    private var hasFixableBuildFailure: Bool {
+        failure && (!buildErrors.isEmpty || !buildFailureExcerpt.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+    }
+
+    private var fixWithAIBadge: String {
+        if !buildErrors.isEmpty { return "\(buildErrors.count)" }
+        return "Log"
+    }
+
     private var logView: some View {
         VStack(alignment: .leading, spacing: 10) {
             HStack(spacing: 10) {
@@ -492,7 +503,7 @@ import AppKit
                     .truncationMode(.middle)
                 Spacer(minLength: 6)
                 if !busy {
-                    if failure, !buildErrors.isEmpty, !fixingWithAI, fixAppliedSummary == nil {
+                    if hasFixableBuildFailure, !fixingWithAI, fixAppliedSummary == nil {
                         if !fixAgentChoices.isEmpty {
                             Picker("Model for this fix prompt", selection: fixChoiceBinding) {
                                 ForEach(fixAgentChoices.sorted { $0.displayName.localizedCaseInsensitiveCompare($1.displayName) == .orderedAscending }) { choice in
@@ -508,7 +519,7 @@ import AppKit
                             HStack(spacing: 6) {
                                 Image(systemName: "wrench.and.screwdriver.fill")
                                 Text("Fix with AI")
-                                Text("\(buildErrors.count)")
+                                Text(fixWithAIBadge)
                                     .font(.system(size: 10 * appFontScale, weight: .heavy, design: .rounded))
                                     .padding(.horizontal, 6)
                                     .padding(.vertical, 1)
@@ -519,8 +530,8 @@ import AppKit
                         .tint(Color(red: 0.90, green: 0.47, blue: 0.16))
                         .controlSize(.small)
                         .keyboardShortcut("f", modifiers: [.command, .option])
-                        .help("Send the exact compiler errors and the affected Swift files to the AI agent, validate the corrected files and apply them (backed up and revertible).")
-                        .accessibilityLabel("Fix with AI, \(buildErrors.count) compiler error\(buildErrors.count == 1 ? "" : "s")")
+                        .help(buildErrors.isEmpty ? "Send the build failure and log excerpt plus the project's Swift files to the AI agent to diagnose and repair the failure (backed up and revertible)." : "Send the exact compiler errors and the affected Swift files to the AI agent, validate the corrected files and apply them (backed up and revertible).")
+                        .accessibilityLabel(buildErrors.isEmpty ? "Fix with AI, build failed — inspect the build log" : "Fix with AI, \(buildErrors.count) compiler error\(buildErrors.count == 1 ? "" : "s")")
                         Toggle("Rebuild after fix", isOn: Binding(get: { autoRebuildAfterFix }, set: { value in
                                 autoRebuildAfterFix = value
                                 SettingsDatabase.set(value, forKey: "build.autoRebuildAfterFix")
@@ -699,7 +710,8 @@ import AppKit
     }
 
     private func fixWithAI() {
-        guard let project, !buildErrors.isEmpty, !busy, !fixingWithAI else { return }
+        let failureExcerpt = buildFailureExcerpt.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard let project, !buildErrors.isEmpty || !failureExcerpt.isEmpty, !busy, !fixingWithAI else { return }
         let stored = AISettingsStore.load()
         let loadedProfiles = AIProfileStore.loadOrSeed(from: stored)
         fixProfiles = loadedProfiles
@@ -737,17 +749,21 @@ import AppKit
         let providerLabel = chosenExternal.map { "External Agent · \($0.trimmedName)" } ?? settings.provider.rawValue
         let modelLabel = chosenExternal.map { $0.trimmedModelOverride.isEmpty ? "default" : $0.trimmedModelOverride } ?? settings.trimmedModel
         let errors = buildErrors
+        let isCompilerFailure = !errors.isEmpty
         let root = project.deletingLastPathComponent().standardizedFileURL
         fixingWithAI = true
         fixError = nil
         fixAppliedSummary = nil
         fixOutput = []
         fixStartedAt = Date()
-        fixActivity = "Reading the project sources and compiler errors…"
-        status = "Fixing \(errors.count) compiler error\(errors.count == 1 ? "" : "s") with AI…"
-        appendFixOutput("Fix with AI — \(errors.count) Swift compiler error\(errors.count == 1 ? "" : "s") detected in \(project.lastPathComponent).")
+        fixActivity = "Reading the project sources and build failure…"
+        status = isCompilerFailure ? "Fixing \(errors.count) compiler error\(errors.count == 1 ? "" : "s") with AI…" : "Fixing the build failure with AI…"
+        appendFixOutput(isCompilerFailure ? "Fix with AI — \(errors.count) Swift compiler error\(errors.count == 1 ? "" : "s") detected in \(project.lastPathComponent)." : "Fix with AI — xcodebuild failed without parsed Swift compiler diagnostics for \(project.lastPathComponent); sending the build log excerpt for diagnosis.")
         for error in errors {
             appendFixOutput("  • \(error.locationLabel): \(error.message)")
+        }
+        if !isCompilerFailure {
+            appendFixOutput("Build failure excerpt:\n\(failureExcerpt)")
         }
         appendFixOutput("Provider: \(providerLabel) · model: \(modelLabel)")
         fixTask = Task {
@@ -774,6 +790,7 @@ import AppKit
                     request: request,
                     adaptContext: adaptContext,
                     errors: errors,
+                    buildFailureExcerpt: isCompilerFailure ? "" : failureExcerpt,
                     settings: settings,
                     token: key,
                     skills: nil,
@@ -795,7 +812,7 @@ import AppKit
                 }.value
                 AgentMemoryStore().add(
                     appName: loaded.name,
-                    prompt: "Fix build errors: " + errors.prefix(6).map { "\($0.locationLabel): \($0.message)" }.joined(separator: " | "),
+                    prompt: "Fix build failure: " + (errors.isEmpty ? String(failureExcerpt.prefix(400)) : errors.prefix(6).map { "\($0.locationLabel): \($0.message)" }.joined(separator: " | ")),
                     files: repaired,
                     provider: providerLabel,
                     model: modelLabel
@@ -1626,7 +1643,7 @@ import AppKit
         showingWizard = false
         let request = BuildRequest(project: project, scheme: scheme, configuration: configuration.trimmingCharacters(in: .whitespacesAndNewlines), minimum: minimum.trimmingCharacters(in: .whitespacesAndNewlines), target: target, signing: signing, team: target == .simulator ? "" : team.trimmingCharacters(in: .whitespacesAndNewlines), profile: profile, exportProfile: exportProfile, export: export, installID: allowsInstall && install ? device : nil, output: output)
         busy = true; failure = false; result = nil; log = ""; status = "Checking build tools…"
-        buildErrors = []; fixOutput = []; fixAppliedSummary = nil; fixError = nil; fixingWithAI = false; fixActivity = nil; fixStartedAt = nil
+        buildErrors = []; buildFailureExcerpt = ""; buildFailureSummary = ""; fixOutput = []; fixAppliedSummary = nil; fixError = nil; fixingWithAI = false; fixActivity = nil; fixStartedAt = nil
         DispatchQueue.global(qos: .userInitiated).async {
             let details = Result { try tools().build(request) }
             DispatchQueue.main.async {
@@ -1634,6 +1651,8 @@ import AppKit
                 switch details {
                 case .success(let folder):
                     result = folder
+                    buildFailureExcerpt = ""
+                    buildFailureSummary = ""
                     status = request.installID == nil ? "Build completed" : "Build completed and installed"
                     if autoOpenOutput { NSWorkspace.shared.open(folder) }
                     // After a successful build (and install when requested), return to
@@ -1651,9 +1670,16 @@ import AppKit
                     let parsed = BuildCompilerError.parse(log, projectDirectory: project.deletingLastPathComponent())
                     buildErrors = parsed
                     fixAppliedSummary = nil
+                    let excerpt = parsed.isEmpty ? BuildCompilerError.failureExcerpt(log) : ""
+                    buildFailureExcerpt = excerpt
+                    buildFailureSummary = error.localizedDescription
                     setError(error.localizedDescription)
                     if !parsed.isEmpty {
                         status = "Build failed — \(parsed.count) Swift compiler error\(parsed.count == 1 ? "" : "s") found. Use Fix with AI."
+                    } else if !excerpt.isEmpty {
+                        status = "Build failed — no Swift compiler diagnostics were parsed. Use Fix with AI to inspect the build log and repair it."
+                    } else {
+                        status = "Build failed — \(error.localizedDescription). Use Fix with AI."
                     }
                 }
             }
