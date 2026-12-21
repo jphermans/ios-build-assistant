@@ -505,8 +505,14 @@ enum MCPContextProvider {
         var sections: [String] = []
         var totalChars = 0
         let maxTotal = 9_000
+        // Resolve the GitHub repo once early: DeepWiki can only answer about an
+        // owner/repo (or github.com URL) mentioned in the prompt. When none is
+        // mentioned, skip it quietly instead of logging a skipped warning in
+        // the live output during generation/edit/fix runs.
+        let deepWikiRepo = detectGitHubRepo(in: queryPrompt)
         for server in servers {
             if totalChars >= maxTotal { break }
+            if server.isDeepWiki && deepWikiRepo == nil { continue }
             let token = MCPStore.token(for: server)
             do {
                 let client = try MCPHTTPClient(server: server, token: token, session: session)
@@ -596,7 +602,6 @@ enum MCPContextProvider {
         onOutput: (@MainActor (String) -> Void)? = nil
     ) async throws -> String {
         guard let repo = detectGitHubRepo(in: prompt) else {
-            await onOutput?("MCP: DeepWiki needs a GitHub repository as owner/repo (or a github.com URL) in the prompt — skipped.")
             return ""
         }
         await onOutput?("MCP: DeepWiki asking about \(repo).")

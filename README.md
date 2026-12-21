@@ -67,6 +67,12 @@ That is macOS quarantine, not a corrupted app. After dragging **iOS Build Assist
 
 ---
 
+## 🆕 Version 0.54.0 — keep the Edit with AI prompt after applying; quiet DeepWiki skip
+
+- **Keep prompt after Apply Changes checkbox (Edit with AI → Change step):** tick “Keep prompt after Apply Changes — allow the agent to run again without changing anything” to stop the prompt being cleared after a successful edit. The change request stays in the text box and **Apply Changes** remains enabled, so pressing it again lets the agent run the same request again without editing or changing anything first. When unticked (default) the prompt is cleared after applying and a new/changed request is required. The preference is saved in SQLite (`adapt.keepPromptAfterApply`) and restored on launch; Help topic “Edit with AI — adapt an existing project” documents it.
+- **DeepWiki no longer logs a skipped warning during generation:** when the enabled DeepWiki MCP server has no GitHub `owner/repo` or `github.com` URL in the prompt, `MCPContextProvider` now skips it before connecting and prints nothing — the “MCP: DeepWiki needs a GitHub repository as owner/repo (or a github.com URL) in the prompt — skipped.” line is gone from the live Agent output for Create with AI, Edit with AI and Fix with AI. Context7 and other MCP servers are unaffected; DeepWiki still runs when a repository is mentioned.
+- **Verified:** Debug/Release build, smoke, OCR, version guard 0.54.0 (90), new-project tests; UI test opened Edit with AI for a project, Change step showed the checkbox, ticking it wrote `adapt.keepPromptAfterApply = 1` to settings.sqlite3. Help screenshots/banner refreshed.
+
 ## 🆕 Version 0.53.0 — iCloud Key-Value sync works out of the box (no CloudKit container required)
 
 - **Root cause found with a small real-device probe app (`iCloudProbe`):** the generated iCloud entitlement requested `com.apple.developer.icloud-services = CloudKit` and `com.apple.developer.icloud-container-identifiers = ["iCloud.<bundleID>"]`. Xcode’s automatic signing (`xcodebuild -allowProvisioningUpdates`) creates the App ID and Team provisioning profile with an **empty** `icloud-container-identifiers` array — the command line cannot create a CloudKit container. Result: real-device archive fails with the provisioning-profile mismatch (or the 0.51.2 repair strips the container), and calling `CKContainer(identifier:)` without a provisioned container crashed the probe on device (signal 5, SIGTRAP).
@@ -541,7 +547,7 @@ The demo app uses five SwiftUI files — `App/ContentView.swift`, `Models/Greeti
 ### 📖 Built-in Help & About
 
 <p align="center">
-  <img src="docs/screenshots/help.png" alt="Built-in Help page showing the Capabilities & Services topic with extra signing and real-device signing repair notes and Version 0.53.0 (89) footer" width="620">
+  <img src="docs/screenshots/help.png" alt="Built-in Help page showing the Capabilities & Services topic with extra signing and real-device signing repair notes and Version 0.54.0 (90) footer" width="620">
   <br>
   <sub>Help → iOS Build Assistant Help (⌘?) opens in the same window and covers new projects, the tool check, destinations, signing, export methods and troubleshooting.</sub>
 </p>
@@ -738,7 +744,7 @@ The built app is at `.build/Build/Products/Release/iOS Build Assistant.app`. You
 The script regenerates the project, builds an Apple Silicon (arm64) Release app (`ARCHS=arm64`, verified arm64-only with `lipo`), verifies the ad-hoc signature, stages the app with an Applications symlink and volume icon, and creates and verifies:
 
 ```text
-dist/iOS-Build-Assistant-0.53.0.dmg
+dist/iOS-Build-Assistant-0.54.0.dmg
 ```
 
 ### Build an Intel (x86_64) or universal version

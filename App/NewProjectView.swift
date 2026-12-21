@@ -24,6 +24,7 @@ extension Notification.Name {
     @State private var xcodegenBusy = false
     @State private var brewPath: String?
     @State private var prompt = ""
+    @State private var keepPromptAfterApply = SettingsDatabase.bool(forKey: "adapt.keepPromptAfterApply", default: false)
     @State private var aiSettings = AISettingsStore.load()
     @State private var aiKey = ""
     @State private var profiles: [AIProfile] = []
@@ -832,6 +833,17 @@ extension Notification.Name {
                 .frame(height: 148)
                 .background(.primary.opacity(0.04), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
                 .overlay(RoundedRectangle(cornerRadius: 8, style: .continuous).strokeBorder(.primary.opacity(0.10)))
+
+                if adaptMode {
+                    Toggle("Keep prompt after Apply Changes — allow the agent to run again without changing anything", isOn: Binding(get: { keepPromptAfterApply }, set: { value in
+                        keepPromptAfterApply = value
+                        SettingsDatabase.set(value, forKey: "adapt.keepPromptAfterApply")
+                    }))
+                    .toggleStyle(.checkbox)
+                    .controlSize(.small)
+                    .disabled(busy)
+                    .help("When on, Apply Changes keeps this change request in the prompt after the edit is applied, so the Apply Changes button stays ready and the agent can run the same request again immediately. When off (default), the prompt is cleared after applying and you must enter or change the request before the agent can work again.")
+                }
 
                 if !adaptMode { referenceImageSection }
                 promptProfilePickerRow
@@ -4083,7 +4095,9 @@ extension Notification.Name {
             clearIconPreview()
             generateIcon = false
             iconDescription = ""
-            prompt = ""
+            if !keepPromptAfterApply {
+                prompt = ""
+            }
         }
     }
 
