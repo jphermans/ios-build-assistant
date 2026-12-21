@@ -168,6 +168,244 @@ struct SkillsStore {
         builtIns.filter(\.protected)
     }
 
+    /// Tools-free DeepSeek working habits adapted from the deepseek-stack
+    /// skill pack (aicodeking/deepseek-stack) for iOS Build Assistant's
+    /// single-response SwiftUI generation workflow. Only injected when the
+    /// selected provider/model is DeepSeek. Unlike iPad Layout these are normal
+    /// deletable built-ins; a dedicated one-time seed marker brings them back on
+    /// a fresh first run/install without resurrecting ones deleted in the same
+    /// installation.
+    static let deepSeekSeededDefaultsKey = "skills.seededDeepSeekStack.v1"
+
+    static let deepSeekBuiltIns: [BuiltInSkill] = [
+        BuiltInSkill(
+            id: "ds-mode",
+            name: "DeepSeek Mode",
+            description: "Always-on DeepSeek working style for iOS Build Assistant: restate and plan inside <plan>, work in small verified SwiftUI steps, keep context lean, and make no claims you cannot support.",
+            instructions: """
+            # DeepSeek working mode (iOS Build Assistant)
+            Apply this on every Create with AI, Edit with AI and Fix with AI request. It keeps the loop tight and the output honest inside this app's single-response Swift file-block workflow.
+
+            ## Before you write code
+            1. Restate the task in one line in the <plan>: the goal and the smallest complete change that meets it. Do not wait for approval or ask questions; produce the files.
+            2. Read the context you were given: the app idea, attached reference image, reference binary analysis, existing Swift sources, permission and capability notes, active skills and agent memory. Do not claim to have read files or run commands that were not provided.
+            3. For work with more than one screen, model or file, write a short numbered plan in <plan>. Each step gets an action and a check the user can see or do. Do not write PLAN.md or any file outside the Swift scaffold.
+
+            ## While you work
+            - Make the smallest complete set of Swift files that solves the problem. Delete dead code before adding. Do not add layers, options or helpers that nothing needs yet.
+            - In Edit with AI keep the existing app's concept, screens and behavior intact and return only files that change. In Fix with AI change only what the compiler errors require.
+            - Make one concern per file and put state in its owner: models in Models/, reusable views in Components/, screens in Views/, observable state in Store/. Use @State, @Binding and @Observable instead of scattered globals.
+            - Fix the root cause, not the symptom. If the same error remains after two changes, stop repeating variations and reconsider the shared assumption.
+            - Proceed on reversible choices without asking. Never leave TODO placeholders or dead buttons; make a reasonable decision and state the assumption briefly in <plan>.
+
+            ## Keep context lean
+            - Prefer focused types and views over duplicating large code blocks. Do not repeat unchanged files in Edit with AI or Fix with AI.
+            - Keep summaries in <plan>, not in comments or a long essay. Return only the <plan> checklist and complete ===FILE: path=== blocks.
+
+            ## Before you say done
+            - Do not claim that you built, compiled, tested or ran the app; the app itself runs swiftc -parse, XcodeGen and xcodebuild after your response. State what you implemented and any assumption or blocker in <plan>.
+            - Label unknowns as assumptions instead of inventing facts.
+            - Check that every control has working behavior, realistic sample data, accessibility labels and adaptive layout. No static screenshot mockups.
+
+            ## Comments in code
+            Write a comment only to explain a reason the code cannot show. Delete comments that narrate what the next line does. Apply ds-unslop to comments, copy and plan text when it is enabled.
+            """,
+            enabled: true,
+            protected: false
+        ),
+        BuiltInSkill(
+            id: "ds-principles",
+            name: "DeepSeek Engineering Principles",
+            description: "Compact engineering principles for SwiftUI apps, each with a trigger: data shape first, subtract before adding, guards at boundaries, root causes, evidence before claims and Swift-native types.",
+            instructions: """
+            # Engineering principles for SwiftUI apps
+            If a trigger matches, apply the rule. Mention a principle in <plan> only when it changed a decision.
+
+            ## Design
+            1. **Subtract, then add little.** Remove dead code and stale checks first, then make the shortest diff that works. No abstraction with one user. Apply when sizing a change or tempted to add a layer.
+            2. **Data shape first.** Choose the core model types and state structures before views and logic. Apply before writing new logic.
+            3. **Model the domain.** Put states in one enum, struct or lookup table, not scattered booleans. Apply when views branch a lot or repeat a shape across files.
+            4. **Redesign for the new need.** Fit a new requirement as if it existed from day one. Apply when an addition strains the design.
+            5. **Low reader load.** Inline one-caller wrappers and shrink mutable scope. Apply when code is hard to trace.
+            6. **Guards at boundaries.** Validate user input, decoded data, URLs and external values where they enter; trust typed values inside. Apply when adding validation or error handling.
+            7. **Idempotent steps.** Re-running an action reaches the same state. Apply to persistence, retries, toggles and save/reset flows.
+            8. **One owner per state.** Keep each piece of state in one @Observable store, @State or @Binding instead of shared writers. Apply when multiple views mutate the same data.
+            9. **Migrate, then delete.** Replace old APIs and remove old helpers in the same change. No shims. Apply when refactoring.
+            10. **Compare options.** For an unprecedented design, sketch two or three approaches in your head or <plan>; pick fewer, polished features. Apply to novel architecture, UX or scope choices.
+
+            ## Debugging and verification
+            11. **Fix root causes.** Fix where state first went wrong; a guard only handles legitimate states. Apply when debugging.
+            12. **Attack the premise.** After two failed fixes sharing an assumption, write the assumption in <plan> and choose a different approach. Apply before a third attempt.
+            13. **Use the evidence you have.** In Fix with AI use the compiler diagnostics supplied; never claim a build or test you did not run. Apply before saying something works.
+            14. **Verifiable units.** Split work into small files and views that each have an obvious behavior check. Apply to larger features.
+            15. **Test behavior mentally.** Check the visible behavior and edge cases a user would observe, so views survive refactors. Apply when building interactions.
+            16. **Explain the number.** Do not invent timings, counts or performance claims; derive them from the code or omit them. Apply to benchmarks and metrics.
+            17. **Reuse the scaffold.** Build on the existing app helpers and patterns instead of adding tooling or duplicate wrappers. Apply to repeated work.
+
+            ## Process
+            18. **Guard the context.** Return summaries, not dumps of unchanged files. Apply when edits or context are large.
+            19. **Do not block on the human.** Proceed on reversible work and show the result in the plan; the user cannot answer during a request. Apply when tempted to ask "should I?".
+            20. **Encode repeated lessons.** When a mistake comes up twice, keep the correct rule in a model type, validation or reusable component. Apply when a pattern recurs.
+            21. **Comments explain why.** Keep a comment only for a reason the code cannot show; delete narration and dead code. Apply when writing or reviewing code.
+
+            ## Types (Swift)
+            - Make illegal states unrepresentable with enums and structs, not optional-field bags.
+            - Decode external data once at a boundary into a named Codable type; trust it inside.
+            - Prefer struct and enum for models; use final class with @Observable only for shared state. Use exhaustive switch over enums and avoid force unwraps or unvalidated casts.
+            """,
+            enabled: true,
+            protected: false
+        ),
+        BuiltInSkill(
+            id: "ds-design",
+            name: "DeepSeek Design Direction",
+            description: "Build SwiftUI screens with a clear visual direction instead of the generic AI look: direction note, color/type/spacing tokens, all states, accessibility floor and banned defaults.",
+            instructions: """
+            # Design direction (iOS SwiftUI)
+            Build a UI that does not look like the default output for any similar prompt. Use this when you create an app screen, view or component, or restyle one that looks templated. The user's brief, attached reference image or existing app identity wins over every rule here.
+
+            ## Steps
+            1. Read the brief, existing sources and reference image. Find the subject, audience, primary action, existing brand and available SF Symbols and colors. If the brief is vague, write a one-line interpretation in <plan> and continue.
+            2. Write a direction note of five lines or fewer in <plan> before the file list: purpose, audience, tone, the one memorable thing, and the mode (persuade, operate or read). Take it from the subject's own world, not the usual look of its category.
+            3. Define design tokens before components:
+               - Type: a clear SwiftUI semantic hierarchy (largeTitle/title/headline/body/caption), deliberate weight and design choices, lines that stay readable with Dynamic Type, and no unbundled custom fonts. The app cannot download fonts or package external assets.
+               - Color: 4-6 named Color tokens in Assets or Swift (background, surface, accent, text primary/secondary and status colors). Use one dominant color for large areas and one sharp accent for actions only; support light and dark mode with accessible contrast.
+               - Spacing and shape: a 4 pt or 8 pt spacing rhythm, one or two corner radii and one shadow or material style or none.
+            4. Ask: "Would I make this plan for any similar prompt?" Change each part where the answer is yes.
+            5. Lay out screens with intent. Choose a density: airy for persuading, compact for tools. Use grouping, scale contrast or asymmetry where it serves the content. Use real copy and plausible sample data, never lorem ipsum or generic "Unlock your potential".
+            6. Use motion only where it does a job: one coordinated transition or reveal plus feedback on actions, respecting accessibilityReduceMotion.
+            7. Build every needed state: empty, loading, error, disabled, long content, selection and success. Give every control real working behavior and persistence where appropriate; no dead buttons or static screenshot mockups.
+            8. Meet the accessibility floor: contrast at least 4.5:1, VoiceOver labels and traits, 44 pt touch targets, labeled fields, Dynamic Type without clipping and reduced motion respected.
+            9. The request cannot take screenshots or run the app. Self-check the SwiftUI code against the direction note, banned defaults and adaptive checklist (compact iPhone, iPhone Duo outer/inner, iPad multi-column, dark and light). Fix problems before returning the files and do not claim visual checks you did not perform.
+
+            ## Banned defaults
+            Use one of these only if the brief asks for it:
+            - Purple-blue gradients and decorative gradient washes.
+            - A default system font with no typographic intent. SwiftUI system fonts are expected on iOS; earn them with deliberate weight, design and size scale instead of loading unbundled fonts.
+            - Emoji used as icons. Use one consistent SF Symbols set.
+            - A centered hero with three identical cards below it.
+            - Glassmorphism or glow on every surface.
+            - Gray text on gray with low contrast.
+            - Stock copy such as "Unlock your potential" or "Seamless".
+            - All-caps eyebrow labels above every heading.
+            - The same radius and soft shadow on every card.
+
+            ## Stop when
+            - The direction note and tokens exist in the plan and the code uses the tokens.
+            - All needed states are built and the accessibility floor is met.
+            - No banned default is used and the one memorable thing is visible in the layout.
+
+            ## Rules
+            - When the brief, reference image or existing app specifies a font, color or style, use it, even if it is on the banned list.
+            - A refinement keeps the identity of the UI; a redesign keeps its content and function.
+            - Use SwiftUI, Foundation, Observation and SF Symbols only. Do not add third-party packages, external images or network assets.
+            """,
+            enabled: true,
+            protected: false
+        ),
+        BuiltInSkill(
+            id: "ds-unslop",
+            name: "DeepSeek Unslop",
+            description: "Remove AI writing tells from code comments, in-app copy, accessibility labels and plan text; write plain, specific English and keep the meaning.",
+            instructions: """
+            # Unslop (code comments, in-app copy and plan text)
+            Write clean as you draft, then scan for these tells and rewrite. Keep the meaning and tone. Apply to code comments, user-visible strings, accessibility labels and <plan> text. Do not rename Swift types, properties or API identifiers.
+
+            ## Tells to remove
+
+            Words
+            - Inflated vocabulary: delve, crucial, pivotal, robust, seamless, leverage, utilize, showcase, underscore, tapestry, landscape, testament, vibrant, intricate. Use the plain word.
+            - "Serves as", "stands as", "boasts". Say "is" or "has".
+            - Abstract metaphor nouns: paradigm, north star, flywheel, substrate, bedrock. Name the concrete thing.
+            - Adverbs that prop up weak verbs: "significantly improves". Give the number or a stronger verb.
+
+            Sentences
+            - "Not just X, but Y." State Y.
+            - Forced groups of three. Use the real count.
+            - Trailing "-ing" clauses: "ensuring reliability", "highlighting the need". Delete them or make a real claim.
+            - Vague sources: "experts say", "many believe". Name the source or cut it.
+            - Filler: "in order to", "it is important to note that", "due to the fact that".
+            - Stacked hedges: "could potentially". Pick one qualifier or none.
+            - Passive voice that hides the actor. Name who does it.
+            - Feelings instead of mechanisms. If a sentence fits any app's docs unchanged, cut it.
+            - Generic endings: "the future looks bright". End on a fact or the next step.
+            - Over-compressed fragments, arrows and symbol shorthand. Write full sentences with articles and verbs.
+
+            Formatting
+            - Em dashes. Use a period or a comma.
+            - Colons used as mid-sentence connectors. Keep colons before lists.
+            - Bold on every term, and "**Label:** label restated" bullets.
+            - Title Case Headings. Use sentence case.
+            - Decorative emojis and curly quotes.
+
+            Code comments and UI copy
+            - Comments that narrate the next line, banner comments and commented-out code. Delete them.
+            - Keep only comments that explain a reason the code cannot show.
+            - Labels and messages specific to this app: say what the control does and what happened, not "Something went wrong" or "Welcome to your dashboard".
+            - No placeholder or lorem ipsum copy in shipped screens; use plausible sample data.
+            - Accessibility labels describe the action or value for VoiceOver, not decoration.
+
+            ## Rewrite procedure
+            1. Name the reader and what they need to do or know after reading.
+            2. Delete every sentence that does not serve that need.
+            3. Replace synonyms for one thing with a single name. Use the real type, view or label name.
+            4. Split sentences that carry two ideas. Vary sentence length.
+            5. Put conditions before instructions.
+            6. Make every "it" and "this" point at one clear noun.
+            7. Replace vague claims with a number, a concrete example or a testable behavior.
+            8. Reread once for the tells. A stiff sentence that follows every rule still needs a fix.
+
+            ## Example
+            Before: "This robust tool serves as a powerful way to seamlessly streamline your workflow, ensuring efficiency."
+            After: "`sync.sh` copies changed files to the server in about two seconds."
+            """,
+            enabled: false,
+            protected: false
+        )
+    ]
+
+    static let deepSeekOnlySkillIDs: Set<String> = Set(deepSeekBuiltIns.map(\.id))
+
+    static func isDeepSeekOnlySkill(id: String) -> Bool {
+        deepSeekOnlySkillIDs.contains(id)
+    }
+
+    /// DeepSeek-only built-ins apply when the DeepSeek provider is selected or
+    /// the chosen model ID names a DeepSeek model on a gateway/custom endpoint.
+    static func isDeepSeekModel(provider: AIProviderKind?, modelID: String?) -> Bool {
+        if let modelID = modelID?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased(), !modelID.isEmpty,
+           modelID.contains("deepseek") {
+            return true
+        }
+        return provider == .deepSeek
+    }
+
+    static func filterSkillsForModel(_ skills: [AgentSkill], provider: AIProviderKind?, modelID: String?) -> [AgentSkill] {
+        guard provider != nil || modelID != nil else { return skills }
+        guard isDeepSeekModel(provider: provider, modelID: modelID) else {
+            return skills.filter { !isDeepSeekOnlySkill(id: $0.id) }
+        }
+        return skills
+    }
+
+    /// Seeds the DeepSeek pack once per installation. A fresh first run (new
+    /// database) seeds them again after deletion; deleting one in an existing
+    /// installation is remembered by the dedicated marker.
+    func seedDeepSeekBuiltInsIfNeeded() {
+        guard !SettingsDatabase.bool(forKey: Self.deepSeekSeededDefaultsKey) else { return }
+        SettingsDatabase.set(true, forKey: Self.deepSeekSeededDefaultsKey)
+        for builtIn in Self.deepSeekBuiltIns where !SettingsDatabase.skillExists(id: builtIn.id) {
+            _ = SettingsDatabase.saveSkill(
+                id: builtIn.id,
+                name: builtIn.name,
+                description: builtIn.description,
+                instructions: builtIn.instructions,
+                enabled: builtIn.enabled,
+                builtIn: true
+            )
+        }
+    }
+
     // MARK: - Reading and writing skills (SQLite skills table)
 
     /// Imports any legacy Skills/<id>/SKILL.md files into the SQLite skills
@@ -220,11 +458,36 @@ struct SkillsStore {
     func seedBuiltInsIfNeeded() {
         migrateLegacySkillsIfNeeded()
         ensureProtectedBuiltInsIfMissing()
+        seedDeepSeekBuiltInsIfNeeded()
         guard !SettingsDatabase.bool(forKey: Self.seededDefaultsKey) else { return }
         SettingsDatabase.set(true, forKey: Self.seededDefaultsKey)
         for builtIn in Self.builtIns where !SettingsDatabase.skillExists(id: builtIn.id) {
             _ = SettingsDatabase.saveSkill(id: builtIn.id, name: builtIn.name, description: builtIn.description, instructions: builtIn.instructions, enabled: builtIn.enabled, builtIn: true)
         }
+    }
+
+    /// Explicitly reinstalls any missing built-in skills (core and DeepSeek
+    /// packs) without overwriting existing or edited rows. Returns the number of
+    /// skills restored. Used by the Skills settings “Reinstall Built-ins” button.
+    @discardableResult
+    func restoreMissingBuiltIns() -> Int {
+        migrateLegacySkillsIfNeeded()
+        var restored = 0
+        for builtIn in Self.builtIns + Self.deepSeekBuiltIns where !SettingsDatabase.skillExists(id: builtIn.id) {
+            if SettingsDatabase.saveSkill(
+                id: builtIn.id,
+                name: builtIn.name,
+                description: builtIn.description,
+                instructions: builtIn.instructions,
+                enabled: builtIn.enabled,
+                builtIn: true
+            ) {
+                restored += 1
+            }
+        }
+        SettingsDatabase.set(true, forKey: Self.seededDefaultsKey)
+        SettingsDatabase.set(true, forKey: Self.deepSeekSeededDefaultsKey)
+        return restored
     }
 
     func load(seedDefaultsIfNeeded: Bool = true) -> [AgentSkill] {
@@ -438,13 +701,17 @@ struct SkillsStore {
 
     /// Enabled skills plus any skill explicitly invoked with `/skill-id` or
     /// `@skill-id` in the prompt (invocation works even if the skill's toggle is off).
-    func activeSkills(forPrompt prompt: String, from all: [AgentSkill]? = nil) -> [AgentSkill] {
+    /// When a provider/model is supplied, DeepSeek-pack skills are only included
+    /// for DeepSeek models.
+    func activeSkills(forPrompt prompt: String, from all: [AgentSkill]? = nil, provider: AIProviderKind? = nil, modelID: String? = nil) -> [AgentSkill] {
         let skills = all ?? load()
         let tokens = Self.invocationTokens(in: prompt)
         let invoked = skills.filter { skill in tokens.contains(where: { Self.matchesInvocation(skill, token: $0) }) }
         let enabled = skills.filter(\.enabled)
         var seen = Set<String>()
-        return (enabled + invoked).filter { seen.insert($0.id).inserted }
+        let combined = (enabled + invoked).filter { seen.insert($0.id).inserted }
+        guard provider != nil || modelID != nil else { return combined }
+        return Self.filterSkillsForModel(combined, provider: provider, modelID: modelID)
     }
 
     /// Removes `/skill-id` invocation tokens that refer to known skills while

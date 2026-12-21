@@ -159,7 +159,12 @@ enum CodingAgent {
         let trimmedPrompt = prompt.trimmingCharacters(in: .whitespacesAndNewlines)
         let skillsStore = SkillsStore()
         let allSkills = skillsStore.load()
-        let activeSkills = skills ?? skillsStore.activeSkills(forPrompt: trimmedPrompt, from: allSkills)
+        let skillProvider: AIProviderKind? = externalAgent == nil ? settings.provider : nil
+        let skillModelID = externalAgent.map { $0.trimmedModelOverride } ?? settings.trimmedModel
+        let requestedSkills = skills ?? skillsStore.activeSkills(forPrompt: trimmedPrompt, from: allSkills)
+        let activeSkills = SkillsStore.filterSkillsForModel(requestedSkills, provider: skillProvider, modelID: skillModelID)
+        let activeSkillIDs = Set(activeSkills.map(\.id))
+        let skippedDeepSeekSkills = requestedSkills.filter { SkillsStore.isDeepSeekOnlySkill(id: $0.id) && !activeSkillIDs.contains($0.id) }
         let skillStrippedPrompt = skillsStore.promptByStrippingInvocations(from: trimmedPrompt, skills: skills ?? allSkills)
         let effectivePrompt = MCPStore.strippingMentions(from: skillStrippedPrompt)
         let selectedPermissionList = AppPermission.allCases.filter { selectedPermissions.contains($0) }
@@ -200,6 +205,9 @@ enum CodingAgent {
         }
         if !activeSkills.isEmpty {
             await onOutput?("Skills: \(activeSkills.map { "\($0.name) (/\($0.id))" }.joined(separator: ", "))")
+        }
+        if !skippedDeepSeekSkills.isEmpty {
+            await onOutput?("DeepSeek-only skills skipped for non-DeepSeek model (\(skillModelID.isEmpty ? "default model" : skillModelID)): \(skippedDeepSeekSkills.map { "\($0.name) (/\($0.id))" }.joined(separator: ", "))")
         }
         let mcpContext = await MCPContextProvider.gather(prompt: skillStrippedPrompt, requestName: appName, onOutput: onOutput, session: session)
         let client = AgentClient(session: session)

@@ -228,7 +228,9 @@ extension Notification.Name {
         return MCPStore.strippingMentions(from: withoutSkills)
     }
     private var activeSkills: [AgentSkill] {
-        SkillsStore().activeSkills(forPrompt: trimmedPrompt, from: allSkills)
+        let provider: AIProviderKind? = selectedExternalAgent == nil ? aiSettings.provider : nil
+        let modelID: String? = selectedExternalAgent.map { $0.trimmedModelOverride } ?? aiSettings.trimmedModel
+        return SkillsStore().activeSkills(forPrompt: trimmedPrompt, from: allSkills, provider: provider, modelID: modelID)
     }
     private var promptIssue: String? {
         guard usingAI, effectivePrompt.count < 6 else { return nil }
