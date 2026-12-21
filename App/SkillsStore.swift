@@ -14,6 +14,7 @@ enum SkillsStoreError: LocalizedError {
     case invalidMarkdown(String)
     case unreadable(String)
     case storage(String)
+    case protectedSkill(String)
 
     var errorDescription: String? {
         switch self {
@@ -25,6 +26,8 @@ enum SkillsStoreError: LocalizedError {
             return "The skill file could not be read: \(detail)"
         case .storage(let detail):
             return "The skill could not be saved in the settings database: \(detail)"
+        case .protectedSkill(let name):
+            return "\(name) is a protected built-in skill and can never be deleted. Disable or edit it instead."
         }
     }
 }
@@ -70,6 +73,9 @@ struct SkillsStore {
         let description: String
         let instructions: String
         let enabled: Bool
+        /// Protected built-ins can never be deleted and are restored
+        /// automatically whenever their row is missing.
+        let protected: Bool
     }
 
     static let builtIns: [BuiltInSkill] = [
@@ -85,7 +91,8 @@ struct SkillsStore {
             - Keep state in @State, @Binding or @Observable above the layout and use stable identifiers so folding, unfolding, resizing, tabletop/flex poses, Split View and rotation preserve continuity and do not reset user input or navigation.
             - Use adaptive navigation: NavigationStack on compact widths and NavigationSplitView with a real detail/sidebar layout on regular widths. Make tap targets at least 44 pt and ensure Dynamic Type text never clips.
             """,
-            enabled: true
+            enabled: true,
+            protected: false
         ),
         BuiltInSkill(
             id: "accessibility-voiceover",
@@ -98,7 +105,8 @@ struct SkillsStore {
             - Respect accessibilityReduceMotion: guard rotation, pulsing or other continuous animations with @Environment(\\.accessibilityReduceMotion). Avoid flashing content and auto-advancing carousels.
             - Make forms and lists navigable in a logical VoiceOver order; use .accessibilityAction and accessibilitySortPriority where a custom control needs them. Provide ContentUnavailableView readable empty states and announce important state changes with AccessibilityNotification.Announcement.
             """,
-            enabled: true
+            enabled: true,
+            protected: false
         ),
         BuiltInSkill(
             id: "swiftdata-persistence",
@@ -110,9 +118,55 @@ struct SkillsStore {
             - Always autosave or save after mutations; handle empty, loading and error states. Use try? only where failure is harmless; surface save failures in the UI rather than crashing.
             - Use @Query results directly in views and small helper methods on models or an @Observable coordinator; preview with an in-memory ModelConfiguration(isStoredInMemoryOnly: true). Keep #Preview working and avoid crashes when the container has no data yet.
             """,
-            enabled: false
+            enabled: false,
+            protected: false
+        ),
+        BuiltInSkill(
+            id: "ipad-layout",
+            name: "iPad Layout",
+            description: "Design and implement responsive, native-feeling iPad layouts. Use for multi-column navigation, Split View/Slide Over/Stage Manager adaptation, safe areas, trackpad/pointer hover states, and hardware keyboard shortcuts.",
+            instructions: """
+            # iPad Layout Guidelines
+
+            Build iPad interfaces as purpose-built canvases, not stretched iPhone screens.
+
+            ## 1. Adaptive Layout & Size Classes
+            - Respond to horizontal size classes (`regular` vs. `compact`) instead of hardcoding pixel dimensions.
+            - Use multi-column layouts in `regular` width (two-column sidebar + detail, or three-column sidebar + list + detail) and collapse cleanly into stacked/compact flows in `compact` width.
+            - Support all iPad screen sizes (Mini, 11", 13") and both orientations by redistributing density rather than scaling.
+
+            ## 2. Multitasking & Windowing
+            - Verify usability across Split View ratios (1/3, 1/2, 2/3), Slide Over overlays, and Stage Manager resizable windows.
+            - Preserve scroll position, drafts, and selection state when window bounds change.
+
+            ## 3. Safe Areas, Bars & Spacing
+            - Respect safe areas dynamically (including landscape/portrait inset shifts and models without a home indicator); never hardcode notch/indicator padding.
+            - Keep primary actions reachable with touch while avoiding cramped edge clusters near system gestures.
+
+            ## 4. Pointer, Trackpad & Keyboard Ergonomics
+            - Provide subtle hover feedback and clear focus rings for pointer/trackpad users.
+            - Wire common `Cmd` shortcuts and drag-and-drop targets across panes where appropriate.
+
+            ## 5. Verification Checklist
+            - [ ] Tested in both portrait and landscape
+            - [ ] Tested at narrow (`compact`) and wide (`regular`) widths
+            - [ ] No clipped controls, overlapping bars, or single-column "stretched phone" walls on 13" screens
+            """,
+            enabled: true,
+            protected: true
         )
     ]
+
+    /// Built-in skills that can never be deleted. Their SQLite row is recreated
+    /// automatically whenever it is missing, so they are always present after a
+    /// fresh install and after upgrading an existing installation.
+    static func isProtectedBuiltIn(id: String) -> Bool {
+        builtIns.contains { $0.id == id && $0.protected }
+    }
+
+    static var protectedBuiltIns: [BuiltInSkill] {
+        builtIns.filter(\.protected)
+    }
 
     // MARK: - Reading and writing skills (SQLite skills table)
 
@@ -133,7 +187,7 @@ struct SkillsStore {
                 allImported = false
                 continue
             }
-            let saved = SettingsDatabase.saveSkill(id: skill.id, name: skill.name, description: skill.description, instructions: skill.instructions, enabled: skill.enabled, builtIn: skill.builtIn)
+            let saved = SettingsDatabase.saveSkill(id: skill.id, name: skill.name, description: skill.description, instructions: skill.instructions, enabled: skill.enabled, builtIn: skill.builtIn || Self.isProtectedBuiltIn(id: skill.id))
             if !saved { allImported = false }
         }
         if allImported {
@@ -141,10 +195,31 @@ struct SkillsStore {
         }
     }
 
-    /// Ensures the built-in starter skills exist on first launch. The seeding
-    /// marker means deleting or editing a built-in skill is remembered.
+    /// Ensures every protected built-in skill exists in SQLite. Called on every
+    /// load/seed (regardless of the one-time seeding marker), so the skill is
+    /// present after a fresh install, after upgrading an existing installation
+    /// and if its row was ever removed from the database.
+    private func ensureProtectedBuiltInsIfMissing() {
+        for builtIn in Self.builtIns where builtIn.protected && !SettingsDatabase.skillExists(id: builtIn.id) {
+            _ = SettingsDatabase.saveSkill(
+                id: builtIn.id,
+                name: builtIn.name,
+                description: builtIn.description,
+                instructions: builtIn.instructions,
+                enabled: builtIn.enabled,
+                builtIn: true
+            )
+        }
+    }
+
+    /// Ensures the built-in starter skills exist on first launch and that
+    /// protected built-ins (iPad Layout) are always present. The seeding
+    /// marker means deleting or editing a non-protected built-in skill is
+    /// remembered; protected built-ins can never be deleted and are recreated
+    /// whenever missing.
     func seedBuiltInsIfNeeded() {
         migrateLegacySkillsIfNeeded()
+        ensureProtectedBuiltInsIfMissing()
         guard !SettingsDatabase.bool(forKey: Self.seededDefaultsKey) else { return }
         SettingsDatabase.set(true, forKey: Self.seededDefaultsKey)
         for builtIn in Self.builtIns where !SettingsDatabase.skillExists(id: builtIn.id) {
@@ -162,8 +237,9 @@ struct SkillsStore {
     /// Reads every valid skill from the SQLite skills table without seeding.
     func allSkills() -> [AgentSkill] {
         migrateLegacySkillsIfNeeded()
+        ensureProtectedBuiltInsIfMissing()
         return SettingsDatabase.allSkills().map { row in
-            AgentSkill(id: row.id, name: row.name, description: row.description, instructions: row.instructions, enabled: row.enabled, builtIn: row.builtIn)
+            AgentSkill(id: row.id, name: row.name, description: row.description, instructions: row.instructions, enabled: row.enabled, builtIn: row.builtIn || Self.isProtectedBuiltIn(id: row.id))
         }
     }
 
@@ -185,6 +261,9 @@ struct SkillsStore {
         guard Self.isValidID(prepared.id) else { throw SkillsStoreError.invalidID(prepared.id) }
         guard !prepared.name.isEmpty else { throw SkillsStoreError.invalidMarkdown("add a skill name.") }
         guard !prepared.instructions.isEmpty else { throw SkillsStoreError.invalidMarkdown("add instructions for the agent.") }
+        if Self.isProtectedBuiltIn(id: prepared.id) {
+            prepared.builtIn = true
+        }
         guard SettingsDatabase.saveSkill(id: prepared.id, name: prepared.name, description: prepared.description, instructions: prepared.instructions, enabled: prepared.enabled, builtIn: prepared.builtIn) else {
             throw SkillsStoreError.storage("SQLite write failed")
         }
@@ -215,6 +294,10 @@ struct SkillsStore {
 
     func delete(id: String) throws {
         guard Self.isValidID(id) else { throw SkillsStoreError.invalidID(id) }
+        if Self.isProtectedBuiltIn(id: id) {
+            let name = Self.builtIns.first(where: { $0.id == id })?.name ?? id
+            throw SkillsStoreError.protectedSkill(name)
+        }
         SettingsDatabase.deleteSkill(id: id)
     }
 

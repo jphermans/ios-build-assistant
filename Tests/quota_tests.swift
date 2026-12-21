@@ -310,10 +310,29 @@ func runTests() async {
     let legacyMarkdown = "---\nname: Legacy Skill\ndescription: Imported from an old SKILL.md\nenabled: false\nbuiltIn: false\n---\n\nAlways keep legacy features working.\n"
     try? legacyMarkdown.write(to: legacySkillURL, atomically: true, encoding: .utf8)
     let allSkills = skillsStore.load()
-    check(SettingsDatabase.skillCount == 4, "SkillsStore seeds 3 built-ins and imports legacy SKILL.md into SQLite skills table")
+    check(SettingsDatabase.skillCount == 5, "SkillsStore seeds 4 built-ins and imports legacy SKILL.md into SQLite skills table")
     check(allSkills.contains { $0.id == "legacy-skill" && $0.instructions.contains("legacy features") && $0.enabled == false }, "legacy SKILL.md content, enabled flag and builtIn flag are preserved in SQLite")
     check(!fm.fileExists(atPath: skillsStore.directory.path), "legacy Skills folder is removed after SQLite import")
     check(allSkills.contains { $0.id == "iphone-duo-adaptive-layout" && $0.builtIn && $0.enabled }, "built-in starter skills are stored in SQLite with enabled state")
+    check(allSkills.contains { $0.id == "ipad-layout" && $0.name == "iPad Layout" && $0.builtIn && $0.enabled }, "iPad Layout built-in skill is seeded enabled with builtIn state")
+    check(allSkills.first(where: { $0.id == "ipad-layout" })?.description.contains("multi-column navigation") == true && allSkills.first(where: { $0.id == "ipad-layout" })?.instructions.contains("Two-column") == false && allSkills.first(where: { $0.id == "ipad-layout" })?.instructions.contains("Adaptive Layout & Size Classes") == true && allSkills.first(where: { $0.id == "ipad-layout" })?.instructions.contains("Verification Checklist") == true && allSkills.first(where: { $0.id == "ipad-layout" })?.instructions.contains("Stage Manager resizable windows") == true, "iPad Layout built-in carries the full supplied description and guidelines")
+    check(SkillsStore.isProtectedBuiltIn(id: "ipad-layout") && !SkillsStore.isProtectedBuiltIn(id: "swiftdata-persistence"), "only iPad Layout is a protected built-in skill")
+    do {
+        try skillsStore.delete(id: "ipad-layout")
+        check(false, "deleting the protected iPad Layout built-in should fail")
+    } catch {
+        check(error.localizedDescription.contains("protected built-in") && SettingsDatabase.skillExists(id: "ipad-layout"), "protected iPad Layout cannot be deleted and its row stays in SQLite")
+    }
+    // Even if its row disappears from SQLite, loading restores the protected
+    // built-in (covers upgrades, fresh installs and accidental DB deletion).
+    SettingsDatabase.deleteSkill(id: "ipad-layout")
+    let restoredSkills = skillsStore.load()
+    check(restoredSkills.contains { $0.id == "ipad-layout" && $0.builtIn && $0.enabled && $0.instructions.contains("iPad Layout Guidelines") } && SettingsDatabase.skillExists(id: "ipad-layout"), "protected iPad Layout is recreated automatically when its row is missing")
+    let forcedBuiltIn = try? skillsStore.save(AgentSkill(id: "ipad-layout", name: "iPad Layout", description: "Custom description", instructions: "Keep the built-in flag.", enabled: false, builtIn: false))
+    check(forcedBuiltIn?.builtIn == true && skillsStore.skill(id: "ipad-layout")?.builtIn == true, "saving the protected built-in always keeps builtIn true")
+    // Recreate the seeded default after the edit test.
+    SettingsDatabase.deleteSkill(id: "ipad-layout")
+    check(skillsStore.load().contains { $0.id == "ipad-layout" && $0.enabled && $0.instructions.contains("iPad Layout Guidelines") }, "missing protected built-in is restored with its default enabled instructions")
     let created = try? skillsStore.create(name: "My Custom Skill", description: "Test skill", instructions: "Do the custom thing.", enabled: true)
     check(created?.id == "my-custom-skill" && SettingsDatabase.skillExists(id: "my-custom-skill"), "creating a skill saves a row in the SQLite skills table")
     if let created {
@@ -328,8 +347,23 @@ func runTests() async {
     let externalURL = fm.temporaryDirectory.appendingPathComponent("iosba-import-test-\(ProcessInfo.processInfo.processIdentifier).md")
     try? legacyMarkdown.write(to: externalURL, atomically: true, encoding: .utf8)
     let importedSkill = try? skillsStore.importSkill(from: externalURL)
-    check(importedSkill != nil && importedSkill?.builtIn == false && importedSkill?.id == "legacy-skill-2" && SettingsDatabase.skillCount == 5, "importing a SKILL.md file from disk stores a duplicate-safe skill row in SQLite")
+    check(importedSkill != nil && importedSkill?.builtIn == false && importedSkill?.id == "legacy-skill-2" && SettingsDatabase.skillCount == 6, "importing a SKILL.md file from disk stores a duplicate-safe skill row in SQLite")
     try? fm.removeItem(at: externalURL)
+    // Existing installation with the one-time seed marker already set still
+    // receives the protected iPad Layout built-in even with an empty table.
+    SettingsDatabase.resetAll()
+    SettingsDatabase.set(true, forKey: SkillsStore.seededDefaultsKey)
+    let upgraded = skillsStore.load()
+    check(upgraded.count == 1 && upgraded.first?.id == "ipad-layout" && upgraded.first?.builtIn == true && upgraded.first?.enabled == true, "existing installation with seed marker set receives protected iPad Layout built-in")
+    SettingsDatabase.resetAll()
+    let freshInstall = skillsStore.load()
+    check(SettingsDatabase.skillCount == 4 && freshInstall.filter(\.builtIn).count == 4 && freshInstall.contains { $0.id == "ipad-layout" && $0.builtIn && $0.enabled }, "fresh install seeds exactly four built-ins including protected iPad Layout")
+    SettingsDatabase.deleteSkill(id: "swiftdata-persistence")
+    _ = skillsStore.load()
+    check(!SettingsDatabase.skillExists(id: "swiftdata-persistence") && SettingsDatabase.skillExists(id: "ipad-layout"), "non-protected built-ins stay deletable; protected iPad Layout is restored")
+    SettingsDatabase.resetAll()
+    _ = skillsStore.load()
+    check(SettingsDatabase.skillCount == 4, "protected built-in seeding leaves a clean four-skill database")
 
     // MARK: Model category + settings validation
     check(ModelCatalog.classifyCategory(id: "gpt-image-1", name: nil, description: nil) == .image, "image models are classified Image")

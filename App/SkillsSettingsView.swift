@@ -40,7 +40,7 @@ extension Notification.Name {
     private var skillsPanel: some View {
         panel("Agent Skills", icon: "book.closed.fill") {
             VStack(alignment: .leading, spacing: 11) {
-                Text("Skills are reusable `SKILL.md` instructions stored in the SQLite settings database (skills table). Enabled skills are added to the coding agent's instructions during Create with AI; you can also invoke one with `/skill-name` in the app prompt (invocation works even when the toggle is off). Skills live in ~/Library/Application Support/iOS Build Assistant/Skills/<id>/SKILL.md. Built-in starter skills are seeded once and can be edited, disabled or deleted.")
+                Text("Skills are reusable `SKILL.md` instructions stored in the SQLite settings database (skills table). Enabled skills are added to the coding agent's instructions during Create with AI; you can also invoke one with `/skill-name` in the app prompt (invocation works even when the toggle is off). Built-in starter skills are seeded automatically. iPad Layout is a protected built-in: it can never be deleted (the trash button is hidden), is restored automatically if its row is missing — including after a fresh install — and can be edited or disabled. The other built-ins can be edited, disabled or deleted.")
                     .appFont(.caption)
                     .foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
@@ -95,7 +95,7 @@ extension Notification.Name {
                     HStack(spacing: 6) {
                         Text(skill.name).appFont(.callout, weight: .semibold)
                         if skill.builtIn {
-                            Text("Built-in")
+                            Text(SkillsStore.isProtectedBuiltIn(id: skill.id) ? "Built-in · Protected" : "Built-in")
                                 .appFont(.caption2, weight: .semibold)
                                 .foregroundStyle(Color.accentColor)
                                 .padding(.horizontal, 6)
@@ -123,13 +123,22 @@ extension Notification.Name {
                 Button("Edit") { startEditing(skill) }
                     .controlSize(.small)
                     .help("Edit \(skill.name)")
-                Button(role: .destructive) { deleteSkill(skill) } label: {
-                    Image(systemName: "trash")
+                if SkillsStore.isProtectedBuiltIn(id: skill.id) {
+                    Image(systemName: "lock.fill")
+                        .appFont(.caption)
+                        .foregroundStyle(.secondary)
+                        .controlSize(.small)
+                        .help("\(skill.name) is a protected built-in skill: it can never be deleted and is restored automatically if missing, including after a fresh install. You can edit or disable it.")
+                        .accessibilityLabel("\(skill.name) is protected and cannot be deleted")
+                } else {
+                    Button(role: .destructive) { deleteSkill(skill) } label: {
+                        Image(systemName: "trash")
+                    }
+                    .buttonStyle(.borderless)
+                    .controlSize(.small)
+                    .help("Delete \(skill.name)")
+                    .accessibilityLabel("Delete \(skill.name)")
                 }
-                .buttonStyle(.borderless)
-                .controlSize(.small)
-                .help("Delete \(skill.name)")
-                .accessibilityLabel("Delete \(skill.name)")
             }
         }
     }
@@ -143,7 +152,7 @@ extension Notification.Name {
                 Text("• Type `/swiftdata-persistence` (or any skill id shown above) in the New Project prompt to apply that skill for one generation, even if it is toggled off.")
                     .appFont(.caption)
                     .foregroundStyle(.secondary)
-                Text("• Agent output logs the active skills for every generation. The iPhone Duo adaptive-layout rules are also always part of the base system prompt.")
+                Text("• Agent output logs the active skills for every generation. The iPhone Duo adaptive-layout rules are also always part of the base system prompt. iPad Layout is a protected built-in skill: it cannot be deleted, is restored automatically when missing and ships enabled on fresh installs.")
                     .appFont(.caption)
                     .foregroundStyle(.secondary)
             }
@@ -235,7 +244,7 @@ extension Notification.Name {
     private func deleteSkill(_ skill: AgentSkill) {
         execute {
             try store.delete(id: skill.id)
-            return "Deleted \(skill.name). To restore a built-in skill, import its SKILL.md again."
+            return "Deleted \(skill.name)."
         }
     }
 

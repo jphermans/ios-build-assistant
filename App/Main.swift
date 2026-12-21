@@ -430,6 +430,11 @@ struct IOSBuildAssistant: App {
                 try? await Task.sleep(nanoseconds: 1_200_000_000)
                 AppWindows.showSettings(tab: .ai)
             }
+        } else if args.contains("--show-skills-settings") {
+            Task { @MainActor in
+                try? await Task.sleep(nanoseconds: 1_200_000_000)
+                AppWindows.showSettings(tab: .skills)
+            }
         }
     }
 
