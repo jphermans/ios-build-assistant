@@ -5,13 +5,13 @@ import AppKit
 /// (App/AI/MCP/Skills), Help and About. Keeping a single content size prevents
 /// the main window from jumping between different sizes when switching functions.
 enum AppWindowMetrics {
-    static let width: CGFloat = 1100
+    static let width: CGFloat = 1220
     static let height: CGFloat = 880
 }
 
 enum AppWindows {
-    static let marketingVersion = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "0.55.1"
-    static let buildNumber = Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? "92"
+    static let marketingVersion = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "0.56.0"
+    static let buildNumber = Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? "93"
 
     @MainActor private static func focusMainWindow() {
         NSApp.activate(ignoringOtherApps: true)

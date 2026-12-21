@@ -165,7 +165,7 @@ struct ProjectFileLoader {
         }
         let draftPermissions = (draft.selectedPermissions ?? []).compactMap { AppPermission(rawValue: $0) }
         let draftCapabilities = (draft.capabilities ?? []).compactMap { AppleCapability(rawValue: $0) }
-        let created = try ProjectCreator(log: log).create(request, appIconPNG: acceptedIcon, allowExistingFolder: folderExists, permissions: draftPermissions, capabilities: draftCapabilities)
+        let created = try ProjectCreator(log: log).create(request, appIconPNG: acceptedIcon, allowExistingFolder: folderExists, permissions: draftPermissions, capabilities: draftCapabilities, packages: draft.packages ?? [])
         var messages = ["Created project scaffold from \(draftURL.lastPathComponent) at \(created.folder.path)."]
         if acceptedIcon != nil {
             messages.append("Applied the approved app icon from the project file (AppIcon-1024.png).")

@@ -153,6 +153,9 @@ struct ProjectDraft: Codable, Equatable {
     var referenceImageMediaType: String?
     var referenceImageName: String?
     var adaptations: [AdaptationSnapshot]?
+    /// Swift Package Manager dependencies selected in New Project or requested
+    /// by the AI agent. Written into project.yml when the project is created.
+    var packages: [SwiftPackageDependency]?
 
     init(
         name: String,
@@ -188,7 +191,8 @@ struct ProjectDraft: Codable, Equatable {
         referenceImageData: Data? = nil,
         referenceImageMediaType: String? = nil,
         referenceImageName: String? = nil,
-        adaptations: [AdaptationSnapshot]? = nil
+        adaptations: [AdaptationSnapshot]? = nil,
+        packages: [SwiftPackageDependency]? = nil
     ) {
         self.schemaVersion = Self.currentSchemaVersion
         self.name = name
@@ -225,6 +229,7 @@ struct ProjectDraft: Codable, Equatable {
         self.referenceImageMediaType = referenceImageMediaType
         self.referenceImageName = referenceImageName
         self.adaptations = adaptations
+        self.packages = packages
     }
 
     private enum CodingKeys: String, CodingKey {
@@ -263,6 +268,7 @@ struct ProjectDraft: Codable, Equatable {
         case referenceImageMediaType
         case referenceImageName
         case adaptations
+        case packages
     }
 
     func encode(to encoder: Encoder) throws {
@@ -302,6 +308,7 @@ struct ProjectDraft: Codable, Equatable {
         try container.encodeIfPresent(referenceImageMediaType, forKey: .referenceImageMediaType)
         try container.encodeIfPresent(referenceImageName, forKey: .referenceImageName)
         try container.encodeIfPresent(adaptations, forKey: .adaptations)
+        try container.encodeIfPresent(packages, forKey: .packages)
     }
 
     func encoded() throws -> Data {
@@ -494,5 +501,6 @@ extension ProjectDraft {
         referenceImageMediaType = try container.decodeIfPresent(String.self, forKey: .referenceImageMediaType)
         referenceImageName = try container.decodeIfPresent(String.self, forKey: .referenceImageName)
         adaptations = try container.decodeIfPresent([AdaptationSnapshot].self, forKey: .adaptations)
+        packages = try container.decodeIfPresent([SwiftPackageDependency].self, forKey: .packages)
     }
 }

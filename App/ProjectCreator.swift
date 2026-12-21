@@ -76,7 +76,7 @@ struct CreatedProject {
 struct ProjectCreator {
     var log: (String) -> Void = { _ in }
 
-    func create(_ request: NewProjectRequest, generatedFiles: [AgentFile]? = nil, appIconPNG: Data? = nil, allowExistingFolder: Bool = false, permissions: [AppPermission] = [], capabilities: [AppleCapability] = []) throws -> CreatedProject {
+    func create(_ request: NewProjectRequest, generatedFiles: [AgentFile]? = nil, appIconPNG: Data? = nil, allowExistingFolder: Bool = false, permissions: [AppPermission] = [], capabilities: [AppleCapability] = [], packages: [SwiftPackageDependency] = []) throws -> CreatedProject {
         let fm = FileManager.default
         if let issue = request.validationError(fileManager: fm, allowExistingFolder: allowExistingFolder) { throw BuildError(issue) }
         let folderExisted = fm.fileExists(atPath: request.folder.path)
@@ -140,7 +140,11 @@ struct ProjectCreator {
                 try AppleCapability.entitlementPlistData(entitlementDictionary).write(to: entitlementsURL, options: .atomic)
                 log("Capabilities: wrote \(request.name)/\(request.name).entitlements — entitlement keys: \(entitlementDictionary.keys.sorted().joined(separator: ", "))\n")
             }
-            try write(templateSpec(request, hasIcon: usableIcon != nil, permissions: allPermissions, capabilities: effectiveCapabilities, hasEntitlements: hasEntitlements, hasWidgetExtension: hasWidgetExtension, hasWidgetEntitlements: hasWidgetEntitlements, hasLiveActivities: hasLiveActivities), to: folder.appendingPathComponent("project.yml"))
+            let validPackages = SwiftPackageDependency.merged(packages)
+            if !validPackages.isEmpty {
+                log("SPM packages added to project.yml: \(validPackages.map { "\($0.name) (\($0.productName)) from \($0.fromVersion)" }.joined(separator: ", "))\n")
+            }
+            try write(templateSpec(request, hasIcon: usableIcon != nil, permissions: allPermissions, capabilities: effectiveCapabilities, hasEntitlements: hasEntitlements, hasWidgetExtension: hasWidgetExtension, hasWidgetEntitlements: hasWidgetEntitlements, hasLiveActivities: hasLiveActivities, packages: validPackages), to: folder.appendingPathComponent("project.yml"))
             if !allPermissions.isEmpty {
                 if !sourcePermissions.isEmpty {
                     log("Permissions detected in generated source: \(sourcePermissions.map(\.displayName).joined(separator: ", "))\n")
@@ -965,9 +969,10 @@ struct ProjectCreator {
         + "\n"
     }
 
-    private func templateSpec(_ request: NewProjectRequest, hasIcon: Bool = false, permissions: [AppPermission] = [], capabilities: [AppleCapability] = [], hasEntitlements: Bool = false, hasWidgetExtension: Bool = false, hasWidgetEntitlements: Bool = false, hasLiveActivities: Bool = false) -> String {
+    private func templateSpec(_ request: NewProjectRequest, hasIcon: Bool = false, permissions: [AppPermission] = [], capabilities: [AppleCapability] = [], hasEntitlements: Bool = false, hasWidgetExtension: Bool = false, hasWidgetEntitlements: Bool = false, hasLiveActivities: Bool = false, packages: [SwiftPackageDependency] = []) -> String {
         let widgetName = AppleCapability.widgetTargetName(for: request.name)
         let appEntitlementsFile = "\(request.name).entitlements"
+        let packageBlock = SwiftPackageDependency.projectYMLBlock(for: packages)
         var lines = ["name: \(request.name)", "options:"]
         if let xcodeVersion = selectedXcodeVersion() {
             lines.append("  xcodeVersion: \"\(xcodeVersion)\"")
@@ -975,6 +980,9 @@ struct ProjectCreator {
         lines += [
             "  deploymentTarget:",
             "    iOS: \"\(request.minimum)\"",
+        ]
+        lines += packageBlock
+        lines += [
             "targets:",
             "  \(request.name):",
             "    type: application",
@@ -1000,12 +1008,15 @@ struct ProjectCreator {
                 lines.append("      - Shared")
             }
         }
-        if hasWidgetExtension {
-            lines += [
-                "    dependencies:",
-                "      - target: \(widgetName)",
-                "        embed: true",
-            ]
+        if hasWidgetExtension || !SwiftPackageDependency.merged(packages).isEmpty {
+            lines.append("    dependencies:")
+            lines += SwiftPackageDependency.targetDependencyLines(for: packages)
+            if hasWidgetExtension {
+                lines += [
+                    "      - target: \(widgetName)",
+                    "        embed: true",
+                ]
+            }
         }
         lines += [
             "    settings:",

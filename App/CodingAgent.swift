@@ -30,6 +30,13 @@ struct AgentFile: Codable, Equatable {
     }
 }
 
+/// Files and optional Swift Package Manager declarations returned by one agent
+/// turn. Packages come from validated `===PACKAGE: ...===` lines.
+struct AgentGenerationResult {
+    let files: [AgentFile]
+    let packages: [SwiftPackageDependency]
+}
+
 /// Metadata and existing sources passed to the coding agent for an in-place edit.
 struct ProjectAdaptContext {
     let appName: String
@@ -150,10 +157,11 @@ enum CodingAgent {
         tierSwitchPrompt: (@MainActor (TierSwitchPrompt) async -> AIProfile?)? = nil,
         selectedPermissions: [AppPermission] = [],
         selectedCapabilities: [AppleCapability] = [],
+        selectedPackages: [SwiftPackageDependency] = [],
         referenceImage: ReferenceImageAttachment? = nil,
         externalAgent: ExternalAgent? = nil,
         onOutput: (@MainActor (String) -> Void)? = nil
-    ) async throws -> [AgentFile] {
+    ) async throws -> AgentGenerationResult {
         ScreenAwake.begin(reason: "iOS Build Assistant is creating or editing an iOS app")
         defer { ScreenAwake.end() }
         let trimmedPrompt = prompt.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -177,6 +185,7 @@ enum CodingAgent {
         }
         let appName = adaptContext?.appName ?? request.name
         let selectedCapabilityList = AppleCapability.effective(selected: Set(selectedCapabilities), permissions: selectedPermissionList)
+        let selectedPackageList = SwiftPackageDependency.merged(selectedPackages)
         let effectivePromptWithPermissions = effectivePrompt
             + AppPermission.promptSection(for: selectedPermissionList)
             + AppleCapability.promptSection(for: selectedCapabilityList, appName: appName)
@@ -208,6 +217,9 @@ enum CodingAgent {
         if !selectedCapabilityList.isEmpty {
             await onOutput?("Selected capabilities added to the prompt: \(selectedCapabilityList.map(\.displayName).joined(separator: ", "))")
         }
+        if !selectedPackageList.isEmpty {
+            await onOutput?("Selected SPM packages added to the prompt: \(selectedPackageList.map(\.packageLabel).joined(separator: "; "))")
+        }
         if !activeSkills.isEmpty {
             await onOutput?("Skills: \(activeSkills.map { "\($0.name) (/\($0.id))" }.joined(separator: ", "))")
         }
@@ -233,6 +245,7 @@ enum CodingAgent {
         var adaptSourceText = ""
         if let adaptContext {
             var system = adaptSystemPrompt(for: request, context: adaptContext, mcpContext: mcpContext, skills: activeSkills, memoryNotes: memoryNotes, projectMemory: projectMemory, repair: repairContext, userPrompt: effectivePrompt, selectedPermissions: selectedPermissions, selectedCapabilities: selectedCapabilities)
+            system += SwiftPackageDependency.promptSection(selected: selectedPackageList)
             if !referenceSection.isEmpty { system += referenceSection }
             systemMessage = AgentMessage(role: .system, content: system)
             adaptAppName = adaptContext.appName
@@ -277,6 +290,7 @@ enum CodingAgent {
             }
         } else {
             var system = systemPrompt(for: request, mcpContext: mcpContext, skills: activeSkills, memoryNotes: memoryNotes, projectMemory: projectMemory, userPrompt: effectivePrompt, selectedPermissions: selectedPermissions, selectedCapabilities: selectedCapabilities)
+            system += SwiftPackageDependency.promptSection(selected: selectedPackageList)
             if !referenceSection.isEmpty { system += referenceSection }
             systemMessage = AgentMessage(role: .system, content: system)
             userMessage = AgentMessage(role: .user, content: "App idea:\n\(effectivePromptWithPermissions)")
@@ -474,7 +488,15 @@ enum CodingAgent {
                     let lines = file.contents.split(separator: "\n", omittingEmptySubsequences: false).count
                     await onOutput?("  • \(file.path) — \(lines) lines")
                 }
-                return files
+                let packageDeclarations = SwiftPackageDependency.parseDeclarations(in: raw)
+                for invalid in packageDeclarations.invalid {
+                    await onOutput?("SPM package declaration ignored: \(invalid)")
+                }
+                let packages = SwiftPackageDependency.merged(packageDeclarations.packages)
+                if !packages.isEmpty {
+                    await onOutput?("SPM dependencies requested by the AI: \(packages.map(\.packageLabel).joined(separator: "; "))")
+                }
+                return AgentGenerationResult(files: files, packages: packages)
             } catch {
                 lastFailure = error.localizedDescription
                 await onOutput?("Response rejected: \(lastFailure)")
@@ -535,7 +557,7 @@ enum CodingAgent {
         let instruction = isCompilerFailure
             ? "Fix the \(errors.count) Swift compiler error\(errors.count == 1 ? "" : "s") reported by xcodebuild and return only the corrected complete Swift files."
             : "Diagnose the xcodebuild build failure from the build log excerpt and the project's Swift sources, then return only the corrected complete Swift files that must change."
-        return try await generate(
+        let result = try await generate(
             request: request,
             prompt: instruction,
             settings: settings,
@@ -551,6 +573,7 @@ enum CodingAgent {
             externalAgent: externalAgent,
             onOutput: onOutput
         )
+        return result.files
     }
 
     static func parseFiles(_ raw: String, appName: String) throws -> [AgentFile] {
@@ -1150,7 +1173,7 @@ enum CodingAgent {
         - Example — "change the colour theme" or "add a settings screen": change only the affected files; keep all existing features working and accessible.
         - Never return App/\(context.appName)App.swift, any @main entry point, project.yml, Info.plist, assets, or non-Swift files. The app supplies the entry point; icons are changed separately by the app, not by you.
         - Some requests include a compact project-context digest and only the full contents of relevant existing files. Only edit files whose full contents are included, or new files. If you need an existing file whose full contents were omitted, reply with ONLY `NEED_FILES: path1, path2` — the app will include those files and retry automatically. Never reconstruct an omitted file from the digest.
-        - Use only SwiftUI, Foundation and Observation; no third-party packages, network requests, external assets, images or database files. Use SF Symbols for icons.
+        - Prefer SwiftUI, Foundation and Observation; no arbitrary network requests, external assets, images or database files. If a third-party Swift package genuinely helps, request it only with the ===PACKAGE:=== declaration described in the Swift Package Manager section; use SF Symbols for icons.
         - Keep modern iOS 18 SwiftUI and adaptive iPhone/iPad/iPhone Duo layout rules: no fixed screen sizes, UIScreen.main.bounds or hard-coded geometry; use @Observable, NavigationStack, size classes/geometry, safe areas and state that survives resizing/folding/rotation. Avoid deprecated ObservableObject/NavigationView and unavailable APIs.
         """
         var combined = base
@@ -1251,7 +1274,7 @@ enum CodingAgent {
         - Prefer modern SwiftUI: `@Observable` (with `import Observation`) for shared state, `@State` to own it and `@Bindable` for bindings, `NavigationStack` / `NavigationDestination` / `.sheet(item:)`, `.task`, `ContentUnavailableView`, `LazyVStack` / `LazyVGrid`, `Form` / `Section`, `LabeledContent`, `Chart` only if it clearly improves the app. Avoid deprecated `ObservableObject` / `@Published` (use `@Observable`), `NavigationView`, and legacy APIs where a modern equivalent exists.
         - Use `foregroundStyle`, `clipShape`, `containerRelativeFrame` or `GeometryReader` appropriately, and keep layout safe for small and large iPhone/iPad screens.
         - Adaptive layout for every iPhone and iPad, including iPhone Duo (Apple's foldable): never use fixed screen widths/heights, UIScreen.main.bounds, or dimensions that assume one device size. Fill the available scene with flexible SwiftUI containers and drive layout from size classes and available geometry (@Environment(\\.horizontalSizeClass), GeometryReader/onGeometryChange, containerRelativeFrame, ViewThatFits, adaptive stacks and grids). Use a compact single-column layout on the outer display and a real multi-column or NavigationSplitView arrangement on the large inner display, Split View and iPad rather than stretching the phone UI. Keep state in @State/@Observable above the layout with stable identities so folding, unfolding, flex/tabletop poses, resizing and rotation preserve continuity. Respect safe areas, the keyboard and reserved hinge/crease regions: never place controls under the hinge or system bars; use safeAreaInset for custom bars and ignore safe areas only for backgrounds.
-        - Use SwiftUI and Foundation (+ Observation) only. Do not use third-party packages, network requests, external assets, images or database files; use SF Symbols for icons.
+        - Prefer SwiftUI and Foundation (+ Observation). Do not add arbitrary network requests, external assets, images or database files. If a third-party Swift package genuinely helps, request it only with the ===PACKAGE:=== declaration described in the Swift Package Manager section; use SF Symbols for icons.
         - Keep the app local and offline by default. Do not use permissions or services such as camera, photos, location, notifications, contacts, microphone, health or Bluetooth unless the user explicitly asks for that capability in the prompt; when they do, follow the Permissions section below, request the real permission at point of use and handle denial gracefully.
         - Avoid unavailable APIs, placeholder TODOs, force unwraps and runtime crashes. Handle empty states and user input carefully.
         - Make the UI polished and genuinely useful: clear hierarchy, generous spacing, system colours/materials, rounded cards, accessible labels and sensible state.

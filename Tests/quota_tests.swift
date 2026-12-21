@@ -1394,6 +1394,107 @@ func runTests() async {
     SettingsDatabase.remove(forKey: MCPStore.storageKey)
     SettingsDatabase.remove(forKey: MCPStore.seededGitHubKey)
 
+    // Swift Package Manager dependencies (issue 26): curated presets, validation,
+    // AI ===PACKAGE:=== declarations, project.yml generation/merge and draft persistence.
+    do {
+        check(SwiftPackageDependency.curated.count >= 3, "curated SPM presets are available")
+        let names = SwiftPackageDependency.curated.map(\.name)
+        check(names.contains("Markdown") && names.contains("Lottie") && names.contains("Kingfisher"), "curated SPM presets include swift-markdown, Lottie and Kingfisher")
+        check(SwiftPackageDependency.curated.allSatisfy { $0.isValid }, "all curated SPM presets pass HTTPS/semver/product validation")
+        let markdown = SwiftPackageDependency.curated.first { $0.name == "Markdown" }!
+        let kingfisher = SwiftPackageDependency.curated.first { $0.name == "Kingfisher" }!
+        check(markdown.url == "https://github.com/apple/swift-markdown.git" && markdown.productName == "Markdown" && markdown.fromVersion == "0.4.0", "swift-markdown curated preset has the expected URL, product and version")
+
+        let rawResponse = """
+        <plan>
+        - Build a Markdown preview app
+        </plan>
+        ===FILE: App/ContentView.swift===
+        import SwiftUI
+        ===END FILE===
+        ===PACKAGE: https://github.com/apple/swift-markdown.git | 0.5.0 | Markdown===
+        ===PACKAGE: https://github.com/pointfreeco/swift-composable-architecture.git | 1.15.0 | ComposableArchitecture===
+        ===PACKAGE: http://github.com/example/insecure.git | 1.0.0 | Insecure===
+        ===PACKAGE: https://github.com/example/badversion.git | 1.0 | BadVersion===
+        ===PACKAGE: https://github.com/example/badproduct.git | 1.0.0 | Bad Product===
+        ===PACKAGE: https://gitlab.com/example/repo.git | 1.0.0 | GitLabPkg===
+        """
+        let parsedDeclarations = SwiftPackageDependency.parseDeclarations(in: rawResponse)
+        check(parsedDeclarations.packages.count == 2, "valid ===PACKAGE:=== declarations are parsed from an agent response")
+        check(parsedDeclarations.packages.first?.name == "Markdown" && parsedDeclarations.packages.first?.productName == "Markdown" && parsedDeclarations.packages.first?.fromVersion == "0.5.0", "parsed SPM declaration derives the package name and keeps URL/version/product")
+        check(parsedDeclarations.packages.last?.name == "ComposableArchitecture" && parsedDeclarations.packages.last?.url == "https://github.com/pointfreeco/swift-composable-architecture.git", "custom GitHub SPM declaration is accepted with a valid HTTPS URL and semantic version")
+        check(parsedDeclarations.invalid.count == 4, "HTTP, non-semver, invalid product and non-GitHub SPM declarations are rejected with reasons")
+        check(parsedDeclarations.invalid.allSatisfy { !$0.isEmpty }, "rejected SPM declarations include a loggable reason")
+        check(SwiftPackageDependency.parsePackages("nothing here") == [], "response without SPM declarations returns no packages")
+        check(SwiftPackageDependency.parseFlag("https://github.com/apple/swift-markdown.git|0.4.0|Markdown")?.name == "Markdown", "CLI --package flag value parses to a SwiftPackageDependency")
+        check(SwiftPackageDependency.parseFlag("http://example.com/repo|1.0.0|Bad") == nil, "CLI --package flag rejects non-HTTPS GitHub URLs")
+        check(SwiftPackageDependency.merged([markdown, markdown, SwiftPackageDependency(name: "Markdown", url: "https://github.com/dup/repo.git", fromVersion: "1.0.0", productName: "Markdown"), kingfisher]).map(\.name) == ["Markdown", "Kingfisher"], "SPM package merge deduplicates by package name")
+
+        let promptSection = SwiftPackageDependency.promptSection(selected: [markdown])
+        check(promptSection.contains("===PACKAGE: https://github.com/owner/repo.git | 1.2.3 | ProductName==="), "agent prompt documents the validated ===PACKAGE:=== declaration format")
+        check(promptSection.contains("Already available in project.yml") && promptSection.contains("import Markdown") && promptSection.contains("Lottie"), "agent prompt lists selected and curated SPM packages with import product names")
+        check(promptSection.contains("HTTPS") && promptSection.contains("semantic version") && promptSection.contains("never edit project.yml"), "agent prompt states HTTPS/semver validation and forbids editing project.yml")
+
+        let packagesYAML = SwiftPackageDependency.projectYMLBlock(for: [markdown, kingfisher])
+        check(packagesYAML.first == "packages:" && packagesYAML.contains("  Markdown:") && packagesYAML.contains("    url: \"https://github.com/apple/swift-markdown.git\"") && packagesYAML.contains("    from: \"0.4.0\"") && packagesYAML.contains("  Kingfisher:"), "project.yml packages: block serializes name, HTTPS URL and from version")
+        let depsYAML = SwiftPackageDependency.targetDependencyLines(for: [markdown, kingfisher])
+        check(depsYAML.contains("      - package: Markdown") && depsYAML.contains("        product: Markdown") && depsYAML.contains("      - package: Kingfisher"), "project.yml target dependencies: block references each package and product")
+
+        let baseYml = """
+        name: Demo
+        targets:
+          Demo:
+            type: application
+            platform: iOS
+            sources:
+              - Demo
+            settings:
+              base:
+                PRODUCT_NAME: Demo
+        """
+        let updatedYml = SwiftPackageDependency.addingToProjectYML(baseYml, packages: [markdown], appName: "Demo")
+        check(updatedYml.contains("packages:\n  Markdown:\n    url: \"https://github.com/apple/swift-markdown.git\"\n    from: \"0.4.0\"\ntargets:"), "adding an SPM package inserts the top-level packages: block before targets:")
+        check(updatedYml.contains("    dependencies:\n      - package: Markdown\n        product: Markdown\n    settings:"), "adding an SPM package inserts the app target dependencies: block before settings")
+        check(SwiftPackageDependency.addingToProjectYML(updatedYml, packages: [markdown], appName: "Demo") == updatedYml, "adding an already declared SPM package is idempotent")
+        let updatedAgain = SwiftPackageDependency.addingToProjectYML(updatedYml, packages: [kingfisher], appName: "Demo")
+        check(updatedAgain.contains("  Kingfisher:") && updatedAgain.contains("      - package: Kingfisher") && updatedAgain.components(separatedBy: "packages:").count == 2, "adding a second SPM package appends to the existing packages: block and target dependencies")
+        let declared = SwiftPackageDependency.declared(in: updatedAgain)
+        check(declared.map(\.name) == ["Markdown", "Kingfisher"] && declared.map(\.productName) == ["Markdown", "Kingfisher"], "declared SPM packages are detected from project.yml for Edit with AI")
+        let widgetYml = """
+        name: Demo
+        targets:
+          Demo:
+            type: application
+            platform: iOS
+            sources:
+              - Demo
+            dependencies:
+              - target: DemoWidget
+                embed: true
+            settings:
+              base:
+                PRODUCT_NAME: Demo
+        """
+        let widgetUpdated = SwiftPackageDependency.addingToProjectYML(widgetYml, packages: [markdown], appName: "Demo")
+        check(widgetUpdated.contains("      - target: DemoWidget") && widgetUpdated.contains("        embed: true") && widgetUpdated.contains("      - package: Markdown\n        product: Markdown"), "adding an SPM package preserves existing widget target dependencies")
+
+        let spmDraft = ProjectDraft(name: "SpmDraft", organization: "com.example", minimum: "18.0", devices: .universal, destinationPath: "/tmp", packages: [markdown, kingfisher])
+        do {
+            let encoded = try spmDraft.encoded()
+            let decoded = try ProjectDraft.decode(encoded)
+            check(decoded.packages == [markdown, kingfisher], "SPM packages round-trip through .iosproject draft encode/decode")
+            let legacyJSON = #"{"schemaVersion":1,"name":"Legacy","organization":"com.example","minimum":"18.0","version":"0.1.0","devices":"iPhone","destinationPath":"/tmp","prompt":"","iconDescription":"","generateIcon":false}"#
+            let legacy = try ProjectDraft.decode(Data(legacyJSON.utf8))
+            check(legacy.packages == nil, "older .iosproject drafts without packages decode with nil packages")
+        } catch {
+            check(false, "SPM package draft round-trip failed: \(error.localizedDescription)")
+        }
+        SwiftPackageSelectionStore.save([markdown, kingfisher])
+        check(SwiftPackageSelectionStore.load() == [markdown, kingfisher], "selected SPM packages persist in the settings SQLite database")
+        SwiftPackageSelectionStore.save([])
+        check(SwiftPackageSelectionStore.load().isEmpty, "clearing selected SPM packages removes the settings row")
+    }
+
     // MARK: cleanup
     AIProfileStore.reset()
     ModelCatalogCache.resetAll()

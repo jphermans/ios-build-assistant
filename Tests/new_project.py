@@ -208,6 +208,34 @@ with tempfile.TemporaryDirectory(prefix='ios-builder-newproject-') as tmp:
     assert not (version_root / 'BadVersionApp').exists()
     print('Configurable initial version (--version) verified and invalid versions rejected.')
 
+    # Swift Package Manager dependencies (issue 26): curated/custom packages are
+    # written to project.yml (packages: + target dependencies:) before XcodeGen
+    # and XcodeGen links the package product into the app target.
+    spm_root = tmp / 'spm'
+    spm_root.mkdir()
+    spm_create = subprocess.run(
+        [str(exe), '--create-project', 'SpmApp', 'com.example', '18.0', str(spm_root), 'iPhone',
+         '--package', 'https://github.com/apple/swift-markdown.git|0.4.0|Markdown'],
+        check=True, capture_output=True, text=True,
+    )
+    assert 'SPM packages added to project.yml: Markdown (Markdown) from 0.4.0' in spm_create.stdout, spm_create.stdout + spm_create.stderr
+    spm_folder = spm_root / 'SpmApp'
+    spm_spec = (spm_folder / 'project.yml').read_text()
+    assert 'packages:\n  Markdown:\n    url: "https://github.com/apple/swift-markdown.git"\n    from: "0.4.0"\ntargets:' in spm_spec, spm_spec
+    assert '    dependencies:\n      - package: Markdown\n        product: Markdown\n    settings:' in spm_spec, spm_spec
+    spm_pbx = (spm_folder / 'SpmApp.xcodeproj' / 'project.pbxproj').read_text()
+    assert 'XCRemoteSwiftPackageReference "swift-markdown"' in spm_pbx, spm_pbx
+    assert 'XCSwiftPackageProductDependency' in spm_pbx and 'productName = Markdown;' in spm_pbx, spm_pbx
+    assert 'Markdown in Frameworks' in spm_pbx, 'SPM product is not linked in the app Frameworks build phase'
+    spm_bad = subprocess.run(
+        [str(exe), '--create-project', 'BadSpmApp', 'com.example', '18.0', str(spm_root), 'iPhone',
+         '--package', 'http://github.com/example/repo.git|1.0.0|BadPkg'],
+        capture_output=True, text=True,
+    )
+    assert spm_bad.returncode != 0 and 'Invalid --package' in spm_bad.stdout, spm_bad.stdout + spm_bad.stderr
+    assert not (spm_root / 'BadSpmApp').exists()
+    print('SPM package preset generation into project.yml, XcodeGen package product linkage and invalid package rejection verified.')
+
     # Apple Capabilities & Services (issue 13): entitlements, Info.plist keys,
     # WidgetKit extension target and starter files, Live Activities, privacy.
     capability_list = subprocess.run([str(exe), '--list-capabilities'], check=True, capture_output=True, text=True)

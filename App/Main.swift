@@ -153,7 +153,7 @@ import SwiftUI
             guard let options = parseCreateOptions(rest, allowSkills: false) else { exit(64) }
             let request = NewProjectRequest(name: args[2], organization: args[3], minimum: args[4], version: options.version, devices: devices, destination: URL(fileURLWithPath: args[5], isDirectory: true), extraSigning: options.capabilities.contains(where: \.requiresExtraSigning))
             do {
-                let created = try ProjectCreator(log: { print($0, terminator: "") }).create(request, capabilities: options.capabilities)
+                let created = try ProjectCreator(log: { print($0, terminator: "") }).create(request, capabilities: options.capabilities, packages: options.packages)
                 print("Created: \(created.project.path)")
                 print("Folder: \(created.folder.path)")
                 exit(0)
@@ -188,7 +188,7 @@ import SwiftUI
             guard let options = parseCreateOptions(Array(args[8...]), allowSkills: false) else { exit(64) }
             let request = NewProjectRequest(name: args[2], organization: args[3], minimum: args[4], version: options.version, devices: devices, destination: URL(fileURLWithPath: args[5], isDirectory: true), extraSigning: options.capabilities.contains(where: \.requiresExtraSigning))
             do {
-                let created = try ProjectCreator(log: { print($0, terminator: "") }).create(request, appIconPNG: iconData, capabilities: options.capabilities)
+                let created = try ProjectCreator(log: { print($0, terminator: "") }).create(request, appIconPNG: iconData, capabilities: options.capabilities, packages: options.packages)
                 print("Created: \(created.project.path)")
                 print("Folder: \(created.folder.path)")
                 exit(0)
@@ -251,12 +251,14 @@ import SwiftUI
             let key = AISettingsStore.apiKey(for: settings)
             Task { @MainActor in
                 do {
-                    let files = try await CodingAgent.generate(request: request, prompt: idea, settings: settings, token: key, skills: activeSkills, memoryNotes: AgentMemoryStore.notes, projectMemory: AgentMemoryStore().load(), selectedCapabilities: options.capabilities, referenceImage: referenceImage, onOutput: { line in print(line) })
-                    let created = try ProjectCreator(log: { print($0, terminator: "") }).create(request, generatedFiles: files, capabilities: options.capabilities)
-                    AgentMemoryStore().add(appName: request.name, prompt: idea, files: files, provider: settings.provider.rawValue, model: settings.trimmedModel)
+                    let result = try await CodingAgent.generate(request: request, prompt: idea, settings: settings, token: key, skills: activeSkills, memoryNotes: AgentMemoryStore.notes, projectMemory: AgentMemoryStore().load(), selectedCapabilities: options.capabilities, selectedPackages: options.packages, referenceImage: referenceImage, onOutput: { line in print(line) })
+                    let allPackages = SwiftPackageDependency.merged(options.packages + result.packages)
+                    let created = try ProjectCreator(log: { print($0, terminator: "") }).create(request, generatedFiles: result.files, capabilities: options.capabilities, packages: allPackages)
+                    AgentMemoryStore().add(appName: request.name, prompt: idea, files: result.files, provider: settings.provider.rawValue, model: settings.trimmedModel)
                     print("Created: \(created.project.path)")
                     print("Folder: \(created.folder.path)")
-                    print("Files: \(files.map(\.path).joined(separator: ", "))")
+                    print("Files: \(result.files.map(\.path).joined(separator: ", "))")
+                    if !allPackages.isEmpty { print("SPM packages: \(allPackages.map(\.packageLabel).joined(separator: "; "))") }
                     exit(0)
                 } catch {
                     print(error.localizedDescription)
@@ -322,6 +324,7 @@ import SwiftUI
         let version: String
         let skillIDs: [String]
         let capabilities: [AppleCapability]
+        let packages: [SwiftPackageDependency]
         let referenceImagePath: String?
     }
 
@@ -333,6 +336,7 @@ import SwiftUI
         var version = NewProjectRequest.defaultVersion
         var skillIDs: [String] = []
         var capabilities: [AppleCapability] = []
+        var packages: [SwiftPackageDependency] = []
         var referenceImagePath: String?
         var index = 0
         while index < tokens.count {
@@ -382,6 +386,24 @@ import SwiftUI
                 }
                 if !capabilities.contains(capability) { capabilities.append(capability) }
                 index += 1
+            } else if token == "--package" || token.hasPrefix("--package=") {
+                let rawValue: String
+                if token == "--package" {
+                    guard index + 1 < tokens.count else {
+                        print("--package needs <https-github-url>|<version>|<product>, for example https://github.com/apple/swift-markdown.git|0.4.0|Markdown.")
+                        return nil
+                    }
+                    rawValue = tokens[index + 1]
+                    index += 2
+                } else {
+                    rawValue = String(token.dropFirst("--package=".count))
+                    index += 1
+                }
+                guard let pkg = SwiftPackageDependency.parseFlag(rawValue) else {
+                    print("Invalid --package value: \(rawValue). Use <https-github-url>|<MAJOR.MINOR.PATCH>|<ProductName>.")
+                    return nil
+                }
+                packages.append(pkg)
             } else if allowSkills && token == "--reference-image" {
                 guard index + 1 < tokens.count, !tokens[index + 1].isEmpty else {
                     print("--reference-image needs a path to a PNG, JPEG, HEIC or WebP image.")
@@ -398,11 +420,11 @@ import SwiftUI
                 referenceImagePath = value
                 index += 1
             } else {
-                print("Unknown option: \(token). Supported options: --version <version>, --capability <id>\(allowSkills ? ", --skill <id>, --reference-image <path>" : "").")
+                print("Unknown option: \(token). Supported options: --version <version>, --capability <id>, --package <url|version|product>\(allowSkills ? ", --skill <id>, --reference-image <path>" : "").")
                 return nil
             }
         }
-        return CreateOptions(version: version, skillIDs: skillIDs, capabilities: capabilities, referenceImagePath: referenceImagePath)
+        return CreateOptions(version: version, skillIDs: skillIDs, capabilities: capabilities, packages: packages, referenceImagePath: referenceImagePath)
     }
 }
 

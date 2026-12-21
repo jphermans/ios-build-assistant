@@ -67,6 +67,12 @@ extension Notification.Name {
     @State private var selectedPermissions: Set<AppPermission> = []
     @State private var selectedCapabilities: Set<AppleCapability> = []
     @State private var capabilitiesExpanded = true
+    @State private var selectedPackages: [SwiftPackageDependency] = []
+    @State private var packagesExpanded = false
+    @State private var customPackageURL = ""
+    @State private var customPackageVersion = ""
+    @State private var customPackageProduct = ""
+    @State private var packageError: String?
     @State private var extraSigningEnabled = false
     @State private var extraSigningTeam = ""
     @State private var xcodeTeams: [XcodeTeam] = []
@@ -432,9 +438,11 @@ extension Notification.Name {
                             case .project:
                                 adaptProjectPanel
                                 capabilitiesPanel
+                                spmPackagesPanel
                             case .change:
                                 aiPanel
                                 capabilitiesPanel
+                                spmPackagesPanel
                             case .icon: adaptIconPanel
                             case .apply: adaptReviewPanel
                             }
@@ -443,6 +451,7 @@ extension Notification.Name {
                             case .app:
                                 projectPanel
                                 capabilitiesPanel
+                                spmPackagesPanel
                             case .ai: aiPanel
                             case .target:
                                 targetPanel
@@ -468,6 +477,7 @@ extension Notification.Name {
         .task {
             selectedCapabilities = normalizedCapabilities(AppleCapabilitySelectionStore.load())
             selectedPermissions = AppPermissionSelectionStore.load()
+            selectedPackages = SwiftPackageSelectionStore.load()
             permissionsLoaded = true
             refreshTools()
             refreshAI()
@@ -1341,6 +1351,159 @@ extension Notification.Name {
                 }
             }
         }
+    }
+
+    private var spmPackagesPanel: some View {
+        panel("Swift Packages (SPM)", icon: "shippingbox") {
+            DisclosureGroup(isExpanded: $packagesExpanded) {
+                VStack(alignment: .leading, spacing: 9) {
+                    Text("Add Swift Package Manager dependencies to project.yml (packages: and the app target dependencies:) before XcodeGen runs. Curated presets cover common Swift/iOS libraries; the AI agent can also request validated packages with ===PACKAGE: <https-github-url> | <version> | <product>=== declarations, logged in Agent output.")
+                        .appFont(.caption)
+                        .foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                    ForEach(SwiftPackageDependency.curated) { pkg in
+                        Toggle(isOn: packageBinding(pkg)) {
+                            VStack(alignment: .leading, spacing: 1) {
+                                Text("\(pkg.name) · \(pkg.productName) · from \(pkg.fromVersion)")
+                                    .appFont(.caption, weight: .semibold)
+                                Text(pkg.summary)
+                                    .appFont(.caption2)
+                                    .foregroundStyle(.secondary)
+                            }
+                        }
+                        .toggleStyle(.checkbox)
+                        .controlSize(.small)
+                        .help("\(pkg.url) — written as package \(pkg.name) with product \(pkg.productName) from \(pkg.fromVersion)")
+                    }
+                    if !customPackages.isEmpty {
+                        Divider().opacity(0.5)
+                        ForEach(customPackages) { pkg in
+                            HStack(alignment: .top, spacing: 6) {
+                                VStack(alignment: .leading, spacing: 1) {
+                                    Text("\(pkg.name) · \(pkg.productName) · from \(pkg.fromVersion)")
+                                        .appFont(.caption, weight: .semibold)
+                                    Text(pkg.url)
+                                        .appFont(.caption2)
+                                        .foregroundStyle(.secondary)
+                                        .lineLimit(2)
+                                }
+                                Spacer(minLength: 4)
+                                Button("Remove") { removePackage(pkg) }
+                                    .controlSize(.small)
+                                    .fixedSize(horizontal: true, vertical: false)
+                                    .help("Remove this custom Swift package from the selected list")
+                            }
+                        }
+                    }
+                    Divider().opacity(0.5)
+                    Text("Add a custom Swift package (HTTPS github.com URL, semantic version, Swift product name)")
+                        .appFont(.caption2)
+                        .foregroundStyle(.secondary)
+                    TextField("https://github.com/owner/repo.git", text: $customPackageURL)
+                        .textFieldStyle(.roundedBorder)
+                        .controlSize(.small)
+                        .accessibilityLabel("Swift package URL")
+                    HStack(spacing: 6) {
+                        TextField("From version (e.g. 1.2.3)", text: $customPackageVersion)
+                            .textFieldStyle(.roundedBorder)
+                            .controlSize(.small)
+                            .accessibilityLabel("Swift package from version")
+                        TextField("Product (e.g. Lottie)", text: $customPackageProduct)
+                            .textFieldStyle(.roundedBorder)
+                            .controlSize(.small)
+                            .accessibilityLabel("Swift package product name")
+                    }
+                    HStack(spacing: 8) {
+                        Button("Add Package") { addCustomPackage() }
+                            .controlSize(.small)
+                            .fixedSize(horizontal: true, vertical: false)
+                            .disabled(customPackageURL.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                                      || customPackageVersion.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                                      || customPackageProduct.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                        Text("AI can request packages too; each one is validated (HTTPS GitHub URL + semantic version) and logged.")
+                            .appFont(.caption2)
+                            .foregroundStyle(.secondary)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                    if let packageError {
+                        Text(packageError)
+                            .appFont(.caption2)
+                            .foregroundStyle(.red)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                    if !selectedPackages.isEmpty {
+                        Text("Selected: \(selectedPackages.map { "\($0.name) (\($0.productName))" }.joined(separator: ", "))")
+                            .appFont(.caption2)
+                            .foregroundStyle(.secondary)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                }
+                .padding(.top, 8)
+            } label: {
+                HStack(spacing: 8) {
+                    Image(systemName: "shippingbox")
+                        .foregroundStyle(.secondary)
+                    Text("Choose Swift packages")
+                        .appFont(.caption, weight: .semibold)
+                        .foregroundStyle(.secondary)
+                    Spacer(minLength: 6)
+                    Text(selectedPackages.isEmpty ? "None selected" : "\(selectedPackages.count) selected")
+                        .appFont(.caption2)
+                        .foregroundStyle(.secondary)
+                }
+            }
+            .help("Select curated SPM packages or add a custom GitHub package. Packages are written to project.yml and made available to the AI prompt; the AI can also request packages with validated ===PACKAGE:=== declarations.")
+        }
+    }
+
+    private var customPackages: [SwiftPackageDependency] {
+        let curatedNames = Set(SwiftPackageDependency.curated.map { $0.name.lowercased() })
+        return selectedPackages.filter { !curatedNames.contains($0.name.lowercased()) }
+    }
+
+    private func persistSelectedPackages() {
+        SwiftPackageSelectionStore.save(selectedPackages)
+        if autosaveReady && !adaptMode { scheduleAutosave(currentDraft) }
+    }
+
+    private func packageBinding(_ pkg: SwiftPackageDependency) -> Binding<Bool> {
+        Binding(
+            get: { selectedPackages.contains { $0.name.lowercased() == pkg.name.lowercased() } },
+            set: { isOn in
+                if isOn {
+                    selectedPackages = SwiftPackageDependency.merged(selectedPackages + [pkg])
+                } else {
+                    selectedPackages.removeAll { $0.name.lowercased() == pkg.name.lowercased() }
+                }
+                packageError = nil
+                persistSelectedPackages()
+            }
+        )
+    }
+
+    private func addCustomPackage() {
+        let candidate = SwiftPackageDependency(
+            name: SwiftPackageDependency.sanitizedPackageName(from: customPackageProduct),
+            url: customPackageURL.trimmingCharacters(in: .whitespacesAndNewlines),
+            fromVersion: customPackageVersion.trimmingCharacters(in: .whitespacesAndNewlines),
+            productName: customPackageProduct.trimmingCharacters(in: .whitespacesAndNewlines)
+        )
+        if let issue = candidate.validationError {
+            packageError = issue
+            return
+        }
+        selectedPackages = SwiftPackageDependency.merged(selectedPackages + [candidate])
+        customPackageURL = ""
+        customPackageVersion = ""
+        customPackageProduct = ""
+        packageError = nil
+        persistSelectedPackages()
+    }
+
+    private func removePackage(_ pkg: SwiftPackageDependency) {
+        selectedPackages.removeAll { $0.name.lowercased() == pkg.name.lowercased() }
+        packageError = nil
+        persistSelectedPackages()
     }
 
     private var capabilitiesPanel: some View {
@@ -3348,7 +3511,8 @@ extension Notification.Name {
             referenceImageData: referenceImage?.data,
             referenceImageMediaType: referenceImage?.mediaType,
             referenceImageName: referenceImage?.originalName,
-            adaptations: adaptations.isEmpty ? nil : adaptations
+            adaptations: adaptations.isEmpty ? nil : adaptations,
+            packages: selectedPackages.isEmpty ? nil : selectedPackages
         )
     }
 
@@ -3409,6 +3573,8 @@ extension Notification.Name {
             selectedPermissions = Set(raw.compactMap { AppPermission(rawValue: $0) })
             AppPermissionSelectionStore.save(selectedPermissions)
         }
+        selectedPackages = SwiftPackageDependency.merged(draft.packages ?? [])
+        SwiftPackageSelectionStore.save(selectedPackages)
         let loadedCapabilities = normalizedCapabilities(Set((draft.capabilities ?? []).compactMap { AppleCapability(rawValue: $0) }))
         if let flag = draft.extraSigning {
             extraSigningEnabled = flag
@@ -3639,6 +3805,7 @@ extension Notification.Name {
         }
         draft.selectedPermissions = selectedPermissions.isEmpty ? nil : selectedPermissions.map(\.rawValue).sorted()
         draft.capabilities = selectedCapabilities.isEmpty ? nil : selectedCapabilities.map(\.rawValue).sorted()
+        draft.packages = selectedPackages.isEmpty ? nil : selectedPackages
         draft.externalAgent = selectedExternalAgent.map { ProjectDraft.ExternalAgentSnapshot(agent: $0) }
         return draft
     }
@@ -3763,6 +3930,12 @@ extension Notification.Name {
                 AppPermissionSelectionStore.save(restoredPermissions)
                 adaptDeclaredCapabilities = declaredCapabilities
                 selectedCapabilities = restoredCapabilities
+                let projectYMLText = (try? String(contentsOf: loaded.folder.appendingPathComponent("project.yml"), encoding: .utf8)) ?? ""
+                let existingPackages = SwiftPackageDependency.declared(in: projectYMLText)
+                selectedPackages = SwiftPackageDependency.merged(existingPackages + (baseDraft.packages ?? []))
+                if !selectedPackages.isEmpty {
+                    appendAgentOutput("Existing SPM packages detected: \(selectedPackages.map(\.packageLabel).joined(separator: "; ")).")
+                }
                 if !declaredCapabilities.isEmpty {
                     appendAgentOutput("Existing capabilities detected: \(AppleCapability.expanded(selected: declaredCapabilities).map(\.displayName).joined(separator: ", ")). Tick additional capabilities below to add them when applying changes.")
                 }
@@ -3827,11 +4000,12 @@ extension Notification.Name {
             capabilitySummaryText.isEmpty ? nil : "capabilities: \(capabilitySummaryText)",
         ].compactMap { $0 }
         let appliedSummary = "Update settings — " + appliedSummaryParts.joined(separator: "; ")
+        let packagesForSettingsApply = selectedPackages
         agentTask = Task {
             do {
                 let result = try await Task.detached(priority: .userInitiated) {
                     try ProjectAdapter(project: adapted, log: { line in Task { @MainActor in appendAgentOutput(line) } })
-                        .apply(files: [], appIconPNG: nil, versionBump: nil, permissions: permissions, capabilities: capabilities)
+                        .apply(files: [], appIconPNG: nil, versionBump: nil, permissions: permissions, capabilities: capabilities, packages: packagesForSettingsApply)
                 }.value
                 try Task.checkCancellation()
                 refreshDeclaredPermissions(for: adapted.folder)
@@ -3881,11 +4055,12 @@ extension Notification.Name {
             appendAgentOutput("Starting app icon replacement for \(adapted.name)…")
             let iconPermissions = effectivePermissions
             let iconCapabilities = Array(selectedCapabilities)
+            let packagesForIconApply = selectedPackages
             agentTask = Task {
                 do {
                     let result = try await Task.detached(priority: .userInitiated) {
                         try ProjectAdapter(project: adapted, log: { line in Task { @MainActor in appendAgentOutput(line) } })
-                            .apply(files: [], appIconPNG: iconPNG, versionBump: .minor, permissions: iconPermissions, capabilities: iconCapabilities)
+                            .apply(files: [], appIconPNG: iconPNG, versionBump: .minor, permissions: iconPermissions, capabilities: iconCapabilities, packages: packagesForIconApply)
                     }.value
                     try Task.checkCancellation()
                     adaptDeclaredCapabilities = AppleCapability.declaredCapabilities(inProject: adapted.folder)
@@ -3954,7 +4129,7 @@ extension Notification.Name {
         activity = selectedAgent.map { "Asking \($0.trimmedName) to adapt \(adapted.name)…" } ?? "Asking \(settings.provider.rawValue) to adapt \(adapted.name)…"
         agentTask = Task {
             do {
-                let files = try await CodingAgent.generate(
+                let agentResult = try await CodingAgent.generate(
                     request: request,
                     prompt: idea,
                     settings: settings,
@@ -3968,16 +4143,19 @@ extension Notification.Name {
                     },
                     selectedPermissions: adaptPermissions,
                     selectedCapabilities: adaptCapabilities,
+                    selectedPackages: selectedPackages,
                     externalAgent: selectedAgent,
                     onOutput: { line in
                         appendAgentOutput(line)
                     }
                 )
+                let files = agentResult.files
+                let packages = SwiftPackageDependency.merged(selectedPackages + agentResult.packages)
                 try Task.checkCancellation()
                 activity = "Applying \(files.count) file change\(files.count == 1 ? "" : "s") to \(adapted.name)…"
                 let result = try await Task.detached(priority: .userInitiated) {
                     try ProjectAdapter(project: adapted, log: { line in Task { @MainActor in appendAgentOutput(line) } })
-                        .apply(files: files, appIconPNG: iconPNG, versionBump: versionBump, permissions: adaptPermissions, capabilities: adaptCapabilities)
+                        .apply(files: files, appIconPNG: iconPNG, versionBump: versionBump, permissions: adaptPermissions, capabilities: adaptCapabilities, packages: packages)
                 }.value
                 let agentProvider = selectedAgent.map { "External Agent · \($0.trimmedName)" } ?? settings.provider.rawValue
                 let agentModel = selectedAgent?.trimmedModelOverride ?? settings.trimmedModel
@@ -4161,6 +4339,7 @@ extension Notification.Name {
         let idea = generationPrompt
         let permissions = effectivePermissions
         let capabilities = Array(selectedCapabilities)
+        let initialPackages = selectedPackages
         if idea.isEmpty {
             busy = true
             activity = iconPNG != nil ? "Creating project with the accepted app icon…" : "Creating project…"
@@ -4176,7 +4355,7 @@ extension Notification.Name {
                     }
                     let created = try await Task.detached(priority: .userInitiated) {
                         try ProjectCreator(log: { message in Task { @MainActor in appendAgentOutput(message) } })
-                            .create(request, appIconPNG: iconPNG, permissions: permissions, capabilities: capabilities)
+                            .create(request, appIconPNG: iconPNG, permissions: permissions, capabilities: capabilities, packages: initialPackages)
                     }.value
                     if let synced = try? ProjectFileStore.saveProject(folder: created.folder, name: request.name, bundleID: request.bundleID, version: request.version) {
                         appendAgentOutput("Saved \(synced.project.fileCount) project files to settings.sqlite3 (project \(synced.project.id), \(synced.inserted) new, \(synced.unchanged) unchanged).")
@@ -4221,7 +4400,7 @@ extension Notification.Name {
         agentTask = Task {
             do {
                 activity = selectedAgent.map { "Asking \($0.trimmedName) to design your app…" } ?? "Asking \(settings.provider.rawValue) to design your app…"
-                let files = try await CodingAgent.generate(
+                let agentResult = try await CodingAgent.generate(
                     request: request,
                     prompt: idea,
                     settings: settings,
@@ -4235,17 +4414,20 @@ extension Notification.Name {
                     },
                     selectedPermissions: permissions,
                     selectedCapabilities: capabilities,
+                    selectedPackages: selectedPackages,
                     referenceImage: referenceImage,
                     externalAgent: selectedAgent,
                     onOutput: { line in
                         appendAgentOutput(line)
                     }
                 )
+                let files = agentResult.files
+                let packages = SwiftPackageDependency.merged(selectedPackages + agentResult.packages)
                 try Task.checkCancellation()
                 appendAgentOutput("Writing \(files.count) Swift files into the scaffold folders…")
                 activity = "Writing \(files.count) Swift files and generating \(previewName).xcodeproj…"
                 let created = try await Task.detached(priority: .userInitiated) {
-                    try ProjectCreator().create(request, generatedFiles: files, appIconPNG: iconPNG, permissions: permissions, capabilities: capabilities)
+                    try ProjectCreator().create(request, generatedFiles: files, appIconPNG: iconPNG, permissions: permissions, capabilities: capabilities, packages: packages)
                 }.value
                 if let synced = try? ProjectFileStore.saveProject(folder: created.folder, name: request.name, bundleID: request.bundleID, version: request.version) {
                     appendAgentOutput("Saved \(synced.project.fileCount) project files to settings.sqlite3 (project \(synced.project.id), \(synced.inserted) new, \(synced.unchanged) unchanged).")

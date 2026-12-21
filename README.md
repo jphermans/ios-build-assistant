@@ -67,6 +67,15 @@ That is macOS quarantine, not a corrupted app. After dragging **iOS Build Assist
 
 ---
 
+## 🆕 Version 0.56.0 — Swift Package Manager (SPM) dependencies in project.yml and AI prompts
+
+- **Curated SPM packages + custom entries:** `App/SwiftPackages.swift` adds `SwiftPackageDependency` (`name`, `url`, `fromVersion`, `productName`) with curated presets (swift-markdown/Markdown 0.4.0, Lottie 4.5.0, Kingfisher 7.10.0, Alamofire 5.9.0, KeychainAccess 4.2.2, SQLite.swift/SQLite 0.15.3) and validation requiring HTTPS github.com repository URLs, semantic versions (MAJOR.MINOR.PATCH) and valid Swift product names. Selections persist in SQLite (`project.spmPackages.v1`) and in `.iosproject` drafts/autosave (`ProjectDraft.packages`).
+- **project.yml generation:** `ProjectCreator` writes a top-level `packages:` block (`url` + `from`) and the app target `dependencies:` block (`- package: <name>` + `product: <productName>`) before `xcodegen generate`, alongside any widget target dependency. `ProjectAdapter.apply` inserts packages into an existing project.yml (backed up for Revert) and `ProjectFileLoader.materialize` restores them from a draft.
+- **Agent-driven SPM:** the coding agent may request packages with validated `===PACKAGE: https://github.com/owner/repo.git | 1.2.3 | ProductName===` declarations. `CodingAgent` parses them from the response, rejects non-HTTPS/non-GitHub URLs, non-semantic versions and invalid product names, logs accepted packages and ignored declarations clearly in live Agent output, and returns them in `AgentGenerationResult.packages`. Create with AI writes them into the new project.yml; Edit with AI appends them to the existing project.yml. Selected/curated packages are included in the system prompt with import product names (plus a swift-markdown `SwiftUI.Text` disambiguation note).
+- **UI:** New Project and Edit with AI show a collapsible Swift Packages (SPM) panel (curated checkboxes, custom URL/version/product fields with validation, selected list and Remove, persistence). Existing packages are detected from project.yml when editing. Help → New project documents the feature. CLI: `--package '<https-github-url>|<version>|<product>'` on the create hooks.
+- **Tests:** quota tests cover curated presets, valid/invalid `===PACKAGE:===` parsing, merge/dedupe, prompt content, YAML block generation and idempotent insertion into existing/widget project.yml, `.iosproject` draft round-trip and legacy drafts, and SQLite selection persistence. `Tests/new_project.py` verifies `--package` project.yml packages/dependencies, XcodeGen `XCRemoteSwiftPackageReference`/`XCSwiftPackageProductDependency` and Frameworks linkage, and invalid `--package` rejection.
+- **Verified compile into an iOS app:** test app `SpmApp` created with `--package 'https://github.com/apple/swift-markdown.git|0.4.0|Markdown'` and `ContentView` importing `Markdown` (`Document(parsing:).format()`) resolved swift-markdown + swift-cmark, compiled the Markdown target and archived successfully for the iOS Simulator (`** ARCHIVE SUCCEEDED **`).
+
 ## 🆕 Version 0.55.1 — fix GitHub MCP TLS connection (correct remote endpoint)
 
 - **Issue:** pressing **Test** on GitHub MCP failed with “Could not reach GitHub: A TLS error caused the secure connection to fail.” The built-in preset pointed at `https://githubcopilot.com`, a host whose TLS certificate does not cover that name. GitHub’s actual remote Streamable HTTP MCP server is `https://api.githubcopilot.com/mcp/` (confirmed: it answers HTTP 401 with `www-authenticate: Bearer ... resource_metadata="https://api.githubcopilot.com/.well-known/oauth-protected-resource/mcp/"` when no token is sent).
@@ -563,7 +572,7 @@ The demo app uses five SwiftUI files — `App/ContentView.swift`, `Models/Greeti
 ### 📖 Built-in Help & About
 
 <p align="center">
-  <img src="docs/screenshots/help.png" alt="Built-in Help page showing the Capabilities & Services topic with extra signing and real-device signing repair notes and Version 0.55.1 (92) footer" width="620">
+  <img src="docs/screenshots/help.png" alt="Built-in Help page showing the Capabilities & Services topic with extra signing and real-device signing repair notes and Version 0.56.0 (93) footer" width="620">
   <br>
   <sub>Help → iOS Build Assistant Help (⌘?) opens in the same window and covers new projects, the tool check, destinations, signing, export methods and troubleshooting.</sub>
 </p>
@@ -760,7 +769,7 @@ The built app is at `.build/Build/Products/Release/iOS Build Assistant.app`. You
 The script regenerates the project, builds an Apple Silicon (arm64) Release app (`ARCHS=arm64`, verified arm64-only with `lipo`), verifies the ad-hoc signature, stages the app with an Applications symlink and volume icon, and creates and verifies:
 
 ```text
-dist/iOS-Build-Assistant-0.55.1.dmg
+dist/iOS-Build-Assistant-0.56.0.dmg
 ```
 
 ### Build an Intel (x86_64) or universal version

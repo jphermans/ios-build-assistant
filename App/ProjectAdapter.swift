@@ -195,7 +195,7 @@ struct ProjectAdapter {
     /// and optionally replaces AppIcon-1024.png. Existing files are snapshotted
     /// in Application Support/Backups/<project-hash>/<timestamp>/ first so the
     /// whole edit can be reverted with one click.
-    func apply(files: [AgentFile], appIconPNG: Data? = nil, versionBump: ProjectVersionBump? = nil, permissions: [AppPermission] = [], capabilities: [AppleCapability] = []) throws -> AdaptApplyResult {
+    func apply(files: [AgentFile], appIconPNG: Data? = nil, versionBump: ProjectVersionBump? = nil, permissions: [AppPermission] = [], capabilities: [AppleCapability] = [], packages: [SwiftPackageDependency] = []) throws -> AdaptApplyResult {
         let fm = FileManager.default
         let validated = files.isEmpty ? [] : try ProjectCreator.validateEditFiles(files, appName: project.name, sourceRoot: project.sourceRoot)
         let usableIcon = appIconPNG.flatMap { AppIconGenerator.isUsableIconPNG($0) ? $0 : nil }
@@ -212,8 +212,12 @@ struct ProjectAdapter {
         let declaredCapabilitiesBefore = AppleCapability.declaredCapabilities(inProject: project.folder)
         let pendingCapabilities = effectiveCapabilitiesForApply.filter { !declaredCapabilitiesBefore.contains($0) }
         let capabilityChange = !pendingCapabilities.isEmpty
-        guard !validated.isEmpty || usableIcon != nil || permissionChange || capabilityChange else {
-            throw BuildError("There is nothing to apply. Describe a change, select missing permissions or capabilities, or generate and accept a new app icon first.")
+        let declaredPackagesBefore = SwiftPackageDependency.declared(in: currentProjectYML)
+        let declaredPackageNames = Set(declaredPackagesBefore.map { $0.name.lowercased() })
+        let packagesToAdd = SwiftPackageDependency.merged(packages).filter { !declaredPackageNames.contains($0.name.lowercased()) }
+        let packageChange = !packagesToAdd.isEmpty && fm.fileExists(atPath: projectYMLURL.path)
+        guard !validated.isEmpty || usableIcon != nil || permissionChange || capabilityChange || packageChange else {
+            throw BuildError("There is nothing to apply. Describe a change, select missing permissions, capabilities or Swift packages, or generate and accept a new app icon first.")
         }
 
         let rootPath = project.sourceRoot.standardizedFileURL.path + "/"
@@ -498,6 +502,15 @@ struct ProjectAdapter {
                         changed.append("project.yml (Info.plist permissions: \(effectivePermissions.map(\.displayName).joined(separator: ", ")))")
                         log("Permissions added to Info.plist in project.yml: \(effectivePermissions.map(\.displayName).joined(separator: ", "))\n")
                     }
+                }
+            }
+            if packageChange, let latestYML = try? String(contentsOf: projectYMLURL, encoding: .utf8) {
+                let updatedYML = SwiftPackageDependency.addingToProjectYML(latestYML, packages: packagesToAdd, appName: project.name)
+                if updatedYML != latestYML {
+                    try recordExisting(projectYMLURL)
+                    try updatedYML.write(to: projectYMLURL, atomically: true, encoding: .utf8)
+                    changed.append("project.yml (SPM packages: \(packagesToAdd.map(\.name).joined(separator: ", ")))")
+                    log("SPM packages added to project.yml: \(packagesToAdd.map(\.packageLabel).joined(separator: "; "))\n")
                 }
             }
             try applyCapabilityChanges()
