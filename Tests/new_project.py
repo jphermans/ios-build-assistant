@@ -220,6 +220,16 @@ with tempfile.TemporaryDirectory(prefix='ios-builder-newproject-') as tmp:
     live_widget = cap_folder / 'CapAppWidget' / 'CapAppWidgetLiveActivity.swift'
     assert live_attributes.is_file() and 'ActivityAttributes' in live_attributes.read_text(), 'shared Live Activity attributes missing'
     assert live_widget.is_file() and 'ActivityConfiguration' in live_widget.read_text() and 'DynamicIsland' in live_widget.read_text(), 'Live Activity Dynamic Island widget missing'
+    capability_code_files = ['AppCapabilities.swift', 'CloudSyncService.swift', 'PushNotificationService.swift', 'SharedGroupStore.swift', 'AppleSignInService.swift', 'HealthKitService.swift', 'UniversalLinkService.swift', 'StoreKitService.swift', 'WidgetRefreshService.swift', 'LiveActivityController.swift', 'CameraAccessService.swift', 'PhotoLibraryAccessService.swift', 'LocationAccessService.swift', 'NotificationPermissionService.swift', 'FaceIDAccessService.swift']
+    capability_code_dir = cap_folder / 'CapApp' / 'Capabilities'
+    for code_file in capability_code_files:
+        assert (capability_code_dir / code_file).is_file(), f'generated capability code missing: Capabilities/{code_file}'
+    manifest_source = (capability_code_dir / 'AppCapabilities.swift').read_text()
+    assert 'static let enabled: [AppCapability] = [' in manifest_source and '.iCloud' in manifest_source and '.healthKit' in manifest_source and '.liveActivities' in manifest_source and '.faceID' in manifest_source, manifest_source
+    assert 'static let appGroupIdentifier: String? = "group.com.example.CapApp"' in manifest_source and 'static let iCloudContainerIdentifier: String? = "iCloud.com.example.CapApp"' in manifest_source, manifest_source
+    assert 'final class CloudSyncService' in (capability_code_dir / 'CloudSyncService.swift').read_text()
+    assert 'struct AppCapabilities' not in manifest_source
+    assert 'iOSBuildAssistant' not in '\n'.join((capability_code_dir / name).read_text() for name in capability_code_files)
     widget_entitlements = plistlib.load((cap_folder / 'CapAppWidget.entitlements').open('rb'))
     assert widget_entitlements['com.apple.security.application-groups'] == ['group.com.example.CapApp'], widget_entitlements
     cap_build = subprocess.run(
@@ -367,6 +377,12 @@ with tempfile.TemporaryDirectory(prefix='ios-builder-newproject-') as tmp:
     assert (cap_draft_folder / 'CapDraftWidget' / 'CapDraftWidget.swift').is_file()
     assert (cap_draft_folder / 'CapDraftWidget' / 'CapDraftWidgetLiveActivity.swift').is_file()
     assert (cap_draft_folder / 'Shared' / 'CapDraftLiveActivityAttributes.swift').is_file()
+    cap_draft_code_dir = cap_draft_folder / 'CapDraft' / 'Capabilities'
+    assert (cap_draft_code_dir / 'AppCapabilities.swift').is_file()
+    assert 'AppCapabilityConfiguration' in (cap_draft_code_dir / 'AppCapabilities.swift').read_text()
+    assert (cap_draft_code_dir / 'SharedGroupStore.swift').is_file()
+    assert (cap_draft_code_dir / 'LiveActivityController.swift').is_file()
+    assert (cap_draft_code_dir / 'CameraAccessService.swift').is_file()
     assert (cap_draft_folder / 'CapDraft.xcodeproj').is_dir()
     print('Saved draft capabilities materialize entitlements, privacy keys and WidgetKit extension.')
 

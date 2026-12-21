@@ -721,7 +721,7 @@ func runTests() async {
     let healthLines = AppleCapability.projectYMLSettingsLines(for: [.healthKit], appName: "CapApp")
     check(healthLines.count == 2 && healthLines.allSatisfy { $0.contains("NSHealth") && $0.contains("CapApp") }, "HealthKit writes both Health usage descriptions with the app name")
     let promptCaps = AppleCapability.promptSection(for: [.iCloud, .widgets], appName: "CapApp")
-    check(promptCaps.contains("CloudKit") && promptCaps.contains("CapAppWidget") && promptCaps.contains("com.apple.developer.icloud-services"), "capability prompt section tells the AI the configured entitlements and widget target")
+    check(promptCaps.contains("This app must integrate the following Apple capabilities and services") && promptCaps.contains("CloudKit") && promptCaps.contains("CapAppWidget") && promptCaps.contains("com.apple.developer.icloud-services") && promptCaps.contains("Capabilities/"), "capability prompt section uses a clear sentence and tells the AI the configured entitlements, widget target and starter code")
     let agentCaps = AppleCapability.agentSection(for: [.signInWithApple, .widgets], appName: "CapApp") ?? ""
     check(agentCaps.contains("Sign in with Apple") && agentCaps.contains("WidgetCenter.shared.reloadAllTimelines"), "capability agent section explains native integration and widget refresh rules")
     check(AppleCapability.widgetTargetName(for: "CapApp") == "CapAppWidget" && AppleCapability.widgetBundleIdentifier(for: "com.example.CapApp") == "com.example.CapApp.widget", "widget target name and bundle identifier metadata are correct")

@@ -119,9 +119,10 @@ struct ProjectCreator {
                 log("App icon: none selected and no bundled default app icon is available — Assets.xcassets left clean with no AppIcon set or icon build setting.\n")
             }
             let sourcePermissions = AppPermission.requiredPermissions(inSource: (generatedFiles ?? []).map(\.contents).joined(separator: "\n"))
-            let effectiveCapabilities = AppleCapability.expanded(selected: Set(capabilities))
-            let capabilityPermissions = AppleCapability.requiredPermissions(for: effectiveCapabilities)
+            let requestedCapabilities = AppleCapability.expanded(selected: Set(capabilities))
+            let capabilityPermissions = AppleCapability.requiredPermissions(for: requestedCapabilities)
             let allPermissions = AppPermission.allCases.filter { permissions.contains($0) || sourcePermissions.contains($0) || capabilityPermissions.contains($0) }
+            let effectiveCapabilities = AppleCapability.effective(selected: Set(capabilities), permissions: allPermissions)
             let entitlementDictionary = AppleCapability.entitlementDictionary(for: effectiveCapabilities, bundleID: request.bundleID, organization: request.organization)
             let hasEntitlements = !entitlementDictionary.isEmpty
             let hasWidgetExtension = effectiveCapabilities.contains(.widgets)
@@ -195,6 +196,18 @@ struct ProjectCreator {
                     try write(file.contents, to: target)
                 }
                 log("AI-generated files: \(generatedFiles.map(\.path).joined(separator: ", "))\n")
+            }
+            // Capability integration starter code lives in the app target so the
+            // selected services are visible in the generated Swift code (not only
+            // in entitlements/project.yml) and compile immediately.
+            let capabilityScaffold = capabilityStarterFiles(request, capabilities: effectiveCapabilities)
+            if !capabilityScaffold.isEmpty {
+                let capabilitiesFolder = appFolder.appendingPathComponent("Capabilities", isDirectory: true)
+                try fm.createDirectory(at: capabilitiesFolder, withIntermediateDirectories: true)
+                for file in capabilityScaffold {
+                    try write(file.contents, to: capabilitiesFolder.appendingPathComponent(file.name))
+                }
+                log("Capabilities: wrote Capabilities/ starter Swift code — \(capabilityScaffold.map(\.name).joined(separator: ", "))\n")
             }
         } catch {
             // Never leave a half-written folder behind: a retry would otherwise be
@@ -411,6 +424,497 @@ struct ProjectCreator {
 
     private func write(_ text: String, to url: URL) throws {
         try text.write(to: url, atomically: true, encoding: .utf8)
+    }
+
+    private func swiftLiteral(_ value: String) -> String {
+        let escaped = value
+            .replacingOccurrences(of: "\\", with: "\\\\")
+            .replacingOccurrences(of: "\"", with: "\\\"")
+            .replacingOccurrences(of: "\n", with: "\\n")
+        return "\"\(escaped)\""
+    }
+
+    /// Generates the Swift capability integration starter files written into
+    /// `<AppName>/Capabilities/`. They make the selected Apple capabilities
+    /// visible in the generated project code and compile out of the box.
+    private func capabilityStarterFiles(_ request: NewProjectRequest, capabilities: [AppleCapability]) -> [(name: String, contents: String)] {
+        let expanded = AppleCapability.expanded(selected: Set(capabilities))
+        guard !expanded.isEmpty else { return [] }
+        var files: [(name: String, contents: String)] = [
+            ("AppCapabilities.swift", capabilityManifestStarter(request, capabilities: expanded))
+        ]
+        for capability in AppleCapability.allCases where expanded.contains(capability) {
+            switch capability {
+            case .iCloud:
+                files.append(("CloudSyncService.swift", cloudSyncServiceStarter(request)))
+            case .pushNotifications:
+                files.append(("PushNotificationService.swift", pushNotificationServiceStarter(request)))
+            case .appGroups:
+                files.append(("SharedGroupStore.swift", sharedGroupStoreStarter(request)))
+            case .signInWithApple:
+                files.append(("AppleSignInService.swift", appleSignInServiceStarter(request)))
+            case .healthKit:
+                files.append(("HealthKitService.swift", healthKitServiceStarter(request)))
+            case .associatedDomains:
+                files.append(("UniversalLinkService.swift", universalLinkServiceStarter(request)))
+            case .inAppPurchase:
+                files.append(("StoreKitService.swift", storeKitServiceStarter(request)))
+            case .widgets:
+                files.append(("WidgetRefreshService.swift", widgetRefreshServiceStarter(request)))
+            case .liveActivities:
+                files.append(("LiveActivityController.swift", liveActivityControllerStarter(request)))
+            case .camera:
+                files.append(("CameraAccessService.swift", cameraAccessServiceStarter(request)))
+            case .photoLibrary:
+                files.append(("PhotoLibraryAccessService.swift", photoLibraryAccessServiceStarter(request)))
+            case .location:
+                files.append(("LocationAccessService.swift", locationAccessServiceStarter(request)))
+            case .notifications:
+                files.append(("NotificationPermissionService.swift", notificationPermissionServiceStarter(request)))
+            case .faceID:
+                files.append(("FaceIDAccessService.swift", faceIDAccessServiceStarter(request)))
+            }
+        }
+        return files
+    }
+
+    private func capabilityManifestStarter(_ request: NewProjectRequest, capabilities: [AppleCapability]) -> String {
+        let allCases = AppleCapability.allCases
+        let caseLines = allCases.map { "    case \($0.rawValue)" }.joined(separator: "\n")
+        let titleLines = allCases.map { "        case .\($0.rawValue): return \(swiftLiteral($0.displayName))" }.joined(separator: "\n")
+        let enabledLine = allCases.filter { capabilities.contains($0) }.map { ".\($0.rawValue)" }.joined(separator: ", ")
+        let appGroup = capabilities.contains(.appGroups) ? swiftLiteral("group.\(request.bundleID)") : "nil"
+        let iCloudContainer = capabilities.contains(.iCloud) ? swiftLiteral("iCloud.\(request.bundleID)") : "nil"
+        let associatedDomain = capabilities.contains(.associatedDomains)
+            ? swiftLiteral(AppleCapability.associatedDomainPlaceholder(organization: request.organization))
+            : "nil"
+        return """
+        import Foundation
+
+        /// Apple capabilities selected in New Project → Capabilities & Services for \(request.name).
+        /// Service wrappers in this folder show where each enabled capability is integrated.
+        enum AppCapability: String, CaseIterable, Identifiable, Codable {
+        \(caseLines)
+
+            var id: String { rawValue }
+
+            var title: String {
+                switch self {
+        \(titleLines)
+                }
+            }
+        }
+
+        enum AppCapabilityConfiguration {
+            /// Capabilities enabled when this project was created.
+            static let enabled: [AppCapability] = [\(enabledLine)]
+            static let appBundleIdentifier = \(swiftLiteral(request.bundleID))
+            static let appGroupIdentifier: String? = \(appGroup)
+            static let iCloudContainerIdentifier: String? = \(iCloudContainer)
+            static let associatedDomain: String? = \(associatedDomain)
+        }
+        """
+        + "\n"
+    }
+
+    private func cloudSyncServiceStarter(_ request: NewProjectRequest) -> String {
+        """
+        import CloudKit
+        import Foundation
+
+        /// iCloud (CloudKit + key-value storage) integration for \(request.name).
+        final class CloudSyncService {
+            static let shared = CloudSyncService()
+            let containerIdentifier: String
+            private let container: CKContainer
+
+            init(containerIdentifier: String = "iCloud.\(request.bundleID)") {
+                self.containerIdentifier = containerIdentifier
+                self.container = CKContainer(identifier: containerIdentifier)
+            }
+
+            func accountStatus() async throws -> CKAccountStatus {
+                try await container.accountStatus()
+            }
+
+            func saveKeyValue(_ value: String, forKey key: String) {
+                NSUbiquitousKeyValueStore.default.set(value, forKey: key)
+                NSUbiquitousKeyValueStore.default.synchronize()
+            }
+
+            func keyValue(forKey key: String) -> String? {
+                NSUbiquitousKeyValueStore.default.string(forKey: key)
+            }
+        }
+        """
+        + "\n"
+    }
+
+    private func pushNotificationServiceStarter(_ request: NewProjectRequest) -> String {
+        """
+        import UIKit
+        import UserNotifications
+
+        /// Push Notifications registration for \(request.name).
+        final class PushNotificationService {
+            static let shared = PushNotificationService()
+
+            func requestAuthorization() async throws -> Bool {
+                try await UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .badge, .sound])
+            }
+
+            @MainActor
+            func registerForRemoteNotifications() {
+                UIApplication.shared.registerForRemoteNotifications()
+            }
+        }
+        """
+        + "\n"
+    }
+
+    private func sharedGroupStoreStarter(_ request: NewProjectRequest) -> String {
+        """
+        import Foundation
+
+        /// App Groups shared storage for \(request.name) (group.\(request.bundleID)).
+        final class SharedGroupStore {
+            static let shared = SharedGroupStore()
+            let appGroupIdentifier: String
+            private let defaults: UserDefaults
+
+            init(appGroupIdentifier: String = "group.\(request.bundleID)") {
+                self.appGroupIdentifier = appGroupIdentifier
+                self.defaults = UserDefaults(suiteName: appGroupIdentifier) ?? .standard
+            }
+
+            func set(_ value: String, forKey key: String) {
+                defaults.set(value, forKey: key)
+            }
+
+            func string(forKey key: String) -> String? {
+                defaults.string(forKey: key)
+            }
+        }
+        """
+        + "\n"
+    }
+
+    private func appleSignInServiceStarter(_ request: NewProjectRequest) -> String {
+        """
+        import AuthenticationServices
+        import UIKit
+
+        /// Sign in with Apple integration for \(request.name).
+        final class AppleSignInService: NSObject, ASAuthorizationControllerDelegate, ASAuthorizationControllerPresentationContextProviding {
+            static let shared = AppleSignInService()
+            private var continuation: CheckedContinuation<ASAuthorizationAppleIDCredential, Error>?
+
+            @MainActor
+            func signIn() async throws -> ASAuthorizationAppleIDCredential {
+                let request = ASAuthorizationAppleIDProvider().createRequest()
+                request.requestedScopes = [.fullName, .email]
+                let controller = ASAuthorizationController(authorizationRequests: [request])
+                controller.delegate = self
+                controller.presentationContextProvider = self
+                return try await withCheckedThrowingContinuation { continuation in
+                    self.continuation = continuation
+                    controller.performRequests()
+                }
+            }
+
+            func authorizationController(controller: ASAuthorizationController, didCompleteWithAuthorization authorization: ASAuthorization) {
+                defer { continuation = nil }
+                guard let credential = authorization.credential as? ASAuthorizationAppleIDCredential else {
+                    continuation?.resume(throwing: NSError(domain: "AppleSignInService", code: -1, userInfo: [NSLocalizedDescriptionKey: "Unexpected authorization credential."]))
+                    return
+                }
+                continuation?.resume(returning: credential)
+            }
+
+            func authorizationController(controller: ASAuthorizationController, didCompleteWithError error: Error) {
+                defer { continuation = nil }
+                continuation?.resume(throwing: error)
+            }
+
+            @MainActor
+            func presentationAnchor(for controller: ASAuthorizationController) -> ASPresentationAnchor {
+                UIApplication.shared.connectedScenes
+                    .compactMap { $0 as? UIWindowScene }
+                    .flatMap(\\.windows)
+                    .first { $0.isKeyWindow } ?? ASPresentationAnchor()
+            }
+        }
+        """
+        + "\n"
+    }
+
+    private func healthKitServiceStarter(_ request: NewProjectRequest) -> String {
+        """
+        import Foundation
+        import HealthKit
+
+        /// HealthKit authorization and sample queries for \(request.name).
+        final class HealthKitService {
+            static let shared = HealthKitService()
+            let store = HKHealthStore()
+
+            var isAvailable: Bool { HKHealthStore.isHealthDataAvailable() }
+
+            func requestAuthorization() async throws {
+                guard HKHealthStore.isHealthDataAvailable(),
+                      let stepCount = HKObjectType.quantityType(forIdentifier: .stepCount),
+                      let heartRate = HKObjectType.quantityType(forIdentifier: .heartRate) else { return }
+                let readTypes = Set<HKObjectType>([stepCount, heartRate])
+                try await store.requestAuthorization(toShare: Set<HKSampleType>(), read: readTypes)
+            }
+
+            func latestStepCount() async throws -> Double? {
+                guard let stepCount = HKObjectType.quantityType(forIdentifier: .stepCount) else { return nil }
+                let predicate = HKQuery.predicateForSamples(withStart: Date().addingTimeInterval(-24 * 60 * 60), end: Date(), options: .strictStartDate)
+                return try await withCheckedThrowingContinuation { continuation in
+                    let query = HKStatisticsQuery(quantityType: stepCount, quantitySamplePredicate: predicate, options: .cumulativeSum) { _, statistics, error in
+                        if let error {
+                            continuation.resume(throwing: error)
+                            return
+                        }
+                        continuation.resume(returning: statistics?.sumQuantity()?.doubleValue(for: .count()))
+                    }
+                    store.execute(query)
+                }
+            }
+        }
+        """
+        + "\n"
+    }
+
+    private func universalLinkServiceStarter(_ request: NewProjectRequest) -> String {
+        """
+        import SwiftUI
+
+        /// Associated Domains / universal link handling for \(request.name).
+        final class UniversalLinkService: ObservableObject {
+            static let shared = UniversalLinkService()
+            @Published private(set) var lastOpenedURL: URL?
+
+            @discardableResult
+            func handle(_ url: URL) -> Bool {
+                guard url.scheme == "https" else { return false }
+                lastOpenedURL = url
+                return true
+            }
+        }
+
+        extension View {
+            func onUniversalLink(_ handler: @escaping (URL) -> Bool) -> some View {
+                onOpenURL { url in _ = handler(url) }
+            }
+        }
+        """
+        + "\n"
+    }
+
+    private func storeKitServiceStarter(_ request: NewProjectRequest) -> String {
+        """
+        import StoreKit
+
+        /// StoreKit 2 in-app purchase integration for \(request.name). StoreKit needs no entitlement.
+        final class StoreKitService {
+            static let shared = StoreKitService()
+
+            enum PurchaseOutcome {
+                case purchased(String)
+                case pending
+                case cancelled
+            }
+
+            func products(for productIdentifiers: [String]) async throws -> [Product] {
+                try await Product.products(for: productIdentifiers)
+            }
+
+            func purchase(_ product: Product) async throws -> PurchaseOutcome {
+                let result = try await product.purchase()
+                switch result {
+                case .success(let verification):
+                    switch verification {
+                    case .verified(let transaction):
+                        await transaction.finish()
+                        return .purchased(product.id)
+                    case .unverified(_, let error):
+                        throw error
+                    }
+                case .userCancelled:
+                    return .cancelled
+                case .pending:
+                    return .pending
+                @unknown default:
+                    return .pending
+                }
+            }
+
+            func ownedProductIdentifiers() async -> [String] {
+                var owned: [String] = []
+                for await result in Transaction.currentEntitlements {
+                    if case .verified(let transaction) = result {
+                        owned.append(transaction.productID)
+                    }
+                }
+                return owned
+            }
+        }
+        """
+        + "\n"
+    }
+
+    private func widgetRefreshServiceStarter(_ request: NewProjectRequest) -> String {
+        """
+        import WidgetKit
+
+        /// WidgetKit timeline refresh helper for \(request.name). The widget extension lives in \(request.name)Widget.
+        enum WidgetRefreshService {
+            static func reloadAllTimelines() {
+                WidgetCenter.shared.reloadAllTimelines()
+            }
+
+            static func reloadTimelines(ofKind kind: String) {
+                WidgetCenter.shared.reloadTimelines(ofKind: kind)
+            }
+        }
+        """
+        + "\n"
+    }
+
+    private func liveActivityControllerStarter(_ request: NewProjectRequest) -> String {
+        """
+        import ActivityKit
+
+        /// Live Activities (ActivityKit) controller for \(request.name).
+        @MainActor
+        final class LiveActivityController {
+            static let shared = LiveActivityController()
+            typealias Attributes = \(request.name)LiveActivityAttributes
+
+            @discardableResult
+            func start(title: String, detail: String) throws -> Activity<Attributes>? {
+                guard ActivityAuthorizationInfo().areActivitiesEnabled else { return nil }
+                let content = ActivityContent(state: Attributes.ContentState(title: title, detail: detail), staleDate: nil)
+                if #available(iOS 18.0, *) {
+                    return try Activity.request(attributes: Attributes(name: "\(request.name)"), content: content, pushType: nil, style: .standard)
+                } else {
+                    return try Activity.request(attributes: Attributes(name: "\(request.name)"), content: content, pushType: nil)
+                }
+            }
+
+            func update(_ activity: Activity<Attributes>, title: String, detail: String) async {
+                let content = ActivityContent(state: Attributes.ContentState(title: title, detail: detail), staleDate: nil)
+                await activity.update(content)
+            }
+
+            func end(_ activity: Activity<Attributes>, title: String, detail: String) async {
+                let content = ActivityContent(state: Attributes.ContentState(title: title, detail: detail), staleDate: nil)
+                await activity.end(content, dismissalPolicy: .default)
+            }
+        }
+        """
+        + "\n"
+    }
+
+    private func cameraAccessServiceStarter(_ request: NewProjectRequest) -> String {
+        """
+        import AVFoundation
+
+        /// Camera permission helper for \(request.name).
+        enum CameraAccessService {
+            static func requestAccess() async -> Bool {
+                switch AVCaptureDevice.authorizationStatus(for: .video) {
+                case .authorized:
+                    return true
+                case .notDetermined:
+                    return await AVCaptureDevice.requestAccess(for: .video)
+                default:
+                    return false
+                }
+            }
+        }
+        """
+        + "\n"
+    }
+
+    private func photoLibraryAccessServiceStarter(_ request: NewProjectRequest) -> String {
+        """
+        import Photos
+
+        /// Photo Library permission helper for \(request.name).
+        enum PhotoLibraryAccessService {
+            static func requestAccess() async -> PHAuthorizationStatus {
+                await PHPhotoLibrary.requestAuthorization(for: .readWrite)
+            }
+        }
+        """
+        + "\n"
+    }
+
+    private func locationAccessServiceStarter(_ request: NewProjectRequest) -> String {
+        """
+        import CoreLocation
+
+        /// Location permission helper for \(request.name).
+        final class LocationAccessService: NSObject, CLLocationManagerDelegate {
+            static let shared = LocationAccessService()
+            private let manager = CLLocationManager()
+            private var continuation: CheckedContinuation<CLAuthorizationStatus, Never>?
+
+            @MainActor
+            func requestWhenInUseAuthorization() async -> CLAuthorizationStatus {
+                guard manager.authorizationStatus == .notDetermined else { return manager.authorizationStatus }
+                return await withCheckedContinuation { continuation in
+                    self.continuation = continuation
+                    manager.delegate = self
+                    manager.requestWhenInUseAuthorization()
+                }
+            }
+
+            func locationManagerDidChangeAuthorization(_ manager: CLLocationManager) {
+                guard manager.authorizationStatus != .notDetermined else { return }
+                continuation?.resume(returning: manager.authorizationStatus)
+                continuation = nil
+            }
+        }
+        """
+        + "\n"
+    }
+
+    private func notificationPermissionServiceStarter(_ request: NewProjectRequest) -> String {
+        """
+        import UserNotifications
+
+        /// Local notification permission helper for \(request.name).
+        enum NotificationPermissionService {
+            static func requestAuthorization() async throws -> Bool {
+                try await UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .badge, .sound])
+            }
+        }
+        """
+        + "\n"
+    }
+
+    private func faceIDAccessServiceStarter(_ request: NewProjectRequest) -> String {
+        """
+        import LocalAuthentication
+
+        /// Face ID / biometric authentication helper for \(request.name).
+        enum FaceIDAccessService {
+            static func authenticate(reason: String) async throws -> Bool {
+                let context = LAContext()
+                var error: NSError?
+                guard context.canEvaluatePolicy(.deviceOwnerAuthenticationWithBiometrics, error: &error) else {
+                    if let error { throw error }
+                    return false
+                }
+                return try await context.evaluatePolicy(.deviceOwnerAuthenticationWithBiometrics, localizedReason: reason)
+            }
+        }
+        """
+        + "\n"
     }
 
     private func templateSpec(_ request: NewProjectRequest, hasIcon: Bool = false, permissions: [AppPermission] = [], capabilities: [AppleCapability] = [], hasEntitlements: Bool = false, hasWidgetExtension: Bool = false, hasWidgetEntitlements: Bool = false, hasLiveActivities: Bool = false) -> String {

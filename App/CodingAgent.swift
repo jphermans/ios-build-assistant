@@ -253,7 +253,7 @@ enum CodingAgent {
                 }
             }
             if let repair = repairContext {
-                userMessage = AgentMessage(role: .user, content: "Existing app source files (relative to the app source root):\n\(adaptSourceText)\n\nFix the following Swift compiler errors in the existing \(adaptContext.appName) app. Return only the corrected complete Swift files for the files that must change.\n\nCompiler errors from xcodebuild:\n\(repair.diagnostics)\n\n\(AppPermission.promptSection(for: selectedPermissionList))")
+                userMessage = AgentMessage(role: .user, content: "Existing app source files (relative to the app source root):\n\(adaptSourceText)\n\nFix the following Swift compiler errors in the existing \(adaptContext.appName) app. Return only the corrected complete Swift files for the files that must change.\n\nCompiler errors from xcodebuild:\n\(repair.diagnostics)\n\n\(AppPermission.promptSection(for: selectedPermissionList))\(AppleCapability.promptSection(for: selectedCapabilityList, appName: appName))")
             } else {
                 userMessage = AgentMessage(role: .user, content: "Existing app source files (relative to the app source root):\n\(adaptSourceText)\n\nChange request for the existing \(adaptContext.appName) app:\n\(effectivePromptWithPermissions)")
             }

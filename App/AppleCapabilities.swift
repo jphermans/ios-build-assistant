@@ -376,7 +376,7 @@ enum AppleCapability: String, CaseIterable, Codable, Hashable, Identifiable {
         let expanded = expanded(selected: Set(capabilities))
         guard !expanded.isEmpty else { return "" }
         let names = expanded.map(\.displayName).joined(separator: ", ")
-        var text = "\n\nCapabilities & services selected to implement: \(names)."
+        var text = "\n\nThis app must integrate the following Apple capabilities and services, which are already configured for the project: \(names). Implement them with their native Apple frameworks instead of leaving them unused."
         for capability in expanded {
             var notes: [String] = []
             if !capability.entitlementKeys.isEmpty {
@@ -391,6 +391,7 @@ enum AppleCapability: String, CaseIterable, Codable, Hashable, Identifiable {
             let noteText = notes.isEmpty ? "no entitlement or Info.plist key is required" : notes.joined(separator: "; ")
             text += "\n- \(capability.displayName): \(capability.implementationHint) (\(noteText))."
         }
+        text += "\nStarter integration files for the enabled capabilities already exist under Capabilities/ in the app target (AppCapabilities.swift plus service wrappers such as CloudSyncService.swift, AppleSignInService.swift, HealthKitService.swift, StoreKitService.swift, WidgetRefreshService.swift, LiveActivityController.swift and permission helpers); reuse or extend them rather than duplicating them."
         text += "\nImplement these real Apple capabilities with their native frameworks, handle unavailable/denied states gracefully, and do not add capabilities that are not listed here."
         return text
     }
@@ -417,6 +418,7 @@ enum AppleCapability: String, CaseIterable, Codable, Hashable, Identifiable {
         if expanded.contains(.liveActivities) {
             text += "\n        - The Live Activity starter uses \(appName)LiveActivityAttributes in Shared/ (shared by the app and widget targets) and \(widgetTargetName(for: appName))LiveActivity in the widget extension; wire ActivityKit requests/updates in the app and keep both targets compiling."
         }
+        text += "\n        - Starter integration files under the app target's Capabilities/ folder (AppCapabilities.swift and service wrappers for the enabled capabilities) already exist; reuse or extend them when wiring the capability into the UI and keep them compiling."
         text += "\n        Use only the enabled capabilities above; never fake entitlement-backed behaviour or claim access that is not configured. Handle permission denial, unavailable services and empty states with clear UI."
         return text
     }

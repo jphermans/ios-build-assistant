@@ -67,6 +67,13 @@ That is macOS quarantine, not a corrupted app. After dragging **iOS Build Assist
 
 ---
 
+## 🆕 Version 0.44.1 — capability integration code in generated projects
+
+- Generated projects with selected capabilities now include a real `Capabilities/` Swift folder inside the app target: `AppCapabilities.swift` (the `AppCapability` enum and `AppCapabilityConfiguration.enabled`, bundle ID, App Group identifier, iCloud container identifier and associated domain) plus one compiling integration helper for every selected capability (`CloudSyncService.swift`, `PushNotificationService.swift`, `SharedGroupStore.swift`, `AppleSignInService.swift`, `HealthKitService.swift`, `UniversalLinkService.swift`, `StoreKitService.swift`, `WidgetRefreshService.swift`, `LiveActivityController.swift`, `CameraAccessService.swift`, `PhotoLibraryAccessService.swift`, `LocationAccessService.swift`, `NotificationPermissionService.swift`, `FaceIDAccessService.swift`). The selected capabilities are therefore visible in Xcode and in the generated Swift code, not only in entitlements/project.yml and the AI prompt; `Tests/new_project.py` builds and archives a project with all 14 capabilities, so all generated helpers compile against the latest iOS 27.2 SDK. The coding agent is told to reuse or extend these files.
+- The enabled capabilities are automatically appended to the Create with AI, Edit with AI and Fix with AI prompt with a clear sentence (“This app must integrate the following Apple capabilities and services, which are already configured for the project: …”) plus per-service guidance, and the coding agent is told to reuse or extend these files. Help → Capabilities & Services and README document the generated `Capabilities/` folder; version images refreshed for 0.44.1 (76).
+- **Tests:** all profile/settings, smoke, new_project (including generated capability code assertions and full archive), version guard 0.44.1 (76) and privacy OCR pass.
+- Apple Silicon (arm64), 0.44.1 build 76.
+
 ## 🆕 Version 0.44.0 — Apple Capabilities & Services: entitlements, WidgetKit extensions and privacy toggles
 
 - **Capabilities & Services panel (issue 13):** New Project’s **Target** step now has a collapsible **Capabilities & Services** section with checkboxes for iCloud (CloudKit + key-value), Push Notifications, App Groups, Sign in with Apple, HealthKit, Associated Domains, In-App Purchase / StoreKit, WidgetKit Home & Lock Screen Widgets and Live Activities, plus privacy permissions for Camera, Photo Library, Location, Notifications and Face ID. Device-signed capabilities show a note that they need a matching Apple Developer Team ID when signing for a real device.
@@ -418,7 +425,7 @@ The demo app uses five SwiftUI files — `App/ContentView.swift`, `Models/Greeti
 ### 📖 Built-in Help & About
 
 <p align="center">
-  <img src="docs/screenshots/help.png" alt="Built-in Help page showing the Capabilities &amp; Services topic with its embedded Target-step screenshot, capabilities, entitlements, WidgetKit/Live Activities notes and Version 0.44.0 (75) footer" width="620">
+  <img src="docs/screenshots/help.png" alt="Built-in Help page showing the Capabilities &amp; Services topic with its embedded Target-step screenshot, capabilities, entitlements, WidgetKit/Live Activities notes, generated Capabilities/ starter code and Version 0.44.1 (76) footer" width="620">
   <br>
   <sub>Help → iOS Build Assistant Help (⌘?) opens in the same window and covers new projects, the tool check, destinations, signing, export methods and troubleshooting.</sub>
 </p>
@@ -615,7 +622,7 @@ The built app is at `.build/Build/Products/Release/iOS Build Assistant.app`. You
 The script regenerates the project, builds an Apple Silicon (arm64) Release app (`ARCHS=arm64`, verified arm64-only with `lipo`), verifies the ad-hoc signature, stages the app with an Applications symlink and volume icon, and creates and verifies:
 
 ```text
-dist/iOS-Build-Assistant-0.44.0.dmg
+dist/iOS-Build-Assistant-0.44.1.dmg
 ```
 
 ### Build an Intel (x86_64) or universal version
