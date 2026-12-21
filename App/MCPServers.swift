@@ -28,7 +28,7 @@ enum MCPStore {
     static let deepWikiID = "deepwiki"
     static let deepWikiURL = "https://mcp.deepwiki.com/mcp"
     static let gitHubID = "github"
-    static let gitHubURL = "https://githubcopilot.com"
+    static let gitHubURL = "https://api.githubcopilot.com/mcp/"
     /// One-time seeding marker so existing installations receive the built-in
     /// GitHub preset without touching existing Context7, DeepWiki or custom
     /// server rows (and without touching any tokens).
@@ -58,6 +58,9 @@ enum MCPStore {
     static func load() -> [MCPServerConfig] {
         seedGitHubIfNeeded()
         var servers = storedServers()
+        if migrateLegacyGitHubURLIfNeeded(&servers) {
+            save(servers)
+        }
         // Keep Context7 and DeepWiki in their canonical order even for older
         // saved lists that predate DeepWiki; user-enabled state is preserved.
         // GitHub is seeded once via seededGitHubKey and is intentionally not
@@ -66,6 +69,23 @@ enum MCPStore {
             servers.insert(builtIn, at: min(index, servers.count))
         }
         return servers
+    }
+
+    /// Previous builds seeded the GitHub preset with a bare host
+    /// (https://githubcopilot.com) that does not serve GitHub's MCP TLS
+    /// endpoint. Normalize that built-in row to the real remote MCP URL while
+    /// preserving its enabled state and all other rows.
+    private static func migrateLegacyGitHubURLIfNeeded(_ servers: inout [MCPServerConfig]) -> Bool {
+        guard let index = servers.firstIndex(where: { $0.id == gitHubID && $0.builtIn }) else { return false }
+        let trimmed = servers[index].url.trimmingCharacters(in: .whitespacesAndNewlines)
+        let host = URL(string: trimmed)?.host?.lowercased() ?? ""
+        let legacy = host == "githubcopilot.com"
+            || host == "www.githubcopilot.com"
+            || trimmed == "https://api.githubcopilot.com/mcp"
+            || trimmed == "http://api.githubcopilot.com/mcp/"
+        guard legacy else { return false }
+        servers[index].url = gitHubURL
+        return true
     }
 
     /// Raw stored list without seeding or canonical inserts.

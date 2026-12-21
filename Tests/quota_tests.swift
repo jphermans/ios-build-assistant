@@ -1225,7 +1225,7 @@ func runTests() async {
     let mcpFresh = MCPStore.load()
     let freshGitHub = mcpFresh.first { $0.id == "github" }
     check(mcpFresh.map(\.id) == ["context7", "deepwiki", "github"], "fresh MCP storage seeds Context7, DeepWiki and GitHub in canonical order")
-    check(freshGitHub?.name == "GitHub" && freshGitHub?.url == "https://githubcopilot.com" && freshGitHub?.enabled == false && freshGitHub?.builtIn == true, "built-in GitHub MCP preset is fixed, opt-in and uses https://githubcopilot.com")
+    check(freshGitHub?.name == "GitHub" && freshGitHub?.url == "https://api.githubcopilot.com/mcp/" && freshGitHub?.enabled == false && freshGitHub?.builtIn == true, "built-in GitHub MCP preset is fixed, opt-in and uses https://api.githubcopilot.com/mcp/")
     check(SettingsDatabase.bool(forKey: "ai.mcpServers.seededGitHub.v1"), "fresh seeding writes the dedicated ai.mcpServers.seededGitHub.v1 marker")
 
     // Upgrade path: an existing database with Context7 (enabled), DeepWiki and a custom server.
@@ -1244,8 +1244,20 @@ func runTests() async {
     check(AITokenStore.read(account: "mcp.context7") == "synthetic-context7-token", "GitHub MCP seeding leaves existing MCP tokens untouched")
     check(SettingsDatabase.bool(forKey: MCPStore.seededGitHubKey), "existing installations receive the one-time GitHub MCP seeding marker")
 
+    // Legacy preset URL migration: earlier builds stored https://githubcopilot.com (TLS failure).
+    var legacyServers = MCPStore.load()
+    if let ghIndex = legacyServers.firstIndex(where: { $0.id == "github" }) {
+        legacyServers[ghIndex].url = "https://githubcopilot.com"
+        legacyServers[ghIndex].enabled = true
+    }
+    MCPStore.save(legacyServers)
+    let migratedServers = MCPStore.load()
+    let migratedGitHub = migratedServers.first { $0.isGitHub }
+    check(migratedGitHub?.url == "https://api.githubcopilot.com/mcp/" && migratedGitHub?.enabled == true && migratedGitHub?.builtIn == true, "legacy githubcopilot.com preset migrates to the GitHub MCP URL while preserving enabled state")
+    check(migratedServers.map(\.id) == ["context7", "deepwiki", "github", customMCP.id], "GitHub URL migration keeps existing built-in and custom server rows")
+
     // Token isolation and masking under mcp.github.
-    let ghServer = upgradedGitHub ?? MCPStore.gitHubDefault
+    let ghServer = migratedGitHub ?? upgradedGitHub ?? MCPStore.gitHubDefault
     check(ghServer.tokenAccount == "mcp.github" && ghServer.tokenAccount == MCPStore.gitHubDefault.tokenAccount, "GitHub MCP token account is mcp.github")
     check(MCPStore.saveToken("synthetic-ghp-token-9876", for: ghServer), "GitHub PAT saves to the protected SQLite tokens table")
     check(SettingsDatabase.token(account: "mcp.github") == "synthetic-ghp-token-9876" && AITokenStore.read(account: "mcp.github") == "synthetic-ghp-token-9876", "GitHub PAT is stored exclusively under mcp.github")
@@ -1309,7 +1321,7 @@ func runTests() async {
     MockURLProtocol.handler = nil
     let modeAQuery = (modeACapture.toolCalls.first?["arguments"] as? [String: Any])?["query"] as? String ?? ""
     check(modeAContext.contains("### GitHub") && modeAContext.contains("GitHub code result for sample-food-truck"), "GitHub MCP Mode A results are injected under a GitHub reference section")
-    check(modeACapture.requests > 0 && modeACapture.endpoints.allSatisfy { $0.hasPrefix("https://githubcopilot.com") }, "GitHub MCP requests go to https://githubcopilot.com")
+    check(modeACapture.requests > 0 && modeACapture.endpoints.allSatisfy { $0.hasPrefix("https://api.githubcopilot.com/mcp/") }, "GitHub MCP requests go to https://api.githubcopilot.com/mcp/")
     check(modeACapture.authorizations.allSatisfy { $0 == "Bearer synthetic-ghp-token-9876" }, "GitHub MCP sends Authorization: Bearer <PAT> on every request")
     check(modeACapture.readonlyHeaders.allSatisfy { $0 == "true" }, "GitHub MCP sends X-MCP-Readonly: true on every request")
     check((modeACapture.toolCalls.first?["name"] as? String) == "search_code" && modeAQuery.contains("repo:apple/sample-food-truck"), "GitHub MCP Mode A calls search_code scoped with repo:owner/repo from the prompt")
