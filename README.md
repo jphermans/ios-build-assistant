@@ -67,6 +67,14 @@ That is macOS quarantine, not a corrupted app. After dragging **iOS Build Assist
 
 ---
 
+## 🆕 Version 0.51.0 — change the app icon directly from Edit with AI
+
+- **Change App Icon… button on the Edit with AI Project step:** as soon as an existing project is loaded, a new Change App Icon… button appears next to Open Project… and jumps straight to the App icon step — no change prompt needed. From there you can generate an AI replacement, upload your own image (converted to the iOS 26+ spec), reuse a Saved icon, then press Apply Changes to write Light, Dark and Tinted variants.
+- **Clickable step bar in Edit with AI:** the Project / Change / Icon / Apply steps are now buttons in edit mode (disabled until a project is loaded), so you can jump directly to Icon (or any step) at any time. Accessibility containment keeps each step reachable.
+- Footer/status hints and the App icon step copy now point to Change App Icon… / the Icon step; Help Edit with AI topic updated. The Edit with AI preview panel shows the current icon until a replacement preview exists.
+- **Verified in the app UI:** loaded a test project through Edit with AI → Project shows Change App Icon… → clicking it lands on step 3 Icon with Upload Icon Image…, generator toggle, current icon preview and Apply Changes flow; step chips are AXButtons (1 Project, 2 Change, 3 Icon, 4 Apply).
+- Help, README, About/Help screenshots and banner refreshed for 0.51.0 (85); build, smoke, version guard and privacy OCR pass.
+
 ## 🆕 Version 0.50.0 — upload your own app icon image (converted to the iOS 26+ icon spec)
 
 - **Upload Icon Image…** is now available next to the standard icon and the AI-generated icon in New Project → App and in Edit with AI → App icon. Choose a PNG, JPEG, HEIC, WebP or TIFF image; square artwork works best.
@@ -497,7 +505,7 @@ The demo app uses five SwiftUI files — `App/ContentView.swift`, `Models/Greeti
 ### 📖 Built-in Help & About
 
 <p align="center">
-  <img src="docs/screenshots/help.png" alt="Built-in Help page showing the App icon generator topic with iOS 26+ icon generation, the new Upload Icon Image section, iOS 26 Light/Dark/Tinted appearance notes and Version 0.50.0 (84) footer" width="620">
+  <img src="docs/screenshots/help.png" alt="Built-in Help page showing the New project topic with Edit with AI icon-change guidance and Version 0.51.0 (85) footer" width="620">
   <br>
   <sub>Help → iOS Build Assistant Help (⌘?) opens in the same window and covers new projects, the tool check, destinations, signing, export methods and troubleshooting.</sub>
 </p>
@@ -694,7 +702,7 @@ The built app is at `.build/Build/Products/Release/iOS Build Assistant.app`. You
 The script regenerates the project, builds an Apple Silicon (arm64) Release app (`ARCHS=arm64`, verified arm64-only with `lipo`), verifies the ad-hoc signature, stages the app with an Applications symlink and volume icon, and creates and verifies:
 
 ```text
-dist/iOS-Build-Assistant-0.50.0.dmg
+dist/iOS-Build-Assistant-0.51.0.dmg
 ```
 
 ### Build an Intel (x86_64) or universal version

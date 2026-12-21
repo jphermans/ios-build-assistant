@@ -1497,7 +1497,7 @@ extension Notification.Name {
     private var stepBar: some View {
         HStack(spacing: 6) {
             ForEach(Array(stepTitles.enumerated()), id: \.offset) { index, title in
-                HStack(spacing: 6) {
+                let stepChip = HStack(spacing: 6) {
                     ZStack {
                         Circle()
                             .fill(index == currentStepIndex ? Color.accentColor : (index < currentStepIndex ? Color.accentColor.opacity(0.22) : Color.primary.opacity(0.08)))
@@ -1519,7 +1519,19 @@ extension Notification.Name {
                 .padding(.horizontal, 8)
                 .padding(.vertical, 4)
                 .background(index == currentStepIndex ? Color.accentColor.opacity(0.10) : Color.clear, in: Capsule())
-                .help("Step \(index + 1) of \(stepTitles.count): \(title)")
+                if adaptMode {
+                    Button {
+                        if let next = AdaptStep(rawValue: index) { adaptStep = next }
+                    } label: {
+                        stepChip
+                    }
+                    .buttonStyle(.plain)
+                    .disabled(busy || (index > 0 && adaptedProject == nil))
+                    .help("Go to step \(index + 1) of \(stepTitles.count): \(title)\(index == 2 ? " — change the app icon" : "")")
+                } else {
+                    stepChip
+                        .help("Step \(index + 1) of \(stepTitles.count): \(title)")
+                }
                 if index < stepTitles.count - 1 {
                     Rectangle()
                         .fill((index < currentStepIndex ? Color.accentColor : Color.primary).opacity(index < currentStepIndex ? 0.30 : 0.10))
@@ -1532,7 +1544,7 @@ extension Notification.Name {
         .padding(.vertical, 8)
         .frame(maxWidth: .infinity, alignment: .leading)
         .background(.primary.opacity(0.018))
-        .accessibilityElement(children: .ignore)
+        .accessibilityElement(children: adaptMode ? .contain : .ignore)
         .accessibilityLabel("Step \(currentStepIndex + 1) of \(stepTitles.count): \(stepTitles[min(currentStepIndex, stepTitles.count - 1)])")
     }
 
@@ -1629,6 +1641,19 @@ extension Notification.Name {
                         .controlSize(.small)
                         .disabled(busy || adaptLoading)
                         .help("Open a project from the SQLite database (or import an existing project from disk once)")
+                    if adaptedProject != nil {
+                        Button {
+                            adaptStep = .icon
+                            focusedField = nil
+                            errorMessage = nil
+                            adaptError = nil
+                        } label: {
+                            Label("Change App Icon…", systemImage: "photo.badge.plus")
+                        }
+                        .controlSize(.small)
+                        .disabled(busy || adaptLoading)
+                        .help("Open the App icon step directly to upload an image, generate a replacement icon or reuse a saved icon — no change prompt needed. Press Apply Changes on the icon step to write iOS 26 Light, Dark and Tinted variants.")
+                    }
                     if adaptLoading {
                         ProgressView().controlSize(.small)
                         Text("Reading project…").appFont(.caption).foregroundStyle(.secondary)
@@ -1691,7 +1716,7 @@ extension Notification.Name {
                         }
                     }
                 } else if !adaptLoading && adaptError == nil {
-                    Text("Load an existing project, then describe what to add or change — for example “Add a Leaderboard screen” — or generate a replacement icon. Apps created here and Xcode projects with App/ContentView.swift are supported.")
+                    Text("Load an existing project, then describe what to add or change — for example “Add a Leaderboard screen” — or use Change App Icon… to generate or upload a replacement icon. Apps created here and Xcode projects with App/ContentView.swift are supported.")
                         .appFont(.caption)
                         .foregroundStyle(.secondary)
                         .fixedSize(horizontal: false, vertical: true)
@@ -1740,7 +1765,7 @@ extension Notification.Name {
                     adaptCurrentIconView(size: 48)
                     VStack(alignment: .leading, spacing: 2) {
                         Text("Current icon").appFont(.callout, weight: .semibold)
-                        Text("Stays unchanged unless you generate and accept a replacement. You can also change only the icon without a change prompt.")
+                        Text("Stays unchanged unless you generate or upload and accept a replacement. You can also change only the icon without a change prompt: open this Icon step directly with Change App Icon… on the Project step or by clicking Icon in the step bar.")
                             .appFont(.caption)
                             .foregroundStyle(.secondary)
                             .fixedSize(horizontal: false, vertical: true)
@@ -2636,6 +2661,9 @@ extension Notification.Name {
             if let adaptSuccess {
                 return ("checkmark.circle.fill", .green, adaptSuccess, "Existing features are kept; overwritten files were backed up.")
             }
+            if adaptStep == .icon && trimmedPrompt.isEmpty && approvedIconPNG == nil && !hasPendingPermissionChanges && !hasPendingCapabilityChanges {
+                return ("circle", .secondary, "Choose a replacement icon", "Turn on the generator and press Preview icon, or press Upload Icon Image…, then press Continue/Apply Changes. Press Back or Cancel to keep the current icon.")
+            }
             if trimmedPrompt.isEmpty {
                 if approvedIconPNG != nil {
                     return ("checkmark.circle.fill", .green, "Ready to replace the app icon", "Only AppIcon-1024.png will change; source files stay untouched.")
@@ -2650,7 +2678,7 @@ extension Notification.Name {
                     }
                     return ("checkmark.circle.fill", .green, "Ready to update settings", "Adds or updates \(parts.joined(separator: "; ")). No AI prompt needed.")
                 }
-                return ("circle", .secondary, "Describe what to add or change", "For \(adapted.name): e.g. “Add a Leaderboard screen with local high scores.” Or select missing permissions/capabilities in the AI panel, or turn on a replacement icon below.")
+                return ("circle", .secondary, "Describe what to add or change", "For \(adapted.name): e.g. “Add a Leaderboard screen with local high scores.” Or select missing permissions/capabilities in the AI panel, or click Change App Icon… on the Project step (or Icon in the step bar) to open the replacement icon panel.")
             }
             if effectivePrompt.count < 4 {
                 return ("circle", .secondary, "Describe the change a bit more", "A few words are enough — for example “Add a Leaderboard”.")
