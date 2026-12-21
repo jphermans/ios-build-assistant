@@ -149,6 +149,7 @@ enum CodingAgent {
         repairContext: ProjectRepairContext? = nil,
         tierSwitchPrompt: (@MainActor (TierSwitchPrompt) async -> AIProfile?)? = nil,
         selectedPermissions: [AppPermission] = [],
+        selectedCapabilities: [AppleCapability] = [],
         externalAgent: ExternalAgent? = nil,
         onOutput: (@MainActor (String) -> Void)? = nil
     ) async throws -> [AgentFile] {
@@ -161,7 +162,6 @@ enum CodingAgent {
         let skillStrippedPrompt = skillsStore.promptByStrippingInvocations(from: trimmedPrompt, skills: skills ?? allSkills)
         let effectivePrompt = MCPStore.strippingMentions(from: skillStrippedPrompt)
         let selectedPermissionList = AppPermission.allCases.filter { selectedPermissions.contains($0) }
-        let effectivePromptWithPermissions = effectivePrompt + AppPermission.promptSection(for: selectedPermissionList)
         let minimumPrompt = adaptContext == nil ? 6 : 4
         try Task.checkCancellation()
         guard effectivePrompt.count >= minimumPrompt else {
@@ -170,6 +170,10 @@ enum CodingAgent {
                 : "Describe the change you want in a few words (or add a description after any /skill-name or @mcp:server-id).")
         }
         let appName = adaptContext?.appName ?? request.name
+        let selectedCapabilityList = AppleCapability.effective(selected: Set(selectedCapabilities), permissions: selectedPermissionList)
+        let effectivePromptWithPermissions = effectivePrompt
+            + AppPermission.promptSection(for: selectedPermissionList)
+            + AppleCapability.promptSection(for: selectedCapabilityList, appName: appName)
         if let externalAgent {
             await onOutput?("Provider: External Agent · \(externalAgent.trimmedName) · \(externalAgent.transport.displayName) · model: \(externalAgent.trimmedModelOverride.isEmpty ? "default" : externalAgent.trimmedModelOverride)")
             await onOutput?("Endpoint: \(externalAgent.endpointSummary)")
@@ -189,6 +193,9 @@ enum CodingAgent {
         }
         if !selectedPermissionList.isEmpty {
             await onOutput?("Selected permissions added to the prompt: \(selectedPermissionList.map(\.displayName).joined(separator: ", "))")
+        }
+        if !selectedCapabilityList.isEmpty {
+            await onOutput?("Selected capabilities added to the prompt: \(selectedCapabilityList.map(\.displayName).joined(separator: ", "))")
         }
         if !activeSkills.isEmpty {
             await onOutput?("Skills: \(activeSkills.map { "\($0.name) (/\($0.id))" }.joined(separator: ", "))")
@@ -211,7 +218,7 @@ enum CodingAgent {
         var adaptAppName = appName
         var adaptSourceText = ""
         if let adaptContext {
-            var system = adaptSystemPrompt(for: request, context: adaptContext, mcpContext: mcpContext, skills: activeSkills, memoryNotes: memoryNotes, projectMemory: projectMemory, repair: repairContext, userPrompt: effectivePrompt, selectedPermissions: selectedPermissions)
+            var system = adaptSystemPrompt(for: request, context: adaptContext, mcpContext: mcpContext, skills: activeSkills, memoryNotes: memoryNotes, projectMemory: projectMemory, repair: repairContext, userPrompt: effectivePrompt, selectedPermissions: selectedPermissions, selectedCapabilities: selectedCapabilities)
             if !referenceSection.isEmpty { system += referenceSection }
             systemMessage = AgentMessage(role: .system, content: system)
             adaptAppName = adaptContext.appName
@@ -251,7 +258,7 @@ enum CodingAgent {
                 userMessage = AgentMessage(role: .user, content: "Existing app source files (relative to the app source root):\n\(adaptSourceText)\n\nChange request for the existing \(adaptContext.appName) app:\n\(effectivePromptWithPermissions)")
             }
         } else {
-            var system = systemPrompt(for: request, mcpContext: mcpContext, skills: activeSkills, memoryNotes: memoryNotes, projectMemory: projectMemory, userPrompt: effectivePrompt, selectedPermissions: selectedPermissions)
+            var system = systemPrompt(for: request, mcpContext: mcpContext, skills: activeSkills, memoryNotes: memoryNotes, projectMemory: projectMemory, userPrompt: effectivePrompt, selectedPermissions: selectedPermissions, selectedCapabilities: selectedCapabilities)
             if !referenceSection.isEmpty { system += referenceSection }
             systemMessage = AgentMessage(role: .system, content: system)
             userMessage = AgentMessage(role: .user, content: "App idea:\n\(effectivePromptWithPermissions)")
@@ -1056,7 +1063,7 @@ enum CodingAgent {
         """
     }
 
-    private static func adaptSystemPrompt(for request: NewProjectRequest, context: ProjectAdaptContext, mcpContext: String = "", skills: [AgentSkill] = [], memoryNotes: String = "", projectMemory: [AgentMemoryEntry] = [], repair: ProjectRepairContext? = nil, userPrompt: String = "", selectedPermissions: [AppPermission] = []) -> String {
+    private static func adaptSystemPrompt(for request: NewProjectRequest, context: ProjectAdaptContext, mcpContext: String = "", skills: [AgentSkill] = [], memoryNotes: String = "", projectMemory: [AgentMemoryEntry] = [], repair: ProjectRepairContext? = nil, userPrompt: String = "", selectedPermissions: [AppPermission] = [], selectedCapabilities: [AppleCapability] = []) -> String {
         let base = """
         You are an expert SwiftUI engineer adapting an EXISTING iOS 18 app in place. The app already works and the user wants to add or change something without starting over. Preserve the original concept, visual identity, screens, data and behaviour; make the smallest coherent set of changes that satisfies the request.
 
@@ -1096,6 +1103,10 @@ enum CodingAgent {
         if let permissionSection = AppPermission.agentSection(for: permissions, appName: context.appName) {
             combined += permissionSection
         }
+        let capabilityList = AppleCapability.effective(selected: Set(selectedCapabilities), permissions: permissions)
+        if let capabilitySection = AppleCapability.agentSection(for: capabilityList, appName: context.appName) {
+            combined += "\n\n" + capabilitySection
+        }
         if let repair {
             combined += """
 
@@ -1123,7 +1134,7 @@ enum CodingAgent {
         """
     }
 
-    private static func systemPrompt(for request: NewProjectRequest, mcpContext: String = "", skills: [AgentSkill] = [], memoryNotes: String = "", projectMemory: [AgentMemoryEntry] = [], userPrompt: String = "", selectedPermissions: [AppPermission] = []) -> String {
+    private static func systemPrompt(for request: NewProjectRequest, mcpContext: String = "", skills: [AgentSkill] = [], memoryNotes: String = "", projectMemory: [AgentMemoryEntry] = [], userPrompt: String = "", selectedPermissions: [AppPermission] = [], selectedCapabilities: [AppleCapability] = []) -> String {
         let base = """
         You are an expert SwiftUI engineer building a complete, modern iOS 18 app. Return only source files for the app; the app shell and Xcode project are supplied separately.
 
@@ -1182,6 +1193,10 @@ enum CodingAgent {
         let permissions = AppPermission.allCases.filter { selectedPermissions.contains($0) || AppPermission.detect(in: userPrompt).contains($0) }
         if let permissionSection = AppPermission.agentSection(for: permissions, appName: request.name) {
             combined += permissionSection
+        }
+        let capabilityList = AppleCapability.effective(selected: Set(selectedCapabilities), permissions: permissions)
+        if let capabilitySection = AppleCapability.agentSection(for: capabilityList, appName: request.name) {
+            combined += "\n\n" + capabilitySection
         }
         let skillSection = SkillsStore.promptSection(for: skills)
         if !skillSection.isEmpty {

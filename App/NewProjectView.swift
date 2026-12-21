@@ -62,6 +62,8 @@ extension Notification.Name {
     @State private var adaptLoading = false
     @State private var showingAdaptPicker = false
     @State private var selectedPermissions: Set<AppPermission> = []
+    @State private var selectedCapabilities: Set<AppleCapability> = []
+    @State private var capabilitiesExpanded = false
     @State private var permissionsLoaded = false
     @State private var permissionPersistTask: Task<Void, Never>?
     @State private var projectDeclaredPermissionKeys: Set<String> = []
@@ -106,6 +108,13 @@ extension Notification.Name {
     private var trimmedPrompt: String { prompt.trimmingCharacters(in: .whitespacesAndNewlines) }
     private var autoDetectedPermissions: [AppPermission] { AppPermission.detect(in: trimmedPrompt) }
     private var effectivePermissions: [AppPermission] { AppPermission.combined(selected: selectedPermissions, prompt: trimmedPrompt) }
+    private var effectiveCapabilities: [AppleCapability] {
+        AppleCapability.effective(selected: selectedCapabilities, permissions: effectivePermissions)
+    }
+    private var capabilitySummary: String {
+        let names = effectiveCapabilities.map(\.shortName)
+        return names.isEmpty ? "None — standard app only" : names.joined(separator: ", ")
+    }
     private var pendingPermissionKeys: [AppPermission] {
         effectivePermissions.filter { permission in
             permission.infoPlistKeys.contains { !projectDeclaredPermissionKeys.contains($0) }
@@ -369,6 +378,7 @@ extension Notification.Name {
                             case .ai: aiPanel
                             case .target:
                                 targetPanel
+                                capabilitiesPanel
                                 locationPanel
                             case .review: createReviewPanel
                             }
@@ -389,6 +399,7 @@ extension Notification.Name {
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background(canvas)
         .task {
+            selectedCapabilities = normalizedCapabilities(AppleCapabilitySelectionStore.load())
             selectedPermissions = AppPermissionSelectionStore.load()
             permissionsLoaded = true
             refreshTools()
@@ -1012,6 +1023,150 @@ extension Notification.Name {
         }
     }
 
+    private var capabilitiesPanel: some View {
+        panel("Capabilities & Services", icon: "square.stack.3d.up") {
+            DisclosureGroup(isExpanded: $capabilitiesExpanded) {
+                capabilitiesDetailContent
+            } label: {
+                capabilitiesDisclosureLabel
+            }
+            .help("Toggle Apple entitlements, WidgetKit/Live Activities extensions and privacy permissions. Selected capabilities are saved in the project draft and passed to the coding agent.")
+        }
+    }
+
+    private var capabilitiesDisclosureLabel: some View {
+        HStack(spacing: 8) {
+            Image(systemName: "square.stack.3d.up")
+                .foregroundStyle(.secondary)
+            Text("Choose capabilities & services")
+                .appFont(.caption, weight: .semibold)
+                .foregroundStyle(.secondary)
+            Spacer(minLength: 6)
+            Text(effectiveCapabilities.isEmpty ? "None selected" : "\(effectiveCapabilities.count) selected")
+                .appFont(.caption2)
+                .foregroundStyle(.secondary)
+        }
+    }
+
+    private var capabilitiesDetailContent: some View {
+        VStack(alignment: .leading, spacing: 9) {
+            Text("Enable optional Apple services. Entitlements are written to <AppName>.entitlements and referenced from project.yml; required Info.plist keys, a WidgetKit extension target and starter files are generated automatically.")
+                .appFont(.caption)
+                .foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+
+            LazyVGrid(columns: capabilityGridColumns, alignment: .leading, spacing: 5) {
+                ForEach(AppleCapability.serviceCases) { capability in
+                    capabilityToggle(capability, isOn: capabilityBinding(capability))
+                }
+            }
+
+            Divider().opacity(0.6)
+
+            Text("Privacy permissions (Info.plist usage descriptions)")
+                .appFont(.caption, weight: .semibold)
+                .foregroundStyle(.secondary)
+            LazyVGrid(columns: capabilityGridColumns, alignment: .leading, spacing: 5) {
+                ForEach(AppleCapability.privacyCases) { capability in
+                    capabilityToggle(capability, isOn: privacyCapabilityBinding(capability))
+                }
+            }
+
+            HStack(alignment: .top, spacing: 7) {
+                Image(systemName: "checkmark.shield")
+                    .appFont(.caption)
+                    .foregroundStyle(.secondary)
+                Text("Device-signed capabilities such as iCloud, Push Notifications, HealthKit, Associated Domains and Widgets require a matching Apple Developer Team ID and provisioning profile when signing for a real device. Simulator builds work without a team.")
+                    .appFont(.caption)
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+        }
+        .padding(.top, 8)
+    }
+
+    private var capabilityGridColumns: [GridItem] {
+        [GridItem(.adaptive(minimum: 188), spacing: 6, alignment: .leading)]
+    }
+
+    private func capabilityToggle(_ capability: AppleCapability, isOn: Binding<Bool>) -> some View {
+        Toggle(isOn: isOn) {
+            Label(capability.shortName, systemImage: capability.symbolName)
+                .appFont(.caption)
+                .lineLimit(1)
+        }
+        .toggleStyle(.checkbox)
+        .controlSize(.small)
+        .help(capability.subtitle + capabilityHelpSuffix(capability))
+    }
+
+    private func capabilityHelpSuffix(_ capability: AppleCapability) -> String {
+        var parts: [String] = []
+        if !capability.entitlementKeys.isEmpty {
+            parts.append("Entitlements: " + capability.entitlementKeys.joined(separator: ", "))
+        }
+        if !capability.infoPlistKeys.isEmpty {
+            parts.append("Info.plist: " + capability.infoPlistKeys.joined(separator: ", "))
+        }
+        if capability.requiresWidgetExtension {
+            parts.append("Adds a WidgetKit app-extension target")
+        }
+        if capability.requiresTeamSigning {
+            parts.append("Requires a matching Apple Developer Team when signing for a device")
+        }
+        return parts.isEmpty ? "" : "\n" + parts.joined(separator: " · ")
+    }
+
+    private func normalizedCapabilities(_ value: Set<AppleCapability>) -> Set<AppleCapability> {
+        var result = value
+        if result.contains(.liveActivities) { result.insert(.widgets) }
+        if !result.contains(.widgets) { result.remove(.liveActivities) }
+        return result
+    }
+
+    private func capabilityBinding(_ capability: AppleCapability) -> Binding<Bool> {
+        Binding(get: {
+            if capability == .healthKit {
+                return selectedCapabilities.contains(.healthKit) || selectedPermissions.contains(.health)
+            }
+            return selectedCapabilities.contains(capability)
+        }, set: { isOn in
+            var updated = selectedCapabilities
+            if isOn {
+                updated.insert(capability)
+                if capability == .liveActivities { updated.insert(.widgets) }
+                if capability == .healthKit { selectedPermissions.insert(.health) }
+            } else {
+                updated.remove(capability)
+                if capability == .widgets { updated.remove(.liveActivities) }
+                if capability == .healthKit { selectedPermissions.remove(.health) }
+            }
+            let normalized = normalizedCapabilities(updated)
+            selectedCapabilities = normalized
+            if permissionsLoaded {
+                AppleCapabilitySelectionStore.save(normalized)
+                if autosaveReady && !adaptMode { scheduleAutosave(currentDraft) }
+            }
+        })
+    }
+
+    private func privacyCapabilityBinding(_ capability: AppleCapability) -> Binding<Bool> {
+        Binding(get: {
+            guard let permission = capability.associatedPermission else { return false }
+            if permission == .locationWhenInUse {
+                return selectedPermissions.contains(.locationWhenInUse) || selectedPermissions.contains(.locationAlways)
+            }
+            return selectedPermissions.contains(permission)
+        }, set: { isOn in
+            guard let permission = capability.associatedPermission else { return }
+            if isOn {
+                selectedPermissions.insert(permission)
+            } else {
+                selectedPermissions.remove(permission)
+            }
+        })
+    }
+
     private var locationPanel: some View {
         panel("Location", icon: "folder") {
             VStack(alignment: .leading, spacing: 9) {
@@ -1109,6 +1264,7 @@ extension Notification.Name {
             VStack(alignment: .leading, spacing: 10) {
                 reviewRow("App", "\(previewName) · \(previewBundleID)", help: "App name and bundle ID that will be written into project.yml")
                 reviewRow("Version", "Version \(previewVersion) (build 1) · iOS \(previewMinimum)+ · \(devices.rawValue)", help: "Initial version, minimum iOS deployment target and supported device families")
+                reviewRow("Capabilities", capabilitySummary, help: "Apple capabilities, services and privacy permissions written to the entitlements file, Info.plist and extension targets: \(capabilitySummary)")
                 reviewRow("Location", previewFolder.path, help: previewFolder.path)
                 reviewRow("App icon", approvedIconPNG != nil ? "Custom icon accepted — written as AppIcon-1024.png" : (generateIcon ? "Icon generator on — choose Use icon or Keep current on the previous step" : "Standard app icon — bundled icon-master-1024.png (preview shown on the right); written as AppIcon-1024.png"), help: "The app icon that will be written into the project")
                 reviewRow("AI", usingAI ? "\(aiSettings.provider.rawValue) · \(aiSettings.trimmedModel)" : "SwiftUI starter (no AI prompt)", help: "How the app code will be created")
@@ -2396,6 +2552,9 @@ extension Notification.Name {
         initialVersion = NewProjectRequest.defaultVersion
         devices = ProjectDeviceSupport.universal
         destination = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Developer", isDirectory: true)
+        selectedCapabilities = []
+        capabilitiesExpanded = false
+        AppleCapabilitySelectionStore.clear()
         prompt = ""
         iconDescription = ""
         generateIcon = false
@@ -2586,6 +2745,7 @@ extension Notification.Name {
             choice = nil
         }
         let permissionValues: [String]? = selectedPermissions.isEmpty ? nil : selectedPermissions.map(\.rawValue).sorted()
+        let capabilityValues: [String]? = selectedCapabilities.isEmpty ? nil : selectedCapabilities.map(\.rawValue).sorted()
         return ProjectDraft(
             name: name,
             organization: organization,
@@ -2612,6 +2772,7 @@ extension Notification.Name {
             developerLogoPNG: DeveloperIdentityStore().loadLogoPNG() ?? Data(),
             useDeveloperIdentityInAbout: useDeveloperIdentityInAbout ? true : nil,
             selectedPermissions: permissionValues,
+            capabilities: capabilityValues,
             adaptations: adaptations.isEmpty ? nil : adaptations
         )
     }
@@ -2673,6 +2834,9 @@ extension Notification.Name {
             selectedPermissions = Set(raw.compactMap { AppPermission(rawValue: $0) })
             AppPermissionSelectionStore.save(selectedPermissions)
         }
+        let loadedCapabilities = normalizedCapabilities(Set((draft.capabilities ?? []).compactMap { AppleCapability(rawValue: $0) }))
+        selectedCapabilities = loadedCapabilities
+        if permissionsLoaded { AppleCapabilitySelectionStore.save(loadedCapabilities) }
         if let snapshot = draft.externalAgent {
             let enabled = ExternalAgentStore.enabledAgents()
             externalAgents = enabled
@@ -3339,6 +3503,7 @@ extension Notification.Name {
         let active = activeSkills
         let idea = generationPrompt
         let permissions = effectivePermissions
+        let capabilities = Array(selectedCapabilities)
         if idea.isEmpty {
             busy = true
             activity = iconPNG != nil ? "Creating project with the accepted app icon…" : "Creating project…"
@@ -3354,7 +3519,7 @@ extension Notification.Name {
                     }
                     let created = try await Task.detached(priority: .userInitiated) {
                         try ProjectCreator(log: { message in Task { @MainActor in appendAgentOutput(message) } })
-                            .create(request, appIconPNG: iconPNG, permissions: permissions)
+                            .create(request, appIconPNG: iconPNG, permissions: permissions, capabilities: capabilities)
                     }.value
                     if let synced = try? ProjectFileStore.saveProject(folder: created.folder, name: request.name, bundleID: request.bundleID, version: request.version) {
                         appendAgentOutput("Saved \(synced.project.fileCount) project files to settings.sqlite3 (project \(synced.project.id), \(synced.inserted) new, \(synced.unchanged) unchanged).")
@@ -3412,6 +3577,7 @@ extension Notification.Name {
                         await requestTierSwitch(prompt)
                     },
                     selectedPermissions: permissions,
+                    selectedCapabilities: capabilities,
                     externalAgent: selectedAgent,
                     onOutput: { line in
                         appendAgentOutput(line)
@@ -3421,7 +3587,7 @@ extension Notification.Name {
                 appendAgentOutput("Writing \(files.count) Swift files into the scaffold folders…")
                 activity = "Writing \(files.count) Swift files and generating \(previewName).xcodeproj…"
                 let created = try await Task.detached(priority: .userInitiated) {
-                    try ProjectCreator().create(request, generatedFiles: files, appIconPNG: iconPNG, permissions: permissions)
+                    try ProjectCreator().create(request, generatedFiles: files, appIconPNG: iconPNG, permissions: permissions, capabilities: capabilities)
                 }.value
                 if let synced = try? ProjectFileStore.saveProject(folder: created.folder, name: request.name, bundleID: request.bundleID, version: request.version) {
                     appendAgentOutput("Saved \(synced.project.fileCount) project files to settings.sqlite3 (project \(synced.project.id), \(synced.inserted) new, \(synced.unchanged) unchanged).")

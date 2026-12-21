@@ -67,6 +67,17 @@ That is macOS quarantine, not a corrupted app. After dragging **iOS Build Assist
 
 ---
 
+## 🆕 Version 0.44.0 — Apple Capabilities & Services: entitlements, WidgetKit extensions and privacy toggles
+
+- **Capabilities & Services panel (issue 13):** New Project’s **Target** step now has a collapsible **Capabilities & Services** section with checkboxes for iCloud (CloudKit + key-value), Push Notifications, App Groups, Sign in with Apple, HealthKit, Associated Domains, In-App Purchase / StoreKit, WidgetKit Home & Lock Screen Widgets and Live Activities, plus privacy permissions for Camera, Photo Library, Location, Notifications and Face ID. Device-signed capabilities show a note that they need a matching Apple Developer Team ID when signing for a real device.
+- **Project generation (aligned with Xcode 27.2 / iOS 27.2 SDK templates and Xcode capability definitions):** selected entitlement capabilities write `<AppName>/<AppName>.entitlements` and wire `CODE_SIGN_ENTITLEMENTS` in `project.yml` (iCloud services/containers and key-value identifier, both `aps-environment` and `com.apple.developer.aps-environment`, App Group `group.<bundleID>`, Sign in with Apple, HealthKit, Associated Domains placeholder). HealthKit adds `NSHealthShareUsageDescription` and `NSHealthUpdateUsageDescription`; privacy toggles add their Info.plist usage keys; Live Activities adds `NSSupportsLiveActivities = YES`. StoreKit / In-App Purchase correctly needs **no entitlement** in the latest SDK (`com.apple.developer.in-app-payments` is Apple Pay, not StoreKit). Widgets and Live Activities generate a `<AppName>Widget` `app-extension` target (bundle ID `<bundleID>.widget`, `NSExtensionPointIdentifier: com.apple.widgetkit-extension`, embedded into the app) using the latest WidgetKit templates: `Assets.xcassets` with `AccentColor` and `WidgetBackground` color sets, `ASSETCATALOG_COMPILER_WIDGET_BACKGROUND_COLOR_NAME: WidgetBackground`, a starter `TimelineProvider` / `WidgetBundle` with `containerBackground(.fill.tertiary, for: .widget)`, and when Live Activities is selected a shared `Shared/<AppName>LiveActivityAttributes.swift` (`ActivityAttributes`) plus an ActivityKit `ActivityConfiguration` / Dynamic Island widget wired into the WidgetBundle. The extension shares the App Group entitlement when enabled.
+- **Fix with AI live console & build console:** when Fix with AI starts in the Build window, the dark Live agent output console expands to fill the remaining window height (instead of a short 190 pt panel) and the build log collapses to a compact 66 pt preview labelled “Build log — compact while Fix with AI is shown”, so live agent progress gets the space and less build text is visible. The normal Build Log console also now stretches to fill all remaining window width and height instead of sizing to its intrinsic content height. After the fix finishes the AI fix output stays prominent until you start another build or leave the log.
+- **Drafts, DB, AI & CLI:** capability selections are saved immediately in the SQLite settings database under `project.capabilities.selected.v1` (owner-only `settings.sqlite3`), restored when New Project opens, and reset by Clean Project; they also persist in `.iosproject` drafts and the continuous SQLite autosave, are restored by `--materialize-draft`, and are added to the coding-agent prompt/system prompt with native-framework instructions (CloudKit, AuthenticationServices, HealthKit, StoreKit, WidgetKit/WidgetCenter, ActivityKit, etc.). Everything is selectable from the New Project UI — no terminal commands are needed. New CLI `--list-capabilities` prints the catalog; `--create-project`, `--create-project-icon` and `--agent-create` accept repeatable `--capability <id>` flags for automation.
+- **Tests:** profile/settings tests cover capability metadata, entitlement dictionaries and plist XML, privacy/Info.plist mappings, WidgetKit target metadata, prompt sections and SQLite capability persistence (`project.capabilities.selected.v1`); `Tests/new_project.py` creates a project with all capabilities, verifies entitlements, `project.yml`, widget assets/starter/Live Activity Dynamic Island files, simulates an archive that embeds `CapAppWidget.appex` with the WidgetKit extension point and Live Activities/Health/Camera/Face ID Info.plist keys, checks invalid capability rejection, and materializes a saved draft with capabilities. Smoke, new_project, version guard 0.44.0 (75) and privacy OCR pass.
+- Apple Silicon (arm64), 0.44.0 build 75.
+
+<img src="docs/screenshots/capabilities.png" alt="New Project Target step with the Capabilities & Services panel expanded, showing iCloud, Push Notifications, App Groups, Sign in with Apple, HealthKit, Associated Domains, In-App Purchase / StoreKit, Widgets, Live Activities and Camera, Photo Library, Location, Notifications and Face ID privacy toggles" width="860">
+
 ## 🆕 Version 0.43.3 — standard app icon always previewed (never blank when no icon is generated)
 
 - **Why nothing showed as icon:** the New Project “Project preview” only rendered the App icon preview panel while the AI icon generator toggle was on. With the generator off (or no custom icon preview), the preview area showed no icon at all even though the bundled fallback icon was written on creation. The preview now always includes an **App icon preview**: when no custom icon is generated it shows the bundled standard icon on dark and light tiles with a “Standard” badge and explains that this 1024×1024 opaque image (your `icon-master-1024.png`) is written as `Resources/Assets.xcassets/AppIcon.appiconset/AppIcon-1024.png` and `ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon` is set.
@@ -407,7 +418,7 @@ The demo app uses five SwiftUI files — `App/ContentView.swift`, `Models/Greeti
 ### 📖 Built-in Help & About
 
 <p align="center">
-  <img src="docs/screenshots/help.png" alt="Built-in Help page showing the Environment & tools topic in the single main window" width="620">
+  <img src="docs/screenshots/help.png" alt="Built-in Help page showing the Capabilities &amp; Services topic with its embedded Target-step screenshot, capabilities, entitlements, WidgetKit/Live Activities notes and Version 0.44.0 (75) footer" width="620">
   <br>
   <sub>Help → iOS Build Assistant Help (⌘?) opens in the same window and covers new projects, the tool check, destinations, signing, export methods and troubleshooting.</sub>
 </p>
@@ -604,7 +615,7 @@ The built app is at `.build/Build/Products/Release/iOS Build Assistant.app`. You
 The script regenerates the project, builds an Apple Silicon (arm64) Release app (`ARCHS=arm64`, verified arm64-only with `lipo`), verifies the ad-hoc signature, stages the app with an Applications symlink and volume icon, and creates and verifies:
 
 ```text
-dist/iOS-Build-Assistant-0.43.3.dmg
+dist/iOS-Build-Assistant-0.44.0.dmg
 ```
 
 ### Build an Intel (x86_64) or universal version
@@ -684,7 +695,7 @@ The profile/model-cache/tier test is a standalone Swift executable with a mock H
 
 ```bash
 swiftc -swift-version 5 -O -lsqlite3 -o "$TMPDIR/profile_tests" \
-  Tests/quota_tests.swift App/AIProvider.swift App/SettingsDatabase.swift App/ModelCatalogCache.swift App/ModelCatalog.swift App/AIProfiles.swift App/SkillsStore.swift App/TierSwitch.swift App/AppPermissions.swift App/AppIconGenerator.swift App/ProjectFileStore.swift App/SavedIconStore.swift App/ProjectContextCache.swift App/CodexCLI.swift App/CodexOAuth.swift
+  Tests/quota_tests.swift App/AIProvider.swift App/SettingsDatabase.swift App/ModelCatalogCache.swift App/ModelCatalog.swift App/AIProfiles.swift App/SkillsStore.swift App/TierSwitch.swift App/AppPermissions.swift App/AppleCapabilities.swift App/AppIconGenerator.swift App/ProjectFileStore.swift App/SavedIconStore.swift App/ProjectContextCache.swift App/CodexCLI.swift App/CodexOAuth.swift App/ExternalAgents.swift App/ExternalAgentRunner.swift
 "$TMPDIR/profile_tests"
 ```
 
@@ -717,6 +728,13 @@ To test the app-icon write path from Terminal, pass an opaque 1024×1024 PNG wit
 
 ```bash
 "$APP/Contents/MacOS/iOS Build Assistant" --create-project-icon MyApp com.example 18.0 ~/Developer 'iPhone + iPad' ~/icon.png --version 1.0.0
+```
+
+Apple capabilities can be added from the CLI with repeatable `--capability <id>` flags; run `--list-capabilities` to see ids such as `iCloud`, `appGroups`, `healthKit`, `widgets`, `liveActivities`, `camera` and `faceID`:
+
+```bash
+"$APP/Contents/MacOS/iOS Build Assistant" --list-capabilities
+"$APP/Contents/MacOS/iOS Build Assistant" --create-project MyApp com.example 18.0 ~/Developer 'iPhone + iPad' --capability iCloud --capability appGroups --capability widgets
 ```
 
 After configuring a provider in Settings, use the coding agent from Terminal. It reads the same saved provider/model, SQLite tokens table and SQLite skills table as the GUI; enabled skills are injected automatically. Append `--skill <id>` to apply a specific skill and `--version` to set the project version:

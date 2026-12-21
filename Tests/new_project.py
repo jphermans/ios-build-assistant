@@ -173,6 +173,78 @@ with tempfile.TemporaryDirectory(prefix='ios-builder-newproject-') as tmp:
     assert not (version_root / 'BadVersionApp').exists()
     print('Configurable initial version (--version) verified and invalid versions rejected.')
 
+    # Apple Capabilities & Services (issue 13): entitlements, Info.plist keys,
+    # WidgetKit extension target and starter files, Live Activities, privacy.
+    capability_list = subprocess.run([str(exe), '--list-capabilities'], check=True, capture_output=True, text=True)
+    for capability_id in ['iCloud', 'pushNotifications', 'appGroups', 'signInWithApple', 'healthKit', 'associatedDomains', 'inAppPurchase', 'widgets', 'liveActivities', 'camera', 'photoLibrary', 'location', 'notifications', 'faceID']:
+        assert capability_id in capability_list.stdout, capability_list.stdout
+    cap_root = tmp / 'capabilities'
+    cap_root.mkdir()
+    cap_create = subprocess.run(
+        [str(exe), '--create-project', 'CapApp', 'com.example', '18.0', str(cap_root), 'iPhone',
+         '--capability', 'iCloud', '--capability', 'pushNotifications', '--capability', 'appGroups',
+         '--capability', 'signInWithApple', '--capability', 'healthKit', '--capability', 'associatedDomains',
+         '--capability', 'inAppPurchase', '--capability', 'widgets', '--capability', 'liveActivities',
+         '--capability', 'camera', '--capability', 'photoLibrary', '--capability', 'location',
+         '--capability', 'notifications', '--capability', 'faceID'],
+        check=True, capture_output=True, text=True,
+    )
+    assert 'Capabilities enabled:' in cap_create.stdout and 'WidgetKit app-extension target CapAppWidget' in cap_create.stdout, cap_create.stdout
+    cap_folder = cap_root / 'CapApp'
+    cap_spec = (cap_folder / 'project.yml').read_text()
+    assert 'CODE_SIGN_ENTITLEMENTS: CapApp/CapApp.entitlements' in cap_spec, cap_spec
+    assert 'INFOPLIST_KEY_NSSupportsLiveActivities: YES' in cap_spec, cap_spec
+    for key in ['NSHealthShareUsageDescription', 'NSHealthUpdateUsageDescription', 'NSCameraUsageDescription', 'NSPhotoLibraryUsageDescription', 'NSLocationWhenInUseUsageDescription', 'NSFaceIDUsageDescription']:
+        assert f'INFOPLIST_KEY_{key}:' in cap_spec, (key, cap_spec)
+    assert '  CapAppWidget:\n    type: app-extension\n    platform: iOS' in cap_spec, cap_spec
+    assert 'PRODUCT_BUNDLE_IDENTIFIER: com.example.CapApp.widget' in cap_spec, cap_spec
+    assert 'CODE_SIGN_ENTITLEMENTS: CapAppWidget.entitlements' in cap_spec, cap_spec
+    assert '- target: CapAppWidget' in cap_spec and 'embed: true' in cap_spec, cap_spec
+    assert 'ASSETCATALOG_COMPILER_WIDGET_BACKGROUND_COLOR_NAME: WidgetBackground' in cap_spec, cap_spec
+    assert '      - Shared' in cap_spec, cap_spec
+    cap_entitlements = plistlib.load((cap_folder / 'CapApp' / 'CapApp.entitlements').open('rb'))
+    for entitlement_key in ['com.apple.developer.icloud-services', 'com.apple.developer.icloud-container-identifiers', 'com.apple.developer.ubiquity-kvstore-identifier', 'aps-environment', 'com.apple.developer.aps-environment', 'com.apple.security.application-groups', 'com.apple.developer.applesignin', 'com.apple.developer.healthkit', 'com.apple.developer.associated-domains']:
+        assert entitlement_key in cap_entitlements, (entitlement_key, cap_entitlements)
+    assert cap_entitlements['aps-environment'] == 'development' and cap_entitlements['com.apple.developer.aps-environment'] == 'development', cap_entitlements
+    assert 'com.apple.developer.in-app-payments' not in cap_entitlements, 'StoreKit must not write the Apple Pay entitlement'
+    assert cap_entitlements['com.apple.security.application-groups'] == ['group.com.example.CapApp'], cap_entitlements
+    assert cap_entitlements['com.apple.developer.healthkit'] is True, cap_entitlements
+    widget_file = cap_folder / 'CapAppWidget' / 'CapAppWidget.swift'
+    assert widget_file.is_file(), 'widget starter file missing'
+    widget_source = widget_file.read_text()
+    assert 'WidgetBundle' in widget_source and 'TimelineProvider' in widget_source and '@main' in widget_source, widget_source
+    assert 'containerBackground(.fill.tertiary, for: .widget)' in widget_source and 'CapAppWidgetLiveActivity()' in widget_source, widget_source
+    assert (cap_folder / 'CapAppWidget' / 'Assets.xcassets' / 'WidgetBackground.colorset' / 'Contents.json').is_file(), 'widget background color asset missing'
+    assert (cap_folder / 'CapAppWidget' / 'Assets.xcassets' / 'AccentColor.colorset' / 'Contents.json').is_file(), 'widget accent color asset missing'
+    live_attributes = cap_folder / 'Shared' / 'CapAppLiveActivityAttributes.swift'
+    live_widget = cap_folder / 'CapAppWidget' / 'CapAppWidgetLiveActivity.swift'
+    assert live_attributes.is_file() and 'ActivityAttributes' in live_attributes.read_text(), 'shared Live Activity attributes missing'
+    assert live_widget.is_file() and 'ActivityConfiguration' in live_widget.read_text() and 'DynamicIsland' in live_widget.read_text(), 'Live Activity Dynamic Island widget missing'
+    widget_entitlements = plistlib.load((cap_folder / 'CapAppWidget.entitlements').open('rb'))
+    assert widget_entitlements['com.apple.security.application-groups'] == ['group.com.example.CapApp'], widget_entitlements
+    cap_build = subprocess.run(
+        [str(exe), '--verify-simulator', str(cap_folder / 'CapApp.xcodeproj'), 'CapApp', str(cap_root / 'out')],
+        check=True, text=True, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+    )
+    assert 'ARCHIVE SUCCEEDED' in cap_build.stdout, cap_build.stdout
+    cap_archives = list((cap_root / 'out').glob('*/App.xcarchive'))
+    assert len(cap_archives) == 1, cap_archives
+    (cap_built,) = (cap_archives[0] / 'Products/Applications').glob('*.app')
+    cap_info = plistlib.load((cap_built / 'Info.plist').open('rb'))
+    assert cap_info.get('NSSupportsLiveActivities') is True, cap_info
+    for key in ['NSHealthShareUsageDescription', 'NSHealthUpdateUsageDescription', 'NSCameraUsageDescription', 'NSFaceIDUsageDescription']:
+        assert key in cap_info, (key, cap_info)
+    assert (cap_built / 'PlugIns' / 'CapAppWidget.appex' / 'Info.plist').is_file(), 'embedded widget extension missing from built app'
+    cap_widget_info = plistlib.load((cap_built / 'PlugIns' / 'CapAppWidget.appex' / 'Info.plist').open('rb'))
+    assert cap_widget_info.get('NSExtension', {}).get('NSExtensionPointIdentifier') == 'com.apple.widgetkit-extension', cap_widget_info
+    bad_capability = subprocess.run(
+        [str(exe), '--create-project', 'BadCapApp', 'com.example', '18.0', str(cap_root), '--capability', 'notARealCapability'],
+        capture_output=True, text=True,
+    )
+    assert bad_capability.returncode == 64 and 'Unknown capability' in bad_capability.stdout, bad_capability.stdout + bad_capability.stderr
+    assert not (cap_root / 'BadCapApp').exists()
+    print('Apple capabilities: entitlements, Info.plist keys, WidgetKit extension build and archive verified.')
+
     # Build & Install project-file loading: --materialize-draft creates the
     # scaffold + Xcode project when loading an .iosproject without .xcodeproj.
     def write_draft(path, **overrides):
@@ -275,5 +347,27 @@ with tempfile.TemporaryDirectory(prefix='ios-builder-newproject-') as tmp:
     rejected = materialize(bad_ext, expect=1)
     assert 'Choose an .iosproject project file' in rejected.stdout, rejected.stdout + rejected.stderr
     print('Direct Xcode project loading and unsupported file rejection verified.')
+
+    # A saved draft with selected capabilities materializes entitlements, privacy
+    # Info.plist keys and the WidgetKit extension without losing the selection.
+    cap_mat_root = tmp / 'capmaterialize'
+    cap_mat_root.mkdir()
+    cap_draft_path = cap_mat_root / 'CapDraft.iosproject'
+    write_draft(cap_draft_path, name='CapDraft', organization='com.example', destinationPath=str(cap_mat_root), capabilities=['appGroups', 'liveActivities'], selectedPermissions=['camera'], iconChoice='keepCurrent', iconPreviewPNG=None)
+    cap_mat = materialize(cap_draft_path)
+    cap_draft_folder = cap_mat_root / 'CapDraft'
+    assert cap_mat.returncode == 0 and 'Created: true' in cap_mat.stdout, cap_mat.stdout + cap_mat.stderr
+    assert 'Capabilities enabled:' in cap_mat.stdout, cap_mat.stdout
+    cap_draft_spec = (cap_draft_folder / 'project.yml').read_text()
+    assert 'CODE_SIGN_ENTITLEMENTS: CapDraft/CapDraft.entitlements' in cap_draft_spec, cap_draft_spec
+    assert 'INFOPLIST_KEY_NSSupportsLiveActivities: YES' in cap_draft_spec and 'INFOPLIST_KEY_NSCameraUsageDescription:' in cap_draft_spec, cap_draft_spec
+    assert '  CapDraftWidget:\n    type: app-extension' in cap_draft_spec, cap_draft_spec
+    cap_draft_entitlements = plistlib.load((cap_draft_folder / 'CapDraft' / 'CapDraft.entitlements').open('rb'))
+    assert cap_draft_entitlements.get('com.apple.security.application-groups') == ['group.com.example.CapDraft'], cap_draft_entitlements
+    assert (cap_draft_folder / 'CapDraftWidget' / 'CapDraftWidget.swift').is_file()
+    assert (cap_draft_folder / 'CapDraftWidget' / 'CapDraftWidgetLiveActivity.swift').is_file()
+    assert (cap_draft_folder / 'Shared' / 'CapDraftLiveActivityAttributes.swift').is_file()
+    assert (cap_draft_folder / 'CapDraft.xcodeproj').is_dir()
+    print('Saved draft capabilities materialize entitlements, privacy keys and WidgetKit extension.')
 
     print('New project creation, validation, shared scheme, starter build and archive verified.')

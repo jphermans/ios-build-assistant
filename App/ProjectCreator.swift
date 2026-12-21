@@ -81,7 +81,7 @@ struct CreatedProject {
 struct ProjectCreator {
     var log: (String) -> Void = { _ in }
 
-    func create(_ request: NewProjectRequest, generatedFiles: [AgentFile]? = nil, appIconPNG: Data? = nil, allowExistingFolder: Bool = false, permissions: [AppPermission] = []) throws -> CreatedProject {
+    func create(_ request: NewProjectRequest, generatedFiles: [AgentFile]? = nil, appIconPNG: Data? = nil, allowExistingFolder: Bool = false, permissions: [AppPermission] = [], capabilities: [AppleCapability] = []) throws -> CreatedProject {
         let fm = FileManager.default
         if let issue = request.validationError(fileManager: fm, allowExistingFolder: allowExistingFolder) { throw BuildError(issue) }
         let folderExisted = fm.fileExists(atPath: request.folder.path)
@@ -119,8 +119,25 @@ struct ProjectCreator {
                 log("App icon: none selected and no bundled default app icon is available — Assets.xcassets left clean with no AppIcon set or icon build setting.\n")
             }
             let sourcePermissions = AppPermission.requiredPermissions(inSource: (generatedFiles ?? []).map(\.contents).joined(separator: "\n"))
-            let allPermissions = AppPermission.allCases.filter { permissions.contains($0) || sourcePermissions.contains($0) }
-            try write(templateSpec(request, hasIcon: usableIcon != nil, permissions: allPermissions), to: folder.appendingPathComponent("project.yml"))
+            let effectiveCapabilities = AppleCapability.expanded(selected: Set(capabilities))
+            let capabilityPermissions = AppleCapability.requiredPermissions(for: effectiveCapabilities)
+            let allPermissions = AppPermission.allCases.filter { permissions.contains($0) || sourcePermissions.contains($0) || capabilityPermissions.contains($0) }
+            let entitlementDictionary = AppleCapability.entitlementDictionary(for: effectiveCapabilities, bundleID: request.bundleID, organization: request.organization)
+            let hasEntitlements = !entitlementDictionary.isEmpty
+            let hasWidgetExtension = effectiveCapabilities.contains(.widgets)
+            let hasLiveActivities = effectiveCapabilities.contains(.liveActivities)
+            let widgetName = AppleCapability.widgetTargetName(for: request.name)
+            let widgetEntitlements = AppleCapability.widgetEntitlementDictionary(for: effectiveCapabilities, bundleID: request.bundleID)
+            let hasWidgetEntitlements = !widgetEntitlements.isEmpty
+            if !effectiveCapabilities.isEmpty {
+                log("Capabilities enabled: \(effectiveCapabilities.map(\.displayName).joined(separator: ", "))\n")
+            }
+            if hasEntitlements {
+                let entitlementsURL = appFolder.appendingPathComponent("\(request.name).entitlements")
+                try AppleCapability.entitlementPlistData(entitlementDictionary).write(to: entitlementsURL, options: .atomic)
+                log("Capabilities: wrote \(request.name)/\(request.name).entitlements — entitlement keys: \(entitlementDictionary.keys.sorted().joined(separator: ", "))\n")
+            }
+            try write(templateSpec(request, hasIcon: usableIcon != nil, permissions: allPermissions, capabilities: effectiveCapabilities, hasEntitlements: hasEntitlements, hasWidgetExtension: hasWidgetExtension, hasWidgetEntitlements: hasWidgetEntitlements, hasLiveActivities: hasLiveActivities), to: folder.appendingPathComponent("project.yml"))
             if !allPermissions.isEmpty {
                 if !sourcePermissions.isEmpty {
                     log("Permissions detected in generated source: \(sourcePermissions.map(\.displayName).joined(separator: ", "))\n")
@@ -138,6 +155,34 @@ struct ProjectCreator {
                 try usableIcon.write(to: iconSet.appendingPathComponent(AppIconGenerator.iconFileName), options: .atomic)
                 try write(AppIconGenerator.appIconSetContentsJSON(), to: iconSet.appendingPathComponent("Contents.json"))
                 log("App icon: wrote AppIcon-1024.png (1024×1024 opaque PNG, iOS 26 rules).\n")
+            }
+            if hasWidgetExtension {
+                let widgetFolder = folder.appendingPathComponent(widgetName, isDirectory: true)
+                try fm.createDirectory(at: widgetFolder, withIntermediateDirectories: true)
+                try write(widgetStarter(request, liveActivities: hasLiveActivities), to: widgetFolder.appendingPathComponent("\(widgetName).swift"))
+                // Latest WidgetKit template includes an asset catalog with
+                // AccentColor and WidgetBackground color sets; the target uses
+                // ASSETCATALOG_COMPILER_WIDGET_BACKGROUND_COLOR_NAME.
+                let widgetAssets = widgetFolder.appendingPathComponent("Assets.xcassets", isDirectory: true)
+                let widgetAccent = widgetAssets.appendingPathComponent("AccentColor.colorset", isDirectory: true)
+                let widgetBackground = widgetAssets.appendingPathComponent("WidgetBackground.colorset", isDirectory: true)
+                try fm.createDirectory(at: widgetAccent, withIntermediateDirectories: true)
+                try fm.createDirectory(at: widgetBackground, withIntermediateDirectories: true)
+                try write(assetsContents, to: widgetAssets.appendingPathComponent("Contents.json"))
+                try write(emptyColorSetContents, to: widgetAccent.appendingPathComponent("Contents.json"))
+                try write(emptyColorSetContents, to: widgetBackground.appendingPathComponent("Contents.json"))
+                if hasLiveActivities {
+                    // Share the ActivityAttributes type between the app and
+                    // the widget extension, matching Apple's ActivityKit pattern.
+                    let sharedFolder = folder.appendingPathComponent("Shared", isDirectory: true)
+                    try fm.createDirectory(at: sharedFolder, withIntermediateDirectories: true)
+                    try write(liveActivityAttributesStarter(request), to: sharedFolder.appendingPathComponent("\(request.name)LiveActivityAttributes.swift"))
+                    try write(liveActivityWidgetStarter(request), to: widgetFolder.appendingPathComponent("\(widgetName)LiveActivity.swift"))
+                }
+                if hasWidgetEntitlements {
+                    try AppleCapability.entitlementPlistData(widgetEntitlements).write(to: folder.appendingPathComponent("\(widgetName).entitlements"), options: .atomic)
+                }
+                log("Capabilities: added WidgetKit app-extension target \(widgetName) with starter files." + (hasLiveActivities ? " Live Activities ActivityKit starter (Shared attributes + Dynamic Island widget)." : "") + "\n")
             }
             if let generatedFiles {
                 let root = appFolder.standardizedFileURL.path + "/"
@@ -368,7 +413,9 @@ struct ProjectCreator {
         try text.write(to: url, atomically: true, encoding: .utf8)
     }
 
-    private func templateSpec(_ request: NewProjectRequest, hasIcon: Bool = false, permissions: [AppPermission] = []) -> String {
+    private func templateSpec(_ request: NewProjectRequest, hasIcon: Bool = false, permissions: [AppPermission] = [], capabilities: [AppleCapability] = [], hasEntitlements: Bool = false, hasWidgetExtension: Bool = false, hasWidgetEntitlements: Bool = false, hasLiveActivities: Bool = false) -> String {
+        let widgetName = AppleCapability.widgetTargetName(for: request.name)
+        let appEntitlementsFile = "\(request.name).entitlements"
         var lines = ["name: \(request.name)", "options:"]
         if let xcodeVersion = selectedXcodeVersion() {
             lines.append("  xcodeVersion: \"\(xcodeVersion)\"")
@@ -380,8 +427,35 @@ struct ProjectCreator {
             "  \(request.name):",
             "    type: application",
             "    platform: iOS",
-            "    sources:",
-            "      - \(request.name)",
+        ]
+        if hasEntitlements {
+            lines += [
+                "    sources:",
+                "      - path: \(request.name)",
+                "        excludes:",
+                "          - \(appEntitlementsFile)",
+            ]
+        } else {
+            lines += [
+                "    sources:",
+                "      - \(request.name)",
+            ]
+        }
+        if hasLiveActivities {
+            if let index = lines.lastIndex(of: "          - \(appEntitlementsFile)") {
+                lines.insert("      - Shared", at: index + 1)
+            } else {
+                lines.append("      - Shared")
+            }
+        }
+        if hasWidgetExtension {
+            lines += [
+                "    dependencies:",
+                "      - target: \(widgetName)",
+                "        embed: true",
+            ]
+        }
+        lines += [
             "    settings:",
             "      base:",
             "        PRODUCT_BUNDLE_IDENTIFIER: \(request.bundleID)",
@@ -396,6 +470,25 @@ struct ProjectCreator {
             "        INFOPLIST_KEY_UISupportedInterfaceOrientations_iPad: \"UIInterfaceOrientationPortrait UIInterfaceOrientationPortraitUpsideDown UIInterfaceOrientationLandscapeLeft UIInterfaceOrientationLandscapeRight\"",
         ]
         lines += AppPermission.projectYMLSettings(appName: request.name, permissions: permissions)
+        // Capability-specific Info.plist keys (for example NSSupportsLiveActivities)
+        // are added after the permission keys, without duplicating keys that
+        // AppPermission already wrote (e.g. Health share/update descriptions).
+        let existingSettingKeys = Set(lines.compactMap { line -> String? in
+            guard let key = line.split(separator: ":", maxSplits: 1).first.map(String.init)?.trimmingCharacters(in: .whitespaces) else { return nil }
+            return key.hasPrefix("INFOPLIST_KEY_") ? key : nil
+        })
+        var seenCapabilityKeys = existingSettingKeys
+        for capability in capabilities {
+            for line in AppleCapability.projectYMLSettingsLines(for: [capability], appName: request.name) {
+                guard let key = line.split(separator: ":", maxSplits: 1).first.map(String.init)?.trimmingCharacters(in: .whitespaces) else { continue }
+                if seenCapabilityKeys.insert(key).inserted {
+                    lines.append(line)
+                }
+            }
+        }
+        if hasEntitlements {
+            lines.append("        CODE_SIGN_ENTITLEMENTS: \(request.name)/\(appEntitlementsFile)")
+        }
         lines += [
             "        TARGETED_DEVICE_FAMILY: \"\(request.devices.family)\"",
             "        SWIFT_VERSION: 5.0",
@@ -404,6 +497,44 @@ struct ProjectCreator {
             "        ENABLE_APP_INTENTS_METADATA: NO",
             "    scheme: {}",
         ]
+        if hasWidgetExtension {
+            lines += [
+                "  \(widgetName):",
+                "    type: app-extension",
+                "    platform: iOS",
+                "    sources:",
+                "      - \(widgetName)",
+            ]
+            if hasLiveActivities {
+                lines.append("      - Shared")
+            }
+            lines += [
+                "    settings:",
+                "      base:",
+                "        PRODUCT_BUNDLE_IDENTIFIER: \(AppleCapability.widgetBundleIdentifier(for: request.bundleID))",
+                "        PRODUCT_NAME: \(widgetName)",
+                "        MARKETING_VERSION: \(request.version)",
+                "        CURRENT_PROJECT_VERSION: 1",
+                "        SWIFT_VERSION: 5.0",
+                "        TARGETED_DEVICE_FAMILY: \"\(request.devices.family)\"",
+                "        ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME: AccentColor",
+                "        ASSETCATALOG_COMPILER_WIDGET_BACKGROUND_COLOR_NAME: WidgetBackground",
+                "        ENABLE_APP_INTENTS_METADATA: NO",
+            ]
+            if hasWidgetEntitlements {
+                lines.append("        CODE_SIGN_ENTITLEMENTS: \(widgetName).entitlements")
+            }
+            lines += [
+                "    info:",
+                "      path: \(widgetName)/Info.plist",
+                "      properties:",
+                "        CFBundleDisplayName: \(request.name) Widget",
+                "        CFBundleShortVersionString: $(MARKETING_VERSION)",
+                "        CFBundleVersion: $(CURRENT_PROJECT_VERSION)",
+                "        NSExtension:",
+                "          NSExtensionPointIdentifier: com.apple.widgetkit-extension",
+            ]
+        }
         return lines.joined(separator: "\n") + "\n"
     }
 
@@ -425,6 +556,158 @@ struct ProjectCreator {
             var body: some Scene {
                 WindowGroup {
                     ContentView()
+                }
+            }
+        }
+        """
+        + "\n"
+    }
+
+    private func widgetStarter(_ request: NewProjectRequest, liveActivities: Bool) -> String {
+        let name = request.name
+        let widget = AppleCapability.widgetTargetName(for: name)
+        let bundleItems = liveActivities
+            ? "        \(widget)()\n        \(widget)LiveActivity()"
+            : "        \(widget)()"
+        return """
+        import WidgetKit
+        import SwiftUI
+
+        struct \(widget)Entry: TimelineEntry {
+            let date: Date
+            let greeting: String
+        }
+
+        struct \(widget)Provider: TimelineProvider {
+            func placeholder(in context: Context) -> \(widget)Entry {
+                \(widget)Entry(date: Date(), greeting: "Hello from \(name)!")
+            }
+
+            func getSnapshot(in context: Context, completion: @escaping (\(widget)Entry) -> Void) {
+                completion(\(widget)Entry(date: Date(), greeting: "Hello from \(name)!"))
+            }
+
+            func getTimeline(in context: Context, completion: @escaping (Timeline<\(widget)Entry>) -> Void) {
+                let now = Date()
+                let entry = \(widget)Entry(date: now, greeting: "Hello from \(name)!")
+                let refresh = Calendar.current.date(byAdding: .minute, value: 30, to: now) ?? now.addingTimeInterval(1800)
+                completion(Timeline(entries: [entry], policy: .after(refresh)))
+            }
+        }
+
+        struct \(widget)EntryView: View {
+            var entry: \(widget)Provider.Entry
+
+            var body: some View {
+                VStack(spacing: 8) {
+                    Image(systemName: "hand.wave.fill")
+                        .font(.title2)
+                        .foregroundStyle(.tint)
+                    Text(entry.greeting)
+                        .font(.headline)
+                        .multilineTextAlignment(.center)
+                    Text(entry.date, style: .time)
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
+            }
+        }
+
+        struct \(widget): Widget {
+            let kind: String = "\(widget)"
+
+            var body: some WidgetConfiguration {
+                StaticConfiguration(kind: kind, provider: \(widget)Provider()) { entry in
+                    if #available(iOS 17.0, *) {
+                        \(widget)EntryView(entry: entry)
+                            .containerBackground(.fill.tertiary, for: .widget)
+                    } else {
+                        \(widget)EntryView(entry: entry)
+                            .padding()
+                            .background()
+                    }
+                }
+                .configurationDisplayName("\(name) Widget")
+                .description("A friendly hello and the current time.")
+                .supportedFamilies([.systemSmall, .systemMedium])
+            }
+        }
+
+        @main
+        struct \(widget)Bundle: WidgetBundle {
+            var body: some Widget {
+        \(bundleItems)
+            }
+        }
+        """
+        + "\n"
+    }
+
+    private func liveActivityAttributesStarter(_ request: NewProjectRequest) -> String {
+        let attrs = "\(request.name)LiveActivityAttributes"
+        return """
+        import ActivityKit
+        import Foundation
+
+        struct \(attrs): ActivityAttributes {
+            public struct ContentState: Codable, Hashable {
+                var title: String
+                var detail: String
+            }
+
+            var name: String
+        }
+        """
+        + "\n"
+    }
+
+    private func liveActivityWidgetStarter(_ request: NewProjectRequest) -> String {
+        let name = request.name
+        let widget = AppleCapability.widgetTargetName(for: name)
+        let attrs = "\(name)LiveActivityAttributes"
+        let liveActivity = "\(widget)LiveActivity"
+        return """
+        import ActivityKit
+        import WidgetKit
+        import SwiftUI
+
+        struct \(liveActivity): Widget {
+            var body: some WidgetConfiguration {
+                ActivityConfiguration(for: \(attrs).self) { context in
+                    VStack(spacing: 4) {
+                        Text(context.attributes.name)
+                            .font(.headline)
+                        Text(context.state.title)
+                            .font(.subheadline)
+                        Text(context.state.detail)
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                    }
+                    .padding()
+                    .activityBackgroundTint(Color.accentColor.opacity(0.25))
+                    .activitySystemActionForegroundColor(Color.primary)
+                } dynamicIsland: { context in
+                    DynamicIsland {
+                        DynamicIslandExpandedRegion(.leading) {
+                            Text(context.attributes.name)
+                                .font(.caption)
+                        }
+                        DynamicIslandExpandedRegion(.trailing) {
+                            Text(context.state.detail)
+                                .font(.caption)
+                        }
+                        DynamicIslandExpandedRegion(.bottom) {
+                            Text(context.state.title)
+                                .font(.headline)
+                        }
+                    } compactLeading: {
+                        Image(systemName: "bolt.horizontal.circle")
+                    } compactTrailing: {
+                        Text(context.state.detail)
+                            .font(.caption2)
+                    } minimal: {
+                        Image(systemName: "bolt.horizontal.circle")
+                    }
                 }
             }
         }
@@ -463,6 +746,21 @@ struct ProjectCreator {
         """
         + "\n"
     }
+
+    private let emptyColorSetContents = """
+    {
+      "colors" : [
+        {
+          "idiom" : "universal"
+        }
+      ],
+      "info" : {
+        "author" : "xcode",
+        "version" : 1
+      }
+    }
+
+    """
 
     private let gitignore = """
     .DS_Store

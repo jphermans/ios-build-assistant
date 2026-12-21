@@ -10,6 +10,9 @@ struct AgentLiveConsoleView: View {
     let startedAt: Date?
     var busyTitle = "Live agent output"
     var idleTitle = "AI fix output"
+    /// When true the console grows to fill the remaining Build Log window height
+    /// (used by Fix with AI) instead of a short fixed-height panel.
+    var expanded = false
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
@@ -106,7 +109,7 @@ struct AgentLiveConsoleView: View {
                     .padding(.horizontal, 9)
                     .padding(.vertical, 9)
                 }
-                .frame(height: busy ? 190 : 132)
+                .frame(minHeight: expanded ? 220 : (busy ? 190 : 132), maxHeight: expanded ? .infinity : (busy ? 190 : 132))
                 .onChange(of: lines.count) { _, _ in
                     guard !lines.isEmpty else { return }
                     withAnimation(.easeOut(duration: 0.15)) {

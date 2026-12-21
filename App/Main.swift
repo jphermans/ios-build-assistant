@@ -54,6 +54,14 @@ import SwiftUI
             }
             exit(0)
         }
+        if args.count == 2 && args[1] == "--list-capabilities" {
+            for capability in AppleCapability.allCases {
+                let entitlements = capability.entitlementKeys.isEmpty ? "none" : capability.entitlementKeys.joined(separator: ", ")
+                let plist = capability.infoPlistKeys.isEmpty ? "none" : capability.infoPlistKeys.joined(separator: ", ")
+                print("\(capability.rawValue) | \(capability.displayName) | \(capability.category.rawValue) | entitlements: \(entitlements) | Info.plist: \(plist)")
+            }
+            exit(0)
+        }
         if args.count >= 2 && args[1] == "--verify-simulator" {
             guard (5...6).contains(args.count) else { exit(64) }
             let tools = BuildTools(log: { print($0, terminator: "") }, stage: { print($0) })
@@ -107,7 +115,7 @@ import SwiftUI
             guard let options = parseCreateOptions(rest, allowSkills: false) else { exit(64) }
             let request = NewProjectRequest(name: args[2], organization: args[3], minimum: args[4], version: options.version, devices: devices, destination: URL(fileURLWithPath: args[5], isDirectory: true))
             do {
-                let created = try ProjectCreator(log: { print($0, terminator: "") }).create(request)
+                let created = try ProjectCreator(log: { print($0, terminator: "") }).create(request, capabilities: options.capabilities)
                 print("Created: \(created.project.path)")
                 print("Folder: \(created.folder.path)")
                 exit(0)
@@ -142,7 +150,7 @@ import SwiftUI
             guard let options = parseCreateOptions(Array(args[8...]), allowSkills: false) else { exit(64) }
             let request = NewProjectRequest(name: args[2], organization: args[3], minimum: args[4], version: options.version, devices: devices, destination: URL(fileURLWithPath: args[5], isDirectory: true))
             do {
-                let created = try ProjectCreator(log: { print($0, terminator: "") }).create(request, appIconPNG: iconData)
+                let created = try ProjectCreator(log: { print($0, terminator: "") }).create(request, appIconPNG: iconData, capabilities: options.capabilities)
                 print("Created: \(created.project.path)")
                 print("Folder: \(created.folder.path)")
                 exit(0)
@@ -179,8 +187,8 @@ import SwiftUI
             let key = AISettingsStore.apiKey(for: settings)
             Task { @MainActor in
                 do {
-                    let files = try await CodingAgent.generate(request: request, prompt: idea, settings: settings, token: key, skills: activeSkills, memoryNotes: AgentMemoryStore.notes, projectMemory: AgentMemoryStore().load(), onOutput: { line in print(line) })
-                    let created = try ProjectCreator(log: { print($0, terminator: "") }).create(request, generatedFiles: files)
+                    let files = try await CodingAgent.generate(request: request, prompt: idea, settings: settings, token: key, skills: activeSkills, memoryNotes: AgentMemoryStore.notes, projectMemory: AgentMemoryStore().load(), selectedCapabilities: options.capabilities, onOutput: { line in print(line) })
+                    let created = try ProjectCreator(log: { print($0, terminator: "") }).create(request, generatedFiles: files, capabilities: options.capabilities)
                     AgentMemoryStore().add(appName: request.name, prompt: idea, files: files, provider: settings.provider.rawValue, model: settings.trimmedModel)
                     print("Created: \(created.project.path)")
                     print("Folder: \(created.folder.path)")
@@ -249,14 +257,17 @@ import SwiftUI
     private struct CreateOptions {
         let version: String
         let skillIDs: [String]
+        let capabilities: [AppleCapability]
     }
 
     /// Optional flags appended after the positional arguments of a create hook:
-    /// `--version X.Y.Z` (and `--skill <id>` for --agent-create). Existing CLI
-    /// invocations without flags continue to work unchanged.
+    /// `--version X.Y.Z`, `--capability <id>` (repeatable) and `--skill <id>`
+    /// for --agent-create. Existing CLI invocations without flags continue to
+    /// work unchanged.
     private static func parseCreateOptions(_ tokens: [String], allowSkills: Bool) -> CreateOptions? {
         var version = NewProjectRequest.defaultVersion
         var skillIDs: [String] = []
+        var capabilities: [AppleCapability] = []
         var index = 0
         while index < tokens.count {
             let token = tokens[index]
@@ -285,12 +296,32 @@ import SwiftUI
             } else if allowSkills && token.hasPrefix("--skill=") {
                 skillIDs.append(String(token.dropFirst("--skill=".count)))
                 index += 1
+            } else if token == "--capability" {
+                guard index + 1 < tokens.count else {
+                    print("--capability needs a capability id. Run --list-capabilities to list them.")
+                    return nil
+                }
+                let raw = tokens[index + 1]
+                guard let capability = AppleCapability(rawValue: raw) else {
+                    print("Unknown capability: \(raw). Run --list-capabilities to list them.")
+                    return nil
+                }
+                if !capabilities.contains(capability) { capabilities.append(capability) }
+                index += 2
+            } else if token.hasPrefix("--capability=") {
+                let raw = String(token.dropFirst("--capability=".count))
+                guard let capability = AppleCapability(rawValue: raw) else {
+                    print("Unknown capability: \(raw). Run --list-capabilities to list them.")
+                    return nil
+                }
+                if !capabilities.contains(capability) { capabilities.append(capability) }
+                index += 1
             } else {
-                print("Unknown option: \(token). Supported options: --version <version>\(allowSkills ? ", --skill <id>" : "").")
+                print("Unknown option: \(token). Supported options: --version <version>, --capability <id>\(allowSkills ? ", --skill <id>" : "").")
                 return nil
             }
         }
-        return CreateOptions(version: version, skillIDs: skillIDs)
+        return CreateOptions(version: version, skillIDs: skillIDs, capabilities: capabilities)
     }
 }
 

@@ -20,6 +20,7 @@ enum ProjectDataCleaner {
     static func cleanProjectData(log: (String) -> Void = { _ in }) {
         DraftAutosaveStore().clear()
         SavedIconStore().deleteAll()
+        AppleCapabilitySelectionStore.clear()
         let fm = FileManager.default
         for folder in ["SavedIcons", "Backups"] {
             let url = applicationSupportRoot.appendingPathComponent(folder, isDirectory: true)

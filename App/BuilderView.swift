@@ -583,21 +583,38 @@ import AppKit
                     .fixedSize(horizontal: false, vertical: true)
                     .textSelection(.enabled)
             }
-            if fixingWithAI || !fixOutput.isEmpty {
+            let fixConsoleProminent = fixingWithAI || !fixOutput.isEmpty
+            if fixConsoleProminent {
                 AgentLiveConsoleView(
                     lines: fixOutput,
                     busy: fixingWithAI,
                     activity: fixActivity,
                     startedAt: fixStartedAt,
                     busyTitle: "Live agent output",
-                    idleTitle: "AI fix output"
+                    idleTitle: "AI fix output",
+                    expanded: true
                 )
             }
             if log.isEmpty {
                 ContentUnavailableView("No build output yet", systemImage: "text.alignleft", description: Text("Commands, progress and errors appear here."))
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
             } else {
-                LogView(text: log, fontScale: logFontScale)
+                if fixConsoleProminent {
+                    HStack(spacing: 6) {
+                        Label("Build log — compact while Fix with AI is shown", systemImage: "terminal")
+                            .appFont(.caption2, weight: .semibold)
+                            .foregroundStyle(.secondary)
+                        Spacer(minLength: 0)
+                    }
+                    LogView(text: log, fontScale: logFontScale)
+                        .frame(maxWidth: .infinity)
+                        .frame(height: 66)
+                        .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+                        .opacity(0.82)
+                } else {
+                    LogView(text: log, fontScale: logFontScale)
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                }
             }
         }
         .padding(16)
