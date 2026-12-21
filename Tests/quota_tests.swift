@@ -1086,6 +1086,53 @@ func runTests() async {
     let installExcerpt = BuildCompilerError.failureExcerpt(installFailureLog)
     check(installExcerpt.contains("Unable to install") && installExcerpt.contains("** BUILD FAILED **"), "install/device build failure excerpt is produced for Fix with AI")
 
+    // Provisioning-profile / entitlements mismatch repair (real-device archive
+    // failures such as an iCloud container missing from the profile).
+    let profileMismatchLog = """
+    /Users/x/Developer/Journal/Journal.xcodeproj: error: Provisioning profile "iOS Team Provisioning Profile: io.jphsystems.Journal" doesn't match the entitlements file's value for the com.apple.developer.icloud-container-identifiers entitlement. (in target 'Journal' from project 'Journal')
+    ** ARCHIVE FAILED **
+    """
+    check(BuildEntitlementRepair.mismatchedEntitlementKey(from: profileMismatchLog) == "com.apple.developer.icloud-container-identifiers", "provisioning profile mismatch parser finds the conflicting entitlement key")
+    check(BuildEntitlementRepair.mismatchedEntitlementKey(from: "some unrelated build error") == nil, "unrelated build errors produce no entitlement repair key")
+    let repairRoot = fm.temporaryDirectory.appendingPathComponent("iosba-entitlement-repair-\(UUID().uuidString)", isDirectory: true)
+    let repairApp = repairRoot.appendingPathComponent("Journal/Journal.entitlements")
+    let repairWidget = repairRoot.appendingPathComponent("JournalWidget/JournalWidget.entitlements")
+    let repairBackups = repairRoot.appendingPathComponent("Backups")
+    do {
+        try fm.createDirectory(at: repairApp.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try fm.createDirectory(at: repairWidget.deletingLastPathComponent(), withIntermediateDirectories: true)
+        let appDict: [String: Any] = [
+            "aps-environment": "development",
+            "com.apple.developer.icloud-services": ["CloudKit"],
+            "com.apple.developer.icloud-container-identifiers": ["iCloud.io.jphsystems.Journal"],
+            "com.apple.developer.ubiquity-kvstore-identifier": "$(TeamIdentifierPrefix)$(CFBundleIdentifier)"
+        ]
+        let widgetDict: [String: Any] = ["com.apple.security.application-groups": ["group.io.jphsystems.Journal"]]
+        try PropertyListSerialization.data(fromPropertyList: appDict, format: .xml, options: 0).write(to: repairApp)
+        try PropertyListSerialization.data(fromPropertyList: widgetDict, format: .xml, options: 0).write(to: repairWidget)
+        // A fake build folder entitlements file must never be edited.
+        let buildEntitlement = repairRoot.appendingPathComponent("build/intermediate/Fake.entitlements")
+        try fm.createDirectory(at: buildEntitlement.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try PropertyListSerialization.data(fromPropertyList: appDict, format: .xml, options: 0).write(to: buildEntitlement)
+
+        let result = try BuildEntitlementRepair.removeEntitlement(key: "com.apple.developer.icloud-container-identifiers", projectFolder: repairRoot, backupRoot: repairBackups)
+        check(result?.changedFiles == ["Journal/Journal.entitlements"], "entitlement repair removes the conflicting key only from source entitlements, not build outputs")
+        check(result?.backupFiles.count == 1, "entitlement repair backs up changed entitlements before writing")
+        let repairedData = try Data(contentsOf: repairApp)
+        let repaired = try PropertyListSerialization.propertyList(from: repairedData, format: nil) as? [String: Any]
+        check(repaired?["com.apple.developer.icloud-container-identifiers"] == nil, "entitlement repair removes the conflicting iCloud container identifier")
+        check(repaired?["com.apple.developer.icloud-services"] as? [String] == ["CloudKit"] && repaired?["aps-environment"] as? String == "development", "entitlement repair preserves unrelated entitlement keys")
+        let widgetStill = try PropertyListSerialization.propertyList(from: Data(contentsOf: repairWidget), format: nil) as? [String: Any]
+        check(widgetStill?["com.apple.security.application-groups"] as? [String] == ["group.io.jphsystems.Journal"], "entitlement repair leaves entitlements without the key untouched")
+        let buildFake = try PropertyListSerialization.propertyList(from: Data(contentsOf: buildEntitlement), format: nil) as? [String: Any]
+        check(buildFake?["com.apple.developer.icloud-container-identifiers"] != nil, "entitlement repair skips build output folders")
+        let second = try BuildEntitlementRepair.removeEntitlement(key: "com.apple.developer.icloud-container-identifiers", projectFolder: repairRoot, backupRoot: repairBackups)
+        check(second == nil, "entitlement repair reports nothing to change when the key is already absent")
+    } catch {
+        check(false, "entitlement repair test setup failed: \(error.localizedDescription)")
+    }
+    try? fm.removeItem(at: repairRoot)
+
     // MARK: cleanup
     AIProfileStore.reset()
     ModelCatalogCache.resetAll()

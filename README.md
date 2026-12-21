@@ -67,6 +67,13 @@ That is macOS quarantine, not a corrupted app. After dragging **iOS Build Assist
 
 ---
 
+## 🆕 Version 0.51.2 — real-device signing repair for provisioning-profile entitlement mismatches
+
+- **Simulator vs real device:** Simulator archives disable signing (`CODE_SIGNING_ALLOWED=NO`), so they can succeed while a real-device archive fails with `Provisioning profile "…" doesn't match the entitlements file's value for the <key> entitlement`. The reported Journal log showed the Xcode-managed profile had an empty `com.apple.developer.icloud-container-identifiers` array while `Journal.entitlements` requested `iCloud.io.jphsystems.Journal`; Fix with AI could only edit Swift files (it made the code local-only) and could never remove the stale entitlement key.
+- **Deterministic signing repair inside the build pipeline:** when archive fails with that mismatch, `BuildEntitlementRepair` extracts the conflicting entitlement key from the xcodebuild error, removes it from the project's source `.entitlements` files only (skipping `build`, `DerivedData`, `.build`, hidden folders and archives), backs up each original under `<build output>/SigningBackups/`, syncs the project database, clears the partial archive and retries the archive automatically — up to 8 distinct keys, logging every step as “Signing repair: …”.
+- **Verified end-to-end on a copy of Journal** (`Journal.xcodeproj`, `io.jphsystems.Journal`, team 8E97UZ2JBF, real-device Release archive): first archive failed with the exact iCloud container mismatch; the pipeline removed `com.apple.developer.icloud-container-identifiers` from `Journal/Journal.entitlements`, backed it up, retried, and `** ARCHIVE SUCCEEDED **` plus `** EXPORT SUCCEEDED **` (IPA exported). Profile harness also verified regex matching, source-only edits, backup creation, preserving unrelated entitlements, skipping build folders and idempotence.
+- Help (Capabilities & Services, Errors & recovery, Fix with AI), README, About/Help screenshots and banner refreshed for 0.51.2 (87); build, smoke, version guard and OCR pass. If the capability is needed at runtime, enable it for the App ID in Xcode/developer portal and restore the backed-up entitlements file.
+
 ## 🆕 Version 0.51.1 — Fix with AI for every build failure (including non-Swift and unparsed failures)
 
 - **Fix with AI now appears for any failed build**, not only when Swift compiler `file:line: error:` diagnostics are parsed. If xcodebuild fails without parsed Swift diagnostics — linker errors, asset catalog problems, signing/destination failures, or simulator/device install failures such as “the app is still open / in use” — the Build Log shows Fix with AI with a **Log** badge instead of hiding it.
@@ -513,7 +520,7 @@ The demo app uses five SwiftUI files — `App/ContentView.swift`, `Models/Greeti
 ### 📖 Built-in Help & About
 
 <p align="center">
-  <img src="docs/screenshots/help.png" alt="Built-in Help page showing the Fix with AI topic with Swift diagnostics and build-log-excerpt repair notes and Version 0.51.1 (86) footer" width="620">
+  <img src="docs/screenshots/help.png" alt="Built-in Help page showing the Capabilities & Services topic with real-device signing repair notes and Version 0.51.2 (87) footer" width="620">
   <br>
   <sub>Help → iOS Build Assistant Help (⌘?) opens in the same window and covers new projects, the tool check, destinations, signing, export methods and troubleshooting.</sub>
 </p>
@@ -710,7 +717,7 @@ The built app is at `.build/Build/Products/Release/iOS Build Assistant.app`. You
 The script regenerates the project, builds an Apple Silicon (arm64) Release app (`ARCHS=arm64`, verified arm64-only with `lipo`), verifies the ad-hoc signature, stages the app with an Applications symlink and volume icon, and creates and verifies:
 
 ```text
-dist/iOS-Build-Assistant-0.51.1.dmg
+dist/iOS-Build-Assistant-0.51.2.dmg
 ```
 
 ### Build an Intel (x86_64) or universal version

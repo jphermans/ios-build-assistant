@@ -315,7 +315,44 @@ struct BuildTools {
         }
         if request.target != .simulator && !team.isEmpty { args += ["DEVELOPMENT_TEAM=\(team)"] }
         stage("Archiving…")
-        try run("/usr/bin/xcodebuild", args + ["archive"], stage: "Archive", at: cwd)
+        var removedKeys = Set<String>()
+        var archiveAttempt = 0
+        while true {
+            archiveAttempt += 1
+            var transcript = ""
+            var runner = self
+            let outerLog = self.log
+            runner.log = { line in
+                transcript += line
+                outerLog(line)
+            }
+            do {
+                try runner.run("/usr/bin/xcodebuild", args + ["archive"], stage: archiveAttempt == 1 ? "Archive" : "Archive (signing repair \(archiveAttempt - 1))", at: cwd)
+                break
+            } catch {
+                // Automatic signing can produce a profile whose entitlement
+                // values do not include a capability requested by the project
+                // (most commonly an iCloud container). Fix with AI only edits
+                // Swift files, so remove the conflicting entitlement key,
+                // back it up and retry the archive deterministically.
+                guard archiveAttempt <= 8,
+                      let key = BuildEntitlementRepair.mismatchedEntitlementKey(from: transcript),
+                      !removedKeys.contains(key) else { throw error }
+                removedKeys.insert(key)
+                stage("Repairing signing entitlements…")
+                log("\nSigning repair: the provisioning profile does not support the \(key) entitlement requested by the project. Removing \(key) from the project entitlements and retrying the archive…\n")
+                let backupRoot = output.appendingPathComponent("SigningBackups")
+                guard let repair = try? BuildEntitlementRepair.removeEntitlement(key: key, projectFolder: cwd, backupRoot: backupRoot) else { throw error }
+                log("Signing repair: removed \(key) from \(repair.changedFiles.joined(separator: ", ")).\n")
+                log("Signing repair: original entitlements backed up to \(repair.backupFiles.joined(separator: ", ")).\n")
+                log("Signing repair: the app will build without \(key). If the capability is needed at runtime, enable it for the App ID in Xcode (Signing & Capabilities) or the Apple Developer portal, then restore the backed-up entitlements file.\n")
+                if (try? ProjectFileStore.syncProject(folder: cwd)) != nil {
+                    log("Signing repair: project database updated with the repaired entitlements.\n")
+                }
+                try? fm.removeItem(at: archive)
+                stage("Retrying archive after signing repair…")
+            }
+        }
         let app = try onlyArtifact(in: archive.appendingPathComponent("Products/Applications"), extension: "app")
         if request.target == .simulator {
             if let id = request.installID {
