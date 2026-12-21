@@ -63,7 +63,7 @@ extension Notification.Name {
     @State private var showingAdaptPicker = false
     @State private var selectedPermissions: Set<AppPermission> = []
     @State private var selectedCapabilities: Set<AppleCapability> = []
-    @State private var capabilitiesExpanded = false
+    @State private var capabilitiesExpanded = true
     @State private var permissionsLoaded = false
     @State private var permissionPersistTask: Task<Void, Never>?
     @State private var projectDeclaredPermissionKeys: Set<String> = []
@@ -374,11 +374,12 @@ extension Notification.Name {
                             }
                         } else {
                             switch createStep {
-                            case .app: projectPanel
+                            case .app:
+                                projectPanel
+                                capabilitiesPanel
                             case .ai: aiPanel
                             case .target:
                                 targetPanel
-                                capabilitiesPanel
                                 locationPanel
                             case .review: createReviewPanel
                             }
@@ -2553,7 +2554,7 @@ extension Notification.Name {
         devices = ProjectDeviceSupport.universal
         destination = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Developer", isDirectory: true)
         selectedCapabilities = []
-        capabilitiesExpanded = false
+        capabilitiesExpanded = true
         AppleCapabilitySelectionStore.clear()
         prompt = ""
         iconDescription = ""
