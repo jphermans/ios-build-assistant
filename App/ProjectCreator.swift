@@ -478,6 +478,39 @@ struct ProjectCreator {
         return files
     }
 
+    struct CapabilityInstallFile {
+        let relativePath: String
+        let contents: Data
+    }
+
+    /// Capability files to install into an existing project when Edit with AI
+    /// adds capabilities. Existing service files are preserved by the caller;
+    /// the manifest and missing files are generated from the current set.
+    func capabilityInstallFiles(request: NewProjectRequest, capabilities: [AppleCapability], appFolderRelativePath: String, existingWidget: Bool) -> [CapabilityInstallFile] {
+        let expanded = AppleCapability.expanded(selected: Set(capabilities))
+        guard !expanded.isEmpty else { return [] }
+        var files: [CapabilityInstallFile] = []
+        let base = appFolderRelativePath.trimmingCharacters(in: CharacterSet(charactersIn: "/"))
+        for file in capabilityStarterFiles(request, capabilities: expanded) {
+            let prefix = base.isEmpty ? "" : base + "/"
+            files.append(CapabilityInstallFile(relativePath: prefix + "Capabilities/" + file.name, contents: Data(file.contents.utf8)))
+        }
+        let widgetName = AppleCapability.widgetTargetName(for: request.name)
+        let live = expanded.contains(.liveActivities)
+        if !existingWidget {
+            files.append(CapabilityInstallFile(relativePath: "\(widgetName)/\(widgetName).swift", contents: Data(widgetStarter(request, liveActivities: live).utf8)))
+            let assetsBase = "\(widgetName)/Assets.xcassets"
+            files.append(CapabilityInstallFile(relativePath: "\(assetsBase)/Contents.json", contents: Data(assetsContents.utf8)))
+            files.append(CapabilityInstallFile(relativePath: "\(assetsBase)/AccentColor.colorset/Contents.json", contents: Data(emptyColorSetContents.utf8)))
+            files.append(CapabilityInstallFile(relativePath: "\(assetsBase)/WidgetBackground.colorset/Contents.json", contents: Data(emptyColorSetContents.utf8)))
+        }
+        if live {
+            files.append(CapabilityInstallFile(relativePath: "Shared/\(request.name)LiveActivityAttributes.swift", contents: Data(liveActivityAttributesStarter(request).utf8)))
+            files.append(CapabilityInstallFile(relativePath: "\(widgetName)/\(widgetName)LiveActivity.swift", contents: Data(liveActivityWidgetStarter(request).utf8)))
+        }
+        return files
+    }
+
     private func capabilityManifestStarter(_ request: NewProjectRequest, capabilities: [AppleCapability]) -> String {
         let allCases = AppleCapability.allCases
         let caseLines = allCases.map { "    case \($0.rawValue)" }.joined(separator: "\n")

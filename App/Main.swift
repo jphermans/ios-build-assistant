@@ -62,6 +62,44 @@ import SwiftUI
             }
             exit(0)
         }
+        if args.count == 3 && args[1] == "--list-project-capabilities" {
+            var url = URL(fileURLWithPath: args[2], isDirectory: true)
+            if url.pathExtension == "xcodeproj" || url.pathExtension == "xcworkspace" {
+                url = url.deletingLastPathComponent()
+            }
+            let found = AppleCapability.declaredCapabilities(inProject: url)
+            print(found.isEmpty ? "none" : AppleCapability.allCases.filter { found.contains($0) }.map(\.rawValue).joined(separator: ","))
+            exit(0)
+        }
+        if args.count >= 4 && args[1] == "--add-capabilities" {
+            var url = URL(fileURLWithPath: args[2], isDirectory: true)
+            if url.pathExtension != "xcodeproj" && url.pathExtension != "xcworkspace" && url.pathExtension != ProjectDraft.fileExtension {
+                let entries = (try? FileManager.default.contentsOfDirectory(at: url, includingPropertiesForKeys: nil)) ?? []
+                if let xcode = entries.first(where: { $0.pathExtension.lowercased() == "xcodeproj" }) {
+                    url = xcode
+                } else if let draft = entries.first(where: { $0.pathExtension.lowercased() == ProjectDraft.fileExtension }) {
+                    url = draft
+                }
+            }
+            var capabilities: [AppleCapability] = []
+            for raw in args.dropFirst(3) {
+                guard let capability = AppleCapability(rawValue: raw) else {
+                    print("Unknown capability: \(raw). Run --list-capabilities to list them.")
+                    exit(1)
+                }
+                if !capabilities.contains(capability) { capabilities.append(capability) }
+            }
+            do {
+                let project = try ProjectAdapter.load(from: url, log: { print($0, terminator: "") })
+                let result = try ProjectAdapter(project: project, log: { print($0, terminator: "") }).apply(files: [], capabilities: capabilities)
+                print("CAPABILITIES ADDED: \(result.changedFiles.joined(separator: " | "))")
+                print("VERSION: \(result.version)")
+                exit(0)
+            } catch {
+                print("Adding capabilities failed: \(error.localizedDescription)")
+                exit(1)
+            }
+        }
         if args.count >= 2 && args[1] == "--verify-simulator" {
             guard (5...6).contains(args.count) else { exit(64) }
             let tools = BuildTools(log: { print($0, terminator: "") }, stage: { print($0) })

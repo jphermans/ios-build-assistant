@@ -195,7 +195,7 @@ struct ProjectAdapter {
     /// and optionally replaces AppIcon-1024.png. Existing files are snapshotted
     /// in Application Support/Backups/<project-hash>/<timestamp>/ first so the
     /// whole edit can be reverted with one click.
-    func apply(files: [AgentFile], appIconPNG: Data? = nil, versionBump: ProjectVersionBump? = nil, permissions: [AppPermission] = []) throws -> AdaptApplyResult {
+    func apply(files: [AgentFile], appIconPNG: Data? = nil, versionBump: ProjectVersionBump? = nil, permissions: [AppPermission] = [], capabilities: [AppleCapability] = []) throws -> AdaptApplyResult {
         let fm = FileManager.default
         let validated = files.isEmpty ? [] : try ProjectCreator.validateEditFiles(files, appName: project.name, sourceRoot: project.sourceRoot)
         let usableIcon = appIconPNG.flatMap { AppIconGenerator.isUsableIconPNG($0) ? $0 : nil }
@@ -206,8 +206,14 @@ struct ProjectAdapter {
         let currentProjectYML = (try? String(contentsOf: projectYMLURL, encoding: .utf8)) ?? ""
         let permissionChange = !permissions.isEmpty && fm.fileExists(atPath: projectYMLURL.path)
             && AppPermission.addingProjectYMLSettings(currentProjectYML, appName: project.name, permissions: permissions) != currentProjectYML
-        guard !validated.isEmpty || usableIcon != nil || permissionChange else {
-            throw BuildError("There is nothing to apply. Describe a change, select missing permissions, or generate and accept a new app icon first.")
+        let sourcePermissionsForApply = AppPermission.requiredPermissions(inSource: validated.map(\.contents).joined(separator: "\n"))
+        let effectivePermissionsForApply = AppPermission.allCases.filter { permissions.contains($0) || sourcePermissionsForApply.contains($0) }
+        let effectiveCapabilitiesForApply = AppleCapability.effective(selected: Set(capabilities), permissions: effectivePermissionsForApply)
+        let declaredCapabilitiesBefore = AppleCapability.declaredCapabilities(inProject: project.folder)
+        let pendingCapabilities = effectiveCapabilitiesForApply.filter { !declaredCapabilitiesBefore.contains($0) }
+        let capabilityChange = !pendingCapabilities.isEmpty
+        guard !validated.isEmpty || usableIcon != nil || permissionChange || capabilityChange else {
+            throw BuildError("There is nothing to apply. Describe a change, select missing permissions or capabilities, or generate and accept a new app icon first.")
         }
 
         let rootPath = project.sourceRoot.standardizedFileURL.path + "/"
@@ -245,6 +251,183 @@ struct ProjectAdapter {
             overwrittenRel.append(relativePath(url))
         }
 
+        func applyCapabilityChanges() throws {
+            guard capabilityChange else { return }
+            let allCapabilities = AppleCapability.expanded(selected: Set(declaredCapabilitiesBefore).union(pendingCapabilities))
+            let request = NewProjectRequest(
+                name: project.name,
+                organization: project.organization,
+                minimum: project.minimum,
+                version: project.version,
+                devices: project.devices,
+                destination: project.folder.deletingLastPathComponent()
+            )
+            let ymlURL = project.folder.appendingPathComponent("project.yml")
+            var ymlText = (try? String(contentsOf: ymlURL, encoding: .utf8)) ?? ""
+            let widgetName = AppleCapability.widgetTargetName(for: project.name)
+            let widgetTargetExists = ymlText.components(separatedBy: "\n").contains("  \(widgetName):")
+            let widgetFolderExists = fm.fileExists(atPath: project.folder.appendingPathComponent(widgetName, isDirectory: true).path)
+            let existingWidget = widgetTargetExists || widgetFolderExists
+            let hasWidgets = allCapabilities.contains(.widgets)
+            let hasLive = allCapabilities.contains(.liveActivities)
+
+            log("Adding capabilities: \(pendingCapabilities.map(\.displayName).joined(separator: ", "))\n")
+
+            func ymlValue(_ key: String) -> String? {
+                for line in ymlText.components(separatedBy: "\n") {
+                    let trimmed = line.trimmingCharacters(in: .whitespaces)
+                    guard trimmed.hasPrefix(key + ":") else { continue }
+                    var value = String(trimmed.dropFirst(key.count + 1)).trimmingCharacters(in: .whitespaces)
+                    if value.hasPrefix("\"") && value.hasSuffix("\"") && value.count >= 2 {
+                        value = String(value.dropFirst().dropLast())
+                    }
+                    if !value.isEmpty { return value }
+                }
+                return nil
+            }
+
+            // 1. App entitlements plist (merge with any existing entitlements).
+            var appEntitlementsRelative: String?
+            let appEntitlementDictionary = AppleCapability.entitlementDictionary(for: allCapabilities, bundleID: project.bundleID, organization: project.organization)
+            if !appEntitlementDictionary.isEmpty {
+                let relative: String
+                if let existing = ymlValue("CODE_SIGN_ENTITLEMENTS"), !existing.isEmpty,
+                   !existing.contains("$(") {
+                    relative = existing
+                } else {
+                    let candidate = project.sourceRoot.appendingPathComponent("\(project.name).entitlements")
+                    let root = project.folder.standardizedFileURL.path
+                    let candPath = candidate.standardizedFileURL.path
+                    if candPath.hasPrefix(root + "/") {
+                        relative = String(candPath.dropFirst(root.count + 1))
+                    } else {
+                        relative = candidate.lastPathComponent
+                    }
+                }
+                appEntitlementsRelative = relative
+                let entURL = project.folder.appendingPathComponent(relative)
+                let existingData = try? Data(contentsOf: entURL)
+                let existingPlist = existingData.flatMap { try? PropertyListSerialization.propertyList(from: $0, options: [], format: nil) as? [String: Any] } ?? [:]
+                var merged = existingPlist
+                for (key, value) in appEntitlementDictionary {
+                    if let old = merged[key] as? [String], let new = value as? [String] {
+                        var combined = old
+                        for item in new where !combined.contains(item) { combined.append(item) }
+                        merged[key] = combined
+                    } else if merged[key] == nil {
+                        merged[key] = value
+                    }
+                }
+                let mergedData = try AppleCapability.entitlementPlistData(merged)
+                if existingData != mergedData {
+                    try recordExisting(entURL)
+                    let existed = fm.fileExists(atPath: entURL.path)
+                    try fm.createDirectory(at: entURL.deletingLastPathComponent(), withIntermediateDirectories: true)
+                    try mergedData.write(to: entURL, options: .atomic)
+                    if !existed {
+                        created.append(entURL)
+                        createdRel.append(relative)
+                    }
+                    changed.append(relative)
+                    log("Capabilities: wrote/merged \(relative) — entitlement keys: \(appEntitlementDictionary.keys.sorted().joined(separator: ", "))\n")
+                }
+            }
+
+            // 2. Widget extension entitlements (shared App Group only).
+            var widgetEntitlementsRelative: String?
+            if hasWidgets, let widgetEntitlements = Optional(AppleCapability.widgetEntitlementDictionary(for: allCapabilities, bundleID: project.bundleID)), !widgetEntitlements.isEmpty {
+                let rel = "\(widgetName).entitlements"
+                widgetEntitlementsRelative = rel
+                let url = project.folder.appendingPathComponent(rel)
+                let data = try AppleCapability.entitlementPlistData(widgetEntitlements)
+                if (try? Data(contentsOf: url)) != data {
+                    try recordExisting(url)
+                    let existed = fm.fileExists(atPath: url.path)
+                    try data.write(to: url, options: .atomic)
+                    if !existed {
+                        created.append(url)
+                        createdRel.append(rel)
+                    }
+                    changed.append(rel)
+                    log("Capabilities: wrote \(rel) for the widget extension App Group.\n")
+                }
+            }
+
+            // 3. Starter integration files under <App>/Capabilities/ and the widget/shared folders.
+            let sourceRootPath = project.sourceRoot.standardizedFileURL.path
+            let folderPath = project.folder.standardizedFileURL.path
+            let sourceRootRel: String
+            if sourceRootPath == folderPath {
+                sourceRootRel = ""
+            } else if sourceRootPath.hasPrefix(folderPath + "/") {
+                sourceRootRel = String(sourceRootPath.dropFirst(folderPath.count + 1))
+            } else {
+                sourceRootRel = project.sourceRoot.lastPathComponent
+            }
+            let installFiles = ProjectCreator().capabilityInstallFiles(
+                request: request,
+                capabilities: allCapabilities,
+                appFolderRelativePath: sourceRootRel,
+                existingWidget: existingWidget
+            )
+            for file in installFiles {
+                let url = project.folder.appendingPathComponent(file.relativePath).standardizedFileURL
+                let existed = fm.fileExists(atPath: url.path)
+                if existed {
+                    let isManifest = file.relativePath.hasSuffix("/Capabilities/AppCapabilities.swift")
+                    guard isManifest,
+                          let existingText = try? String(contentsOf: url, encoding: .utf8),
+                          existingText.contains("/// Apple capabilities selected in New Project → Capabilities & Services for"),
+                          existingText != String(data: file.contents, encoding: .utf8) else { continue }
+                    try recordExisting(url)
+                    try file.contents.write(to: url, options: .atomic)
+                    changed.append(file.relativePath)
+                    log("Capabilities: updated \(file.relativePath) manifest.\n")
+                } else {
+                    try fm.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+                    try file.contents.write(to: url, options: .atomic)
+                    created.append(url)
+                    createdRel.append(file.relativePath)
+                    changed.append(file.relativePath)
+                    log("Capabilities: created \(file.relativePath).\n")
+                }
+            }
+
+            // Existing widget starter: include the new Live Activity widget in the bundle.
+            if hasLive && existingWidget {
+                let widgetSwiftURL = project.folder.appendingPathComponent("\(widgetName)/\(widgetName).swift")
+                if let widgetText = try? String(contentsOf: widgetSwiftURL, encoding: .utf8),
+                   !widgetText.contains("\(widgetName)LiveActivity()"),
+                   widgetText.contains("var body: some Widget {") {
+                    let updated = widgetText.replacingOccurrences(of: "var body: some Widget {", with: "var body: some Widget {\n        \(widgetName)LiveActivity()")
+                    try recordExisting(widgetSwiftURL)
+                    try updated.write(to: widgetSwiftURL, atomically: true, encoding: .utf8)
+                    changed.append("\(widgetName)/\(widgetName).swift")
+                    log("Capabilities: added \(widgetName)LiveActivity() to the widget bundle.\n")
+                }
+            }
+
+            // 4. Target settings / extension target in project.yml.
+            let updatedYML = ProjectAdapter.addingCapabilityProjectYML(
+                ymlText,
+                appName: project.name,
+                capabilities: allCapabilities,
+                bundleID: project.bundleID,
+                version: project.version,
+                devicesFamily: project.devices.family,
+                entitlementsRelativePath: appEntitlementsRelative,
+                widgetEntitlementsRelativePath: widgetEntitlementsRelative,
+                sourceFolderName: sourceRootRel.isEmpty || sourceRootRel.contains("/") ? nil : sourceRootRel
+            )
+            if fm.fileExists(atPath: ymlURL.path), updatedYML != ymlText {
+                try recordExisting(ymlURL)
+                try updatedYML.write(to: ymlURL, atomically: true, encoding: .utf8)
+                ymlText = updatedYML
+                changed.append("project.yml (capabilities: \(pendingCapabilities.map(\.shortName).joined(separator: ", ")))")
+                log("Capabilities: updated project.yml (Info.plist keys, entitlements setting, widget target if needed).\n")
+            }
+        }
+
         do {
             for item in targets {
                 try recordExisting(item.url)
@@ -272,6 +455,7 @@ struct ProjectAdapter {
                     }
                 }
             }
+            try applyCapabilityChanges()
             if let usableIcon {
                 let iconURL = project.iconURL ?? project.sourceRoot.appendingPathComponent("Resources/Assets.xcassets/AppIcon.appiconset/\(AppIconGenerator.iconFileName)")
                 try recordExisting(iconURL)
@@ -405,6 +589,182 @@ struct ProjectAdapter {
         for url in created where backups[url] == nil {
             try? fm.removeItem(at: url)
         }
+    }
+
+    /// Adds capability Info.plist settings, entitlement settings, Shared source,
+    /// WidgetKit dependency and the WidgetKit app-extension target to an
+    /// existing generated project.yml. Returns the updated YAML unchanged when
+    /// everything is already present.
+    static func addingCapabilityProjectYML(_ yml: String, appName: String, capabilities: [AppleCapability], bundleID: String, version: String, devicesFamily: String, entitlementsRelativePath: String?, widgetEntitlementsRelativePath: String?, sourceFolderName: String?) -> String {
+        let expanded = AppleCapability.expanded(selected: Set(capabilities))
+        guard !expanded.isEmpty else { return yml }
+        var lines = yml.components(separatedBy: "\n")
+
+        func targetRange(_ name: String) -> Range<Int>? {
+            guard let targets = lines.firstIndex(where: { $0.trimmingCharacters(in: .whitespaces) == "targets:" }) else { return nil }
+            guard let start = lines[(targets + 1)...].firstIndex(where: { $0 == "  \(name):" }) else { return nil }
+            var end = lines.count
+            var idx = start + 1
+            while idx < lines.count {
+                let line = lines[idx]
+                let trimmed = line.trimmingCharacters(in: .whitespaces)
+                if line.hasPrefix("  "), !line.hasPrefix("    "), trimmed.hasSuffix(":"), !trimmed.isEmpty {
+                    end = idx
+                    break
+                }
+                idx += 1
+            }
+            return start..<end
+        }
+
+        func sourcesRange(in range: Range<Int>) -> Range<Int>? {
+            guard let start = range.first(where: { lines[$0].trimmingCharacters(in: .whitespaces) == "sources:" }) else { return nil }
+            var end = start + 1
+            while end < range.upperBound {
+                let line = lines[end]
+                let trimmed = line.trimmingCharacters(in: .whitespaces)
+                let indent = line.prefix(while: { $0 == " " }).count
+                if !trimmed.isEmpty && indent <= 4 { break }
+                end += 1
+            }
+            return (start + 1)..<end
+        }
+
+        // 1. App target build settings (Info.plist keys + entitlements) and sources.
+        if let range = targetRange(appName) {
+            let additions: [String] = {
+                var result: [String] = []
+                let block = Array(lines[range])
+                for line in AppleCapability.projectYMLSettingsLines(for: expanded, appName: appName) {
+                    guard let key = line.split(separator: ":", maxSplits: 1).first.map(String.init)?.trimmingCharacters(in: .whitespaces) else { continue }
+                    if !block.contains(where: { $0.trimmingCharacters(in: .whitespaces).hasPrefix(key + ":") }) {
+                        result.append(line)
+                    }
+                }
+                if let ent = entitlementsRelativePath, !ent.isEmpty,
+                   !block.contains(where: { $0.trimmingCharacters(in: .whitespaces).hasPrefix("CODE_SIGN_ENTITLEMENTS:") }) {
+                    result.append("        CODE_SIGN_ENTITLEMENTS: \(ent)")
+                }
+                return result
+            }()
+            if !additions.isEmpty {
+                let infoCandidates = range.filter { lines[$0].contains("INFOPLIST_KEY_") || lines[$0].contains("GENERATE_INFOPLIST_FILE") }
+                let baseIdx = range.first(where: { lines[$0].trimmingCharacters(in: .whitespaces) == "base:" })
+                let settingsIdx = range.first(where: { lines[$0].trimmingCharacters(in: .whitespaces) == "settings:" })
+                let insertAt = (infoCandidates.last ?? baseIdx ?? settingsIdx ?? range.lowerBound) + 1
+                lines.insert(contentsOf: additions, at: insertAt)
+            }
+        }
+        if let range = targetRange(appName), let src = sourcesRange(in: range) {
+            var sourceLines = Array(lines[src])
+            if let folderName = sourceFolderName, let ent = entitlementsRelativePath, ent.hasPrefix(folderName + "/") {
+                let excludeName = (ent as NSString).lastPathComponent
+                let alreadyExcluded = sourceLines.contains(where: { $0.trimmingCharacters(in: .whitespaces) == "- \(excludeName)" })
+                if !alreadyExcluded {
+                    if let idx = sourceLines.firstIndex(where: { $0.trimmingCharacters(in: .whitespaces) == "- \(folderName)" }) {
+                        let indent = String(sourceLines[idx].prefix(while: { $0 == " " }))
+                        sourceLines.replaceSubrange(idx...idx, with: [
+                            "\(indent)- path: \(folderName)",
+                            "\(indent)  excludes:",
+                            "\(indent)    - \(excludeName)",
+                        ])
+                    } else if let idx = sourceLines.firstIndex(where: { $0.trimmingCharacters(in: .whitespaces) == "- path: \(folderName)" }) {
+                        let indent = String(sourceLines[idx].prefix(while: { $0 == " " }))
+                        if idx + 1 >= sourceLines.count || !sourceLines[idx + 1].trimmingCharacters(in: .whitespaces).hasPrefix("excludes:") {
+                            sourceLines.insert(contentsOf: ["\(indent)  excludes:", "\(indent)    - \(excludeName)"], at: idx + 1)
+                        } else {
+                            let baseIndent = indent.count + 2
+                            var j = idx + 2
+                            while j < sourceLines.count && sourceLines[j].prefix(while: { $0 == " " }).count > baseIndent { j += 1 }
+                            sourceLines.insert("\(indent)    - \(excludeName)", at: j)
+                        }
+                    }
+                }
+            }
+            if expanded.contains(.liveActivities), !sourceLines.contains(where: { $0.trimmingCharacters(in: .whitespaces) == "- Shared" }) {
+                sourceLines.append("      - Shared")
+            }
+            lines.replaceSubrange(src, with: sourceLines)
+        }
+
+        // 2. App target dependency on the WidgetKit extension.
+        let widgetName = AppleCapability.widgetTargetName(for: appName)
+        if expanded.contains(.widgets), let range = targetRange(appName), !lines[range].contains(where: { $0.contains("target: \(widgetName)") }) {
+            if let depsStart = range.first(where: { lines[$0].trimmingCharacters(in: .whitespaces) == "dependencies:" }) {
+                var j = depsStart + 1
+                while j < range.upperBound {
+                    let line = lines[j]
+                    let indent = line.prefix(while: { $0 == " " }).count
+                    if !line.trimmingCharacters(in: .whitespaces).isEmpty && indent <= 4 { break }
+                    j += 1
+                }
+                lines.insert(contentsOf: ["      - target: \(widgetName)", "        embed: true"], at: j)
+            } else if let settingsIdx = range.first(where: { lines[$0].trimmingCharacters(in: .whitespaces) == "settings:" }) {
+                lines.insert(contentsOf: ["    dependencies:", "      - target: \(widgetName)", "        embed: true"], at: settingsIdx)
+            }
+        }
+
+        // 3. Existing WidgetKit target: add Shared source and widget entitlements when needed.
+        if expanded.contains(.widgets), let range = targetRange(widgetName) {
+            if let src = sourcesRange(in: targetRange(widgetName) ?? range) {
+                var sourceLines = Array(lines[src])
+                if expanded.contains(.liveActivities), !sourceLines.contains(where: { $0.trimmingCharacters(in: .whitespaces) == "- Shared" }) {
+                    sourceLines.append("      - Shared")
+                    lines.replaceSubrange(src, with: sourceLines)
+                }
+            }
+            if let widgetEnt = widgetEntitlementsRelativePath, !widgetEnt.isEmpty,
+               let wRange = targetRange(widgetName),
+               !lines[wRange].contains(where: { $0.trimmingCharacters(in: .whitespaces).hasPrefix("CODE_SIGN_ENTITLEMENTS:") }) {
+                let insertAt = lines[wRange].firstIndex(where: { $0.trimmingCharacters(in: .whitespaces) == "info:" }) ?? wRange.upperBound
+                lines.insert("        CODE_SIGN_ENTITLEMENTS: \(widgetEnt)", at: insertAt)
+            }
+        }
+
+        // 4. Append a fresh WidgetKit app-extension target when missing.
+        if expanded.contains(.widgets), targetRange(widgetName) == nil {
+            var block: [String] = [
+                "  \(widgetName):",
+                "    type: app-extension",
+                "    platform: iOS",
+                "    sources:",
+                "      - \(widgetName)",
+            ]
+            if expanded.contains(.liveActivities) {
+                block.append("      - Shared")
+            }
+            block += [
+                "    settings:",
+                "      base:",
+                "        PRODUCT_BUNDLE_IDENTIFIER: \(AppleCapability.widgetBundleIdentifier(for: bundleID))",
+                "        PRODUCT_NAME: \(widgetName)",
+                "        MARKETING_VERSION: \(version)",
+                "        CURRENT_PROJECT_VERSION: 1",
+                "        SWIFT_VERSION: 5.0",
+                "        TARGETED_DEVICE_FAMILY: \"\(devicesFamily)\"",
+                "        ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME: AccentColor",
+                "        ASSETCATALOG_COMPILER_WIDGET_BACKGROUND_COLOR_NAME: WidgetBackground",
+                "        ENABLE_APP_INTENTS_METADATA: NO",
+            ]
+            if let widgetEnt = widgetEntitlementsRelativePath, !widgetEnt.isEmpty {
+                block.append("        CODE_SIGN_ENTITLEMENTS: \(widgetEnt)")
+            }
+            block += [
+                "    info:",
+                "      path: \(widgetName)/Info.plist",
+                "      properties:",
+                "        CFBundleDisplayName: \(appName) Widget",
+                "        CFBundleShortVersionString: $(MARKETING_VERSION)",
+                "        CFBundleVersion: $(CURRENT_PROJECT_VERSION)",
+                "        NSExtension:",
+                "          NSExtensionPointIdentifier: com.apple.widgetkit-extension",
+            ]
+            if lines.last == "" { lines.removeLast() }
+            lines.append(contentsOf: block)
+            lines.append("")
+        }
+
+        return lines.joined(separator: "\n")
     }
 
     // MARK: - Loading helpers

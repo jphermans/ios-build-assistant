@@ -67,6 +67,16 @@ That is macOS quarantine, not a corrupted app. After dragging **iOS Build Assist
 
 ---
 
+## 🆕 Version 0.44.3 — add Apple capabilities when editing an existing app or project
+
+- **Edit with AI now shows Capabilities & Services** on both the Project and Change steps, just like New Project. Existing capabilities are detected from the entitlements plist, `project.yml`, `Capabilities/AppCapabilities.swift` and declared privacy permissions, and shown ticked.
+- Tick additional capabilities while editing and press **Apply Changes** (with an AI prompt, or with no prompt for a settings-only update): the existing project gets merged entitlements, `CODE_SIGN_ENTITLEMENTS` and Info.plist keys in `project.yml`, a new WidgetKit app-extension target when Widgets/Live Activities are added (embedded into the app, with Shared Live Activity attributes and Dynamic Island widget), missing `Capabilities/` Swift integration helpers and refreshed Xcode project. Existing helper files edited by you are preserved, existing capabilities are never removed, overwrites are backed up, and everything rolls back if applying fails.
+- Capabilities ticked in Edit with AI are saved in the project's `.iosproject` draft and the `settings.sqlite3` project database; the capabilities are also passed to the Edit with AI coding agent prompt so it wires them into the app UI.
+- Help → Capabilities & Services, README and About/Help screenshots updated for 0.44.3 (78). Optional automation hooks: `--list-project-capabilities <project>` and `--add-capabilities <project> <capability...>`.
+- **Tests:** property/settings detection tests, `Tests/new_project.py` existing-project capability add/detect/preserve test (including incremental adds and a full archive with widget extension), smoke, version guard 0.44.3 (78) and private-screen OCR pass.
+
+<img src="docs/screenshots/edit-capabilities.png" alt="Edit with AI Project step showing the Capabilities &amp; Services panel expanded with entitlement, WidgetKit/Live Activities and privacy toggles, and a hint that existing capabilities are detected and can be added when applying changes" width="860">
+
 ## 🆕 Version 0.44.2 — Capabilities & Services visible immediately on the New Project App step
 
 - The **Capabilities & Services** panel now appears expanded by default on the first **App** step of New Project (directly under the App panel) instead of being hidden on the Target step — open New Project and the entitlement, WidgetKit/Live Activities and privacy checkboxes are immediately visible. It remains collapsed/expanded by your disclosure toggle and is saved in SQLite as before.
@@ -430,7 +440,7 @@ The demo app uses five SwiftUI files — `App/ContentView.swift`, `Models/Greeti
 ### 📖 Built-in Help & About
 
 <p align="center">
-  <img src="docs/screenshots/help.png" alt="Built-in Help page showing the Capabilities &amp; Services topic with its embedded App-step screenshot, capabilities, entitlements, WidgetKit/Live Activities notes, generated Capabilities/ starter code and Version 0.44.2 (77) footer" width="620">
+  <img src="docs/screenshots/help.png" alt="Built-in Help page showing the Capabilities &amp; Services topic with its embedded App-step screenshot, capabilities, entitlements, WidgetKit/Live Activities notes, generated Capabilities/ starter code and Version 0.44.3 (78) footer" width="620">
   <br>
   <sub>Help → iOS Build Assistant Help (⌘?) opens in the same window and covers new projects, the tool check, destinations, signing, export methods and troubleshooting.</sub>
 </p>
@@ -627,7 +637,7 @@ The built app is at `.build/Build/Products/Release/iOS Build Assistant.app`. You
 The script regenerates the project, builds an Apple Silicon (arm64) Release app (`ARCHS=arm64`, verified arm64-only with `lipo`), verifies the ad-hoc signature, stages the app with an Applications symlink and volume icon, and creates and verifies:
 
 ```text
-dist/iOS-Build-Assistant-0.44.2.dmg
+dist/iOS-Build-Assistant-0.44.3.dmg
 ```
 
 ### Build an Intel (x86_64) or universal version

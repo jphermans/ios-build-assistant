@@ -742,6 +742,39 @@ func runTests() async {
     AppleCapabilitySelectionStore.clear()
     check(AppleCapabilitySelectionStore.load().isEmpty && !SettingsDatabase.contains(key: "project.capabilities.selected.v1"), "clearing capabilities removes the SQLite setting")
 
+    // Existing projects: detect configured capabilities from entitlements,
+    // project.yml and the generated Capabilities manifest (Edit with AI).
+    let detectRoot = fm.temporaryDirectory.appendingPathComponent("iosba-cap-detect-\(UUID().uuidString)", isDirectory: true)
+    let detectApp = detectRoot.appendingPathComponent("Detect", isDirectory: true)
+    try? fm.createDirectory(at: detectApp, withIntermediateDirectories: true)
+    let detectEntitlements: [String: Any] = [
+        "com.apple.developer.icloud-services": ["CloudKit"],
+        "com.apple.security.application-groups": ["group.com.example.Detect"],
+        "com.apple.developer.applesignin": ["Default"],
+    ]
+    if let data = try? AppleCapability.entitlementPlistData(detectEntitlements) {
+        try? data.write(to: detectApp.appendingPathComponent("Detect.entitlements"))
+    }
+    let detectYML = """
+    name: Detect
+    targets:
+      Detect:
+        type: application
+        platform: iOS
+        settings:
+          base:
+            CODE_SIGN_ENTITLEMENTS: Detect/Detect.entitlements
+            INFOPLIST_KEY_NSSupportsLiveActivities: YES
+            INFOPLIST_KEY_NSHealthShareUsageDescription: "Detect reads health data you choose."
+    """
+    try? detectYML.write(to: detectRoot.appendingPathComponent("project.yml"), atomically: true, encoding: .utf8)
+    let detected = AppleCapability.declaredCapabilities(inProject: detectRoot)
+    check(detected.contains(.iCloud) && detected.contains(.appGroups) && detected.contains(.signInWithApple), "declared capabilities detects entitlement plist keys")
+    check(detected.contains(.liveActivities) && detected.contains(.widgets), "declared capabilities detects Live Activities and implies Widgets")
+    check(detected.contains(.healthKit), "declared capabilities detects HealthKit Info.plist keys")
+    check(!detected.contains(.pushNotifications) && !detected.contains(.camera) && !detected.contains(.associatedDomains), "declared capabilities does not invent unconfigured capabilities")
+    try? fm.removeItem(at: detectRoot)
+
     // MARK: cleanup
     AIProfileStore.reset()
     ModelCatalogCache.resetAll()

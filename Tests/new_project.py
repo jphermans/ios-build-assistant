@@ -386,4 +386,56 @@ with tempfile.TemporaryDirectory(prefix='ios-builder-newproject-') as tmp:
     assert (cap_draft_folder / 'CapDraft.xcodeproj').is_dir()
     print('Saved draft capabilities materialize entitlements, privacy keys and WidgetKit extension.')
 
+    # Edit with AI (existing project): add capabilities to a project that has
+    # none, detect them, then add more incrementally without overwriting custom
+    # starter code. The resulting project must archive with its widget target.
+    adapt_root = tmp / 'adaptcaps'
+    adapt_root.mkdir()
+    subprocess.run([str(exe), '--create-project', 'AdaptCaps', 'com.example', '18.0', str(adapt_root), 'iPhone'], check=True, capture_output=True, text=True)
+    adapt_folder = adapt_root / 'AdaptCaps'
+    before_caps = subprocess.run([str(exe), '--list-project-capabilities', str(adapt_folder)], check=True, capture_output=True, text=True)
+    assert before_caps.stdout.strip() == 'none', before_caps.stdout
+    adapt_add = subprocess.run([str(exe), '--add-capabilities', str(adapt_folder), 'iCloud', 'appGroups', 'liveActivities', 'camera'], check=True, capture_output=True, text=True)
+    assert 'CAPABILITIES ADDED:' in adapt_add.stdout and 'Added capabilities' not in adapt_add.stdout, adapt_add.stdout + adapt_add.stderr
+    assert 'Adding capabilities: iCloud' in adapt_add.stdout and 'Live Activities' in adapt_add.stdout, adapt_add.stdout
+    adapt_spec = (adapt_folder / 'project.yml').read_text()
+    assert 'CODE_SIGN_ENTITLEMENTS: AdaptCaps/AdaptCaps.entitlements' in adapt_spec, adapt_spec
+    assert '- path: AdaptCaps' in adapt_spec and '- AdaptCaps.entitlements' in adapt_spec, adapt_spec
+    assert '      - Shared' in adapt_spec and '    dependencies:' in adapt_spec and '- target: AdaptCapsWidget' in adapt_spec, adapt_spec
+    assert 'INFOPLIST_KEY_NSSupportsLiveActivities: YES' in adapt_spec and 'INFOPLIST_KEY_NSCameraUsageDescription:' in adapt_spec, adapt_spec
+    assert '  AdaptCapsWidget:\n    type: app-extension' in adapt_spec, adapt_spec
+    assert 'CODE_SIGN_ENTITLEMENTS: AdaptCapsWidget.entitlements' in adapt_spec, adapt_spec
+    adapt_ent = plistlib.load((adapt_folder / 'AdaptCaps' / 'AdaptCaps.entitlements').open('rb'))
+    assert 'com.apple.developer.icloud-services' in adapt_ent and adapt_ent.get('com.apple.security.application-groups') == ['group.com.example.AdaptCaps'], adapt_ent
+    widget_ent = plistlib.load((adapt_folder / 'AdaptCapsWidget.entitlements').open('rb'))
+    assert widget_ent.get('com.apple.security.application-groups') == ['group.com.example.AdaptCaps'], widget_ent
+    adapt_code = adapt_folder / 'AdaptCaps' / 'Capabilities'
+    for name in ['AppCapabilities.swift', 'CloudSyncService.swift', 'SharedGroupStore.swift', 'LiveActivityController.swift', 'CameraAccessService.swift']:
+        assert (adapt_code / name).is_file(), name
+    adapt_manifest = (adapt_code / 'AppCapabilities.swift').read_text()
+    assert '.iCloud' in adapt_manifest and '.liveActivities' in adapt_manifest and '.camera' in adapt_manifest and '.widgets' in adapt_manifest, adapt_manifest
+    assert (adapt_folder / 'Shared' / 'AdaptCapsLiveActivityAttributes.swift').is_file()
+    assert (adapt_folder / 'AdaptCapsWidget' / 'AdaptCapsWidget.swift').is_file()
+    assert (adapt_folder / 'AdaptCapsWidget' / 'AdaptCapsWidgetLiveActivity.swift').is_file()
+    assert (adapt_folder / 'AdaptCaps.xcodeproj').is_dir()
+    detected = subprocess.run([str(exe), '--list-project-capabilities', str(adapt_folder)], check=True, capture_output=True, text=True).stdout.strip().split(',')
+    assert set(['iCloud', 'appGroups', 'widgets', 'liveActivities', 'camera']).issubset(set(detected)), detected
+    # Custom edits in an existing starter file survive adding another capability.
+    marker_text = '// custom-cloud-sync-marker\n'
+    cloud_file = adapt_code / 'CloudSyncService.swift'
+    cloud_file.write_text(cloud_file.read_text() + marker_text)
+    adapt_more = subprocess.run([str(exe), '--add-capabilities', str(adapt_folder), 'healthKit', 'pushNotifications'], check=True, capture_output=True, text=True)
+    assert 'HealthKitService.swift' in adapt_more.stdout and 'PushNotificationService.swift' in adapt_more.stdout, adapt_more.stdout
+    assert cloud_file.read_text().endswith(marker_text), 'existing capability starter file must be preserved'
+    adapt_manifest_after = (adapt_code / 'AppCapabilities.swift').read_text()
+    assert '.healthKit' in adapt_manifest_after and '.pushNotifications' in adapt_manifest_after and '.iCloud' in adapt_manifest_after, adapt_manifest_after
+    detected_after = subprocess.run([str(exe), '--list-project-capabilities', str(adapt_folder)], check=True, capture_output=True, text=True).stdout.strip().split(',')
+    assert set(['iCloud', 'appGroups', 'widgets', 'liveActivities', 'camera', 'healthKit', 'pushNotifications']).issubset(set(detected_after)), detected_after
+    adapt_build = subprocess.run(
+        [str(exe), '--verify-simulator', str(adapt_folder / 'AdaptCaps.xcodeproj'), 'AdaptCaps', str(tmp / 'adapt-out')] + ([a.simulator] if a.simulator else []),
+        check=True, text=True, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+    )
+    assert 'ARCHIVE SUCCEEDED' in adapt_build.stdout, adapt_build.stdout
+    print('Editing an existing project adds, detects and preserves Apple capabilities and the result archives.')
+
     print('New project creation, validation, shared scheme, starter build and archive verified.')

@@ -422,6 +422,144 @@ enum AppleCapability: String, CaseIterable, Codable, Hashable, Identifiable {
         text += "\n        Use only the enabled capabilities above; never fake entitlement-backed behaviour or claim access that is not configured. Handle permission denial, unavailable services and empty states with clear UI."
         return text
     }
+
+    // MARK: - Existing project inspection
+
+    /// Capabilities already configured in an existing project: entitlement
+    /// plist keys, project.yml Info.plist/widget settings, the generated
+    /// `Capabilities/AppCapabilities.swift` manifest and detected privacy
+    /// permissions. Used by Edit with AI so existing capabilities are shown
+    /// checked and newly ticked ones can be added.
+    static func declaredCapabilities(inProject folder: URL, fileManager fm: FileManager = .default) -> Set<AppleCapability> {
+        var found = Set<AppleCapability>()
+        let ymlURL = folder.appendingPathComponent("project.yml")
+        let yml = (try? String(contentsOf: ymlURL, encoding: .utf8)) ?? ""
+
+        // 1. Entitlements plists (paths from project.yml plus any *.entitlements in the project).
+        var entitlementURLs = Set<URL>()
+        if let rel = firstCapture(in: yml, pattern: #"(?m)^[ \t]*CODE_SIGN_ENTITLEMENTS:[ \t]*"?([^"\n\r]+?)"?[ \t]*$"#) {
+            let candidate = folder.appendingPathComponent(rel.trimmingCharacters(in: .whitespaces))
+            if fm.fileExists(atPath: candidate.path) { entitlementURLs.insert(candidate.standardizedFileURL) }
+        }
+        if let enumerator = fm.enumerator(at: folder, includingPropertiesForKeys: [.isRegularFileKey], options: [.skipsHiddenFiles]) {
+            var visited = 0
+            for case let url as URL in enumerator {
+                let last = url.lastPathComponent
+                if ["build", ".build", ".build-release", "DerivedData", ".git", "Pods", "xcuserdata", ".iosbuildassistant-backups"].contains(last) {
+                    enumerator.skipDescendants()
+                    continue
+                }
+                visited += 1
+                if visited > 4000 { break }
+                if url.pathExtension.lowercased() == "entitlements" { entitlementURLs.insert(url.standardizedFileURL) }
+            }
+        }
+        var entitlementKeys = Set<String>()
+        for url in entitlementURLs {
+            guard let data = try? Data(contentsOf: url),
+                  let plist = try? PropertyListSerialization.propertyList(from: data, options: [], format: nil) as? [String: Any] else { continue }
+            entitlementKeys.formUnion(plist.keys)
+        }
+        if entitlementKeys.contains("com.apple.developer.icloud-services")
+            || entitlementKeys.contains("com.apple.developer.icloud-container-identifiers")
+            || entitlementKeys.contains("com.apple.developer.ubiquity-kvstore-identifier") {
+            found.insert(.iCloud)
+        }
+        if entitlementKeys.contains("aps-environment") || entitlementKeys.contains("com.apple.developer.aps-environment") {
+            found.insert(.pushNotifications)
+        }
+        if entitlementKeys.contains("com.apple.security.application-groups") {
+            found.insert(.appGroups)
+        }
+        if entitlementKeys.contains("com.apple.developer.applesignin") {
+            found.insert(.signInWithApple)
+        }
+        if entitlementKeys.contains("com.apple.developer.healthkit") {
+            found.insert(.healthKit)
+        }
+        if entitlementKeys.contains("com.apple.developer.associated-domains") {
+            found.insert(.associatedDomains)
+        }
+
+        // 2. project.yml Info.plist / extension settings.
+        if yml.contains("NSSupportsLiveActivities") {
+            found.insert(.liveActivities)
+            found.insert(.widgets)
+        }
+        if yml.contains("INFOPLIST_KEY_NSHealthShareUsageDescription")
+            || yml.contains("INFOPLIST_KEY_NSHealthUpdateUsageDescription")
+            || yml.contains("NSHealthShareUsageDescription") {
+            found.insert(.healthKit)
+        }
+        if yml.contains("ASSETCATALOG_COMPILER_WIDGET_BACKGROUND_COLOR_NAME")
+            || yml.range(of: #"(?m)^[ \t]*type:[ \t]*app-extension[ \t]*$"#, options: .regularExpression) != nil {
+            found.insert(.widgets)
+        }
+
+        // 3. Generated Capabilities/AppCapabilities.swift manifest.
+        if let enumerator = fm.enumerator(at: folder, includingPropertiesForKeys: [.isRegularFileKey], options: [.skipsHiddenFiles]) {
+            for case let url as URL in enumerator {
+                let last = url.lastPathComponent
+                if ["build", ".build", ".build-release", "DerivedData", ".git", "Pods", "xcuserdata", ".iosbuildassistant-backups"].contains(last) {
+                    enumerator.skipDescendants()
+                    continue
+                }
+                if last == "AppCapabilities.swift", url.deletingLastPathComponent().lastPathComponent == "Capabilities",
+                   let text = try? String(contentsOf: url, encoding: .utf8),
+                   let list = firstCapture(in: text, pattern: #"static let enabled: \[AppCapability\] = \[([^\]]*)\]"#) {
+                    for part in list.split(separator: ",") {
+                        let raw = part.trimmingCharacters(in: .whitespacesAndNewlines).replacingOccurrences(of: ".", with: "")
+                        if let capability = AppleCapability(rawValue: raw) { found.insert(capability) }
+                    }
+                    break
+                }
+            }
+        }
+
+        // 4. Declared privacy permissions in project.yml / Info.plist.
+        for permission in AppPermission.declaredPermissions(inProject: folder, fileManager: fm) {
+            switch permission {
+            case .camera: found.insert(.camera)
+            case .photoLibrary, .photoLibraryAdd: found.insert(.photoLibrary)
+            case .locationWhenInUse, .locationAlways, .locationTemporary: found.insert(.location)
+            case .notifications: found.insert(.notifications)
+            case .faceID: found.insert(.faceID)
+            case .health: found.insert(.healthKit)
+            default: break
+            }
+        }
+
+        // 5. StoreKit has no entitlement; detect it from Swift sources.
+        if let enumerator = fm.enumerator(at: folder, includingPropertiesForKeys: [.isRegularFileKey], options: [.skipsHiddenFiles]) {
+            var visited = 0
+            for case let url as URL in enumerator {
+                let last = url.lastPathComponent
+                if ["build", ".build", ".build-release", "DerivedData", ".git", "Pods", "xcuserdata", ".iosbuildassistant-backups"].contains(last) {
+                    enumerator.skipDescendants()
+                    continue
+                }
+                visited += 1
+                if visited > 4000 { break }
+                guard url.pathExtension.lowercased() == "swift",
+                      let text = try? String(contentsOf: url, encoding: .utf8) else { continue }
+                if text.contains("import StoreKit") || text.contains("Product.products(") {
+                    found.insert(.inAppPurchase)
+                    break
+                }
+            }
+        }
+
+        if found.contains(.liveActivities) { found.insert(.widgets) }
+        return found
+    }
+
+    private static func firstCapture(in text: String, pattern: String) -> String? {
+        guard let regex = try? NSRegularExpression(pattern: pattern),
+              let match = regex.firstMatch(in: text, range: NSRange(text.startIndex..., in: text)),
+              match.numberOfRanges >= 2,
+              let range = Range(match.range(at: 1), in: text) else { return nil }
+        return String(text[range])
+    }
 }
 
 /// Persists the Capabilities & Services selection in the owner-only settings

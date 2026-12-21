@@ -71,6 +71,7 @@ extension Notification.Name {
     @State private var adaptSuccess: String?
     @State private var adaptResultChanged: [String] = []
     @State private var adaptBaseDraft: ProjectDraft?
+    @State private var adaptDeclaredCapabilities: Set<AppleCapability> = []
     @State private var adaptations: [ProjectDraft.AdaptationSnapshot] = []
     @State private var revertibleBackup: ProjectEditBackup?
     @State private var confirmCleanProject = false
@@ -120,6 +121,10 @@ extension Notification.Name {
             permission.infoPlistKeys.contains { !projectDeclaredPermissionKeys.contains($0) }
         }
     }
+    private var pendingCapabilities: [AppleCapability] {
+        effectiveCapabilities.filter { !adaptDeclaredCapabilities.contains($0) }
+    }
+    private var hasPendingCapabilityChanges: Bool { adaptMode && adaptedProject != nil && !pendingCapabilities.isEmpty }
     private var hasPendingPermissionChanges: Bool { adaptMode && adaptedProject != nil && !pendingPermissionKeys.isEmpty }
     private var trimmedIconDescription: String { iconDescription.trimmingCharacters(in: .whitespacesAndNewlines) }
     private var developerIdentityAvailable: Bool {
@@ -226,7 +231,7 @@ extension Notification.Name {
     private var adaptCanApply: Bool {
         guard adaptedProject != nil, !busy, !iconGenerating, iconIssue == nil else { return false }
         if trimmedPrompt.isEmpty {
-            return approvedIconPNG != nil || hasPendingPermissionChanges
+            return approvedIconPNG != nil || hasPendingPermissionChanges || hasPendingCapabilityChanges
         }
         return effectivePrompt.count >= 4 && aiReady
     }
@@ -367,8 +372,12 @@ extension Notification.Name {
                     VStack(alignment: .leading, spacing: 14) {
                         if adaptMode {
                             switch adaptStep {
-                            case .project: adaptProjectPanel
-                            case .change: aiPanel
+                            case .project:
+                                adaptProjectPanel
+                                capabilitiesPanel
+                            case .change:
+                                aiPanel
+                                capabilitiesPanel
                             case .icon: adaptIconPanel
                             case .apply: adaptReviewPanel
                             }
@@ -1056,6 +1065,20 @@ extension Notification.Name {
                 .foregroundStyle(.secondary)
                 .fixedSize(horizontal: false, vertical: true)
 
+            if adaptMode {
+                HStack(alignment: .top, spacing: 7) {
+                    Image(systemName: "wand.and.stars")
+                        .appFont(.caption)
+                        .foregroundStyle(.secondary)
+                    Text(adaptBaseDraft == nil && adaptedProject == nil
+                         ? "Open an existing project to see its current capabilities. Tick additional capabilities to add them when you apply changes."
+                         : "Existing capabilities are detected from the project and shown ticked. Tick additional capabilities to add them to entitlements, project.yml, extensions and Capabilities/ code when you apply changes; existing capabilities and code are kept.")
+                        .appFont(.caption)
+                        .foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+            }
+
             LazyVGrid(columns: capabilityGridColumns, alignment: .leading, spacing: 5) {
                 ForEach(AppleCapability.serviceCases) { capability in
                     capabilityToggle(capability, isOn: capabilityBinding(capability))
@@ -1144,10 +1167,7 @@ extension Notification.Name {
             }
             let normalized = normalizedCapabilities(updated)
             selectedCapabilities = normalized
-            if permissionsLoaded {
-                AppleCapabilitySelectionStore.save(normalized)
-                if autosaveReady && !adaptMode { scheduleAutosave(currentDraft) }
-            }
+            handleCapabilitiesChanged(normalized)
         })
     }
 
@@ -1295,8 +1315,14 @@ extension Notification.Name {
             VStack(alignment: .leading, spacing: 10) {
                 if let adapted = adaptedProject {
                     reviewRow("Project", "\(adapted.name) · \(adapted.folder.path)", help: adapted.folder.path)
-                    reviewRow("Change", trimmedPrompt.isEmpty ? (approvedIconPNG != nil ? "Icon-only update (no source changes)" : (hasPendingPermissionChanges ? "Permissions update: \(pendingPermissionKeys.map(\.displayName).joined(separator: ", "))" : "No change selected")) : trimmedPrompt, help: trimmedPrompt.isEmpty ? "Only the app icon and/or missing Info.plist permissions will be updated." : trimmedPrompt)
-                    reviewRow("AI", trimmedPrompt.isEmpty ? (approvedIconPNG != nil ? "Not needed for an icon-only update" : (hasPendingPermissionChanges ? "Not needed for a permissions update" : "Not needed")) : "\(aiSettings.provider.rawValue) · \(aiSettings.trimmedModel)", help: "The provider and model that will apply the change")
+                    let settingsSummary: String = {
+                        var parts: [String] = []
+                        if hasPendingPermissionChanges { parts.append("permissions: \(pendingPermissionKeys.map(\.displayName).joined(separator: ", "))") }
+                        if hasPendingCapabilityChanges { parts.append("capabilities: \(pendingCapabilities.map(\.displayName).joined(separator: ", "))") }
+                        return parts.joined(separator: "; ")
+                    }()
+                    reviewRow("Change", trimmedPrompt.isEmpty ? (approvedIconPNG != nil ? "Icon-only update (no source changes)" : (hasPendingPermissionChanges || hasPendingCapabilityChanges ? "Settings update: \(settingsSummary)" : "No change selected")) : trimmedPrompt, help: trimmedPrompt.isEmpty ? "Only the app icon, capabilities and/or missing Info.plist permissions will be updated." : trimmedPrompt)
+                    reviewRow("AI", trimmedPrompt.isEmpty ? (approvedIconPNG != nil ? "Not needed for an icon-only update" : (hasPendingPermissionChanges || hasPendingCapabilityChanges ? "Not needed for a settings update" : "Not needed")) : "\(aiSettings.provider.rawValue) · \(aiSettings.trimmedModel)", help: "The provider and model that will apply the change")
                     reviewRow("New icon", approvedIconPNG != nil ? "Replace AppIcon-1024.png with the accepted preview" : "Keep the current app icon", help: "The icon that will be used after applying")
                     reviewRow("Project file", "Overwritten automatically: \(displayPath(adapted.projectFileURL))", help: "After Apply Changes this .iosproject file is overwritten automatically. The original prompt, all earlier adaptation prompts and the new settings are kept.")
                     reviewRow("Safety", "Only new or changed Swift files are written. Overwritten files and the old icon are backed up under .iosbuildassistant-backups/<timestamp>/; XcodeGen refreshes the project or the change is rolled back.", help: "Backup and rollback behaviour")
@@ -2297,10 +2323,17 @@ extension Notification.Name {
                 if approvedIconPNG != nil {
                     return ("checkmark.circle.fill", .green, "Ready to replace the app icon", "Only AppIcon-1024.png will change; source files stay untouched.")
                 }
-                if hasPendingPermissionChanges {
-                    return ("checkmark.circle.fill", .green, "Ready to update permissions", "Adds Info.plist usage descriptions for: \(pendingPermissionKeys.map(\.displayName).joined(separator: ", ")). No AI prompt needed.")
+                if hasPendingPermissionChanges || hasPendingCapabilityChanges {
+                    var parts: [String] = []
+                    if hasPendingPermissionChanges {
+                        parts.append("permissions: \(pendingPermissionKeys.map(\.displayName).joined(separator: ", "))")
+                    }
+                    if hasPendingCapabilityChanges {
+                        parts.append("capabilities: \(pendingCapabilities.map(\.displayName).joined(separator: ", "))")
+                    }
+                    return ("checkmark.circle.fill", .green, "Ready to update settings", "Adds or updates \(parts.joined(separator: "; ")). No AI prompt needed.")
                 }
-                return ("circle", .secondary, "Describe what to add or change", "For \(adapted.name): e.g. “Add a Leaderboard screen with local high scores.” Or select missing permissions in the AI panel / turn on a replacement icon below.")
+                return ("circle", .secondary, "Describe what to add or change", "For \(adapted.name): e.g. “Add a Leaderboard screen with local high scores.” Or select missing permissions/capabilities in the AI panel, or turn on a replacement icon below.")
             }
             if effectivePrompt.count < 4 {
                 return ("circle", .secondary, "Describe the change a bit more", "A few words are enough — for example “Add a Leaderboard”.")
@@ -3013,6 +3046,22 @@ extension Notification.Name {
         }
     }
 
+    private func handleCapabilitiesChanged(_ value: Set<AppleCapability>) {
+        guard permissionsLoaded else { return }
+        if autosaveReady && !adaptMode {
+            AppleCapabilitySelectionStore.save(value)
+            scheduleAutosave(currentDraft)
+        }
+        if adaptMode && adaptedProject != nil {
+            permissionPersistTask?.cancel()
+            permissionPersistTask = Task {
+                try? await Task.sleep(nanoseconds: 300_000_000)
+                guard !Task.isCancelled else { return }
+                persistPermissionsToAdaptProject()
+            }
+        }
+    }
+
     private func adaptDraftIncludingSelectedPermissions() -> ProjectDraft? {
         guard let project = adaptedProject else { return nil }
         var draft: ProjectDraft
@@ -3031,6 +3080,7 @@ extension Notification.Name {
             )
         }
         draft.selectedPermissions = selectedPermissions.isEmpty ? nil : selectedPermissions.map(\.rawValue).sorted()
+        draft.capabilities = selectedCapabilities.isEmpty ? nil : selectedCapabilities.map(\.rawValue).sorted()
         draft.externalAgent = selectedExternalAgent.map { ProjectDraft.ExternalAgentSnapshot(agent: $0) }
         return draft
     }
@@ -3042,9 +3092,11 @@ extension Notification.Name {
             adaptBaseDraft = draft
             adaptations = draft.adaptations ?? []
             syncAdaptedProjectToDatabase(folder: project.folder)
-            appendAgentOutput("Permissions selection saved in the project draft and database: \(selectedPermissions.isEmpty ? "none selected" : selectedPermissions.map(\.displayName).sorted().joined(separator: ", ")).")
+            let permissionText = selectedPermissions.isEmpty ? "none selected" : selectedPermissions.map(\.displayName).sorted().joined(separator: ", ")
+            let capabilityText = selectedCapabilities.isEmpty ? "none selected" : selectedCapabilities.map(\.shortName).sorted().joined(separator: ", ")
+            appendAgentOutput("Settings saved in the project draft and database — permissions: \(permissionText); capabilities: \(capabilityText).")
         } catch {
-            appendAgentOutput("Warning: could not save the permission selection in the project draft: \(error.localizedDescription)")
+            appendAgentOutput("Warning: could not save the settings in the project draft: \(error.localizedDescription)")
         }
     }
 
@@ -3132,14 +3184,30 @@ extension Notification.Name {
                 projectDeclaredPermissionKeys = AppPermission.inspectProject(folder: loaded.folder).declaredKeys
                 let savedDraftPermissions = Set((baseDraft.selectedPermissions ?? []).compactMap { AppPermission(rawValue: $0) })
                 let restoredPermissions = declaredSet.union(savedDraftPermissions)
+                let declaredCapabilities = AppleCapability.declaredCapabilities(inProject: loaded.folder)
+                let savedDraftCapabilities = Set((baseDraft.capabilities ?? []).compactMap { AppleCapability(rawValue: $0) })
+                let restoredCapabilities = normalizedCapabilities(declaredCapabilities.union(savedDraftCapabilities))
                 var mergedBaseDraft = baseDraft
+                var draftChanged = false
                 if restoredPermissions != savedDraftPermissions {
                     mergedBaseDraft.selectedPermissions = restoredPermissions.isEmpty ? nil : restoredPermissions.map(\.rawValue).sorted()
-                    if fileExists { try? mergedBaseDraft.encoded().write(to: loaded.projectFileURL, options: .atomic) }
+                    draftChanged = true
+                }
+                if restoredCapabilities != savedDraftCapabilities {
+                    mergedBaseDraft.capabilities = restoredCapabilities.isEmpty ? nil : restoredCapabilities.map(\.rawValue).sorted()
+                    draftChanged = true
+                }
+                if draftChanged && fileExists {
+                    try? mergedBaseDraft.encoded().write(to: loaded.projectFileURL, options: .atomic)
                 }
                 adaptBaseDraft = mergedBaseDraft
                 selectedPermissions = restoredPermissions
                 AppPermissionSelectionStore.save(restoredPermissions)
+                adaptDeclaredCapabilities = declaredCapabilities
+                selectedCapabilities = restoredCapabilities
+                if !declaredCapabilities.isEmpty {
+                    appendAgentOutput("Existing capabilities detected: \(AppleCapability.expanded(selected: declaredCapabilities).map(\.displayName).joined(separator: ", ")). Tick additional capabilities below to add them when applying changes.")
+                }
                 let enabledAgents = ExternalAgentStore.enabledAgents()
                 externalAgents = enabledAgents
                 if let snapshot = mergedBaseDraft.externalAgent, let agent = enabledAgents.first(where: { $0.id == snapshot.id }) {
@@ -3177,7 +3245,8 @@ extension Notification.Name {
 
     private func applyPermissionsOnly(for adapted: AdaptableProject) {
         let permissions = effectivePermissions
-        guard !permissions.isEmpty else { return }
+        let capabilities = Array(selectedCapabilities)
+        guard !permissions.isEmpty || !capabilities.isEmpty else { return }
         errorMessage = nil
         adaptError = nil
         adaptSuccess = nil
@@ -3185,18 +3254,31 @@ extension Notification.Name {
         focusedField = nil
         agentOutput = []
         agentStartedAt = Date()
-        activity = "Updating Info.plist permissions for \(adapted.name)…"
-        appendAgentOutput("Applying permissions without an AI prompt: \(permissions.map(\.displayName).joined(separator: ", "))")
+        let pendingCapabilityNames = pendingCapabilities.map(\.displayName)
+        activity = "Updating capabilities & Info.plist settings for \(adapted.name)…"
+        if !permissions.isEmpty {
+            appendAgentOutput("Applying permissions without an AI prompt: \(permissions.map(\.displayName).joined(separator: ", "))")
+        }
+        if !pendingCapabilityNames.isEmpty {
+            appendAgentOutput("Adding capabilities without an AI prompt: \(pendingCapabilityNames.joined(separator: ", "))")
+        }
         let permissionSummary = permissions.map(\.displayName).joined(separator: ", ")
+        let capabilitySummaryText = pendingCapabilityNames.isEmpty ? "" : pendingCapabilityNames.joined(separator: ", ")
+        let appliedSummaryParts = [
+            permissionSummary.isEmpty ? nil : "permissions: \(permissionSummary)",
+            capabilitySummaryText.isEmpty ? nil : "capabilities: \(capabilitySummaryText)",
+        ].compactMap { $0 }
+        let appliedSummary = "Update settings — " + appliedSummaryParts.joined(separator: "; ")
         agentTask = Task {
             do {
                 let result = try await Task.detached(priority: .userInitiated) {
                     try ProjectAdapter(project: adapted, log: { line in Task { @MainActor in appendAgentOutput(line) } })
-                        .apply(files: [], appIconPNG: nil, versionBump: nil, permissions: permissions)
+                        .apply(files: [], appIconPNG: nil, versionBump: nil, permissions: permissions, capabilities: capabilities)
                 }.value
                 try Task.checkCancellation()
                 refreshDeclaredPermissions(for: adapted.folder)
-                finishAdapt(result, project: adapted, iconOnly: false, appliedPrompt: "Update Info.plist permissions: \(permissionSummary)", appliedIconPNG: nil, appliedIconDescription: "", appliedIconVariation: 0, provider: "Local", model: "Info.plist permissions")
+                adaptDeclaredCapabilities = AppleCapability.declaredCapabilities(inProject: adapted.folder)
+                finishAdapt(result, project: adapted, iconOnly: false, appliedPrompt: appliedSummary, appliedIconPNG: nil, appliedIconDescription: "", appliedIconVariation: 0, provider: "Local", model: "Capabilities & Info.plist")
             } catch {
                 if isStopError(error) || Task.isCancelled {
                     handleAgentStopped(adapt: true)
@@ -3226,8 +3308,8 @@ extension Notification.Name {
         let iconPNG = approvedIconPNG
         if trimmedPrompt.isEmpty {
             if iconPNG == nil {
-                guard hasPendingPermissionChanges else {
-                    errorMessage = "Describe the change you want, select missing permissions in the AI panel, or turn on a replacement icon and choose Use icon."
+                guard hasPendingPermissionChanges || hasPendingCapabilityChanges else {
+                    errorMessage = "Describe the change you want, select missing permissions or capabilities, or turn on a replacement icon and choose Use icon."
                     return
                 }
                 applyPermissionsOnly(for: adapted)
@@ -3240,13 +3322,15 @@ extension Notification.Name {
             activity = "Replacing the app icon of \(adapted.name)…"
             appendAgentOutput("Starting app icon replacement for \(adapted.name)…")
             let iconPermissions = effectivePermissions
+            let iconCapabilities = Array(selectedCapabilities)
             agentTask = Task {
                 do {
                     let result = try await Task.detached(priority: .userInitiated) {
                         try ProjectAdapter(project: adapted, log: { line in Task { @MainActor in appendAgentOutput(line) } })
-                            .apply(files: [], appIconPNG: iconPNG, versionBump: .minor, permissions: iconPermissions)
+                            .apply(files: [], appIconPNG: iconPNG, versionBump: .minor, permissions: iconPermissions, capabilities: iconCapabilities)
                     }.value
                     try Task.checkCancellation()
+                    adaptDeclaredCapabilities = AppleCapability.declaredCapabilities(inProject: adapted.folder)
                     finishAdapt(result, project: adapted, iconOnly: true, appliedPrompt: "", appliedIconPNG: iconPNG, appliedIconDescription: trimmedIconDescription, appliedIconVariation: iconPreviewVariation, provider: aiSettings.provider.rawValue, model: aiSettings.trimmedModel)
                 } catch {
                     if isStopError(error) || Task.isCancelled {
@@ -3276,8 +3360,15 @@ extension Notification.Name {
         let idea = trimmedPrompt
         let active = activeSkills
         let adaptPermissions = effectivePermissions
+        let adaptCapabilities = Array(selectedCapabilities)
         if !adaptPermissions.isEmpty {
             appendAgentOutput("Permissions selected/detected: \(adaptPermissions.map(\.displayName).joined(separator: ", "))")
+        }
+        if !adaptCapabilities.isEmpty {
+            appendAgentOutput("Capabilities selected: \(AppleCapability.effective(selected: Set(adaptCapabilities), permissions: adaptPermissions).map(\.displayName).joined(separator: ", "))")
+        }
+        if hasPendingCapabilityChanges {
+            appendAgentOutput("New capabilities will be added to the project: \(pendingCapabilities.map(\.displayName).joined(separator: ", ")).")
         }
         let request = NewProjectRequest(
             name: adapted.name,
@@ -3318,6 +3409,7 @@ extension Notification.Name {
                         await requestTierSwitch(prompt)
                     },
                     selectedPermissions: adaptPermissions,
+                    selectedCapabilities: adaptCapabilities,
                     externalAgent: selectedAgent,
                     onOutput: { line in
                         appendAgentOutput(line)
@@ -3327,7 +3419,7 @@ extension Notification.Name {
                 activity = "Applying \(files.count) file change\(files.count == 1 ? "" : "s") to \(adapted.name)…"
                 let result = try await Task.detached(priority: .userInitiated) {
                     try ProjectAdapter(project: adapted, log: { line in Task { @MainActor in appendAgentOutput(line) } })
-                        .apply(files: files, appIconPNG: iconPNG, versionBump: versionBump, permissions: adaptPermissions)
+                        .apply(files: files, appIconPNG: iconPNG, versionBump: versionBump, permissions: adaptPermissions, capabilities: adaptCapabilities)
                 }.value
                 let agentProvider = selectedAgent.map { "External Agent · \($0.trimmedName)" } ?? settings.provider.rawValue
                 let agentModel = selectedAgent?.trimmedModelOverride ?? settings.trimmedModel
@@ -3396,6 +3488,7 @@ extension Notification.Name {
         draft.developerName = DeveloperIdentityStore().loadName()
         draft.developerLogoPNG = DeveloperIdentityStore().loadLogoPNG() ?? Data()
         draft.selectedPermissions = selectedPermissions.isEmpty ? nil : selectedPermissions.map(\.rawValue).sorted()
+        draft.capabilities = selectedCapabilities.isEmpty ? nil : selectedCapabilities.map(\.rawValue).sorted()
         draft.externalAgent = selectedExternalAgent.map { ProjectDraft.ExternalAgentSnapshot(agent: $0) }
         if let appliedIconPNG, AppIconGenerator.isUsableIconPNG(appliedIconPNG) {
             draft.generateIcon = true
@@ -3422,6 +3515,7 @@ extension Notification.Name {
             appendAgentOutput("Project file updated automatically: \(project.projectFileURL.path) — kept the original prompt and \(draft.adaptations?.count ?? 0) adaptation prompt\(draft.adaptations?.count == 1 ? "" : "s").")
             syncAdaptedProjectToDatabase(folder: project.folder)
             refreshDeclaredPermissions(for: project.folder)
+            adaptDeclaredCapabilities = AppleCapability.declaredCapabilities(inProject: project.folder)
         } catch {
             adaptError = "Changes applied, but the project file could not be saved: \(error.localizedDescription)"
             appendAgentOutput("Project file save failed: \(error.localizedDescription)")
