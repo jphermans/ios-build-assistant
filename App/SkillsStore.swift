@@ -92,7 +92,7 @@ struct SkillsStore {
             - Use adaptive navigation: NavigationStack on compact widths and NavigationSplitView with a real detail/sidebar layout on regular widths. Make tap targets at least 44 pt and ensure Dynamic Type text never clips.
             """,
             enabled: true,
-            protected: false
+            protected: true
         ),
         BuiltInSkill(
             id: "accessibility-voiceover",

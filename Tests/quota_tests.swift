@@ -316,18 +316,26 @@ func runTests() async {
     check(allSkills.contains { $0.id == "iphone-duo-adaptive-layout" && $0.builtIn && $0.enabled }, "built-in starter skills are stored in SQLite with enabled state")
     check(allSkills.contains { $0.id == "ipad-layout" && $0.name == "iPad Layout" && $0.builtIn && $0.enabled }, "iPad Layout built-in skill is seeded enabled with builtIn state")
     check(allSkills.first(where: { $0.id == "ipad-layout" })?.description.contains("multi-column navigation") == true && allSkills.first(where: { $0.id == "ipad-layout" })?.instructions.contains("Two-column") == false && allSkills.first(where: { $0.id == "ipad-layout" })?.instructions.contains("Adaptive Layout & Size Classes") == true && allSkills.first(where: { $0.id == "ipad-layout" })?.instructions.contains("Verification Checklist") == true && allSkills.first(where: { $0.id == "ipad-layout" })?.instructions.contains("Stage Manager resizable windows") == true, "iPad Layout built-in carries the full supplied description and guidelines")
-    check(SkillsStore.isProtectedBuiltIn(id: "ipad-layout") && !SkillsStore.isProtectedBuiltIn(id: "swiftdata-persistence"), "only iPad Layout is a protected built-in skill")
+    check(SkillsStore.isProtectedBuiltIn(id: "ipad-layout") && SkillsStore.isProtectedBuiltIn(id: "iphone-duo-adaptive-layout") && !SkillsStore.isProtectedBuiltIn(id: "swiftdata-persistence") && !SkillsStore.isProtectedBuiltIn(id: "ds-mode"), "iPad Layout and iPhone Duo & Adaptive Layout are the protected built-in skills")
     do {
         try skillsStore.delete(id: "ipad-layout")
         check(false, "deleting the protected iPad Layout built-in should fail")
     } catch {
         check(error.localizedDescription.contains("protected built-in") && SettingsDatabase.skillExists(id: "ipad-layout"), "protected iPad Layout cannot be deleted and its row stays in SQLite")
     }
+    do {
+        try skillsStore.delete(id: "iphone-duo-adaptive-layout")
+        check(false, "deleting the protected iPhone Duo & Adaptive Layout built-in should fail")
+    } catch {
+        check(error.localizedDescription.contains("protected built-in") && SettingsDatabase.skillExists(id: "iphone-duo-adaptive-layout"), "protected iPhone Duo & Adaptive Layout cannot be deleted and its row stays in SQLite")
+    }
     // Even if its row disappears from SQLite, loading restores the protected
     // built-in (covers upgrades, fresh installs and accidental DB deletion).
     SettingsDatabase.deleteSkill(id: "ipad-layout")
+    SettingsDatabase.deleteSkill(id: "iphone-duo-adaptive-layout")
     let restoredSkills = skillsStore.load()
     check(restoredSkills.contains { $0.id == "ipad-layout" && $0.builtIn && $0.enabled && $0.instructions.contains("iPad Layout Guidelines") } && SettingsDatabase.skillExists(id: "ipad-layout"), "protected iPad Layout is recreated automatically when its row is missing")
+    check(restoredSkills.contains { $0.id == "iphone-duo-adaptive-layout" && $0.builtIn && $0.enabled && $0.instructions.contains("iPhone Duo") } && SettingsDatabase.skillExists(id: "iphone-duo-adaptive-layout"), "protected iPhone Duo & Adaptive Layout is recreated automatically when its row is missing")
     let forcedBuiltIn = try? skillsStore.save(AgentSkill(id: "ipad-layout", name: "iPad Layout", description: "Custom description", instructions: "Keep the built-in flag.", enabled: false, builtIn: false))
     check(forcedBuiltIn?.builtIn == true && skillsStore.skill(id: "ipad-layout")?.builtIn == true, "saving the protected built-in always keeps builtIn true")
     // Recreate the seeded default after the edit test.
@@ -354,7 +362,7 @@ func runTests() async {
     SettingsDatabase.resetAll()
     SettingsDatabase.set(true, forKey: SkillsStore.seededDefaultsKey)
     let upgraded = skillsStore.load()
-    check(upgraded.count == 5 && upgraded.contains { $0.id == "ipad-layout" && $0.builtIn && $0.enabled } && upgraded.contains { $0.id == "ds-mode" && $0.builtIn && $0.enabled }, "existing installation with core seed marker set receives protected iPad Layout and the DeepSeek pack")
+    check(upgraded.count == 6 && upgraded.contains { $0.id == "ipad-layout" && $0.builtIn && $0.enabled } && upgraded.contains { $0.id == "iphone-duo-adaptive-layout" && $0.builtIn && $0.enabled } && upgraded.contains { $0.id == "ds-mode" && $0.builtIn && $0.enabled }, "existing installation with core seed marker set receives protected iPad Layout, protected iPhone Duo & Adaptive Layout and the DeepSeek pack")
     check(SettingsDatabase.bool(forKey: SkillsStore.deepSeekSeededDefaultsKey), "DeepSeek pack seeding is recorded with its own marker")
     SettingsDatabase.resetAll()
     let freshInstall = skillsStore.load()
