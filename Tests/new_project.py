@@ -239,8 +239,10 @@ with tempfile.TemporaryDirectory(prefix='ios-builder-newproject-') as tmp:
     assert 'ASSETCATALOG_COMPILER_WIDGET_BACKGROUND_COLOR_NAME: WidgetBackground' in cap_spec, cap_spec
     assert '      - Shared' in cap_spec, cap_spec
     cap_entitlements = plistlib.load((cap_folder / 'CapApp' / 'CapApp.entitlements').open('rb'))
-    for entitlement_key in ['com.apple.developer.icloud-services', 'com.apple.developer.icloud-container-identifiers', 'com.apple.developer.ubiquity-kvstore-identifier', 'aps-environment', 'com.apple.developer.aps-environment', 'com.apple.security.application-groups', 'com.apple.developer.applesignin', 'com.apple.developer.healthkit', 'com.apple.developer.associated-domains']:
+    for entitlement_key in ['com.apple.developer.ubiquity-kvstore-identifier', 'aps-environment', 'com.apple.developer.aps-environment', 'com.apple.security.application-groups', 'com.apple.developer.applesignin', 'com.apple.developer.healthkit', 'com.apple.developer.associated-domains']:
         assert entitlement_key in cap_entitlements, (entitlement_key, cap_entitlements)
+    assert 'com.apple.developer.icloud-services' not in cap_entitlements and 'com.apple.developer.icloud-container-identifiers' not in cap_entitlements, 'iCloud uses key-value sync without a CloudKit container entitlement'
+    assert cap_entitlements['com.apple.developer.ubiquity-kvstore-identifier'] == '$(TeamIdentifierPrefix)$(CFBundleIdentifier)', cap_entitlements
     assert cap_entitlements['aps-environment'] == 'development' and cap_entitlements['com.apple.developer.aps-environment'] == 'development', cap_entitlements
     assert 'com.apple.developer.in-app-payments' not in cap_entitlements, 'StoreKit must not write the Apple Pay entitlement'
     assert cap_entitlements['com.apple.security.application-groups'] == ['group.com.example.CapApp'], cap_entitlements
@@ -262,8 +264,9 @@ with tempfile.TemporaryDirectory(prefix='ios-builder-newproject-') as tmp:
         assert (capability_code_dir / code_file).is_file(), f'generated capability code missing: Capabilities/{code_file}'
     manifest_source = (capability_code_dir / 'AppCapabilities.swift').read_text()
     assert 'static let enabled: [AppCapability] = [' in manifest_source and '.iCloud' in manifest_source and '.healthKit' in manifest_source and '.liveActivities' in manifest_source and '.faceID' in manifest_source, manifest_source
-    assert 'static let appGroupIdentifier: String? = "group.com.example.CapApp"' in manifest_source and 'static let iCloudContainerIdentifier: String? = "iCloud.com.example.CapApp"' in manifest_source, manifest_source
-    assert 'final class CloudSyncService' in (capability_code_dir / 'CloudSyncService.swift').read_text()
+    assert 'static let appGroupIdentifier: String? = "group.com.example.CapApp"' in manifest_source and 'static let iCloudContainerIdentifier: String? = nil' in manifest_source and 'static let usesICloudKeyValueStore: Bool = true' in manifest_source, manifest_source
+    cloud_sync_source = (capability_code_dir / 'CloudSyncService.swift').read_text()
+    assert 'final class CloudSyncService' in cloud_sync_source and 'NSUbiquitousKeyValueStore' in cloud_sync_source and 'CKContainer' not in cloud_sync_source and 'import CloudKit' not in cloud_sync_source, cloud_sync_source
     assert 'struct AppCapabilities' not in manifest_source
     assert 'iOSBuildAssistant' not in '\n'.join((capability_code_dir / name).read_text() for name in capability_code_files)
     widget_entitlements = plistlib.load((cap_folder / 'CapAppWidget.entitlements').open('rb'))
@@ -442,7 +445,7 @@ with tempfile.TemporaryDirectory(prefix='ios-builder-newproject-') as tmp:
     assert '  AdaptCapsWidget:\n    type: app-extension' in adapt_spec, adapt_spec
     assert 'CODE_SIGN_ENTITLEMENTS: AdaptCapsWidget.entitlements' in adapt_spec, adapt_spec
     adapt_ent = plistlib.load((adapt_folder / 'AdaptCaps' / 'AdaptCaps.entitlements').open('rb'))
-    assert 'com.apple.developer.icloud-services' in adapt_ent and adapt_ent.get('com.apple.security.application-groups') == ['group.com.example.AdaptCaps'], adapt_ent
+    assert adapt_ent.get('com.apple.developer.ubiquity-kvstore-identifier') == '$(TeamIdentifierPrefix)$(CFBundleIdentifier)' and 'com.apple.developer.icloud-container-identifiers' not in adapt_ent and adapt_ent.get('com.apple.security.application-groups') == ['group.com.example.AdaptCaps'], adapt_ent
     widget_ent = plistlib.load((adapt_folder / 'AdaptCapsWidget.entitlements').open('rb'))
     assert widget_ent.get('com.apple.security.application-groups') == ['group.com.example.AdaptCaps'], widget_ent
     adapt_code = adapt_folder / 'AdaptCaps' / 'Capabilities'

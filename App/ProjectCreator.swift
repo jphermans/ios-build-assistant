@@ -516,7 +516,8 @@ struct ProjectCreator {
         let titleLines = allCases.map { "        case .\($0.rawValue): return \(swiftLiteral($0.displayName))" }.joined(separator: "\n")
         let enabledLine = allCases.filter { capabilities.contains($0) }.map { ".\($0.rawValue)" }.joined(separator: ", ")
         let appGroup = capabilities.contains(.appGroups) ? swiftLiteral("group.\(request.bundleID)") : "nil"
-        let iCloudContainer = capabilities.contains(.iCloud) ? swiftLiteral("iCloud.\(request.bundleID)") : "nil"
+        let iCloudContainer = "nil"
+        let usesICloudKeyValue = capabilities.contains(.iCloud) ? "true" : "false"
         let associatedDomain = capabilities.contains(.associatedDomains)
             ? swiftLiteral(AppleCapability.associatedDomainPlaceholder(organization: request.organization))
             : "nil"
@@ -543,6 +544,7 @@ struct ProjectCreator {
             static let appBundleIdentifier = \(swiftLiteral(request.bundleID))
             static let appGroupIdentifier: String? = \(appGroup)
             static let iCloudContainerIdentifier: String? = \(iCloudContainer)
+            static let usesICloudKeyValueStore: Bool = \(usesICloudKeyValue)
             static let associatedDomain: String? = \(associatedDomain)
         }
         """
@@ -551,31 +553,45 @@ struct ProjectCreator {
 
     private func cloudSyncServiceStarter(_ request: NewProjectRequest) -> String {
         """
-        import CloudKit
         import Foundation
 
-        /// iCloud (CloudKit + key-value storage) integration for \(request.name).
+        /// iCloud Key-Value sync for \(request.name) using NSUbiquitousKeyValueStore.
+        /// This works with the ubiquity-kvstore-identifier entitlement only and
+        /// needs no CloudKit container or Developer portal container setup.
         final class CloudSyncService {
             static let shared = CloudSyncService()
-            let containerIdentifier: String
-            private let container: CKContainer
+            let store = NSUbiquitousKeyValueStore.default
 
-            init(containerIdentifier: String = "iCloud.\(request.bundleID)") {
-                self.containerIdentifier = containerIdentifier
-                self.container = CKContainer(identifier: containerIdentifier)
+            var isAvailable: Bool {
+                FileManager.default.ubiquityIdentityToken != nil
             }
 
-            func accountStatus() async throws -> CKAccountStatus {
-                try await container.accountStatus()
+            @discardableResult
+            func synchronize() -> Bool {
+                store.synchronize()
             }
 
-            func saveKeyValue(_ value: String, forKey key: String) {
-                NSUbiquitousKeyValueStore.default.set(value, forKey: key)
-                NSUbiquitousKeyValueStore.default.synchronize()
+            func save(_ value: String, forKey key: String) {
+                store.set(value, forKey: key)
+                store.synchronize()
             }
 
-            func keyValue(forKey key: String) -> String? {
-                NSUbiquitousKeyValueStore.default.string(forKey: key)
+            func save(_ data: Data, forKey key: String) {
+                store.set(data, forKey: key)
+                store.synchronize()
+            }
+
+            func string(forKey key: String) -> String? {
+                store.string(forKey: key)
+            }
+
+            func data(forKey key: String) -> Data? {
+                store.data(forKey: key)
+            }
+
+            func removeValue(forKey key: String) {
+                store.removeObject(forKey: key)
+                store.synchronize()
             }
         }
         """

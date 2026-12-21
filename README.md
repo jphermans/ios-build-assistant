@@ -67,6 +67,19 @@ That is macOS quarantine, not a corrupted app. After dragging **iOS Build Assist
 
 ---
 
+## 🆕 Version 0.53.0 — iCloud Key-Value sync works out of the box (no CloudKit container required)
+
+- **Root cause found with a small real-device probe app (`iCloudProbe`):** the generated iCloud entitlement requested `com.apple.developer.icloud-services = CloudKit` and `com.apple.developer.icloud-container-identifiers = ["iCloud.<bundleID>"]`. Xcode’s automatic signing (`xcodebuild -allowProvisioningUpdates`) creates the App ID and Team provisioning profile with an **empty** `icloud-container-identifiers` array — the command line cannot create a CloudKit container. Result: real-device archive fails with the provisioning-profile mismatch (or the 0.51.2 repair strips the container), and calling `CKContainer(identifier:)` without a provisioned container crashed the probe on device (signal 5, SIGTRAP).
+- **Key-Value store works with the Xcode-managed profile:** an entitlements file containing only `com.apple.developer.ubiquity-kvstore-identifier = $(TeamIdentifierPrefix)$(CFBundleIdentifier)` archived successfully with automatic signing on team 8E97UZ2JBF without any Developer portal setup. Inspected profile: `ubiquity-kvstore-identifier = 8E97UZ2JBF.*`, signed app entitlement resolves to `8E97UZ2JBF.io.jphsystems.iCloudProbe`.
+- **Real-device proof:** `iCloudProbe` built, exported (Development) and installed on the paired iPhone Duo (`00008160-000C492E3E68000A`). It reported `ubiquityIdentityToken=present`, `NSUbiquitousKeyValueStore.synchronize=true`, wrote `probe.value` / `probe.data`, then after uninstall + reinstall still read the previous `probe.value` and `probe.data=hello` first — iCloud key-value sync persisted across app container removal.
+- **Builder fix:** iCloud capability now generates **iCloud Key-Value Sync** by default:
+  - Entitlements only request `com.apple.developer.ubiquity-kvstore-identifier` (no CloudKit container/service keys).
+  - Generated `CloudSyncService.swift` uses `NSUbiquitousKeyValueStore.default` (save/read string or Data, `synchronize()`, `removeValue`, `isAvailable` via `ubiquityIdentityToken`) and no `CKContainer`/`import CloudKit`.
+  - Generated `AppCapabilities.swift` sets `iCloudContainerIdentifier = nil` and `usesICloudKeyValueStore = true`.
+  - AI prompts/hints tell agents to use NSUbiquitousKeyValueStore and avoid CKContainer unless a container is explicitly configured; iCloud display/subtitle/help explain the 1 MB / 1024-key Key-Value limits and that CloudKit containers must be created manually in Xcode › Signing & Capabilities or the Developer portal.
+- **Fresh generated test app:** `iCloudSyncTest` created via `--create-project … --capability iCloud` (extra signing ON) emitted only the kvstore entitlement, archived with automatic signing (`** ARCHIVE SUCCEEDED **`, no mismatch, no repair), exported and installed on the device with signed entitlement `8E97UZ2JBF.io.jphsystems.iCloudSyncTest`. (Launch was blocked because the device locked; the identical Key-Value probe already verified sync on that device.)
+- Profile tests, new-project build/archive tests, smoke, version guard 0.53.0 (89), OCR and Help updates pass.
+
 ## 🆕 Version 0.52.0 — choose extra signing (iCloud, Push, App Groups, Sign in with Apple, HealthKit, Associated Domains, Widgets, Live Activities) when creating a project
 
 - **Extra signing choice at project creation:** ticking any capability that needs real-device signing (iCloud, Push Notifications, App Groups, Sign in with Apple, HealthKit, Associated Domains, Widgets, Live Activities) shows an **Extra signing needed** panel with an **Add extra signing** switch (auto-enabled) and a Team picker read from Xcode accounts/profiles. Widgets and Live Activities qualify because they add an embedded signed WidgetKit extension; **In-App Purchase / StoreKit** needs no entitlement (App Store Connect only) and privacy permissions only add Info.plist keys, so neither is extra signing.
@@ -528,7 +541,7 @@ The demo app uses five SwiftUI files — `App/ContentView.swift`, `Models/Greeti
 ### 📖 Built-in Help & About
 
 <p align="center">
-  <img src="docs/screenshots/help.png" alt="Built-in Help page showing the Capabilities & Services topic with extra signing and real-device signing repair notes and Version 0.52.0 (88) footer" width="620">
+  <img src="docs/screenshots/help.png" alt="Built-in Help page showing the Capabilities & Services topic with extra signing and real-device signing repair notes and Version 0.53.0 (89) footer" width="620">
   <br>
   <sub>Help → iOS Build Assistant Help (⌘?) opens in the same window and covers new projects, the tool check, destinations, signing, export methods and troubleshooting.</sub>
 </p>
@@ -725,7 +738,7 @@ The built app is at `.build/Build/Products/Release/iOS Build Assistant.app`. You
 The script regenerates the project, builds an Apple Silicon (arm64) Release app (`ARCHS=arm64`, verified arm64-only with `lipo`), verifies the ad-hoc signature, stages the app with an Applications symlink and volume icon, and creates and verifies:
 
 ```text
-dist/iOS-Build-Assistant-0.52.0.dmg
+dist/iOS-Build-Assistant-0.53.0.dmg
 ```
 
 ### Build an Intel (x86_64) or universal version

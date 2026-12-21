@@ -39,7 +39,7 @@ enum AppleCapability: String, CaseIterable, Codable, Hashable, Identifiable {
 
     var displayName: String {
         switch self {
-        case .iCloud: return "iCloud (CloudKit / Key-Value)"
+        case .iCloud: return "iCloud Key-Value Sync"
         case .pushNotifications: return "Push Notifications"
         case .appGroups: return "App Groups"
         case .signInWithApple: return "Sign in with Apple"
@@ -77,7 +77,7 @@ enum AppleCapability: String, CaseIterable, Codable, Hashable, Identifiable {
 
     var subtitle: String {
         switch self {
-        case .iCloud: return "CloudKit sync and key-value storage in your iCloud container."
+        case .iCloud: return "NSUbiquitousKeyValueStore sync across the user’s devices. Uses key-value storage only, so no CloudKit container or Developer portal setup is required."
         case .pushNotifications: return "Remote notifications through Apple Push Notification service."
         case .appGroups: return "Share data and files with your widgets and extensions."
         case .signInWithApple: return "AuthenticationServices Sign in with Apple."
@@ -173,11 +173,13 @@ enum AppleCapability: String, CaseIterable, Codable, Hashable, Identifiable {
     var entitlementKeys: [String] {
         switch self {
         case .iCloud:
-            return [
-                "com.apple.developer.icloud-services",
-                "com.apple.developer.icloud-container-identifiers",
-                "com.apple.developer.ubiquity-kvstore-identifier",
-            ]
+            // Key-Value sync needs only the ubiquity key-value store
+            // entitlement. CloudKit container identifiers cannot be created by
+            // xcodebuild automatic signing (the generated profile has an empty
+            // container array), so requesting a container made real-device
+            // builds fail and CloudKit unavailable. NSUbiquitousKeyValueStore
+            // works with the Xcode-managed profile and syncs on device.
+            return ["com.apple.developer.ubiquity-kvstore-identifier"]
         case .pushNotifications:
             return ["aps-environment", "com.apple.developer.aps-environment"]
         case .appGroups:
@@ -213,7 +215,7 @@ enum AppleCapability: String, CaseIterable, Codable, Hashable, Identifiable {
     var implementationHint: String {
         switch self {
         case .iCloud:
-            return "Use CloudKit and NSUbiquitousKeyValueStore with the configured iCloud container to sync real data; handle unavailable iCloud accounts and network errors gracefully."
+            return "Use NSUbiquitousKeyValueStore (ubiquity key-value storage) to sync small settings/state across the user's devices — do not create a CKContainer or use CloudKit unless the user explicitly configures a CloudKit container in the Developer portal. Read existing values, write with synchronize(), observe NSUbiquitousKeyValueStore.didChangeExternallyNotification, check FileManager.default.ubiquityIdentityToken for availability and handle nil/unavailable iCloud accounts gracefully."
         case .pushNotifications:
             return "Register with UNUserNotificationCenter and UIApplication.shared.registerForRemoteNotifications(); request authorization at the right moment and handle denial or missing device tokens."
         case .appGroups:
@@ -282,8 +284,11 @@ enum AppleCapability: String, CaseIterable, Codable, Hashable, Identifiable {
         let selected = Set(expanded)
         var result: [String: Any] = [:]
         if selected.contains(.iCloud) {
-            result["com.apple.developer.icloud-services"] = ["CloudKit"]
-            result["com.apple.developer.icloud-container-identifiers"] = ["iCloud.\(bundleID)"]
+            // Key-Value only: no com.apple.developer.icloud-container-identifiers
+            // here, because xcodebuild automatic signing cannot create a
+            // CloudKit container and its profile would have an empty container
+            // list (breaking archive). NSUbiquitousKeyValueStore syncs with
+            // this single entitlement on real devices.
             result["com.apple.developer.ubiquity-kvstore-identifier"] = "$(TeamIdentifierPrefix)$(CFBundleIdentifier)"
         }
         if selected.contains(.pushNotifications) {
