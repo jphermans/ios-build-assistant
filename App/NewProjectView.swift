@@ -66,6 +66,9 @@ extension Notification.Name {
     @State private var selectedPermissions: Set<AppPermission> = []
     @State private var selectedCapabilities: Set<AppleCapability> = []
     @State private var capabilitiesExpanded = true
+    @State private var extraSigningEnabled = false
+    @State private var extraSigningTeam = ""
+    @State private var xcodeTeams: [XcodeTeam] = []
     @State private var permissionsLoaded = false
     @State private var permissionPersistTask: Task<Void, Never>?
     @State private var projectDeclaredPermissionKeys: Set<String> = []
@@ -109,7 +112,23 @@ extension Notification.Name {
     }
 
     private var request: NewProjectRequest {
-        NewProjectRequest(name: name, organization: organization, minimum: minimum, version: initialVersion, devices: devices, destination: destination)
+        NewProjectRequest(name: name, organization: organization, minimum: minimum, version: initialVersion, devices: devices, destination: destination, extraSigning: effectiveExtraSigningEnabled, teamID: effectiveExtraSigningEnabled ? extraSigningTeam : "")
+    }
+
+    /// Selected capabilities that need extra Apple Developer signing
+    /// (entitlement-backed capabilities such as iCloud, Push Notifications, …).
+    private var extraSigningCapabilities: [AppleCapability] {
+        AppleCapability.expanded(selected: selectedCapabilities).filter(\.requiresExtraSigning)
+    }
+
+    private var effectiveExtraSigningEnabled: Bool {
+        extraSigningEnabled && !extraSigningCapabilities.isEmpty
+    }
+
+    /// Capabilities that would need extra signing if selected, even when the
+    /// switch is currently off (used for the Review step explanation).
+    private var extraSigningCapabilitiesForReview: [AppleCapability] {
+        AppleCapability.expanded(selected: selectedCapabilities).filter(\.requiresExtraSigning)
     }
 
     private var trimmedPrompt: String { prompt.trimmingCharacters(in: .whitespacesAndNewlines) }
@@ -452,6 +471,7 @@ extension Notification.Name {
             refreshTools()
             refreshAI()
             refreshSkills()
+            refreshSigningTeams()
             refreshSavedIcons()
             refreshDeveloperIdentity()
             if let pending = AppRouter.shared.adaptProjectURL {
@@ -464,6 +484,12 @@ extension Notification.Name {
                 createStep = .app
             }
             focusedField = .name
+        }
+        .onChange(of: extraSigningEnabled) { _, isOn in
+            errorMessage = nil
+            if !isOn {
+                selectedCapabilities = selectedCapabilities.filter { !$0.requiresExtraSigning }
+            }
         }
         .onChange(of: adaptMode) { _, adapting in
             errorMessage = nil
@@ -1368,6 +1394,10 @@ extension Notification.Name {
                 }
             }
 
+            if !adaptMode && !effectiveExtraSigningCapabilitiesForPanel.isEmpty {
+                extraSigningPanel
+            }
+
             HStack(alignment: .top, spacing: 7) {
                 Image(systemName: "checkmark.shield")
                     .appFont(.caption)
@@ -1379,6 +1409,73 @@ extension Notification.Name {
             }
         }
         .padding(.top, 8)
+    }
+
+    private var effectiveExtraSigningCapabilitiesForPanel: [AppleCapability] {
+        AppleCapability.expanded(selected: selectedCapabilities).filter(\.requiresExtraSigning)
+    }
+
+    private var extraSigningPanel: some View {
+        VStack(alignment: .leading, spacing: 7) {
+            HStack(spacing: 6) {
+                Image(systemName: "signature")
+                    .foregroundStyle(.secondary)
+                Text("Extra signing needed")
+                    .appFont(.caption, weight: .semibold)
+                    .foregroundStyle(.secondary)
+                Spacer(minLength: 4)
+                Toggle("Add extra signing", isOn: $extraSigningEnabled)
+                    .toggleStyle(.switch)
+                    .controlSize(.small)
+                    .accessibilityLabel("Add extra signing for iCloud and other device capabilities")
+            }
+            Text(extraSigningCapabilities.map(\.shortName).joined(separator: ", "))
+                .appFont(.caption2)
+                .foregroundStyle(.secondary)
+            Text("Extra signing covers iCloud, Push Notifications, App Groups, Sign in with Apple, HealthKit, Associated Domains, Widgets and Live Activities. In-App Purchase / StoreKit and privacy permissions need no extra signing.")
+                .appFont(.caption2)
+                .foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+            if extraSigningEnabled {
+                Text("These capabilities are written to the entitlements file (or add a signed WidgetKit extension) and kept for real-device builds. Choose the Apple Developer Team used for signing. Xcode's command line cannot create an iCloud container or App ID capability, so enable the capability (and iCloud container) once for the App ID in Xcode › Signing & Capabilities or the Apple Developer portal; then device builds sign with it instead of removing it.")
+                    .appFont(.caption2)
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+                if xcodeTeams.isEmpty {
+                    TextField("Team ID (optional, Xcode default if blank)", text: $extraSigningTeam)
+                        .textFieldStyle(.roundedBorder)
+                        .accessibilityLabel("Extra signing Team ID")
+                } else {
+                    Picker("Team", selection: $extraSigningTeam) {
+                        Text("Xcode default team").tag("")
+                        ForEach(xcodeTeams) { team in
+                            Text(team.menuTitle).tag(team.id)
+                        }
+                    }
+                    .accessibilityLabel("Extra signing Team")
+                }
+            } else {
+                Text("Standard signing only — iCloud, Push Notifications, App Groups, Sign in with Apple, HealthKit, Associated Domains, Widgets and Live Activities are skipped and the app builds on a device without extra signing or extensions.")
+                    .appFont(.caption2)
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+        }
+        .padding(9)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(.primary.opacity(0.04), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+    }
+
+    private func refreshSigningTeams() {
+        DispatchQueue.global(qos: .userInitiated).async {
+            let info = XcodeSigningReader.scan()
+            DispatchQueue.main.async {
+                xcodeTeams = info.teams
+                if extraSigningTeam.isEmpty, let defaultTeam = info.defaultTeamID {
+                    extraSigningTeam = defaultTeam
+                }
+            }
+        }
     }
 
     private var capabilityGridColumns: [GridItem] {
@@ -1408,7 +1505,7 @@ extension Notification.Name {
             parts.append("Adds a WidgetKit app-extension target")
         }
         if capability.requiresTeamSigning {
-            parts.append("Requires a matching Apple Developer Team when signing for a device")
+            parts.append("Requires extra signing for real-device builds (Apple Developer Team / App ID entitlement or signed extension)")
         }
         return parts.isEmpty ? "" : "\n" + parts.joined(separator: " · ")
     }
@@ -1432,6 +1529,7 @@ extension Notification.Name {
                 updated.insert(capability)
                 if capability == .liveActivities { updated.insert(.widgets) }
                 if capability == .healthKit { selectedPermissions.insert(.health) }
+                if capability.requiresExtraSigning { extraSigningEnabled = true }
             } else {
                 updated.remove(capability)
                 if capability == .widgets { updated.remove(.liveActivities) }
@@ -1570,6 +1668,11 @@ extension Notification.Name {
                 reviewRow("App", "\(previewName) · \(previewBundleID)", help: "App name and bundle ID that will be written into project.yml")
                 reviewRow("Version", "Version \(previewVersion) (build 1) · iOS \(previewMinimum)+ · \(devices.rawValue)", help: "Initial version, minimum iOS deployment target and supported device families")
                 reviewRow("Capabilities", capabilitySummary, help: "Apple capabilities, services and privacy permissions written to the entitlements file, Info.plist and extension targets: \(capabilitySummary)")
+                if effectiveExtraSigningEnabled {
+                    reviewRow("Extra signing", "On — \(extraSigningCapabilities.map(\.shortName).sorted().joined(separator: ", ")) · Team \(extraSigningTeam.isEmpty ? "Xcode default" : extraSigningTeam)", help: "Entitlement-backed capabilities are written to the App ID / provisioning profile side of signing and kept for real-device builds. Enable each capability (and an iCloud container when using iCloud) for the App ID in Xcode Signing & Capabilities or the Apple Developer portal before building for a device.")
+                } else if !extraSigningCapabilitiesForReview.isEmpty {
+                    reviewRow("Extra signing", "Off — standard signing; extra capabilities skipped: \(extraSigningCapabilitiesForReview.map(\.shortName).sorted().joined(separator: ", "))", help: "Extra signing is off, so capabilities that need an Apple Developer entitlement are skipped and the app builds on a device without them.")
+                }
                 if referenceImage != nil {
                     reviewRow("Reference", referenceImageSummaryText, help: "The attached reference image is sent to the AI as multimodal image input together with the prompt. It can be combined with the Inspect Reference App binary analysis.")
                 }
@@ -2933,6 +3036,8 @@ extension Notification.Name {
         destination = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Developer", isDirectory: true)
         selectedCapabilities = []
         capabilitiesExpanded = true
+        extraSigningEnabled = false
+        extraSigningTeam = ""
         AppleCapabilitySelectionStore.clear()
         prompt = ""
         iconDescription = ""
@@ -3226,6 +3331,8 @@ extension Notification.Name {
             useDeveloperIdentityInAbout: useDeveloperIdentityInAbout ? true : nil,
             selectedPermissions: permissionValues,
             capabilities: capabilityValues,
+            extraSigning: effectiveExtraSigningEnabled ? true : (extraSigningCapabilitiesForReview.isEmpty ? nil : false),
+            extraSigningTeam: extraSigningTeam.isEmpty ? nil : extraSigningTeam,
             referenceImageData: referenceImage?.data,
             referenceImageMediaType: referenceImage?.mediaType,
             referenceImageName: referenceImage?.originalName,
@@ -3291,8 +3398,14 @@ extension Notification.Name {
             AppPermissionSelectionStore.save(selectedPermissions)
         }
         let loadedCapabilities = normalizedCapabilities(Set((draft.capabilities ?? []).compactMap { AppleCapability(rawValue: $0) }))
-        selectedCapabilities = loadedCapabilities
-        if permissionsLoaded { AppleCapabilitySelectionStore.save(loadedCapabilities) }
+        if let flag = draft.extraSigning {
+            extraSigningEnabled = flag
+        } else {
+            extraSigningEnabled = loadedCapabilities.contains(where: \.requiresExtraSigning)
+        }
+        extraSigningTeam = draft.extraSigningTeam ?? ""
+        selectedCapabilities = extraSigningEnabled ? loadedCapabilities : loadedCapabilities.filter { !$0.requiresExtraSigning }
+        if permissionsLoaded { AppleCapabilitySelectionStore.save(selectedCapabilities) }
         if let imageData = draft.referenceImageData,
            let restored = try? ReferenceImageAttachment(storedData: imageData, mediaType: draft.referenceImageMediaType ?? "image/png", originalName: draft.referenceImageName) {
             referenceImage = restored

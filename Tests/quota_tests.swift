@@ -778,6 +778,9 @@ func runTests() async {
     check(AppleCapability.widgets.requiresWidgetExtension && AppleCapability.liveActivities.requiresWidgetExtension, "Widgets and Live Activities declare the WidgetKit extension target rule")
     check(AppleCapability.liveActivities.infoPlistKeys == ["NSSupportsLiveActivities"], "Live Activities adds NSSupportsLiveActivities to Info.plist")
     check(AppleCapability.camera.infoPlistKeys == ["NSCameraUsageDescription"] && AppleCapability.photoLibrary.infoPlistKeys == ["NSPhotoLibraryUsageDescription"] && AppleCapability.location.infoPlistKeys == ["NSLocationWhenInUseUsageDescription"] && AppleCapability.faceID.infoPlistKeys == ["NSFaceIDUsageDescription"] && AppleCapability.notifications.infoPlistKeys.isEmpty, "privacy capability metadata maps to the correct Info.plist keys")
+    let extraSigningCaps = Set(AppleCapability.serviceCases.filter(\.requiresExtraSigning).map(\.rawValue))
+    check(extraSigningCaps == Set(["iCloud", "pushNotifications", "appGroups", "signInWithApple", "healthKit", "associatedDomains", "widgets", "liveActivities"]), "extra signing covers every entitlement-backed service plus Widgets and Live Activities")
+    check(!AppleCapability.inAppPurchase.requiresExtraSigning && AppleCapability.privacyCases.allSatisfy { !$0.requiresExtraSigning }, "StoreKit / In-App Purchase and privacy permissions need no extra signing")
     let liveExpanded = AppleCapability.expanded(selected: [.liveActivities])
     check(liveExpanded.contains(.widgets) && liveExpanded.contains(.liveActivities), "selecting Live Activities implies the WidgetKit extension")
     let effectiveCaps = AppleCapability.effective(selected: [.iCloud], permissions: [.camera, .photoLibrary, .locationWhenInUse, .notifications, .faceID])
@@ -956,6 +959,23 @@ func runTests() async {
             let uploadDecoded = try ProjectDraft.decode(uploadEncoded)
             let uploadJSON = String(data: uploadEncoded, encoding: .utf8) ?? ""
             check(uploadDecoded.iconSource == .upload && uploadDecoded.iconChoice == .accepted && uploadDecoded.iconPreviewDescription == "Uploaded image: logo.png" && uploadJSON.contains("\"iconSource\"") && uploadJSON.contains("\"upload\""), "uploaded icon source persists in .iosproject draft encode/decode")
+            let signingDraft = ProjectDraft(
+                name: "SigningDraft",
+                organization: "com.example",
+                minimum: "18.0",
+                devices: .phone,
+                destinationPath: "/tmp",
+                capabilities: ["iCloud", "camera"],
+                extraSigning: true,
+                extraSigningTeam: "ABCDE12345"
+            )
+            let signingEncoded = try signingDraft.encoded()
+            let signingDecoded = try ProjectDraft.decode(signingEncoded)
+            let signingJSON = String(data: signingEncoded, encoding: .utf8) ?? ""
+            check(signingDecoded.extraSigning == true && signingDecoded.extraSigningTeam == "ABCDE12345" && signingJSON.contains("\"extraSigning\"") && signingJSON.contains("\"extraSigningTeam\""), "extra signing choice and team persist in .iosproject draft encode/decode")
+            let legacyJSON = "{\"schemaVersion\":1,\"name\":\"Old\",\"organization\":\"com.example\",\"minimum\":\"18.0\",\"version\":\"0.1.0\",\"devices\":\"iPhone\",\"destinationPath\":\"/tmp\",\"prompt\":\"\",\"iconDescription\":\"\",\"generateIcon\":false,\"capabilities\":[\"iCloud\"]}"
+            let legacyDecoded = try ProjectDraft.decode(Data(legacyJSON.utf8))
+            check(legacyDecoded.extraSigning == nil && legacyDecoded.extraSigningTeam == nil, "older drafts without extra signing fields still decode")
         } catch {
             check(false, "uploaded icon normalization failed: \(error.localizedDescription)")
         }

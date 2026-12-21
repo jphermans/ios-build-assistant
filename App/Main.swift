@@ -151,7 +151,7 @@ import SwiftUI
                 rest.removeFirst()
             }
             guard let options = parseCreateOptions(rest, allowSkills: false) else { exit(64) }
-            let request = NewProjectRequest(name: args[2], organization: args[3], minimum: args[4], version: options.version, devices: devices, destination: URL(fileURLWithPath: args[5], isDirectory: true))
+            let request = NewProjectRequest(name: args[2], organization: args[3], minimum: args[4], version: options.version, devices: devices, destination: URL(fileURLWithPath: args[5], isDirectory: true), extraSigning: options.capabilities.contains(where: \.requiresExtraSigning))
             do {
                 let created = try ProjectCreator(log: { print($0, terminator: "") }).create(request, capabilities: options.capabilities)
                 print("Created: \(created.project.path)")
@@ -186,7 +186,7 @@ import SwiftUI
                 exit(1)
             }
             guard let options = parseCreateOptions(Array(args[8...]), allowSkills: false) else { exit(64) }
-            let request = NewProjectRequest(name: args[2], organization: args[3], minimum: args[4], version: options.version, devices: devices, destination: URL(fileURLWithPath: args[5], isDirectory: true))
+            let request = NewProjectRequest(name: args[2], organization: args[3], minimum: args[4], version: options.version, devices: devices, destination: URL(fileURLWithPath: args[5], isDirectory: true), extraSigning: options.capabilities.contains(where: \.requiresExtraSigning))
             do {
                 let created = try ProjectCreator(log: { print($0, terminator: "") }).create(request, appIconPNG: iconData, capabilities: options.capabilities)
                 print("Created: \(created.project.path)")
@@ -216,7 +216,7 @@ import SwiftUI
                 exit(64)
             }
             guard let options = parseCreateOptions(Array(args[8...]), allowSkills: true) else { exit(64) }
-            let request = NewProjectRequest(name: args[2], organization: args[3], minimum: args[4], version: options.version, devices: devices, destination: URL(fileURLWithPath: args[5], isDirectory: true))
+            let request = NewProjectRequest(name: args[2], organization: args[3], minimum: args[4], version: options.version, devices: devices, destination: URL(fileURLWithPath: args[5], isDirectory: true), extraSigning: options.capabilities.contains(where: \.requiresExtraSigning))
             let idea = args[7]
             var referenceImage: ReferenceImageAttachment?
             if let imagePath = options.referenceImagePath {

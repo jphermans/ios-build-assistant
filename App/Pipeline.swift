@@ -72,6 +72,10 @@ struct BuildRequest {
     let installID: String?
     let output: URL
     var openSimulator = true
+    /// When true, archive keeps entitlement-backed capabilities (iCloud, Push,
+    /// App Groups, …) and stops with guidance if the provisioning profile does
+    /// not support them, instead of removing the entitlement automatically.
+    var extraSigning = false
 }
 
 struct BuildTools {
@@ -338,6 +342,11 @@ struct BuildTools {
                 guard archiveAttempt <= 8,
                       let key = BuildEntitlementRepair.mismatchedEntitlementKey(from: transcript),
                       !removedKeys.contains(key) else { throw error }
+                if request.extraSigning {
+                    stage("Extra signing required…")
+                    log("\nSigning repair skipped: extra signing is ON for this project, so \(key) was kept. The provisioning profile does not include this capability.\n")
+                    throw BuildError("Extra signing needed for \(key). Enable this capability for the App ID (and create its container, for example an iCloud container) in Xcode › Signing & Capabilities or the Apple Developer portal, then rebuild. Extra signing is on, so the entitlement was kept instead of removed; turn Extra signing off in the Signing step to let the builder remove unsupported entitlements automatically.")
+                }
                 removedKeys.insert(key)
                 stage("Repairing signing entitlements…")
                 log("\nSigning repair: the provisioning profile does not support the \(key) entitlement requested by the project. Removing \(key) from the project entitlements and retrying the archive…\n")

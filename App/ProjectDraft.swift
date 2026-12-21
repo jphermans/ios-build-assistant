@@ -142,6 +142,10 @@ struct ProjectDraft: Codable, Equatable {
     var useDeveloperIdentityInAbout: Bool?
     var selectedPermissions: [String]?
     var capabilities: [String]?
+    /// Extra signing choice made at project creation: include entitlement-backed
+    /// capabilities (iCloud, Push, App Groups, …) and keep them for device builds.
+    var extraSigning: Bool?
+    var extraSigningTeam: String?
     /// Normalized reference image attached in New Project (opaque PNG/JPEG,
     /// longest edge <= 1568 px), plus its media type and original file name.
     /// Stored as base64 inside the JSON `.iosproject` / autosave format.
@@ -179,6 +183,8 @@ struct ProjectDraft: Codable, Equatable {
         useDeveloperIdentityInAbout: Bool? = nil,
         selectedPermissions: [String]? = nil,
         capabilities: [String]? = nil,
+        extraSigning: Bool? = nil,
+        extraSigningTeam: String? = nil,
         referenceImageData: Data? = nil,
         referenceImageMediaType: String? = nil,
         referenceImageName: String? = nil,
@@ -213,6 +219,8 @@ struct ProjectDraft: Codable, Equatable {
         self.useDeveloperIdentityInAbout = useDeveloperIdentityInAbout
         self.selectedPermissions = selectedPermissions
         self.capabilities = capabilities
+        self.extraSigning = extraSigning
+        self.extraSigningTeam = extraSigningTeam
         self.referenceImageData = referenceImageData
         self.referenceImageMediaType = referenceImageMediaType
         self.referenceImageName = referenceImageName
@@ -249,6 +257,8 @@ struct ProjectDraft: Codable, Equatable {
         case useDeveloperIdentityInAbout
         case selectedPermissions
         case capabilities
+        case extraSigning
+        case extraSigningTeam
         case referenceImageData
         case referenceImageMediaType
         case referenceImageName
@@ -286,6 +296,8 @@ struct ProjectDraft: Codable, Equatable {
         try container.encodeIfPresent(useDeveloperIdentityInAbout, forKey: .useDeveloperIdentityInAbout)
         try container.encodeIfPresent(selectedPermissions, forKey: .selectedPermissions)
         try container.encodeIfPresent(capabilities, forKey: .capabilities)
+        try container.encodeIfPresent(extraSigning, forKey: .extraSigning)
+        try container.encodeIfPresent(extraSigningTeam, forKey: .extraSigningTeam)
         try container.encodeIfPresent(referenceImageData, forKey: .referenceImageData)
         try container.encodeIfPresent(referenceImageMediaType, forKey: .referenceImageMediaType)
         try container.encodeIfPresent(referenceImageName, forKey: .referenceImageName)
@@ -476,6 +488,8 @@ extension ProjectDraft {
         useDeveloperIdentityInAbout = try container.decodeIfPresent(Bool.self, forKey: .useDeveloperIdentityInAbout)
         selectedPermissions = try container.decodeIfPresent([String].self, forKey: .selectedPermissions)
         capabilities = try container.decodeIfPresent([String].self, forKey: .capabilities)
+        extraSigning = try container.decodeIfPresent(Bool.self, forKey: .extraSigning)
+        extraSigningTeam = try container.decodeIfPresent(String.self, forKey: .extraSigningTeam)
         referenceImageData = try container.decodeIfPresent(Data.self, forKey: .referenceImageData)
         referenceImageMediaType = try container.decodeIfPresent(String.self, forKey: .referenceImageMediaType)
         referenceImageName = try container.decodeIfPresent(String.self, forKey: .referenceImageName)

@@ -153,6 +153,17 @@ enum AppleCapability: String, CaseIterable, Codable, Hashable, Identifiable {
         category != .privacy || self == .healthKit
     }
 
+    /// True when the capability needs extra signing for real-device builds:
+    /// an Apple Developer entitlement in the App ID and provisioning profile
+    /// (iCloud, Push Notifications, App Groups, Sign in with Apple, HealthKit,
+    /// Associated Domains) or an embedded WidgetKit extension target (Widgets,
+    /// Live Activities). StoreKit / In-App Purchase needs no entitlement and
+    /// is configured in App Store Connect, so it is not extra signing; privacy
+    /// permissions only add Info.plist usage descriptions.
+    var requiresExtraSigning: Bool {
+        requiresTeamSigning && self != .inAppPurchase
+    }
+
     /// A WidgetKit extension target is generated for Widgets (and Live Activities
     /// because Live Activities are rendered by a WidgetKit extension).
     var requiresWidgetExtension: Bool {

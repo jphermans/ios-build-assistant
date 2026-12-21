@@ -107,7 +107,9 @@ struct ProjectFileLoader {
         } else {
             destination = parent
         }
-        let request = NewProjectRequest(name: name, organization: organization, minimum: minimum, version: version, devices: draft.devices, destination: destination)
+        let selectedDraftCapabilities = Set((draft.capabilities ?? []).compactMap { AppleCapability(rawValue: $0) })
+        let inferredExtraSigning = draft.extraSigning ?? !AppleCapability.expanded(selected: selectedDraftCapabilities).filter(\.requiresExtraSigning).isEmpty
+        let request = NewProjectRequest(name: name, organization: organization, minimum: minimum, version: version, devices: draft.devices, destination: destination, extraSigning: inferredExtraSigning, teamID: draft.extraSigningTeam ?? "")
         let folder = request.folder
 
         // 3a. The destination folder already contains an Xcode project.

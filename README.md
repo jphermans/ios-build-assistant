@@ -67,6 +67,14 @@ That is macOS quarantine, not a corrupted app. After dragging **iOS Build Assist
 
 ---
 
+## 🆕 Version 0.52.0 — choose extra signing (iCloud, Push, App Groups, Sign in with Apple, HealthKit, Associated Domains, Widgets, Live Activities) when creating a project
+
+- **Extra signing choice at project creation:** ticking any capability that needs real-device signing (iCloud, Push Notifications, App Groups, Sign in with Apple, HealthKit, Associated Domains, Widgets, Live Activities) shows an **Extra signing needed** panel with an **Add extra signing** switch (auto-enabled) and a Team picker read from Xcode accounts/profiles. Widgets and Live Activities qualify because they add an embedded signed WidgetKit extension; **In-App Purchase / StoreKit** needs no entitlement (App Store Connect only) and privacy permissions only add Info.plist keys, so neither is extra signing.
+- **On:** project.yml records `IOSBA_EXTRA_SIGNING: YES` (and `DEVELOPMENT_TEAM` / `CODE_SIGN_STYLE: Automatic` when a team is selected); entitlements and any widget extension are generated; Build & Install pre-checks **Extra signing — keep iCloud & other entitlements** and pre-fills the team. If the provisioning profile lacks an entitlement, the build stops with “Extra signing needed for <key>” and guidance plus an **Open in Xcode to set up capabilities…** button instead of silently removing the capability.
+- **Off:** turning Add extra signing off clears the extra-signing capabilities; project creation skips them (no extra entitlements or extension target) and writes `IOSBA_EXTRA_SIGNING: NO`, so the app builds on a device with standard signing. In the Build wizard the toggle can still be switched off per build to let the 0.51.2 deterministic entitlement repair strip an unsupported key (backed up under SigningBackups/) and finish the archive.
+- **Drafts and saved projects:** `extraSigning` and `extraSigningTeam` persist in `.iosproject` drafts/autosave; older drafts infer extra signing from their capabilities; draft materialization carries the choice into project creation and project.yml.
+- **Verified:** profile tests cover the extra-signing capability set, draft round-trip and legacy drafts; `Tests/new_project.py` verifies `IOSBA_EXTRA_SIGNING: YES` for extra-signing capability projects and full build/archive; UI verified New Project shows the Extra signing panel with Team picker when iCloud is ticked, project.yml carries `IOSBA_EXTRA_SIGNING: YES`, and Build & Install loads the toggle checked with the Open in Xcode button; a real archive harness confirmed extra signing on keeps `com.apple.developer.icloud-container-identifiers` and stops with “Extra signing needed for …” while extra signing off still repairs and archives. Build, smoke, version guard and OCR pass.
+
 ## 🆕 Version 0.51.2 — real-device signing repair for provisioning-profile entitlement mismatches
 
 - **Simulator vs real device:** Simulator archives disable signing (`CODE_SIGNING_ALLOWED=NO`), so they can succeed while a real-device archive fails with `Provisioning profile "…" doesn't match the entitlements file's value for the <key> entitlement`. The reported Journal log showed the Xcode-managed profile had an empty `com.apple.developer.icloud-container-identifiers` array while `Journal.entitlements` requested `iCloud.io.jphsystems.Journal`; Fix with AI could only edit Swift files (it made the code local-only) and could never remove the stale entitlement key.
@@ -520,7 +528,7 @@ The demo app uses five SwiftUI files — `App/ContentView.swift`, `Models/Greeti
 ### 📖 Built-in Help & About
 
 <p align="center">
-  <img src="docs/screenshots/help.png" alt="Built-in Help page showing the Capabilities & Services topic with real-device signing repair notes and Version 0.51.2 (87) footer" width="620">
+  <img src="docs/screenshots/help.png" alt="Built-in Help page showing the Capabilities & Services topic with extra signing and real-device signing repair notes and Version 0.52.0 (88) footer" width="620">
   <br>
   <sub>Help → iOS Build Assistant Help (⌘?) opens in the same window and covers new projects, the tool check, destinations, signing, export methods and troubleshooting.</sub>
 </p>
@@ -717,7 +725,7 @@ The built app is at `.build/Build/Products/Release/iOS Build Assistant.app`. You
 The script regenerates the project, builds an Apple Silicon (arm64) Release app (`ARCHS=arm64`, verified arm64-only with `lipo`), verifies the ad-hoc signature, stages the app with an Applications symlink and volume icon, and creates and verifies:
 
 ```text
-dist/iOS-Build-Assistant-0.51.2.dmg
+dist/iOS-Build-Assistant-0.52.0.dmg
 ```
 
 ### Build an Intel (x86_64) or universal version

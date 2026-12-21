@@ -8,14 +8,22 @@ struct NewProjectRequest {
     let version: String
     let devices: ProjectDeviceSupport
     let destination: URL
+    /// Chosen at project creation: include entitlement-backed capabilities
+    /// (iCloud, Push, App Groups, …) and preserve their entitlements for
+    /// real-device builds instead of falling back to standard signing.
+    let extraSigning: Bool
+    /// Optional Apple Developer Team ID saved into project.yml for device builds.
+    let teamID: String
 
-    init(name: String, organization: String, minimum: String, version: String = NewProjectRequest.defaultVersion, devices: ProjectDeviceSupport, destination: URL) {
+    init(name: String, organization: String, minimum: String, version: String = NewProjectRequest.defaultVersion, devices: ProjectDeviceSupport, destination: URL, extraSigning: Bool = false, teamID: String = "") {
         self.name = name.trimmingCharacters(in: .whitespacesAndNewlines)
         self.organization = organization.trimmingCharacters(in: .whitespacesAndNewlines)
         self.minimum = minimum.trimmingCharacters(in: .whitespacesAndNewlines)
         self.version = version.trimmingCharacters(in: .whitespacesAndNewlines)
         self.devices = devices
         self.destination = destination.standardizedFileURL
+        self.extraSigning = extraSigning
+        self.teamID = teamID.trimmingCharacters(in: .whitespacesAndNewlines)
     }
 
     var folder: URL { destination.appendingPathComponent(name, isDirectory: true) }
@@ -36,6 +44,9 @@ struct NewProjectRequest {
         }
         guard version.range(of: #"^[0-9]+\.[0-9]+(\.[0-9]+)?$"#, options: .regularExpression) != nil else {
             return "Enter an initial app version such as 0.1.0, 1.0.0 or 2.1 (MAJOR.MINOR or MAJOR.MINOR.PATCH)."
+        }
+        guard teamID.isEmpty || teamID.range(of: #"^[A-Z0-9]{10}$"#, options: .regularExpression) != nil else {
+            return "Extra signing Team ID must be exactly 10 uppercase letters or digits."
         }
         var isDirectory: ObjCBool = false
         if fileManager.fileExists(atPath: destination.path, isDirectory: &isDirectory), !isDirectory.boolValue {
@@ -103,10 +114,17 @@ struct ProjectCreator {
                 log("App icon: none selected and no bundled default app icon is available — Assets.xcassets left clean with no AppIcon set or icon build setting.\n")
             }
             let sourcePermissions = AppPermission.requiredPermissions(inSource: (generatedFiles ?? []).map(\.contents).joined(separator: "\n"))
-            let requestedCapabilities = AppleCapability.expanded(selected: Set(capabilities))
+            let expandedRequested = AppleCapability.expanded(selected: Set(capabilities))
+            let skippedExtraCapabilities = request.extraSigning ? [] : expandedRequested.filter(\.requiresExtraSigning)
+            let requestedCapabilities = expandedRequested.filter { capability in !skippedExtraCapabilities.contains(capability) }
             let capabilityPermissions = AppleCapability.requiredPermissions(for: requestedCapabilities)
             let allPermissions = AppPermission.allCases.filter { permissions.contains($0) || sourcePermissions.contains($0) || capabilityPermissions.contains($0) }
-            let effectiveCapabilities = AppleCapability.effective(selected: Set(capabilities), permissions: allPermissions)
+            let effectiveCapabilities = AppleCapability.effective(selected: Set(requestedCapabilities), permissions: allPermissions)
+            if !skippedExtraCapabilities.isEmpty {
+                log("Extra signing: off — skipped capabilities that need extra signing: \(skippedExtraCapabilities.map(\.displayName).joined(separator: ", ")).\n")
+            } else if request.extraSigning {
+                log("Extra signing: on — entitlement-backed capabilities are included and kept for real-device builds" + (request.teamID.isEmpty ? " (Xcode default team).\n" : " (Team \(request.teamID)).\n"))
+            }
             let entitlementDictionary = AppleCapability.entitlementDictionary(for: effectiveCapabilities, bundleID: request.bundleID, organization: request.organization)
             let hasEntitlements = !entitlementDictionary.isEmpty
             let hasWidgetExtension = effectiveCapabilities.contains(.widgets)
@@ -1006,6 +1024,11 @@ struct ProjectCreator {
         }
         if hasEntitlements {
             lines.append("        CODE_SIGN_ENTITLEMENTS: \(request.name)/\(appEntitlementsFile)")
+        }
+        lines.append("        IOSBA_EXTRA_SIGNING: \(request.extraSigning ? "YES" : "NO")")
+        if request.extraSigning, !request.teamID.isEmpty {
+            lines.append("        DEVELOPMENT_TEAM: \(request.teamID)")
+            lines.append("        CODE_SIGN_STYLE: Automatic")
         }
         lines += [
             "        TARGETED_DEVICE_FAMILY: \"\(request.devices.family)\"",

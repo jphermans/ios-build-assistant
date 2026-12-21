@@ -228,6 +228,7 @@ with tempfile.TemporaryDirectory(prefix='ios-builder-newproject-') as tmp:
     cap_folder = cap_root / 'CapApp'
     cap_spec = (cap_folder / 'project.yml').read_text()
     assert 'CODE_SIGN_ENTITLEMENTS: CapApp/CapApp.entitlements' in cap_spec, cap_spec
+    assert 'IOSBA_EXTRA_SIGNING: YES' in cap_spec, 'creating with extra-signing capabilities chooses extra signing'
     assert 'INFOPLIST_KEY_NSSupportsLiveActivities: YES' in cap_spec, cap_spec
     for key in ['NSHealthShareUsageDescription', 'NSHealthUpdateUsageDescription', 'NSCameraUsageDescription', 'NSPhotoLibraryUsageDescription', 'NSLocationWhenInUseUsageDescription', 'NSFaceIDUsageDescription']:
         assert f'INFOPLIST_KEY_{key}:' in cap_spec, (key, cap_spec)

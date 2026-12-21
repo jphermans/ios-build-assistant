@@ -19,6 +19,7 @@ import AppKit
     @State private var target = Destination.phone
     @State private var signing = Signing.automatic
     @State private var team = ""
+    @State private var extraSigning = false
     @State private var profile: URL?
     @State private var exportProfile: URL?
     @State private var xcodeTeams: [XcodeTeam] = []
@@ -1102,6 +1103,19 @@ import AppKit
                 }
             }
             xcodeSigningNote
+            if target != .simulator {
+                Divider().opacity(0.5)
+                Toggle("Extra signing — keep iCloud & other entitlements", isOn: $extraSigning)
+                Text(extraSigning
+                     ? "Extra signing is on: entitlement-backed capabilities (iCloud, Push Notifications, App Groups, Sign in with Apple, HealthKit, Associated Domains) stay in the entitlements. If the provisioning profile lacks one (for example an iCloud container), the build stops with guidance instead of silently removing it. Enable the capability for the App ID in Xcode › Signing & Capabilities or the Apple Developer portal once, then rebuild."
+                     : "Extra signing is off: if the provisioning profile lacks an entitlement such as an iCloud container, the builder removes the conflicting key (with a backup under SigningBackups/), retries the archive and the app builds without that capability.")
+                    .appFont(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                if extraSigning, let project {
+                    Button("Open in Xcode to set up capabilities…") { NSWorkspace.shared.open(project) }
+                        .controlSize(.small)
+                        .help("Opens this Xcode project so iCloud container / App ID capabilities can be enabled with Xcode’s Signing & Capabilities UI.")
+                }
+            }
             if signing == .manual {
                 profileRow("Archive", url: $profile)
                 profileRow("Export", url: $exportProfile)
@@ -1586,6 +1600,7 @@ import AppKit
         project = url; schemes = []; scheme = ""; loadingSchemes = true
         status = "Reading schemes…"; failure = false
         let root = url.deletingLastPathComponent()
+        loadProjectSigningSettings(root: root)
         DispatchQueue.global(qos: .userInitiated).async {
             var repairLog = ""
             let repaired = (try? ProjectCreator.repairAppIconSetup(in: root, log: { repairLog += $0 })) ?? false
@@ -1609,6 +1624,21 @@ import AppKit
                 case .failure(let error): setError(error.localizedDescription)
                 }
             }
+        }
+    }
+
+    /// Reads the extra-signing choice and team saved by New Project in project.yml.
+    private func loadProjectSigningSettings(root: URL) {
+        guard let yml = try? String(contentsOf: root.appendingPathComponent("project.yml"), encoding: .utf8) else {
+            extraSigning = false
+            return
+        }
+        extraSigning = yml.range(of: #"(?m)^\s*IOSBA_EXTRA_SIGNING:\s*YES\s*$"#, options: .regularExpression) != nil
+        if team.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+           let regex = try? NSRegularExpression(pattern: #"(?m)^\s*DEVELOPMENT_TEAM:\s*"?([A-Z0-9]{10})"?\s*$"#),
+           let match = regex.firstMatch(in: yml, range: NSRange(yml.startIndex..., in: yml)),
+           let range = Range(match.range(at: 1), in: yml) {
+            team = String(yml[range])
         }
     }
 
@@ -1641,7 +1671,9 @@ import AppKit
     private func startBuild() {
         guard canStart, let project, let output = output ?? defaultOutput else { return }
         showingWizard = false
-        let request = BuildRequest(project: project, scheme: scheme, configuration: configuration.trimmingCharacters(in: .whitespacesAndNewlines), minimum: minimum.trimmingCharacters(in: .whitespacesAndNewlines), target: target, signing: signing, team: target == .simulator ? "" : team.trimmingCharacters(in: .whitespacesAndNewlines), profile: profile, exportProfile: exportProfile, export: export, installID: allowsInstall && install ? device : nil, output: output)
+        var buildRequest = BuildRequest(project: project, scheme: scheme, configuration: configuration.trimmingCharacters(in: .whitespacesAndNewlines), minimum: minimum.trimmingCharacters(in: .whitespacesAndNewlines), target: target, signing: signing, team: target == .simulator ? "" : team.trimmingCharacters(in: .whitespacesAndNewlines), profile: profile, exportProfile: exportProfile, export: export, installID: allowsInstall && install ? device : nil, output: output)
+        buildRequest.extraSigning = target != .simulator && extraSigning
+        let request = buildRequest
         busy = true; failure = false; result = nil; log = ""; status = "Checking build tools…"
         buildErrors = []; buildFailureExcerpt = ""; buildFailureSummary = ""; fixOutput = []; fixAppliedSummary = nil; fixError = nil; fixingWithAI = false; fixActivity = nil; fixStartedAt = nil
         DispatchQueue.global(qos: .userInitiated).async {
