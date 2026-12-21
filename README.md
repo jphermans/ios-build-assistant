@@ -67,6 +67,15 @@ That is macOS quarantine, not a corrupted app. After dragging **iOS Build Assist
 
 ---
 
+## 🆕 Version 0.55.0 — built-in GitHub MCP server (Personal Access Token)
+
+- **Built-in GitHub MCP preset (read-only):** added ID `github`, name `GitHub`, endpoint `https://githubcopilot.com`, `enabled = false` (opt-in) and `builtIn = true` to `MCPStore.defaultServers`. It is seeded once on fresh installs and upgrades using the dedicated SQLite setting marker `ai.mcpServers.seededGitHub.v1`, inserted after Context7/DeepWiki without overwriting existing enabled states, custom servers or tokens, and it cannot be deleted from the MCP tab (matching Context7 and DeepWiki).
+- **PAT auth & read-only safety:** GitHub Personal Access Token saved only in the SQLite `tokens` table under account `mcp.github` (`AITokenStore` / `tokens` API; never in project files, `.iosproject` drafts or autosave), sent as `Authorization: Bearer <token>` **and `X-MCP-Readonly: true` on every MCP request** (initialize, notifications, tools/list, tools/call) to `https://githubcopilot.com`, restricting the server to read/search tools so it cannot mutate repositories, issues or PRs. Saving a token in Settings → MCP turns GitHub on automatically; Clear removes it. Masked label shows only `••••` + last 4 characters. Without a saved token the row shows an orange “GitHub Personal Access Token required” notice and **Test** explains that a PAT is required instead of connecting (also enforced in `MCPDiagnostics.test`).
+- **Settings → MCP UI:** GitHub row now has an enable toggle, masked **GitHub Personal Access Token** SecureField (eye reveal), Save/Clear buttons, a direct link to `https://github.com/settings/tokens` to create a token, Test (`initialize` + `tools/list`), and a stored-token masked status line. `@mcp:github` appears automatically in the AI builder **Mention…** menu (via `MCPStore.load()`); `/mcp:github` also works.
+- **Two-mode context retrieval (`MCPContextProvider`):** enabled GitHub MCP or explicit `@mcp:github`/`/mcp:github` triggers GitHub context. **Mode A — specific repository** (`owner/repo` or `https://github.com` in the prompt): calls `search_code` scoped to `repo:owner/repo` for implementation details and/or `get_file_contents` (README.md or path from a `github.com/.../blob/...` URL) to inspect repository structure/README. **Mode B — global public Swift/iOS search** (no repo reference): derives concise technical keywords from the app idea excluding filler words, queries public code/repositories with `language:swift` via `search_code` and/or `search_repositories`, and skips cleanly when no meaningful technical query exists. Results are clipped to 4,500 characters inside the shared 9,000-character MCP budget and injected as `### GitHub` under the existing untrusted-reference-documentation prompt section. Without a saved PAT GitHub is skipped with a short log note (`MCP: GitHub skipped — no GitHub Personal Access Token saved.`) without blocking generation; no query/results are skipped quietly. Bare `@mcp:github` never leaks into the search query.
+- **Tests (`Tests/quota_tests.swift`):** fresh seeding (`ai.mcpServers.seededGitHub.v1`), upgrade seeding preserving Context7/DeepWiki/custom servers and tokens, `mcp.github` token isolation + fingerprint/masking + settings JSON leak check, `@mcp:github`/`/mcp:github` parsing, request headers `Authorization: Bearer ...` and `X-MCP-Readonly: true` on every request, Mode A `repo:owner/repo` search_code, Mode B global `language:swift` query building, get_file_contents fallback, graceful no-token skip (0 network requests + short log note), no-query skip, Test-required message, and a mocked MCP round trip proving `### GitHub` context injection. Profile test binary includes `App/MCPServers.swift`; all checks pass.
+- **Docs:** Help → MCP topic and screenshot caption document GitHub MCP, seeding marker, PAT storage/auth, tools and skip rules; README/screenshots/banner refreshed for 0.55.0 (91).
+
 ## 🆕 Version 0.54.0 — keep the Edit with AI prompt after applying; quiet DeepWiki skip
 
 - **Keep prompt after Apply Changes checkbox (Edit with AI → Change step):** tick “Keep prompt after Apply Changes — allow the agent to run again without changing anything” to stop the prompt being cleared after a successful edit. The change request stays in the text box and **Apply Changes** remains enabled, so pressing it again lets the agent run the same request again without editing or changing anything first. When unticked (default) the prompt is cleared after applying and a new/changed request is required. The preference is saved in SQLite (`adapt.keepPromptAfterApply`) and restored on launch; Help topic “Edit with AI — adapt an existing project” documents it.
@@ -518,7 +527,7 @@ The demo app uses five SwiftUI files — `App/ContentView.swift`, `Models/Greeti
 
 <p align="center"><sub><b>AI Settings: explicit provider/model editor, cached model list with FREE/PAID badges and saved per-prompt choices.</b> Choose any provider, enter or pick a model, save its API key and press Save to add the choice to your saved list; the per-prompt picker then lets you pick exactly which provider and model each prompt uses.</sub></p>
 <p align="center">
-  <img src="docs/screenshots/mcp.png" alt="MCP Servers settings tab showing the built-in Context7 and DeepWiki servers with enable switches and Test buttons, the keyless DeepWiki description, Add server panel and how MCP is used" width="760">
+  <img src="docs/screenshots/mcp.png" alt="MCP Servers settings tab showing the built-in Context7, DeepWiki and GitHub servers with enable switches, masked token fields and Test buttons, Add server panel and how MCP is used" width="760">
 </p>
 
 <p align="center"><sub><b>MCP servers.</b> The MCP tab includes built-in Context7 (optional API key stored in the SQLite tokens table) and keyless DeepWiki (GitHub repository wiki Q&amp;A), each independently enabled or disabled, plus user-added remote Streamable HTTP servers with their own tokens. Enabled servers supply current docs to Create with AI.</sub></p>
@@ -547,7 +556,7 @@ The demo app uses five SwiftUI files — `App/ContentView.swift`, `Models/Greeti
 ### 📖 Built-in Help & About
 
 <p align="center">
-  <img src="docs/screenshots/help.png" alt="Built-in Help page showing the Capabilities & Services topic with extra signing and real-device signing repair notes and Version 0.54.0 (90) footer" width="620">
+  <img src="docs/screenshots/help.png" alt="Built-in Help page showing the Capabilities & Services topic with extra signing and real-device signing repair notes and Version 0.55.0 (91) footer" width="620">
   <br>
   <sub>Help → iOS Build Assistant Help (⌘?) opens in the same window and covers new projects, the tool check, destinations, signing, export methods and troubleshooting.</sub>
 </p>
@@ -744,7 +753,7 @@ The built app is at `.build/Build/Products/Release/iOS Build Assistant.app`. You
 The script regenerates the project, builds an Apple Silicon (arm64) Release app (`ARCHS=arm64`, verified arm64-only with `lipo`), verifies the ad-hoc signature, stages the app with an Applications symlink and volume icon, and creates and verifies:
 
 ```text
-dist/iOS-Build-Assistant-0.54.0.dmg
+dist/iOS-Build-Assistant-0.55.0.dmg
 ```
 
 ### Build an Intel (x86_64) or universal version

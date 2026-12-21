@@ -1,7 +1,8 @@
 import SwiftUI
 
-/// MCP Servers settings tab: built-in Context7 (optional API key) and
-/// DeepWiki (keyless) presets, plus user-added remote Streamable HTTP servers.
+/// MCP Servers settings tab: built-in Context7 (optional API key), DeepWiki
+/// (keyless) and GitHub (Personal Access Token required) presets, plus
+/// user-added remote Streamable HTTP servers.
 @MainActor struct MCPSettingsView: View {
     @Environment(\.appFontScale) private var appFontScale
     @State private var servers: [MCPServerConfig] = MCPStore.load()
@@ -42,7 +43,7 @@ import SwiftUI
     private var serversPanel: some View {
         panel("MCP servers", icon: "puzzlepiece.extension.fill") {
             VStack(alignment: .leading, spacing: 11) {
-                Text("MCP (Model Context Protocol) servers give the coding agent up-to-date documentation. Enabled servers are queried automatically during Create with AI when useful — Context7 resolves the framework (SwiftUI, SwiftData, Charts, MapKit…) and DeepWiki answers questions about a GitHub repository mentioned as owner/repo. Each server can be enabled or disabled independently. Tokens are stored in the protected owner-only token file, never in UserDefaults or logs.")
+                Text("MCP (Model Context Protocol) servers give the coding agent up-to-date documentation. Enabled servers are queried automatically during Create with AI when useful — Context7 resolves the framework (SwiftUI, SwiftData, Charts, MapKit…), DeepWiki answers questions about a GitHub repository mentioned as owner/repo, and GitHub (with a Personal Access Token) searches code/repositories or reads file contents from GitHub. Each server can be enabled or disabled independently. Tokens are stored in the protected owner-only SQLite tokens table, never in UserDefaults, project files, drafts or logs.")
                     .appFont(.caption)
                     .foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
@@ -137,10 +138,35 @@ import SwiftUI
                     .accessibilityLabel(showTokens.contains(server.id) ? "Hide token" : "Show token")
                     Button("Save") { saveServer(server) }
                         .controlSize(.small)
-                        .help("Store \(server.name)'s token in the protected file and save server settings")
+                        .help("Store \(server.name)'s token in the protected SQLite tokens table and save server settings")
+                    Button("Clear") { clearServerToken(server) }
+                        .controlSize(.small)
+                        .disabled((tokens[server.id] ?? "").trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && MCPStore.token(for: server) == nil)
+                        .help("Remove the stored token for \(server.name) from the protected SQLite tokens table")
                 }
             }
-            if server.isContext7 {
+            if server.isGitHub {
+                VStack(alignment: .leading, spacing: 4) {
+                    Text("GitHub MCP is GitHub's remote Streamable HTTP MCP server at https://githubcopilot.com. A GitHub Personal Access Token (PAT) is required — create a token with repository read access at github.com/settings/tokens. Saving a PAT turns GitHub on; the token is stored only in the SQLite tokens table under mcp.github and sent as Authorization: Bearer, together with X-MCP-Readonly: true so the server only exposes read/search tools. GitHub search is read-only and covers public repositories/code plus repositories your token can access — it cannot mutate repositories, issues, pull requests or files. Mention @mcp:github (or /mcp:github) with a repository as owner/repo, a github.com URL, or your app idea for a global Swift/iOS code search (language:swift).")
+                        .appFont(.caption)
+                        .foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                    Link("Create a GitHub Personal Access Token at github.com…", destination: URL(string: "https://github.com/settings/tokens")!)
+                        .appFont(.caption, weight: .semibold)
+                    if MCPStore.token(for: server) == nil {
+                        Label("GitHub Personal Access Token required — no token saved. GitHub MCP is skipped during AI runs and Test cannot connect until you enter and save a PAT above.", systemImage: "exclamationmark.triangle.fill")
+                            .appFont(.caption)
+                            .foregroundStyle(.orange)
+                            .fixedSize(horizontal: false, vertical: true)
+                    } else if let masked = MCPStore.maskedToken(for: server) {
+                        Label("Saved token: \(masked) — masked in the UI; stored only in settings.sqlite3 tokens table as mcp.github.", systemImage: "checkmark.seal.fill")
+                            .appFont(.caption)
+                            .foregroundStyle(.green)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                }
+                .padding(.leading, 2)
+            } else if server.isContext7 {
                 Text("Context7 API key is optional — create a free key at context7.com/dashboard for higher rate limits. Saving a key turns Context7 on. Without a key Context7 still works at its anonymous rate limit when enabled.")
                     .appFont(.caption)
                     .foregroundStyle(.secondary)
@@ -218,10 +244,10 @@ import SwiftUI
         panel("How MCP is used", icon: "wand.and.stars") {
             VStack(alignment: .leading, spacing: 6) {
                 bullet("When every enabled server is disabled, no MCP server is contacted.")
-                bullet("During Create with AI the app connects with MCP initialize, calls tools/list and asks the server for relevant docs. Context7 uses resolve-library-id followed by query-docs (or the older get-library-docs tool) for the framework mentioned in your prompt, defaulting to SwiftUI. DeepWiki uses ask_wiki_question (or read_wiki_contents as fallback) for a GitHub owner/repo mentioned in your prompt.")
+                bullet("During Create with AI the app connects with MCP initialize, calls tools/list and asks the server for relevant docs. Context7 uses resolve-library-id followed by query-docs (or the older get-library-docs tool) for the framework mentioned in your prompt, defaulting to SwiftUI. DeepWiki uses ask_wiki_question (or read_wiki_contents as fallback) for a GitHub owner/repo mentioned in your prompt. GitHub (with a saved Personal Access Token) sends Authorization: Bearer and X-MCP-Readonly: true on every request: with a repo reference it uses search_code scoped to repo:owner/repo and/or get_file_contents; without one it derives technical keywords and searches public Swift/iOS code with language:swift via search_code or search_repositories.")
                 bullet("Other servers are queried through the first search/docs/context/query tool that accepts a prompt; servers without such a tool are initialized and listed but not called automatically.")
-                bullet("MCP context is added to the system prompt as untrusted reference documentation. Failures are logged in Agent output and never block generation; tokens are sent only to the server they belong to.")
-                bullet("Use Test to verify a server and see its tool list. Remove custom servers with the trash button; the built-in Context7 and DeepWiki entries can each be enabled or disabled.")
+                bullet("MCP context is added to the system prompt as untrusted reference documentation within the shared 9,000-character budget. Failures are logged in Agent output and never block generation; tokens are sent only to the server they belong to. GitHub without a saved PAT is skipped with a short note; DeepWiki/GitHub without relevant context are skipped quietly.")
+                bullet("Use Test to verify a server and see its tool list. Remove custom servers with the trash button; the built-in Context7, DeepWiki and GitHub entries can each be enabled or disabled but not removed.")
             }
         }
     }
@@ -250,6 +276,7 @@ import SwiftUI
 
     private func tokenPlaceholder(_ server: MCPServerConfig) -> String {
         if server.isContext7 { return "Context7 API key (optional)" }
+        if server.isGitHub { return "GitHub Personal Access Token" }
         return "Token / API key (optional)"
     }
 
@@ -280,11 +307,24 @@ import SwiftUI
             return
         }
         if let index = servers.firstIndex(where: { $0.id == server.id }) {
-            if server.isContext7 && !token.isEmpty { servers[index].enabled = true }
+            if (server.isContext7 || server.isGitHub) && !token.isEmpty { servers[index].enabled = true }
             MCPStore.save(servers)
         }
         loadTokens()
-        statusMessage = token.isEmpty ? "\(server.name): empty token removed; server settings saved." : "\(server.name): token stored in the protected file; server saved."
+        if server.isGitHub && token.isEmpty {
+            statusMessage = "GitHub Personal Access Token required — no token saved. GitHub MCP will be skipped during AI runs until you save a PAT."
+            statusIsError = true
+            return
+        }
+        statusMessage = token.isEmpty ? "\(server.name): empty token removed; server settings saved." : "\(server.name): token stored in the protected SQLite tokens table; server saved\(server.isGitHub && !token.isEmpty ? " and enabled" : "")."
+        statusIsError = false
+    }
+
+    private func clearServerToken(_ server: MCPServerConfig) {
+        MCPStore.deleteToken(for: server)
+        tokens[server.id] = ""
+        testResults[server.id] = nil
+        statusMessage = "\(server.name): stored token cleared from the SQLite tokens table."
         statusIsError = false
     }
 
@@ -292,6 +332,11 @@ import SwiftUI
         testing.insert(server.id)
         testResults[server.id] = nil
         let token = (tokens[server.id] ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        if server.isGitHub && token.isEmpty {
+            testResults[server.id] = ("GitHub Personal Access Token is required for GitHub MCP. Create a token at github.com/settings/tokens and save it under GitHub Personal Access Token before pressing Test.", true)
+            testing.remove(server.id)
+            return
+        }
         Task {
             do {
                 let message = try await MCPDiagnostics.test(server: server, token: token.isEmpty ? nil : token)

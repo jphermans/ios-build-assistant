@@ -19,6 +19,10 @@ func check(_ condition: @autoclosure () -> Bool, _ message: String) {
     }
 }
 
+final class RequestCounter {
+    var value = 0
+}
+
 final class MockURLProtocol: URLProtocol {
     static var handler: ((URLRequest) throws -> (HTTPURLResponse, Data))?
 
@@ -39,6 +43,65 @@ final class MockURLProtocol: URLProtocol {
         }
     }
     override func stopLoading() {}
+}
+
+func mockRequestBody(_ request: URLRequest) -> Data {
+    if let body = request.httpBody { return body }
+    guard let stream = request.httpBodyStream else { return Data() }
+    stream.open()
+    defer { stream.close() }
+    var data = Data()
+    var buffer = [UInt8](repeating: 0, count: 4096)
+    while stream.hasBytesAvailable {
+        let count = stream.read(&buffer, maxLength: buffer.count)
+        if count <= 0 { break }
+        data.append(buffer, count: count)
+    }
+    return data
+}
+
+final class OutputLog: @unchecked Sendable {
+    var lines: [String] = []
+}
+
+final class MCPMockCapture: @unchecked Sendable {
+    var requests = 0
+    var authorizations: [String?] = []
+    var readonlyHeaders: [String?] = []
+    var endpoints: [String] = []
+    var toolCalls: [[String: Any]] = []
+    var tools: [[String: Any]] = []
+}
+
+func gitHubMCPMockHandler(capture: MCPMockCapture, toolCallResult: @escaping ([String: Any]) -> String) -> (URLRequest) throws -> (HTTPURLResponse, Data) {
+    return { request in
+        capture.requests += 1
+        capture.authorizations.append(request.value(forHTTPHeaderField: "Authorization"))
+        capture.readonlyHeaders.append(request.value(forHTTPHeaderField: "X-MCP-Readonly"))
+        capture.endpoints.append(request.url?.absoluteString ?? "")
+        let body = (try? JSONSerialization.jsonObject(with: mockRequestBody(request))) as? [String: Any] ?? [:]
+        let method = body["method"] as? String ?? ""
+        let id = body["id"] as? Int
+        func response(status: Int = 200, object: [String: Any]? = nil) -> (HTTPURLResponse, Data) {
+            let data = object.flatMap { try? JSONSerialization.data(withJSONObject: $0) } ?? Data()
+            return (HTTPURLResponse(url: request.url!, statusCode: status, httpVersion: nil, headerFields: ["Content-Type": "application/json"])!, data)
+        }
+        switch method {
+        case "initialize":
+            return response(object: ["jsonrpc": "2.0", "id": id ?? 0, "result": ["protocolVersion": "2025-03-26", "capabilities": [:], "serverInfo": ["name": "mock-github", "version": "1.0"]]])
+        case "notifications/initialized":
+            return response(status: 202)
+        case "tools/list":
+            return response(object: ["jsonrpc": "2.0", "id": id ?? 0, "result": ["tools": capture.tools]])
+        case "tools/call":
+            let params = body["params"] as? [String: Any] ?? [:]
+            capture.toolCalls.append(params)
+            let text = toolCallResult(params)
+            return response(object: ["jsonrpc": "2.0", "id": id ?? 0, "result": ["content": [["type": "text", "text": text]]]])
+        default:
+            return response(object: ["jsonrpc": "2.0", "id": id ?? 0, "result": [:]])
+        }
+    }
 }
 
 func mockSession() -> URLSession {
@@ -1152,6 +1215,172 @@ func runTests() async {
         check(false, "entitlement repair test setup failed: \(error.localizedDescription)")
     }
     try? fm.removeItem(at: repairRoot)
+
+    // MARK: Built-in GitHub MCP server (seeding, token isolation, mentions, context)
+    // Fresh MCP storage: GitHub preset is seeded once and disabled by default.
+    SettingsDatabase.remove(forKey: MCPStore.storageKey)
+    SettingsDatabase.remove(forKey: MCPStore.seededGitHubKey)
+    AITokenStore.delete(account: "mcp.github")
+    AITokenStore.delete(account: "mcp.context7")
+    let mcpFresh = MCPStore.load()
+    let freshGitHub = mcpFresh.first { $0.id == "github" }
+    check(mcpFresh.map(\.id) == ["context7", "deepwiki", "github"], "fresh MCP storage seeds Context7, DeepWiki and GitHub in canonical order")
+    check(freshGitHub?.name == "GitHub" && freshGitHub?.url == "https://githubcopilot.com" && freshGitHub?.enabled == false && freshGitHub?.builtIn == true, "built-in GitHub MCP preset is fixed, opt-in and uses https://githubcopilot.com")
+    check(SettingsDatabase.bool(forKey: "ai.mcpServers.seededGitHub.v1"), "fresh seeding writes the dedicated ai.mcpServers.seededGitHub.v1 marker")
+
+    // Upgrade path: an existing database with Context7 (enabled), DeepWiki and a custom server.
+    let customMCP = MCPStore.makeCustomServer(name: "My Docs", url: "https://docs.example.com/mcp")!
+    MCPStore.save([
+        MCPServerConfig(id: "context7", name: "Context7", url: MCPStore.context7URL, enabled: true, builtIn: true),
+        MCPServerConfig(id: "deepwiki", name: "DeepWiki", url: MCPStore.deepWikiURL, enabled: false, builtIn: true),
+        customMCP,
+    ])
+    SettingsDatabase.remove(forKey: MCPStore.seededGitHubKey)
+    _ = AITokenStore.save("synthetic-context7-token", account: "mcp.context7")
+    let mcpUpgraded = MCPStore.load()
+    let upgradedGitHub = mcpUpgraded.first { $0.isGitHub }
+    check(mcpUpgraded.map(\.id) == ["context7", "deepwiki", "github", customMCP.id], "GitHub MCP preset is inserted once after existing built-ins without dropping custom servers")
+    check(mcpUpgraded.first { $0.id == "context7" }?.enabled == true && mcpUpgraded.first { $0.id == "deepwiki" }?.enabled == false && upgradedGitHub?.enabled == false && upgradedGitHub?.builtIn == true, "GitHub seeding preserves existing Context7/DeepWiki enabled state and starts GitHub disabled")
+    check(AITokenStore.read(account: "mcp.context7") == "synthetic-context7-token", "GitHub MCP seeding leaves existing MCP tokens untouched")
+    check(SettingsDatabase.bool(forKey: MCPStore.seededGitHubKey), "existing installations receive the one-time GitHub MCP seeding marker")
+
+    // Token isolation and masking under mcp.github.
+    let ghServer = upgradedGitHub ?? MCPStore.gitHubDefault
+    check(ghServer.tokenAccount == "mcp.github" && ghServer.tokenAccount == MCPStore.gitHubDefault.tokenAccount, "GitHub MCP token account is mcp.github")
+    check(MCPStore.saveToken("synthetic-ghp-token-9876", for: ghServer), "GitHub PAT saves to the protected SQLite tokens table")
+    check(SettingsDatabase.token(account: "mcp.github") == "synthetic-ghp-token-9876" && AITokenStore.read(account: "mcp.github") == "synthetic-ghp-token-9876", "GitHub PAT is stored exclusively under mcp.github")
+    check(AITokenStore.read(account: "mcp.context7") == "synthetic-context7-token", "GitHub PAT does not overwrite other MCP tokens")
+    check(AITokenStore.fingerprint("synthetic-ghp-token-9876") == "9876", "MCP token fingerprint exposes only the last 4 characters")
+    let ghMasked = MCPStore.maskedToken(for: ghServer) ?? ""
+    check(ghMasked == "••••9876" && !ghMasked.contains("synthetic-ghp"), "GitHub token is masked in the UI label")
+    let ghServersJSON = (try? JSONEncoder().encode(MCPStore.load())).flatMap { String(data: $0, encoding: .utf8) } ?? ""
+    check(!ghServersJSON.contains("synthetic-ghp-token-9876"), "GitHub PAT never appears in the stored MCP server settings/draft JSON")
+
+    // Mention parsing for @mcp:github and /mcp:github.
+    let ghMention = MCPStore.mentionedServers(in: "Use @mcp:github with https://github.com/apple/sample-food-truck to add a tracker")
+    check(ghMention.servers.map(\.id) == ["github"] && ghMention.unknown.isEmpty && !ghMention.strippedPrompt.contains("@mcp:github"), "@mcp:github selects the built-in GitHub server and is stripped from the query")
+    check(MCPStore.mentionTokens(in: "Please /mcp:github search for login patterns") == ["github"], "/mcp:github is parsed like @mcp:github")
+
+    // Graceful skip when GitHub MCP is enabled but no PAT is configured.
+    MCPStore.setUseDuringGeneration(true)
+    var onlyGitHubServers = MCPStore.load()
+    for index in onlyGitHubServers.indices { onlyGitHubServers[index].enabled = onlyGitHubServers[index].id == "github" }
+    MCPStore.save(onlyGitHubServers)
+    MCPStore.deleteToken(for: ghServer)
+    let noTokenCounter = RequestCounter()
+    MockURLProtocol.handler = { _ in
+        noTokenCounter.value += 1
+        throw URLError(.badURL)
+    }
+    let noTokenLog = OutputLog()
+    let noTokenContext = await MCPContextProvider.gather(
+        prompt: "Use @mcp:github with https://github.com/apple/sample-food-truck to add a tracker",
+        requestName: "GitHubProbe",
+        onOutput: { line in noTokenLog.lines.append(line) },
+        session: mockSession()
+    )
+    MockURLProtocol.handler = nil
+    check(noTokenContext.isEmpty && noTokenCounter.value == 0, "GitHub MCP without a saved PAT is skipped cleanly with no network request or blocking")
+    check(noTokenLog.lines.contains { $0.contains("GitHub skipped") && $0.contains("Personal Access Token") }, "GitHub MCP without a saved PAT logs a short skip note")
+    do {
+        _ = try await MCPDiagnostics.test(server: ghServer, token: nil, session: mockSession())
+        check(false, "GitHub MCP Test without a PAT should report that a token is required")
+    } catch {
+        check(error.localizedDescription.contains("GitHub Personal Access Token is required"), "GitHub MCP Test explains that a GitHub Personal Access Token is required")
+    }
+
+    // Context retrieval Mode A: repo-specific search_code with Authorization + X-MCP-Readonly.
+    check(MCPStore.saveToken("synthetic-ghp-token-9876", for: ghServer), "GitHub PAT saved for the context retrieval test")
+    let modeACapture = MCPMockCapture()
+    modeACapture.tools = [[
+        "name": "search_code",
+        "description": "Search code",
+        "inputSchema": ["type": "object", "properties": ["query": ["type": "string"]], "required": ["query"]]
+    ]]
+    MockURLProtocol.handler = gitHubMCPMockHandler(capture: modeACapture) { _ in
+        "GitHub code result for sample-food-truck"
+    }
+    let modeAContext = await MCPContextProvider.gather(
+        prompt: "Use @mcp:github with https://github.com/apple/sample-food-truck to add a tracker",
+        requestName: "GitHubProbe",
+        onOutput: nil,
+        session: mockSession()
+    )
+    MockURLProtocol.handler = nil
+    let modeAQuery = (modeACapture.toolCalls.first?["arguments"] as? [String: Any])?["query"] as? String ?? ""
+    check(modeAContext.contains("### GitHub") && modeAContext.contains("GitHub code result for sample-food-truck"), "GitHub MCP Mode A results are injected under a GitHub reference section")
+    check(modeACapture.requests > 0 && modeACapture.endpoints.allSatisfy { $0.hasPrefix("https://githubcopilot.com") }, "GitHub MCP requests go to https://githubcopilot.com")
+    check(modeACapture.authorizations.allSatisfy { $0 == "Bearer synthetic-ghp-token-9876" }, "GitHub MCP sends Authorization: Bearer <PAT> on every request")
+    check(modeACapture.readonlyHeaders.allSatisfy { $0 == "true" }, "GitHub MCP sends X-MCP-Readonly: true on every request")
+    check((modeACapture.toolCalls.first?["name"] as? String) == "search_code" && modeAQuery.contains("repo:apple/sample-food-truck"), "GitHub MCP Mode A calls search_code scoped with repo:owner/repo from the prompt")
+
+    // Context retrieval Mode B: global public Swift/iOS search with language:swift.
+    let modeBCapture = MCPMockCapture()
+    modeBCapture.tools = [[
+        "name": "search_code",
+        "description": "Search code",
+        "inputSchema": ["type": "object", "properties": ["query": ["type": "string"]], "required": ["query"]]
+    ]]
+    MockURLProtocol.handler = gitHubMCPMockHandler(capture: modeBCapture) { _ in
+        "Global swift search result for water intake"
+    }
+    let modeBContext = await MCPContextProvider.gather(
+        prompt: "Use @mcp:github to build a beautiful modern app that tracks water intake with daily goals and charts",
+        requestName: "GitHubProbe",
+        onOutput: nil,
+        session: mockSession()
+    )
+    MockURLProtocol.handler = nil
+    let modeBQuery = (modeBCapture.toolCalls.first?["arguments"] as? [String: Any])?["query"] as? String ?? ""
+    check(modeBContext.contains("### GitHub") && modeBContext.contains("Global swift search result for water intake"), "GitHub MCP Mode B results are injected under a GitHub reference section")
+    check(modeBQuery.contains("language:swift") && !modeBQuery.contains("repo:") && modeBQuery.contains("water") && !modeBQuery.contains("beautiful") && !modeBQuery.contains("modern"), "GitHub MCP Mode B builds a global language:swift query from concise technical keywords without filler words")
+    check(modeBCapture.readonlyHeaders.allSatisfy { $0 == "true" } && modeBCapture.authorizations.allSatisfy { $0 == "Bearer synthetic-ghp-token-9876" }, "GitHub MCP Mode B also sends Authorization and X-MCP-Readonly: true on every request")
+
+    // Mode A get_file_contents fallback when search_code is not offered.
+    let fileCapture = MCPMockCapture()
+    fileCapture.tools = [[
+        "name": "get_file_contents",
+        "description": "Get file contents",
+        "inputSchema": ["type": "object", "properties": ["owner": ["type": "string"], "repo": ["type": "string"], "path": ["type": "string"]], "required": ["owner", "repo", "path"]]
+    ]]
+    MockURLProtocol.handler = gitHubMCPMockHandler(capture: fileCapture) { _ in
+        "README content from sample-food-truck"
+    }
+    let fileContext = await MCPContextProvider.gather(
+        prompt: "Use @mcp:github with https://github.com/apple/sample-food-truck and add login",
+        requestName: "GitHubProbe",
+        onOutput: nil,
+        session: mockSession()
+    )
+    MockURLProtocol.handler = nil
+    let fileArgs = (fileCapture.toolCalls.first?["arguments"] as? [String: Any]) ?? [:]
+    check(fileContext.contains("README content from sample-food-truck"), "GitHub MCP falls back to get_file_contents for repository README context")
+    check((fileCapture.toolCalls.first?["name"] as? String) == "get_file_contents" && (fileArgs["owner"] as? String) == "apple" && (fileArgs["repo"] as? String) == "sample-food-truck" && (fileArgs["path"] as? String) == "README.md", "GitHub MCP get_file_contents receives owner, repo and README.md path")
+    check(fileCapture.readonlyHeaders.allSatisfy { $0 == "true" }, "GitHub MCP get_file_contents requests also send X-MCP-Readonly: true")
+
+    // Skip cleanly when no meaningful technical query can be formed (only filler words).
+    let fillerCounter = RequestCounter()
+    MockURLProtocol.handler = { _ in
+        fillerCounter.value += 1
+        throw URLError(.badURL)
+    }
+    let fillerContext = await MCPContextProvider.gather(prompt: "@mcp:github make a beautiful modern app", requestName: "GitHubProbe", onOutput: nil, session: mockSession())
+    MockURLProtocol.handler = nil
+    check(fillerContext.isEmpty && fillerCounter.value == 0, "GitHub MCP skips global search cleanly when the prompt has no meaningful technical keywords")
+
+    // Bare mention has no repository or query context.
+    let emptyCounter = RequestCounter()
+    MockURLProtocol.handler = { _ in
+        emptyCounter.value += 1
+        throw URLError(.badURL)
+    }
+    let bareContext = await MCPContextProvider.gather(prompt: "@mcp:github", requestName: "GitHubProbe", onOutput: nil, session: mockSession())
+    MockURLProtocol.handler = nil
+    check(bareContext.isEmpty && emptyCounter.value == 0, "GitHub MCP with no repository or search context is skipped cleanly")
+    MCPStore.deleteToken(for: ghServer)
+    AITokenStore.delete(account: "mcp.context7")
+    SettingsDatabase.remove(forKey: MCPStore.storageKey)
+    SettingsDatabase.remove(forKey: MCPStore.seededGitHubKey)
 
     // MARK: cleanup
     AIProfileStore.reset()

@@ -211,7 +211,7 @@ enum SettingsTab: String, CaseIterable, Identifiable {
         switch selectedTab {
         case .app: return "Application appearance, developer identity and preferences."
         case .ai: return "Fill in any provider and model, save the choice, and pick it for each prompt. No automatic routing."
-        case .mcp: return "Model Context Protocol servers that supply current docs to the coding agent."
+        case .mcp: return "Model Context Protocol servers (Context7, DeepWiki and read-only GitHub) that supply current docs and code context to the coding agent."
         case .skills: return "Reusable SKILL.md instructions injected into the coding agent during Create with AI."
         case .externalAgents: return "Local CLI/ACP agents and HTTP endpoints you can select per prompt alongside provider/model profiles."
         }
@@ -241,7 +241,7 @@ enum SettingsTab: String, CaseIterable, Identifiable {
         switch selectedTab {
         case .app: return "Applied immediately to every window."
         case .ai: return "Save stores this provider/model choice and key; each prompt can pick any saved choice."
-        case .mcp: return "Tokens are stored in the protected file; server switches save immediately."
+        case .mcp: return "Tokens are stored in the SQLite tokens table (mcp.context7, mcp.github, mcp.<id>); server switches save immediately."
         case .skills: return "SKILL.md files are saved immediately; toggles apply to the next generation."
         case .externalAgents: return "Profiles live in the external_agents table; tokens stay masked under agent.<id>."
         }
@@ -1261,7 +1261,7 @@ enum SettingsTab: String, CaseIterable, Identifiable {
         case .app: return "Changes apply immediately."
         case .skills: return "Skills are saved immediately and injected into Create with AI."
         case .ai: return "Save stores this provider/model choice and key; each prompt can pick any saved choice."
-        case .mcp: return "Tokens stay in a protected file."
+        case .mcp: return "Tokens stay in the SQLite tokens table."
         case .externalAgents: return "Profiles are saved in settings.sqlite3; tokens are protected and masked."
         }
     }

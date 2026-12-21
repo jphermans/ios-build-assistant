@@ -11,13 +11,15 @@ struct MCPServerConfig: Codable, Equatable, Identifiable {
 
     var isContext7: Bool { id == MCPStore.context7ID }
     var isDeepWiki: Bool { id == MCPStore.deepWikiID }
+    var isGitHub: Bool { id == MCPStore.gitHubID }
     var tokenAccount: String { "mcp.\(id)" }
 }
 
 /// MCP servers configured by the user. Only remote Streamable HTTP endpoints
-/// are needed for the built-in Context7 server and typical docs/tool servers.
-/// Non-secret settings live in the SQLite settings database as JSON Data; each
-/// server's API token lives in the protected AITokenStore under `mcp.<id>`.
+/// are needed for the built-in Context7, DeepWiki and GitHub servers and
+/// typical docs/tool servers. Non-secret settings live in the SQLite settings
+/// database as JSON Data; each server's API token lives in the protected
+/// AITokenStore under `mcp.<id>` (for example `mcp.github`).
 enum MCPStore {
     static let storageKey = "ai.mcpServers.v1"
     static let useKey = "ai.useMCPServers.v1"
@@ -25,11 +27,22 @@ enum MCPStore {
     static let context7URL = "https://mcp.context7.com/mcp"
     static let deepWikiID = "deepwiki"
     static let deepWikiURL = "https://mcp.deepwiki.com/mcp"
+    static let gitHubID = "github"
+    static let gitHubURL = "https://githubcopilot.com"
+    /// One-time seeding marker so existing installations receive the built-in
+    /// GitHub preset without touching existing Context7, DeepWiki or custom
+    /// server rows (and without touching any tokens).
+    static let seededGitHubKey = "ai.mcpServers.seededGitHub.v1"
+
+    static var gitHubDefault: MCPServerConfig {
+        MCPServerConfig(id: gitHubID, name: "GitHub", url: gitHubURL, enabled: false, builtIn: true)
+    }
 
     static var defaultServers: [MCPServerConfig] {
         [
             MCPServerConfig(id: context7ID, name: "Context7", url: context7URL, enabled: false, builtIn: true),
             MCPServerConfig(id: deepWikiID, name: "DeepWiki", url: deepWikiURL, enabled: false, builtIn: true),
+            gitHubDefault,
         ]
     }
 
@@ -43,19 +56,43 @@ enum MCPStore {
     }
 
     static func load() -> [MCPServerConfig] {
-        var servers: [MCPServerConfig]
-        if let data = SettingsDatabase.data(forKey: storageKey),
-           let decoded = try? JSONDecoder().decode([MCPServerConfig].self, from: data) {
-            servers = decoded
-        } else {
-            servers = defaultServers
-        }
-        // Keep built-ins in their canonical order even for older saved lists
-        // that predate DeepWiki; user-enabled state is preserved.
-        for (index, builtIn) in defaultServers.enumerated() where !servers.contains(where: { $0.id == builtIn.id }) {
+        seedGitHubIfNeeded()
+        var servers = storedServers()
+        // Keep Context7 and DeepWiki in their canonical order even for older
+        // saved lists that predate DeepWiki; user-enabled state is preserved.
+        // GitHub is seeded once via seededGitHubKey and is intentionally not
+        // force-reinserted here (the marker remembers it was seeded).
+        for (index, builtIn) in defaultServers.enumerated() where builtIn.id != gitHubID && !servers.contains(where: { $0.id == builtIn.id }) {
             servers.insert(builtIn, at: min(index, servers.count))
         }
         return servers
+    }
+
+    /// Raw stored list without seeding or canonical inserts.
+    private static func storedServers() -> [MCPServerConfig] {
+        if let data = SettingsDatabase.data(forKey: storageKey),
+           let decoded = try? JSONDecoder().decode([MCPServerConfig].self, from: data) {
+            return decoded
+        }
+        return defaultServers
+    }
+
+    /// Prepends the built-in GitHub MCP preset once on upgrades. Existing
+    /// server rows keep their order, enabled state and custom fields; tokens
+    /// live in the separate tokens table and are never touched here.
+    static func seedGitHubIfNeeded() {
+        guard !SettingsDatabase.bool(forKey: seededGitHubKey, default: false) else { return }
+        var servers = storedServers()
+        if !servers.contains(where: { $0.id == gitHubID }) {
+            // Insert after the last existing built-in so Context7, DeepWiki,
+            // GitHub stay together before custom servers.
+            let builtInIDs = [context7ID, deepWikiID]
+            let lastBuiltInIndex = servers.indices.filter { builtInIDs.contains(servers[$0].id) }.max()
+            let insertIndex = min((lastBuiltInIndex ?? -1) + 1, servers.count)
+            servers.insert(gitHubDefault, at: insertIndex)
+        }
+        save(servers)
+        SettingsDatabase.set(true, forKey: seededGitHubKey)
     }
 
     static func save(_ servers: [MCPServerConfig]) {
@@ -140,6 +177,14 @@ enum MCPStore {
 
     static func token(for server: MCPServerConfig) -> String? {
         AITokenStore.read(account: server.tokenAccount)
+    }
+
+    /// Masked token label showing only the last four characters, never the raw key.
+    static func maskedToken(for server: MCPServerConfig) -> String? {
+        guard let token = token(for: server)?.trimmingCharacters(in: .whitespacesAndNewlines),
+              !token.isEmpty,
+              let suffix = AITokenStore.fingerprint(token) else { return nil }
+        return "••••\(suffix)"
     }
 
     @discardableResult
@@ -286,6 +331,11 @@ final class MCPHTTPClient {
             "Accept": "application/json, text/event-stream",
         ]
         if let token { headers["Authorization"] = "Bearer \(token)" }
+        if server.isGitHub || endpoint.host?.lowercased().contains("githubcopilot.com") == true {
+            // Read-only safety: restrict GitHub MCP to read/search tools so it
+            // can never mutate repositories, issues, pull requests or files.
+            headers["X-MCP-Readonly"] = "true"
+        }
         if let sessionID { headers["Mcp-Session-Id"] = sessionID }
         return ["headers": headers]
     }
@@ -434,6 +484,12 @@ enum MCPDiagnostics {
     /// Connects to a server, initializes MCP, lists its tools and returns a
     /// human-readable status. Used by the MCP Servers settings Test button.
     static func test(server: MCPServerConfig, token: String?, session: URLSession? = nil) async throws -> String {
+        if server.isGitHub {
+            let trimmed = token?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+            guard !trimmed.isEmpty else {
+                throw MCPClientError("GitHub Personal Access Token is required for GitHub MCP. Create a token at github.com/settings/tokens, save it under GitHub Personal Access Token in Settings → MCP, then press Test.")
+            }
+        }
         let client = try MCPHTTPClient(server: server, token: token, session: session)
         let tools = try await client.connect()
         if tools.isEmpty { return "Connected — 0 tools reported." }
@@ -481,9 +537,12 @@ enum MCPContextProvider {
         // Explicit @mcp:<server-id> mentions select servers for this run (even
         // if disabled); otherwise use enabled servers when the master switch is on.
         let mentioned = MCPStore.mentionedServers(in: prompt)
-        let queryPrompt = mentioned.strippedPrompt.isEmpty ? prompt : mentioned.strippedPrompt
+        // Always use the mention-stripped prompt so a bare @mcp:github never
+        // counts as search context for GitHub/DeepWiki.
+        let queryPrompt = mentioned.strippedPrompt
+        let isMentionRun = !mentioned.servers.isEmpty || !mentioned.unknown.isEmpty
         let servers: [MCPServerConfig]
-        if !mentioned.servers.isEmpty || !mentioned.unknown.isEmpty {
+        if isMentionRun {
             let usable = mentioned.servers.filter { !$0.url.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
             for unknownID in mentioned.unknown {
                 await onOutput?("MCP: unknown server mention @mcp:\(unknownID) — skipped.")
@@ -492,27 +551,44 @@ enum MCPContextProvider {
                 if !mentioned.unknown.isEmpty { return "" }
             }
             servers = usable
-            if !servers.isEmpty {
-                await onOutput?("MCP: using mentioned server\(servers.count == 1 ? "" : "s"): \(servers.map(\.name).joined(separator: ", ")).")
-            }
         } else {
             guard MCPStore.useDuringGeneration else { return "" }
             servers = MCPStore.enabledServers()
             guard !servers.isEmpty else { return "" }
-            await onOutput?("MCP: using \(servers.count) enabled server\(servers.count == 1 ? "" : "s"): \(servers.map(\.name).joined(separator: ", ")).")
         }
         guard !servers.isEmpty else { return "" }
+        // DeepWiki needs a GitHub repo mention; GitHub MCP needs a saved PAT and
+        // either a repository reference or searchable terms. Skip unusable
+        // servers quietly (short note for a missing GitHub PAT, no noisy
+        // warning otherwise) without blocking code generation.
+        let deepWikiRepo = detectGitHubRepo(in: queryPrompt)
+        let hasGitHubToken = servers.contains { server in
+            guard server.isGitHub else { return false }
+            return !(MCPStore.token(for: server)?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ?? true)
+        }
+        if servers.contains(where: \.isGitHub) && !hasGitHubToken {
+            await onOutput?("MCP: GitHub skipped — no GitHub Personal Access Token saved.")
+        }
+        let activeServers = servers.filter { server in
+            if server.isDeepWiki && deepWikiRepo == nil { return false }
+            if server.isGitHub {
+                let trimmedToken = MCPStore.token(for: server)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+                guard !trimmedToken.isEmpty else { return false }
+                return deepWikiRepo != nil || gitHubSearchQuery(from: queryPrompt, repo: nil) != nil
+            }
+            return true
+        }
+        guard !activeServers.isEmpty else { return "" }
+        if isMentionRun {
+            await onOutput?("MCP: using mentioned server\(activeServers.count == 1 ? "" : "s"): \(activeServers.map(\.name).joined(separator: ", ")).")
+        } else {
+            await onOutput?("MCP: using \(activeServers.count) enabled server\(activeServers.count == 1 ? "" : "s"): \(activeServers.map(\.name).joined(separator: ", ")).")
+        }
         var sections: [String] = []
         var totalChars = 0
         let maxTotal = 9_000
-        // Resolve the GitHub repo once early: DeepWiki can only answer about an
-        // owner/repo (or github.com URL) mentioned in the prompt. When none is
-        // mentioned, skip it quietly instead of logging a skipped warning in
-        // the live output during generation/edit/fix runs.
-        let deepWikiRepo = detectGitHubRepo(in: queryPrompt)
-        for server in servers {
+        for server in activeServers {
             if totalChars >= maxTotal { break }
-            if server.isDeepWiki && deepWikiRepo == nil { continue }
             let token = MCPStore.token(for: server)
             do {
                 let client = try MCPHTTPClient(server: server, token: token, session: session)
@@ -528,6 +604,8 @@ enum MCPContextProvider {
                     text = try await context7Docs(client: client, tools: tools, prompt: queryPrompt, requestName: requestName, onOutput: onOutput)
                 } else if server.isDeepWiki {
                     text = try await deepWikiContext(client: client, tools: tools, prompt: queryPrompt, requestName: requestName, onOutput: onOutput)
+                } else if server.isGitHub {
+                    text = try await gitHubContext(client: client, tools: tools, prompt: queryPrompt, requestName: requestName, onOutput: onOutput)
                 } else {
                     text = try await genericContext(client: client, tools: tools, prompt: queryPrompt, serverName: server.name, onOutput: onOutput)
                 }
@@ -644,6 +722,152 @@ enum MCPContextProvider {
         }
         await onOutput?("MCP: DeepWiki reported no question or wiki tool.")
         return ""
+    }
+
+    /// GitHub's remote MCP server can search code/repositories or read file
+    /// contents. Use the tools actually returned by tools/list: search_code
+    /// (with a repo:owner/repo qualifier when known), search_repositories, or
+    /// get_file_contents when a repository is referenced.
+    private static func gitHubContext(
+        client: MCPHTTPClient,
+        tools: [MCPToolInfo],
+        prompt: String,
+        requestName: String,
+        onOutput: (@MainActor (String) -> Void)? = nil
+    ) async throws -> String {
+        let repo = detectGitHubRepo(in: prompt)
+        let query = gitHubSearchQuery(from: prompt, repo: repo)
+        guard repo != nil || query != nil else { return "" }
+        let parts = repo?.split(separator: "/").map(String.init) ?? []
+        let owner = parts.count >= 2 ? parts[0] : nil
+        let repoName = parts.count >= 2 ? parts[1] : nil
+        let lowerToolNames = tools.map { ($0, $0.name.lowercased()) }
+        let searchCode = lowerToolNames.first(where: { $0.1 == "search_code" || ($0.1.contains("search") && $0.1.contains("code")) })?.0
+        let searchRepositories = lowerToolNames.first(where: { $0.1 == "search_repositories" || ($0.1.contains("search") && $0.1.contains("repo")) })?.0
+        let getFileContents = lowerToolNames.first(where: { $0.1 == "get_file_contents" || ($0.1.contains("contents") && ($0.1.contains("file") || $0.1.contains("repo"))) })?.0
+
+        var codeQuery = query ?? ""
+        if let repo {
+            if codeQuery.isEmpty {
+                codeQuery = "repo:\(repo)"
+            } else if !codeQuery.contains("repo:\(repo)") {
+                codeQuery = "repo:\(repo) \(codeQuery)"
+            }
+        }
+        let repoQuery = repo ?? query ?? ""
+        let filePath = gitHubPath(in: prompt) ?? "README.md"
+
+        var candidates: [(tool: MCPToolInfo, query: String?, path: String?, label: String)] = []
+        if let searchCode { candidates.append((searchCode, codeQuery.isEmpty ? nil : codeQuery, nil, "code search")) }
+        if let searchRepositories { candidates.append((searchRepositories, repoQuery.isEmpty ? nil : repoQuery, nil, "repository search")) }
+        if let getFileContents, repo != nil { candidates.append((getFileContents, nil, filePath, "file contents")) }
+        guard !candidates.isEmpty else {
+            await onOutput?("MCP: GitHub reported no search_code, search_repositories or get_file_contents tool.")
+            return ""
+        }
+        for candidate in candidates {
+            let args = gitHubArguments(for: candidate.tool, owner: owner, repo: repoName, query: candidate.query ?? repoQuery, path: candidate.path)
+            do {
+                let answer = try await client.callTool(candidate.tool.name, arguments: args)
+                let cleaned = answer.trimmingCharacters(in: .whitespacesAndNewlines)
+                guard !cleaned.isEmpty else { continue }
+                await onOutput?("MCP: GitHub \(candidate.label) ready via \(candidate.tool.name)\(repo.map { " for \($0)" } ?? "") (\(min(cleaned.count, 4_500)) characters).")
+                return String(cleaned.prefix(4_500))
+            } catch {
+                await onOutput?("MCP: GitHub \(candidate.tool.name) failed — \(error.localizedDescription); trying next tool.")
+            }
+        }
+        await onOutput?("MCP: GitHub returned no usable context.")
+        return ""
+    }
+
+    private static let gitHubStopWords: Set<String> = [
+        "the", "and", "for", "with", "using", "use", "add", "app", "apps", "ios", "swiftui", "swift",
+        "build", "make", "create", "project", "screen", "view", "feature", "implement", "support",
+        "please", "keep", "existing", "change", "changes", "new", "my", "in", "on", "of", "to",
+        "this", "that", "it", "look", "at", "from", "by", "into", "about", "based", "like",
+        "simple", "small", "code", "github", "repo", "repository", "source", "files", "file",
+        "want", "need", "let", "can", "should", "be", "is", "are", "as", "if", "an", "a", "or", "mcp",
+        "there", "some", "any", "all", "each", "when", "where", "which", "who", "how", "what", "why",
+        "will", "would", "could", "also", "more", "most", "very", "just", "then", "than", "only",
+        "other", "over", "under", "after", "before", "between", "both", "but", "not", "no", "yes",
+        "via", "per", "up", "down", "out", "off", "again", "further", "once", "here", "has", "have",
+        "had", "do", "does", "did", "been", "being", "was", "were", "its", "their", "them", "they",
+        "our", "your", "you", "we", "he", "she", "his", "her", "help", "helps", "easily", "powerful",
+        "beautiful", "modern", "awesome", "clean", "easy", "nice", "great", "good", "cool", "complete",
+        "fully", "working", "functional", "design", "interface", "ui", "ux", "user", "users",
+    ]
+
+    private static func gitHubSearchQuery(from prompt: String, repo: String?) -> String? {
+        var text = prompt
+        if let regex = try? NSRegularExpression(pattern: #"(?i)https?://[^\s]+"#) {
+            text = regex.stringByReplacingMatches(in: text, range: NSRange(text.startIndex..., in: text), withTemplate: " ")
+        }
+        let words = text.lowercased().split(whereSeparator: { !($0.isLetter || $0.isNumber) }).map(String.init)
+        var seen = Set<String>()
+        var keywords: [String] = []
+        for word in words where word.count >= 3 && !gitHubStopWords.contains(word) {
+            if seen.insert(word).inserted { keywords.append(word) }
+            if keywords.count >= 8 { break }
+        }
+        let terms = keywords.joined(separator: " ")
+        if let repo, !repo.isEmpty {
+            // Mode A: scoped to the referenced repository.
+            return terms.isEmpty ? "repo:\(repo)" : "repo:\(repo) \(terms)"
+        }
+        // Mode B: global public Swift/iOS code/repository search.
+        guard !terms.isEmpty else { return nil }
+        return "\(terms) language:swift"
+    }
+
+    private static func gitHubPath(in text: String) -> String? {
+        let pattern = #"(?i)github\.com/[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+/(?:blob|raw)/[^/\s]+/([^\s?#\)\]\"']+)"#
+        guard let regex = try? NSRegularExpression(pattern: pattern),
+              let match = regex.firstMatch(in: text, range: NSRange(text.startIndex..., in: text)),
+              match.numberOfRanges >= 2,
+              let range = Range(match.range(at: 1), in: text) else { return nil }
+        let path = String(text[range])
+        return path.isEmpty ? nil : path
+    }
+
+    private static func gitHubArguments(for tool: MCPToolInfo, owner: String?, repo: String?, query: String?, path: String?) -> [String: Any] {
+        let properties = tool.properties
+        func value(for key: String) -> Any? {
+            switch key.lowercased() {
+            case "query", "q", "search", "search_query", "searchquery", "term", "text", "keywords", "prompt":
+                return query ?? owner
+            case "owner", "org", "organization", "repo_owner", "repository_owner", "username", "user":
+                return owner
+            case "repo", "repository", "repo_name", "repository_name", "reponame":
+                return repo
+            case "path", "file", "file_path", "filepath", "filename":
+                return path ?? "README.md"
+            case "minimal_output", "minimaloutput", "minimal":
+                return true
+            case "perpage", "per_page", "limit", "max_results", "maxresults":
+                return 5
+            default:
+                return nil
+            }
+        }
+        var args: [String: Any] = [:]
+        for key in properties.keys {
+            if let value = value(for: key) { args[key] = value }
+        }
+        for key in tool.requiredKeys where args[key] == nil {
+            if let value = value(for: key) {
+                args[key] = value
+            } else if let type = (properties[key] as? [String: Any])?["type"] as? String {
+                switch type {
+                case "string": args[key] = query ?? repo ?? owner ?? path ?? ""
+                case "boolean": args[key] = false
+                case "array": args[key] = [String]()
+                default: args[key] = 0
+                }
+            }
+        }
+        if args.isEmpty { args["query"] = query ?? repo ?? "" }
+        return args
     }
 
     private static func detectGitHubRepo(in text: String) -> String? {
