@@ -57,7 +57,7 @@ enum AppIconGenerator {
     static let aiHordeProviderName = "AI Horde (free fallback)"
     static let aiHordeSubmitURL = URL(string: "https://aihorde.net/api/v2/generate/async")!
     static let aiHordeAnonymousKey = "0000000000"
-    static let aiHordeClientAgent = "iOSBuildAssistant:0.49.0:https://github.com/jphermans/ios-build-assistant"
+    static let aiHordeClientAgent = "iOSBuildAssistant:0.50.0:https://github.com/jphermans/ios-build-assistant"
 
     /// Builds a prompt that follows Apple's Icon Composer / iOS 26 guidance:
     /// a bold, centered, full-bleed symbol without baked-in text, borders or
@@ -279,6 +279,15 @@ enum AppIconGenerator {
         }
         let png = try normalizeIcon(imageData)
         return GeneratedAppIcon(pngData: png, prompt: prompt, generatorURL: imageURL, provider: aiHordeProviderName)
+    }
+
+    /// Normalizes a user-uploaded icon image for iOS 26+: any input image is
+    /// center-cropped to 1024×1024, alpha is removed (transparent pixels become
+    /// white), rendered in sRGB and encoded as an opaque PNG. Does not run the
+    /// Pollinations corner cleanup used for generated images. Dark and Tinted
+    /// appearances are derived later by `writeIconSet`/`appearanceSet`.
+    static func normalizeUploadedIcon(_ data: Data) throws -> Data {
+        try normalizeIcon(data, cleanFreeServiceCorner: false)
     }
 
     /// True only for a decodable 1024×1024 PNG without an alpha channel — the

@@ -67,6 +67,14 @@ That is macOS quarantine, not a corrupted app. After dragging **iOS Build Assist
 
 ---
 
+## 🆕 Version 0.50.0 — upload your own app icon image (converted to the iOS 26+ icon spec)
+
+- **Upload Icon Image…** is now available next to the standard icon and the AI-generated icon in New Project → App and in Edit with AI → App icon. Choose a PNG, JPEG, HEIC, WebP or TIFF image; square artwork works best.
+- **Converted to Apple iOS 26+ icon specs automatically:** any input image is resized and center-cropped to 1024×1024, rendered in sRGB as an **opaque PNG** (alpha removed, transparent pixels flattened to white) and never runs the Pollinations wordmark cleanup. The result is validated as a usable Light app icon (1024×1024, no alpha) and accepted automatically; preview shows it on dark and light squircle tiles.
+- **Light, Dark and Tinted appearances:** when the icon is written (New Project create or Edit with AI Apply Changes), `AppIconGenerator.writeIconSet` produces `AppIcon-1024.png` (Light, opaque), `AppIcon-1024-dark.png` (derived subdued artwork on transparent background where the background can be cleanly keyed) and `AppIcon-1024-tinted.png` (derived grayscale luminance mask) plus `Contents.json` declaring all three iOS 26 luminosity appearances. Existing project icon replacement uses the same path and backs up old icon files.
+- **Icon library + replace flow:** uploaded icons are saved in Saved icons as “Uploaded image: <filename>” and can be reused; use **Upload another image…** to replace the uploaded icon, or **Use standard icon** / **Keep current icon** to return to the bundled default. Upload state persists in `.iosproject` drafts and autosave via `iconSource` (generator/upload); the preview panel swaps Regenerate for Upload another… for uploaded icons, and empty/unreadable images fail cleanly without changing the current icon.
+- **Tests/UI:** profile tests cover `normalizeUploadedIcon`, non-square center-crop, opaque 1024×1024 output, derived Dark/Tinted appearances, `writeIconSet` + `Contents.json`, invalid uploads and draft round-trip; UI verified with a real 600×300 upload in an isolated database; Help, README, About/Help screenshots and banner refreshed for 0.50.0 (84).
+
 ## 🆕 Version 0.49.0 — iPhone Duo & Adaptive Layout is now a protected built-in skill
 
 - **iPhone Duo & Adaptive Layout (`/iphone-duo-adaptive-layout`) is now protected** alongside iPad Layout: it can never be deleted. The Skills tab shows **Built-in · Protected** with a lock instead of the trash button, `SkillsStore.delete` rejects deletion with a clear message, and saving it always keeps `builtIn = true`.
@@ -489,7 +497,7 @@ The demo app uses five SwiftUI files — `App/ContentView.swift`, `Models/Greeti
 ### 📖 Built-in Help & About
 
 <p align="center">
-  <img src="docs/screenshots/help.png" alt="Built-in Help page showing the Agent Skills topic with eight built-in skills including protected iPad Layout and DeepSeek-only pack skills, its embedded Skills screenshot with DeepSeek only badges and the Reinstall Built-ins button, and Version 0.49.0 (83) footer" width="620">
+  <img src="docs/screenshots/help.png" alt="Built-in Help page showing the App icon generator topic with iOS 26+ icon generation, the new Upload Icon Image section, iOS 26 Light/Dark/Tinted appearance notes and Version 0.50.0 (84) footer" width="620">
   <br>
   <sub>Help → iOS Build Assistant Help (⌘?) opens in the same window and covers new projects, the tool check, destinations, signing, export methods and troubleshooting.</sub>
 </p>
@@ -686,7 +694,7 @@ The built app is at `.build/Build/Products/Release/iOS Build Assistant.app`. You
 The script regenerates the project, builds an Apple Silicon (arm64) Release app (`ARCHS=arm64`, verified arm64-only with `lipo`), verifies the ad-hoc signature, stages the app with an Applications symlink and volume icon, and creates and verifies:
 
 ```text
-dist/iOS-Build-Assistant-0.49.0.dmg
+dist/iOS-Build-Assistant-0.50.0.dmg
 ```
 
 ### Build an Intel (x86_64) or universal version

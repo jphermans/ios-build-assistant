@@ -883,6 +883,83 @@ func runTests() async {
         check(secondPass.isEmpty, "writeIconSet is idempotent when the appearance set is already current")
         try? fm.removeItem(at: appearanceDir)
     }
+    // Uploaded custom icon: any source image is normalized to the iOS 26+
+    // opaque 1024×1024 Light icon and used to derive Dark and Tinted variants.
+    if let defaultLight = try? Data(contentsOf: defaultIconURL) {
+        do {
+            let uploadedLight = try AppIconGenerator.normalizeUploadedIcon(defaultLight)
+            check(AppIconGenerator.isUsableIconPNG(uploadedLight) && uploadedLight != Data(), "uploaded icon normalizes to a 1024×1024 opaque PNG")
+            let uploadSet = try AppIconGenerator.appearanceSet(for: uploadedLight)
+            check(AppIconGenerator.isUsableAppearanceVariantPNG(uploadSet.dark) && AppIconGenerator.isUsableAppearanceVariantPNG(uploadSet.tinted), "uploaded icon derives iOS 26 Dark and Tinted appearance variants")
+            check(uploadSet.dark != uploadedLight && uploadSet.tinted != uploadedLight && uploadSet.dark != uploadSet.tinted, "uploaded icon Dark and Tinted variants are distinct from Light")
+            let uploadDir = fm.temporaryDirectory.appendingPathComponent("iosba-uploaded-icon-\(UUID().uuidString)", isDirectory: true)
+            let uploadIconSet = uploadDir.appendingPathComponent("AppIcon.appiconset", isDirectory: true)
+            let uploadWritten = (try? AppIconGenerator.writeIconSet(lightPNG: uploadedLight, to: uploadIconSet)) ?? []
+            check(uploadWritten.contains(AppIconGenerator.darkIconFileName) && uploadWritten.contains(AppIconGenerator.tintedIconFileName) && uploadWritten.contains("Contents.json"), "uploaded icon writes iOS 26 Light, Dark, Tinted PNGs and Contents.json")
+            let writtenLight = try? Data(contentsOf: uploadIconSet.appendingPathComponent(AppIconGenerator.iconFileName))
+            let writtenDark = try? Data(contentsOf: uploadIconSet.appendingPathComponent(AppIconGenerator.darkIconFileName))
+            let writtenTinted = try? Data(contentsOf: uploadIconSet.appendingPathComponent(AppIconGenerator.tintedIconFileName))
+            check(writtenLight == uploadSet.light && writtenDark == uploadSet.dark && writtenTinted == uploadSet.tinted, "uploaded icon files match the derived iOS 26 appearance set")
+            let uploadContents = (try? String(contentsOf: uploadIconSet.appendingPathComponent("Contents.json"), encoding: .utf8)) ?? ""
+            check(uploadContents.contains("\"appearance\" : \"luminosity\"") && uploadContents.contains("\"value\" : \"dark\"") && uploadContents.contains("\"value\" : \"tinted\""), "uploaded icon Contents.json declares Dark and Tinted appearances")
+            try? fm.removeItem(at: uploadDir)
+            do {
+                _ = try AppIconGenerator.normalizeUploadedIcon(Data())
+                check(false, "empty uploaded icon data is rejected")
+            } catch {
+                check(true, "empty uploaded icon data is rejected")
+            }
+            do {
+                _ = try AppIconGenerator.normalizeUploadedIcon(Data("not an image".utf8))
+                check(false, "unreadable uploaded icon data is rejected")
+            } catch {
+                check(true, "unreadable uploaded icon data is rejected")
+            }
+            // Non-square transparent PNG is center-cropped and flattened to an opaque 1024×1024 icon.
+            let cs = CGColorSpace(name: CGColorSpace.sRGB) ?? CGColorSpaceCreateDeviceRGB()
+            if let cg = CGContext(data: nil, width: 640, height: 320, bitsPerComponent: 8, bytesPerRow: 0, space: cs, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) {
+                cg.setFillColor(CGColor(colorSpace: cs, components: [1, 0.45, 0.1, 1]) ?? CGColor(gray: 1, alpha: 1))
+                cg.fill(CGRect(x: 0, y: 0, width: 640, height: 320))
+                if let img = cg.makeImage() {
+                    let rawMutable = NSMutableData()
+                    if let dst = CGImageDestinationCreateWithData(rawMutable, "public.png" as CFString, 1, nil) {
+                        CGImageDestinationAddImage(dst, img, nil)
+                        CGImageDestinationFinalize(dst)
+                        let nonSquareNormalized = try AppIconGenerator.normalizeUploadedIcon(rawMutable as Data)
+                        let ns = CGImageSourceCreateWithData(nonSquareNormalized as CFData, nil)
+                        let outImage = ns.flatMap { CGImageSourceCreateImageAtIndex($0, 0, nil) }
+                        let isOpaque = outImage.map { info -> Bool in
+                            switch info.alphaInfo {
+                            case .none, .noneSkipLast, .noneSkipFirst: return true
+                            default: return false
+                            }
+                        } ?? false
+                        check(AppIconGenerator.isUsableIconPNG(nonSquareNormalized) && outImage?.width == 1024 && outImage?.height == 1024 && isOpaque, "non-square uploaded image is center-cropped to an opaque 1024×1024 icon")
+                    }
+                }
+            }
+            let uploadDraft = ProjectDraft(
+                name: "UploadDraft",
+                organization: "com.example",
+                minimum: "18.0",
+                devices: .phone,
+                destinationPath: "/tmp",
+                generateIcon: true,
+                iconPreviewPNG: uploadedLight,
+                iconPreviewAppName: "UploadDraft",
+                iconPreviewDescription: "Uploaded image: logo.png",
+                iconPreviewVariation: 0,
+                iconChoice: .accepted,
+                iconSource: .upload
+            )
+            let uploadEncoded = try uploadDraft.encoded()
+            let uploadDecoded = try ProjectDraft.decode(uploadEncoded)
+            let uploadJSON = String(data: uploadEncoded, encoding: .utf8) ?? ""
+            check(uploadDecoded.iconSource == .upload && uploadDecoded.iconChoice == .accepted && uploadDecoded.iconPreviewDescription == "Uploaded image: logo.png" && uploadJSON.contains("\"iconSource\"") && uploadJSON.contains("\"upload\""), "uploaded icon source persists in .iosproject draft encode/decode")
+        } catch {
+            check(false, "uploaded icon normalization failed: \(error.localizedDescription)")
+        }
+    }
 
     // Reference image attachment (Vision-to-SwiftUI): normalization, resizing,
     // draft round-trip and multimodal request payloads for all API formats.

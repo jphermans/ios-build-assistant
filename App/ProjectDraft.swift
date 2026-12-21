@@ -52,6 +52,13 @@ struct ProjectDraft: Codable, Equatable {
         case keepCurrent
     }
 
+    /// Where the custom icon preview came from: the free AI image generator or
+    /// an image uploaded by the user. Uploaded images are auto-accepted.
+    enum IconSource: String, Codable {
+        case generator
+        case upload
+    }
+
     struct SkillSnapshot: Codable, Equatable {
         var id: String
         var name: String
@@ -122,6 +129,7 @@ struct ProjectDraft: Codable, Equatable {
     var iconPreviewDescription: String?
     var iconPreviewVariation: Int?
     var iconChoice: IconChoice?
+    var iconSource: IconSource?
     var usedSkills: [SkillSnapshot]?
     var usedMCPServers: [MCPServerSnapshot]?
     var useMCPServers: Bool?
@@ -158,6 +166,7 @@ struct ProjectDraft: Codable, Equatable {
         iconPreviewDescription: String? = nil,
         iconPreviewVariation: Int? = nil,
         iconChoice: IconChoice? = nil,
+        iconSource: IconSource? = nil,
         usedSkills: [SkillSnapshot]? = nil,
         usedMCPServers: [MCPServerSnapshot]? = nil,
         useMCPServers: Bool? = nil,
@@ -191,6 +200,7 @@ struct ProjectDraft: Codable, Equatable {
         self.iconPreviewDescription = iconPreviewDescription
         self.iconPreviewVariation = iconPreviewVariation
         self.iconChoice = iconChoice
+        self.iconSource = iconSource
         self.usedSkills = usedSkills
         self.usedMCPServers = usedMCPServers
         self.useMCPServers = useMCPServers
@@ -226,6 +236,7 @@ struct ProjectDraft: Codable, Equatable {
         case iconPreviewDescription
         case iconPreviewVariation
         case iconChoice
+        case iconSource
         case usedSkills
         case usedMCPServers
         case useMCPServers
@@ -262,6 +273,7 @@ struct ProjectDraft: Codable, Equatable {
         try container.encodeIfPresent(iconPreviewDescription, forKey: .iconPreviewDescription)
         try container.encodeIfPresent(iconPreviewVariation, forKey: .iconPreviewVariation)
         try container.encodeIfPresent(iconChoice?.rawValue, forKey: .iconChoice)
+        try container.encodeIfPresent(iconSource?.rawValue, forKey: .iconSource)
         try container.encodeIfPresent(usedSkills, forKey: .usedSkills)
         try container.encodeIfPresent(usedMCPServers, forKey: .usedMCPServers)
         try container.encodeIfPresent(useMCPServers, forKey: .useMCPServers)
@@ -443,6 +455,14 @@ extension ProjectDraft {
             iconChoice = decodedChoice
         } else {
             iconChoice = nil
+        }
+        if let rawSource = try container.decodeIfPresent(String.self, forKey: .iconSource) {
+            guard let decodedSource = IconSource(rawValue: rawSource) else {
+                throw ProjectDraftError.invalidField("iconSource", rawSource)
+            }
+            iconSource = decodedSource
+        } else {
+            iconSource = nil
         }
         usedSkills = try container.decodeIfPresent([SkillSnapshot].self, forKey: .usedSkills)
         usedMCPServers = try container.decodeIfPresent([MCPServerSnapshot].self, forKey: .usedMCPServers)

@@ -48,6 +48,8 @@ extension Notification.Name {
     @State private var iconPreviewDescription = ""
     @State private var iconPreviewVariation = 0
     @State private var iconChoice: IconChoice = .pending
+    @State private var iconSource: ProjectDraft.IconSource = .generator
+    @State private var iconUploading = false
     @State private var iconPreviewInvalidated = false
     @State private var iconGenerating = false
     @State private var iconPreviewError: String?
@@ -238,7 +240,8 @@ extension Notification.Name {
     }
     private var iconIssue: String? {
         guard generateIcon else { return nil }
-        if trimmedIconDescription.count < 3 { return "Describe the app icon or turn off the free icon generator." }
+        if iconUploading { return "Converting the uploaded icon image — wait for it to finish." }
+        if iconSource != .upload && trimmedIconDescription.count < 3 { return "Describe the app icon or turn off the free icon generator." }
         if iconGenerating { return "Generating the icon preview — choose Use icon, Regenerate or Keep current when it finishes." }
         guard iconPreviewImage != nil, iconPreviewPNG != nil else {
             if iconPreviewInvalidated {
@@ -668,28 +671,63 @@ extension Notification.Name {
                     .toggleStyle(.switch)
                     .controlSize(.small)
                     .help("Use the free, keyless Pollinations image generator to create an iOS 26+ app icon from your description")
-                if generateIcon {
-                    fieldLabel("App icon description")
-                    TextField("e.g. a warm orange calculator with a white percent sign, minimal, no text", text: $iconDescription, axis: .vertical)
-                        .textFieldStyle(.roundedBorder)
-                        .lineLimit(3...5)
-                        .frame(minHeight: 60)
-                        .accessibilityLabel("App icon description")
-                        .focused($focusedField, equals: .iconDescription)
-                        .help("Describe the app icon — a bold centered symbol, colours and mood, no text. The free generator turns this into a 1024×1024 icon; you can preview and approve it before anything is saved.")
-                    Text("Free image generator (Pollinations.ai, no account). Produces a 1024×1024 opaque PNG. Preview first; nothing is saved until you choose Use icon. Without a custom icon the bundled default app icon is used.")
+                if generateIcon && iconSource == .upload {
+                    Label("Using an uploaded app icon", systemImage: "photo.badge.plus")
+                        .appFont(.callout, weight: .semibold)
+                    Text("\(iconPreviewDescription.isEmpty ? "Uploaded image" : iconPreviewDescription) — automatically converted to a 1024×1024 opaque sRGB PNG (center-cropped, alpha removed with transparent pixels flattened to white) and accepted. iOS 26 Light (AppIcon-1024.png), Dark (AppIcon-1024-dark.png, derived) and Tinted (AppIcon-1024-tinted.png, grayscale mask) appearance variants plus Contents.json are written when the project is created.")
                         .appFont(.caption)
                         .foregroundStyle(.secondary)
                         .fixedSize(horizontal: false, vertical: true)
                     HStack(spacing: 8) {
-                        Button { generateIconPreview() } label: {
-                            Label(iconGenerating ? "Generating preview…" : (iconPreviewImage == nil ? "Preview icon" : "Generate another preview"), systemImage: iconPreviewImage == nil ? "eye" : "arrow.triangle.2.circlepath")
+                        Button { uploadIconImage() } label: {
+                            Label(iconUploading ? "Converting image…" : "Upload another image…", systemImage: "photo.badge.plus")
                         }
                         .controlSize(.small)
-                        .disabled(busy || iconGenerating || trimmedIconDescription.count < 3)
-                        .help("Generate an icon preview without saving it. Review it on light and dark backgrounds, then choose Use icon, Regenerate or Keep current.")
-                        if iconGenerating { ProgressView().controlSize(.small) }
+                        .disabled(busy || iconGenerating || iconUploading)
+                        .help("Replace the uploaded icon with another PNG, JPEG, HEIC, WebP or TIFF image — it is converted to the iOS 26+ icon specification automatically")
+                        if iconUploading { ProgressView().controlSize(.mini) }
+                        Button("Use standard icon") { generateIcon = false }
+                            .controlSize(.small)
+                            .disabled(busy || iconGenerating || iconUploading)
+                            .help("Remove the uploaded icon and use the bundled standard app icon instead")
                     }
+                } else {
+                    if generateIcon {
+                        fieldLabel("App icon description")
+                        TextField("e.g. a warm orange calculator with a white percent sign, minimal, no text", text: $iconDescription, axis: .vertical)
+                            .textFieldStyle(.roundedBorder)
+                            .lineLimit(3...5)
+                            .frame(minHeight: 60)
+                            .accessibilityLabel("App icon description")
+                            .focused($focusedField, equals: .iconDescription)
+                            .help("Describe the app icon — a bold centered symbol, colours and mood, no text. The free generator turns this into a 1024×1024 icon; you can preview and approve it before anything is saved.")
+                        Text("Free image generator (Pollinations.ai, no account). Produces a 1024×1024 opaque PNG. Preview first; nothing is saved until you choose Use icon. Without a custom icon the bundled default app icon is used.")
+                            .appFont(.caption)
+                            .foregroundStyle(.secondary)
+                            .fixedSize(horizontal: false, vertical: true)
+                        HStack(spacing: 8) {
+                            Button { generateIconPreview() } label: {
+                                Label(iconGenerating ? "Generating preview…" : (iconPreviewImage == nil ? "Preview icon" : "Generate another preview"), systemImage: iconPreviewImage == nil ? "eye" : "arrow.triangle.2.circlepath")
+                            }
+                            .controlSize(.small)
+                            .disabled(busy || iconGenerating || iconUploading || trimmedIconDescription.count < 3)
+                            .help("Generate an icon preview without saving it. Review it on light and dark backgrounds, then choose Use icon, Regenerate or Keep current.")
+                            if iconGenerating { ProgressView().controlSize(.small) }
+                        }
+                        Divider().opacity(0.6).padding(.vertical, 2)
+                    }
+                    HStack(spacing: 8) {
+                        Button { uploadIconImage() } label: {
+                            Label(iconUploading ? "Converting image…" : "Upload Icon Image…", systemImage: "photo.badge.plus")
+                        }
+                        .controlSize(.small)
+                        .disabled(busy || iconGenerating)
+                        .help("Choose a PNG, JPEG, HEIC, WebP or TIFF image for the app icon. It is center-cropped to 1024×1024, converted to an opaque sRGB PNG for iOS 26+ (transparent pixels become white), previewed on the right and accepted automatically; Dark and Tinted appearance variants are derived when the icon is written.")
+                    }
+                    Text("Or upload your own icon image (PNG, JPEG, HEIC, WebP, TIFF). It is resized and center-cropped to 1024×1024, converted to the iOS 26+ opaque sRGB spec and previewed on the right. The standard icon is used only when no custom AI or uploaded icon is selected.")
+                        .appFont(.caption)
+                        .foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
                 }
             }
         }
@@ -1524,7 +1562,7 @@ extension Notification.Name {
                     reviewRow("Reference", referenceImageSummaryText, help: "The attached reference image is sent to the AI as multimodal image input together with the prompt. It can be combined with the Inspect Reference App binary analysis.")
                 }
                 reviewRow("Location", previewFolder.path, help: previewFolder.path)
-                reviewRow("App icon", approvedIconPNG != nil ? "Custom icon accepted — Light, Dark & Tinted iOS 26 appearance variants written as AppIcon-1024*.png" : (generateIcon ? "Icon generator on — choose Use icon or Keep current on the previous step" : "Standard app icon — bundled DefaultAppIcon.png (Light, Dark & Tinted iOS 26 appearances written as AppIcon-1024*.png)"), help: "The app icon that will be written into the project, including iOS 26 Light, Dark and Tinted (color) appearance variants")
+                reviewRow("App icon", approvedIconPNG != nil ? "Custom AI or uploaded icon accepted — Light, Dark & Tinted iOS 26 appearance variants written as AppIcon-1024*.png" : (generateIcon ? "Icon generator on — choose Use icon or Keep current on the previous step" : "Standard app icon — bundled DefaultAppIcon.png (Light, Dark & Tinted iOS 26 appearances written as AppIcon-1024*.png)"), help: "The app icon that will be written into the project, including iOS 26 Light, Dark and Tinted (color) appearance variants")
                 reviewRow("AI", usingAI ? "\(aiSettings.provider.rawValue) · \(aiSettings.trimmedModel)" : "SwiftUI starter (no AI prompt)", help: "How the app code will be created")
                 if usingAI {
                     VStack(alignment: .leading, spacing: 3) {
@@ -1560,7 +1598,7 @@ extension Notification.Name {
                     }()
                     reviewRow("Change", trimmedPrompt.isEmpty ? (approvedIconPNG != nil ? "Icon-only update (no source changes)" : (hasPendingPermissionChanges || hasPendingCapabilityChanges ? "Settings update: \(settingsSummary)" : "No change selected")) : trimmedPrompt, help: trimmedPrompt.isEmpty ? "Only the app icon, capabilities and/or missing Info.plist permissions will be updated." : trimmedPrompt)
                     reviewRow("AI", trimmedPrompt.isEmpty ? (approvedIconPNG != nil ? "Not needed for an icon-only update" : (hasPendingPermissionChanges || hasPendingCapabilityChanges ? "Not needed for a settings update" : "Not needed")) : "\(aiSettings.provider.rawValue) · \(aiSettings.trimmedModel)", help: "The provider and model that will apply the change")
-                    reviewRow("New icon", approvedIconPNG != nil ? "Replace AppIcon-1024.png with the accepted preview" : "Keep the current app icon", help: "The icon that will be used after applying")
+                    reviewRow("New icon", approvedIconPNG != nil ? "Replace the app icon with iOS 26 Light, Dark and Tinted variants (AppIcon-1024*.png + Contents.json)" : "Keep the current app icon", help: "The icon that will be used after applying")
                     reviewRow("Project file", "Overwritten automatically: \(displayPath(adapted.projectFileURL))", help: "After Apply Changes this .iosproject file is overwritten automatically. The original prompt, all earlier adaptation prompts and the new settings are kept.")
                     reviewRow("Safety", "Only new or changed Swift files are written. Overwritten files and the old icon are backed up under .iosbuildassistant-backups/<timestamp>/; XcodeGen refreshes the project or the change is rolled back.", help: "Backup and rollback behaviour")
                     if let adaptSuccess {
@@ -1713,28 +1751,62 @@ extension Notification.Name {
                     .toggleStyle(.switch)
                     .controlSize(.small)
                     .help("Use the free, keyless Pollinations image generator to create a new 1024×1024 app icon for this existing project. Nothing changes until you accept the preview and press Apply Changes.")
-                if generateIcon {
-                    fieldLabel("New app icon description")
-                    TextField("e.g. a bold golden trophy on a deep purple background, minimal, no text", text: $iconDescription, axis: .vertical)
-                        .textFieldStyle(.roundedBorder)
-                        .lineLimit(3...5)
-                        .frame(minHeight: 60)
-                        .accessibilityLabel("New app icon description")
-                        .focused($focusedField, equals: .iconDescription)
-                        .help("Describe the replacement icon — symbol, colours and mood, without text. The free generator produces a 1024×1024 opaque PNG.")
-                    Text("Free image generator (Pollinations.ai, no account). Preview it on the right, choose Use icon, then press Apply Changes to replace the project's AppIcon-1024.png.")
+                if generateIcon && iconSource == .upload {
+                    Label("Using an uploaded replacement icon", systemImage: "photo.badge.plus")
+                        .appFont(.callout, weight: .semibold)
+                    Text("\(iconPreviewDescription.isEmpty ? "Uploaded image" : iconPreviewDescription) — converted to a 1024×1024 opaque sRGB PNG (center-cropped, transparent pixels flattened to white) and accepted. Preview it on the right, then press Apply Changes to replace the project's icon with iOS 26 Light, Dark and Tinted appearance variants (AppIcon-1024*.png) and an updated Contents.json.")
                         .appFont(.caption)
                         .foregroundStyle(.secondary)
                         .fixedSize(horizontal: false, vertical: true)
                     HStack(spacing: 8) {
-                        Button { generateIconPreview() } label: {
-                            Label(iconGenerating ? "Generating preview…" : (iconPreviewImage == nil ? "Preview icon" : "Generate another preview"), systemImage: iconPreviewImage == nil ? "eye" : "arrow.triangle.2.circlepath")
+                        Button { uploadIconImage() } label: {
+                            Label(iconUploading ? "Converting image…" : "Upload another image…", systemImage: "photo.badge.plus")
                         }
                         .controlSize(.small)
-                        .disabled(busy || iconGenerating || trimmedIconDescription.count < 3)
-                        .help("Generate a replacement icon preview without changing the project; accept it with Use icon on the right.")
-                        if iconGenerating { ProgressView().controlSize(.small) }
+                        .disabled(busy || iconGenerating || iconUploading)
+                        .help("Replace the uploaded icon with another PNG, JPEG, HEIC, WebP or TIFF image — it is converted to the iOS 26+ icon specification automatically")
+                        if iconUploading { ProgressView().controlSize(.mini) }
+                        Button("Keep current icon") { generateIcon = false }
+                            .controlSize(.small)
+                            .disabled(busy || iconGenerating || iconUploading)
                     }
+                } else {
+                    if generateIcon {
+                        fieldLabel("New app icon description")
+                        TextField("e.g. a bold golden trophy on a deep purple background, minimal, no text", text: $iconDescription, axis: .vertical)
+                            .textFieldStyle(.roundedBorder)
+                            .lineLimit(3...5)
+                            .frame(minHeight: 60)
+                            .accessibilityLabel("New app icon description")
+                            .focused($focusedField, equals: .iconDescription)
+                            .help("Describe the replacement icon — symbol, colours and mood, without text. The free generator produces a 1024×1024 opaque PNG.")
+                        Text("Free image generator (Pollinations.ai, no account). Preview it on the right, choose Use icon, then press Apply Changes to replace the project's AppIcon-1024.png.")
+                            .appFont(.caption)
+                            .foregroundStyle(.secondary)
+                            .fixedSize(horizontal: false, vertical: true)
+                        HStack(spacing: 8) {
+                            Button { generateIconPreview() } label: {
+                                Label(iconGenerating ? "Generating preview…" : (iconPreviewImage == nil ? "Preview icon" : "Generate another preview"), systemImage: iconPreviewImage == nil ? "eye" : "arrow.triangle.2.circlepath")
+                            }
+                            .controlSize(.small)
+                            .disabled(busy || iconGenerating || iconUploading || trimmedIconDescription.count < 3)
+                            .help("Generate a replacement icon preview without changing the project; accept it with Use icon on the right.")
+                            if iconGenerating { ProgressView().controlSize(.small) }
+                        }
+                        Divider().opacity(0.6).padding(.vertical, 2)
+                    }
+                    HStack(spacing: 8) {
+                        Button { uploadIconImage() } label: {
+                            Label(iconUploading ? "Converting image…" : "Upload Icon Image…", systemImage: "photo.badge.plus")
+                        }
+                        .controlSize(.small)
+                        .disabled(busy || iconGenerating || iconUploading)
+                        .help("Choose a PNG, JPEG, HEIC, WebP or TIFF image as a replacement icon. It is center-cropped to 1024×1024, converted to an opaque sRGB iOS 26+ PNG, previewed on the right and accepted automatically; press Apply Changes to write Light, Dark and Tinted appearance variants.")
+                    }
+                    Text("Or upload your own replacement image (PNG, JPEG, HEIC, WebP, TIFF). It is converted to the iOS 26+ 1024×1024 opaque icon spec and Dark and Tinted variants are derived when applied. Nothing changes until you press Apply Changes.")
+                        .appFont(.caption)
+                        .foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
                 }
             }
         }
@@ -1919,7 +1991,7 @@ extension Notification.Name {
                 Spacer(minLength: 6)
                 if iconGenerating {
                     ProgressView().controlSize(.small)
-                    Text("Generating…").appFont(.caption).foregroundStyle(.secondary)
+                    Text(iconUploading ? "Processing image…" : "Generating…").appFont(.caption).foregroundStyle(.secondary)
                 } else if !generateIcon {
                     Text("Standard")
                         .appFont(.caption2, weight: .semibold)
@@ -1939,7 +2011,7 @@ extension Notification.Name {
                     Label("Saved icons", systemImage: "photo.stack")
                 }
                 .controlSize(.small)
-                .disabled(busy || iconGenerating)
+                .disabled(busy || iconGenerating || iconUploading)
                 .help("Choose an app icon you saved earlier with Use icon — no need to regenerate it")
             }
             if !generateIcon, let standardImage = standardAppIconImage {
@@ -1963,15 +2035,20 @@ extension Notification.Name {
                     Button("Use icon") { acceptIconPreview() }
                         .buttonStyle(.borderedProminent)
                         .controlSize(.small)
-                        .disabled(busy || iconGenerating || iconChoice == .accepted)
+                        .disabled(busy || iconGenerating || iconUploading || iconChoice == .accepted)
                         .help("Accept this icon and write AppIcon-1024.png into AppIcon.appiconset when the project is created")
-                    Button("Regenerate") { generateIconPreview(variation: iconPreviewVariation + 1) }
-                        .controlSize(.small)
-                        .disabled(busy || iconGenerating || trimmedIconDescription.count < 3)
-                        .help("Generate a new variation of the icon preview — nothing is saved until you accept")
+                    if iconSource == .upload {
+                        Button("Upload another…") { uploadIconImage() }
+                            .controlSize(.small)
+                    } else {
+                        Button("Regenerate") { generateIconPreview(variation: iconPreviewVariation + 1) }
+                            .controlSize(.small)
+                            .disabled(busy || iconGenerating || iconUploading || trimmedIconDescription.count < 3)
+                            .help("Generate a new variation of the icon preview — nothing is saved until you accept")
+                    }
                     Button("Keep current") { keepCurrentIcon() }
                         .controlSize(.small)
-                        .disabled(busy || iconGenerating || iconChoice == .keepCurrent)
+                        .disabled(busy || iconGenerating || iconUploading || iconChoice == .keepCurrent)
                         .help("Do not use a custom icon; the bundled default app icon is written as AppIcon-1024.png")
                     Spacer(minLength: 0)
                 }
@@ -2015,7 +2092,7 @@ extension Notification.Name {
             VStack(alignment: .leading, spacing: 4) {
                 Text("Standard app icon")
                     .appFont(.callout, weight: .semibold)
-                Text("No custom icon is generated, so this bundled 1024×1024 standard icon is used — nothing is left blank. When the project is created it becomes AppIcon.appiconset with iOS 26 Light (AppIcon-1024.png), Dark (AppIcon-1024-dark.png, transparent background) and Tinted/color (AppIcon-1024-tinted.png, grayscale mask) appearances plus a Contents.json declaring all three, and project.yml sets ASSETCATALOG_COMPILER_APPICON_NAME to AppIcon. Turn on “Generate app icon with free image generator” above to create a custom icon instead.")
+                Text("No custom icon is generated or uploaded, so this bundled 1024×1024 standard icon is used — nothing is left blank. When the project is created it becomes AppIcon.appiconset with iOS 26 Light (AppIcon-1024.png), Dark (AppIcon-1024-dark.png, transparent background) and Tinted/color (AppIcon-1024-tinted.png, grayscale mask) appearances plus a Contents.json declaring all three, and project.yml sets ASSETCATALOG_COMPILER_APPICON_NAME to AppIcon. Turn on “Generate app icon with free image generator” above to create an AI icon, or press “Upload Icon Image…” to use your own image converted to the iOS 26+ icon specification.")
                     .appFont(.caption)
                     .foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
@@ -2065,6 +2142,9 @@ extension Notification.Name {
         case .pending:
             return "Choose Use icon to apply this squircle-masked 1024×1024 opaque icon and save it to your icon library, Regenerate for a new variation, or Keep current to use the bundled default app icon."
         case .accepted:
+            if iconSource == .upload {
+                return "Uploaded image converted to a 1024×1024 opaque sRGB PNG and saved in your icon library. Written as iOS 26 Light (AppIcon-1024.png) plus derived Dark (AppIcon-1024-dark.png) and Tinted (AppIcon-1024-tinted.png) appearance variants with Contents.json when the project is created or applied."
+            }
             return "Saved in your icon library and kept through other changes. Written as iOS 26 Light, Dark and Tinted appearance variants (AppIcon-1024.png, AppIcon-1024-dark.png, AppIcon-1024-tinted.png) when the project is created."
         case .keepCurrent:
             return "No custom icon: the bundled default app icon is written when the project is created. Preview or regenerate any time."
@@ -2896,16 +2976,83 @@ extension Notification.Name {
         iconPreviewDescription = ""
         iconPreviewVariation = 0
         iconChoice = .pending
+        iconSource = .generator
         iconPreviewError = nil
         iconPreviewInvalidated = invalidated
     }
 
+    private func uploadIconImage() {
+        guard !busy, !iconGenerating, !iconUploading else { return }
+        let panel = NSOpenPanel()
+        panel.title = "Upload App Icon Image"
+        panel.message = "Choose a PNG, JPEG, HEIC, WebP or TIFF image. It will be converted to a 1024×1024 opaque sRGB PNG for iOS 26+ (Light), with Dark and Tinted appearance variants derived automatically when the icon is written."
+        panel.prompt = "Use Image"
+        panel.canChooseFiles = true
+        panel.canChooseDirectories = false
+        panel.allowsMultipleSelection = false
+        panel.allowedContentTypes = [.image]
+        guard panel.runModal() == .OK, let url = panel.url else { return }
+        processUploadedIcon(from: url)
+    }
+
+    private func processUploadedIcon(from url: URL) {
+        guard !busy, !iconGenerating, !iconUploading else { return }
+        let appName = previewName
+        let fileName = url.lastPathComponent
+        iconUploading = true
+        iconGenerating = true
+        iconPreviewError = nil
+        errorMessage = nil
+        appendAgentOutput("App icon upload: processing \(fileName) to the iOS 26+ 1024×1024 opaque icon specification…")
+        Task { @MainActor in
+            defer {
+                iconUploading = false
+                iconGenerating = false
+            }
+            do {
+                let png = try await Task.detached(priority: .userInitiated) {
+                    let raw: Data
+                    do {
+                        raw = try Data(contentsOf: url)
+                    } catch {
+                        throw AppIconGeneratorError.invalidImage("the file could not be read")
+                    }
+                    return try AppIconGenerator.normalizeUploadedIcon(raw)
+                }.value
+                guard AppIconGenerator.isUsableIconPNG(png), let image = NSImage(data: png) else {
+                    throw AppIconGeneratorError.processingFailed("the converted image could not be displayed")
+                }
+                let description = "Uploaded image: \(fileName)"
+                generateIcon = true
+                iconSource = .upload
+                iconPreviewPNG = png
+                iconPreviewImage = image
+                iconPreviewAppName = appName
+                iconPreviewDescription = description
+                iconPreviewVariation = 0
+                iconChoice = .accepted
+                iconPreviewInvalidated = false
+                iconPreviewError = nil
+                var savedNote = ""
+                if let saved = try? SavedIconStore().save(pngData: png, appName: appName, description: description, variation: 0) {
+                    refreshSavedIcons()
+                    savedNote = " Saved in your icon library (icon \(saved.id.prefix(8)))."
+                }
+                appendAgentOutput("App icon uploaded from \(fileName): center-cropped/resized to 1024×1024, alpha removed, sRGB opaque PNG — accepted automatically.\(savedNote) iOS 26 Light (AppIcon-1024.png), Dark (AppIcon-1024-dark.png) and Tinted (AppIcon-1024-tinted.png) appearance variants plus Contents.json will be written within AppIcon.appiconset.")
+            } catch {
+                iconPreviewError = "Could not use \(fileName): \(error.localizedDescription)"
+                appendAgentOutput("App icon upload failed for \(fileName): \(error.localizedDescription)")
+            }
+        }
+    }
+
     private func generateIconPreview(variation: Int? = nil) {
-        guard !busy, !iconGenerating, trimmedIconDescription.count >= 3 else { return }
+        guard !busy, !iconGenerating, !iconUploading, trimmedIconDescription.count >= 3 else { return }
         let description = trimmedIconDescription
         let appName = previewName
         let nextVariation = variation ?? (iconPreviewImage == nil ? 0 : iconPreviewVariation + 1)
         let seed = AppIconGenerator.seed(for: appName + "|" + description) &+ UInt64(nextVariation)
+        iconSource = .generator
         iconGenerating = true
         iconPreviewError = nil
         iconPreviewInvalidated = false
@@ -2972,9 +3119,11 @@ extension Notification.Name {
         iconPreviewDescription = saved.description
         iconPreviewVariation = max(0, saved.variation)
         iconChoice = .accepted
+        iconSource = saved.description.hasPrefix("Uploaded image:") ? .upload : .generator
         iconPreviewInvalidated = false
         iconPreviewError = nil
         errorMessage = nil
+        generateIcon = true
         showingSavedIcons = false
         appendAgentOutput("App icon: reused saved icon for \(saved.appName) — no regeneration needed; it will be written as AppIcon-1024.png when the project is created.")
     }
@@ -3036,6 +3185,7 @@ extension Notification.Name {
             iconPreviewDescription: hasPreview ? iconPreviewDescription : nil,
             iconPreviewVariation: hasPreview ? iconPreviewVariation : nil,
             iconChoice: choice,
+            iconSource: generateIcon ? iconSource : nil,
             usedSkills: activeSkills.map { ProjectDraft.SkillSnapshot(id: $0.id, name: $0.name, description: $0.description, instructions: $0.instructions, enabled: $0.enabled, builtIn: $0.builtIn) },
             usedMCPServers: draftMCPServers,
             useMCPServers: MCPStore.useDuringGeneration,
@@ -3134,6 +3284,7 @@ extension Notification.Name {
         adaptations = draft.adaptations ?? []
         restoreDraftEnvironment(draft)
         clearIconPreview()
+        iconSource = draft.iconSource ?? .generator
         errorMessage = nil
         guard generateIcon else { return }
         if let data = draft.iconPreviewPNG {
@@ -3141,8 +3292,9 @@ extension Notification.Name {
                 iconPreviewPNG = data
                 iconPreviewImage = image
                 iconPreviewAppName = previewName
-                iconPreviewDescription = trimmedIconDescription
+                iconPreviewDescription = draft.iconPreviewDescription ?? trimmedIconDescription
                 iconPreviewVariation = max(0, draft.iconPreviewVariation ?? 0)
+                iconSource = draft.iconSource ?? .generator
                 switch draft.iconChoice ?? .pending {
                 case .pending: iconChoice = .pending
                 case .accepted: iconChoice = .accepted
@@ -3584,7 +3736,7 @@ extension Notification.Name {
                     }.value
                     try Task.checkCancellation()
                     adaptDeclaredCapabilities = AppleCapability.declaredCapabilities(inProject: adapted.folder)
-                    finishAdapt(result, project: adapted, iconOnly: true, appliedPrompt: "", appliedIconPNG: iconPNG, appliedIconDescription: trimmedIconDescription, appliedIconVariation: iconPreviewVariation, provider: aiSettings.provider.rawValue, model: aiSettings.trimmedModel)
+                    finishAdapt(result, project: adapted, iconOnly: true, appliedPrompt: "", appliedIconPNG: iconPNG, appliedIconDescription: iconPreviewDescription.isEmpty ? trimmedIconDescription : iconPreviewDescription, appliedIconVariation: iconPreviewVariation, provider: aiSettings.provider.rawValue, model: aiSettings.trimmedModel)
                 } catch {
                     if isStopError(error) || Task.isCancelled {
                         handleAgentStopped(adapt: true)
@@ -3677,7 +3829,7 @@ extension Notification.Name {
                 let agentProvider = selectedAgent.map { "External Agent · \($0.trimmedName)" } ?? settings.provider.rawValue
                 let agentModel = selectedAgent?.trimmedModelOverride ?? settings.trimmedModel
                 AgentMemoryStore().add(appName: adapted.name, prompt: idea, files: files, provider: agentProvider, model: agentModel)
-                finishAdapt(result, project: adapted, iconOnly: false, appliedPrompt: idea, appliedIconPNG: iconPNG, appliedIconDescription: iconPNG != nil ? trimmedIconDescription : "", appliedIconVariation: iconPreviewVariation, provider: agentProvider, model: agentModel)
+                finishAdapt(result, project: adapted, iconOnly: false, appliedPrompt: idea, appliedIconPNG: iconPNG, appliedIconDescription: iconPNG != nil ? (iconPreviewDescription.isEmpty ? trimmedIconDescription : iconPreviewDescription) : "", appliedIconVariation: iconPreviewVariation, provider: agentProvider, model: agentModel)
             } catch {
                 if isStopError(error) || Task.isCancelled {
                     handleAgentStopped(adapt: true)
@@ -3753,6 +3905,7 @@ extension Notification.Name {
             draft.iconPreviewDescription = appliedIconDescription
             draft.iconPreviewVariation = max(0, appliedIconVariation)
             draft.iconChoice = .accepted
+            draft.iconSource = appliedIconDescription.hasPrefix("Uploaded image:") ? .upload : .generator
         } else if draft.iconPreviewPNG == nil, let currentIcon = project.currentIconData, AppIconGenerator.isUsableIconPNG(currentIcon) {
             draft.generateIcon = true
             draft.iconPreviewPNG = currentIcon
@@ -3760,6 +3913,7 @@ extension Notification.Name {
             draft.iconPreviewDescription = draft.iconDescription
             draft.iconPreviewVariation = 0
             draft.iconChoice = .accepted
+            draft.iconSource = draft.iconDescription.hasPrefix("Uploaded image:") ? .upload : .generator
         }
         do {
             try draft.encoded().write(to: project.projectFileURL, options: .atomic)
