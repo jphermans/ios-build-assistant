@@ -57,7 +57,7 @@ enum AppIconGenerator {
     static let aiHordeProviderName = "AI Horde (free fallback)"
     static let aiHordeSubmitURL = URL(string: "https://aihorde.net/api/v2/generate/async")!
     static let aiHordeAnonymousKey = "0000000000"
-    static let aiHordeClientAgent = "iOSBuildAssistant:0.44.3:https://github.com/jphermans/ios-build-assistant"
+    static let aiHordeClientAgent = "iOSBuildAssistant:0.45.0:https://github.com/jphermans/ios-build-assistant"
 
     /// Builds a prompt that follows Apple's Icon Composer / iOS 26 guidance:
     /// a bold, centered, full-bleed symbol without baked-in text, borders or
@@ -431,13 +431,38 @@ enum AppIconGenerator {
         }
     }
 
-    /// Asset-catalog Contents.json for an iOS 18+/26 single-size 1024 app icon.
+    /// Asset-catalog Contents.json for an iOS 18+/26 single-size 1024 app icon
+    /// with Light (default), Dark and Tinted (color) appearance variants.
     static func appIconSetContentsJSON(fileName: String = AppIconGenerator.iconFileName) -> String {
         """
         {
           "images" : [
             {
               "filename" : "\(fileName)",
+              "idiom" : "universal",
+              "platform" : "ios",
+              "size" : "1024x1024"
+            },
+            {
+              "appearances" : [
+                {
+                  "appearance" : "luminosity",
+                  "value" : "dark"
+                }
+              ],
+              "filename" : "\(darkIconFileName)",
+              "idiom" : "universal",
+              "platform" : "ios",
+              "size" : "1024x1024"
+            },
+            {
+              "appearances" : [
+                {
+                  "appearance" : "luminosity",
+                  "value" : "tinted"
+                }
+              ],
+              "filename" : "\(tintedIconFileName)",
               "idiom" : "universal",
               "platform" : "ios",
               "size" : "1024x1024"
@@ -450,5 +475,353 @@ enum AppIconGenerator {
         }
 
         """
+    }
+}
+
+/// Light, Dark and Tinted (color) iOS 26 app-icon variants. The Light PNG is
+/// the opaque App Store icon; the Dark and Tinted PNGs follow Apple's rules:
+/// dark foreground artwork on a transparent background (the system supplies
+/// the dark glass background) and a high-contrast grayscale luminance mask for
+/// the system tint/color appearance.
+struct AppIconAppearanceSet {
+    let light: Data
+    let dark: Data
+    let tinted: Data
+}
+
+extension AppIconGenerator {
+    static let darkIconFileName = "AppIcon-1024-dark.png"
+    static let tintedIconFileName = "AppIcon-1024-tinted.png"
+
+    /// Derives the Dark and Tinted variants from an opaque 1024×1024 Light
+    /// icon. Smooth border backgrounds are removed with a contiguous
+    /// edge-aware flood fill so Dark/Tinted have transparent backgrounds; for
+    /// busy full-bleed backgrounds that cannot be keyed cleanly the variants
+    /// remain opaque instead of producing holes in the artwork.
+    static func appearanceSet(for lightPNG: Data) throws -> AppIconAppearanceSet {
+        guard isUsableIconPNG(lightPNG) else {
+            throw AppIconGeneratorError.invalidImage("an app icon must be a 1024×1024 opaque PNG")
+        }
+        let source = try rgbaPixels(from: lightPNG)
+        let width = outputSize
+        let height = outputSize
+        let count = width * height
+        let background = backgroundMask(pixels: source, width: width, height: height)
+        let keyed = background.contains(true)
+        let alpha = keyed ? smoothedAlpha(from: background, width: width, height: height) : [UInt8](repeating: 255, count: count)
+
+        var dark = [UInt8](repeating: 0, count: count * 4)
+        var tinted = [UInt8](repeating: 0, count: count * 4)
+        for index in 0..<count {
+            let offset = index * 4
+            let a = alpha[index]
+            if a == 0 { continue }
+            let r = Double(source[offset]) / 255.0
+            let g = Double(source[offset + 1]) / 255.0
+            let b = Double(source[offset + 2]) / 255.0
+            let af = Double(a) / 255.0
+
+            // Dark: preserve the palette but subdue it for the dark glass
+            // appearance; the transparent pixels show the system dark backdrop.
+            let dr = pow(r, 1.06) * 0.86
+            let dg = pow(g, 1.06) * 0.86
+            let db = pow(b, 1.06) * 0.90
+            dark[offset] = UInt8(max(0, min(255, (dr * af * 255.0).rounded())))
+            dark[offset + 1] = UInt8(max(0, min(255, (dg * af * 255.0).rounded())))
+            dark[offset + 2] = UInt8(max(0, min(255, (db * af * 255.0).rounded())))
+            dark[offset + 3] = a
+
+            // Tinted: grayscale luminance mask with strong light/dark shapes
+            // (the system applies the user's color/tint to this appearance).
+            let luminance = 0.2126 * r + 0.7152 * g + 0.0722 * b
+            let shaped = smoothStep(0.08, 0.92, luminance)
+            let value = 0.16 + 0.82 * shaped
+            let v = UInt8(max(0, min(255, (value * af * 255.0).rounded())))
+            tinted[offset] = v
+            tinted[offset + 1] = v
+            tinted[offset + 2] = v
+            tinted[offset + 3] = a
+        }
+        let darkPNG = try encodePNG(pixels: dark, width: width, height: height)
+        let tintedPNG = try encodePNG(pixels: tinted, width: width, height: height)
+        return AppIconAppearanceSet(light: lightPNG, dark: darkPNG, tinted: tintedPNG)
+    }
+
+    /// True for a decodable 1024×1024 PNG (alpha allowed) suitable for a Dark
+    /// or Tinted icon appearance slot.
+    static func isUsableAppearanceVariantPNG(_ data: Data) -> Bool {
+        guard !data.isEmpty,
+              let source = CGImageSourceCreateWithData(data as CFData, nil),
+              let image = CGImageSourceCreateImageAtIndex(source, 0, nil),
+              image.width == outputSize,
+              image.height == outputSize else { return false }
+        return true
+    }
+
+    /// Writes AppIcon-1024.png plus its Dark and Tinted variants and the
+    /// Contents.json declaring all three appearances. Returns changed names.
+    @discardableResult
+    static func writeIconSet(lightPNG: Data, to iconSet: URL, fileManager fm: FileManager = .default) throws -> [String] {
+        let set = try appearanceSet(for: lightPNG)
+        try fm.createDirectory(at: iconSet, withIntermediateDirectories: true)
+        var changed: [String] = []
+        func write(_ name: String, _ data: Data) throws {
+            let url = iconSet.appendingPathComponent(name)
+            if (try? Data(contentsOf: url)) != data {
+                try data.write(to: url, options: .atomic)
+                changed.append(name)
+            }
+        }
+        try write(iconFileName, set.light)
+        try write(darkIconFileName, set.dark)
+        try write(tintedIconFileName, set.tinted)
+        let contents = appIconSetContentsJSON()
+        let contentsURL = iconSet.appendingPathComponent("Contents.json")
+        if (try? String(contentsOf: contentsURL, encoding: .utf8)) != contents {
+            try contents.write(to: contentsURL, atomically: true, encoding: .utf8)
+            changed.append("Contents.json")
+        }
+        return changed
+    }
+
+    /// Adds missing Dark/Tinted appearance variants and updates Contents.json
+    /// for an existing AppIcon set while preserving valid custom variants.
+    @discardableResult
+    static func ensureIconSetAppearances(in iconSet: URL) throws -> Bool {
+        let lightURL = iconSet.appendingPathComponent(iconFileName)
+        guard let light = try? Data(contentsOf: lightURL), isUsableIconPNG(light) else { return false }
+        var changed = false
+        var derived: AppIconAppearanceSet?
+        func ensured(_ name: String, _ variant: (AppIconAppearanceSet) -> Data) throws {
+            let url = iconSet.appendingPathComponent(name)
+            if let existing = try? Data(contentsOf: url), isUsableAppearanceVariantPNG(existing) { return }
+            let set: AppIconAppearanceSet
+            if let derived { set = derived } else {
+                let created = try appearanceSet(for: light)
+                derived = created
+                set = created
+            }
+            try variant(set).write(to: url, options: .atomic)
+            changed = true
+        }
+        try ensured(darkIconFileName) { $0.dark }
+        try ensured(tintedIconFileName) { $0.tinted }
+        let contents = appIconSetContentsJSON()
+        let contentsURL = iconSet.appendingPathComponent("Contents.json")
+        if (try? String(contentsOf: contentsURL, encoding: .utf8)) != contents {
+            try contents.write(to: contentsURL, atomically: true, encoding: .utf8)
+            changed = true
+        }
+        return changed
+    }
+
+    // MARK: - Appearance rendering helpers
+
+    private static func rgbaPixels(from data: Data) throws -> [UInt8] {
+        guard let source = CGImageSourceCreateWithData(data as CFData, nil),
+              let image = CGImageSourceCreateImageAtIndex(source, 0, nil) else {
+            throw AppIconGeneratorError.invalidImage("could not decode the icon image")
+        }
+        let width = outputSize
+        let height = outputSize
+        let colorSpace = CGColorSpace(name: CGColorSpace.sRGB) ?? CGColorSpaceCreateDeviceRGB()
+        guard let context = CGContext(
+            data: nil,
+            width: width,
+            height: height,
+            bitsPerComponent: 8,
+            bytesPerRow: width * 4,
+            space: colorSpace,
+            bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue | CGBitmapInfo.byteOrder32Big.rawValue
+        ), let raw = context.data else {
+            throw AppIconGeneratorError.processingFailed("could not create the appearance bitmap context")
+        }
+        context.interpolationQuality = .high
+        context.draw(image, in: CGRect(x: 0, y: 0, width: width, height: height))
+        let pointer = raw.assumingMemoryBound(to: UInt8.self)
+        return Array(UnsafeBufferPointer(start: pointer, count: width * height * 4))
+    }
+
+    private static func encodePNG(pixels: [UInt8], width: Int, height: Int) throws -> Data {
+        let colorSpace = CGColorSpace(name: CGColorSpace.sRGB) ?? CGColorSpaceCreateDeviceRGB()
+        let bytesPerRow = width * 4
+        var working = pixels
+        guard let context = working.withUnsafeMutableBytes({ buffer -> CGContext? in
+            CGContext(
+                data: buffer.baseAddress,
+                width: width,
+                height: height,
+                bitsPerComponent: 8,
+                bytesPerRow: bytesPerRow,
+                space: colorSpace,
+                bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue | CGBitmapInfo.byteOrder32Big.rawValue
+            )
+        }), let outputImage = context.makeImage() else {
+            throw AppIconGeneratorError.processingFailed("could not render the appearance variant")
+        }
+        let mutable = NSMutableData()
+        guard let destination = CGImageDestinationCreateWithData(mutable, UTType.png.identifier as CFString, 1, nil) else {
+            throw AppIconGeneratorError.processingFailed("could not create the variant PNG encoder")
+        }
+        CGImageDestinationAddImage(destination, outputImage, nil)
+        guard CGImageDestinationFinalize(destination) else {
+            throw AppIconGeneratorError.processingFailed("could not encode the variant PNG")
+        }
+        return mutable as Data
+    }
+
+    /// Contiguous edge-aware background detection: seeds from border pixels
+    /// close to the border median color and grows through smoothly varying
+    /// pixels, stopping at the sharp edge of the foreground artwork.
+    private static func backgroundMask(pixels: [UInt8], width: Int, height: Int) -> [Bool] {
+        let count = width * height
+        var border: [(Double, Double, Double)] = []
+        let step = 8
+        var x = 0
+        while x < width {
+            for y in [0, height - 1] {
+                let o = (y * width + x) * 4
+                border.append((Double(pixels[o]) / 255.0, Double(pixels[o + 1]) / 255.0, Double(pixels[o + 2]) / 255.0))
+            }
+            x += step
+        }
+        var y = 0
+        while y < height {
+            for xx in [0, width - 1] {
+                let o = (y * width + xx) * 4
+                border.append((Double(pixels[o]) / 255.0, Double(pixels[o + 1]) / 255.0, Double(pixels[o + 2]) / 255.0))
+            }
+            y += step
+        }
+        guard !border.isEmpty else { return [Bool](repeating: false, count: count) }
+        func median(_ values: [Double]) -> Double {
+            let sorted = values.sorted()
+            return sorted[sorted.count / 2]
+        }
+        let medianR = median(border.map { $0.0 })
+        let medianG = median(border.map { $0.1 })
+        let medianB = median(border.map { $0.2 })
+        func norm2(_ r: Double, _ g: Double, _ b: Double, _ rr: Double, _ gg: Double, _ bb: Double) -> Double {
+            let dr = r - rr, dg = g - gg, db = b - bb
+            return dr * dr + dg * dg + db * db
+        }
+        let seedDistance = 0.62 * 0.62
+        let growthDistance = 0.105 * 0.105
+        let maxDistance = 0.85 * 0.85
+        var isBackground = [Bool](repeating: false, count: count)
+        var queue: [Int] = []
+        queue.reserveCapacity(count / 2)
+        func consider(_ index: Int) {
+            guard !isBackground[index] else { return }
+            let o = index * 4
+            let r = Double(pixels[o]) / 255.0
+            let g = Double(pixels[o + 1]) / 255.0
+            let b = Double(pixels[o + 2]) / 255.0
+            let dist = norm2(r, g, b, medianR, medianG, medianB)
+            guard dist <= maxDistance else { return }
+            isBackground[index] = true
+            queue.append(index)
+        }
+        // Seed along the border where the color is close to the border median.
+        for bx in stride(from: 0, to: width, by: 2) {
+            for by in [0, height - 1] {
+                let index = by * width + bx
+                let o = index * 4
+                let r = Double(pixels[o]) / 255.0
+                let g = Double(pixels[o + 1]) / 255.0
+                let b = Double(pixels[o + 2]) / 255.0
+                if norm2(r, g, b, medianR, medianG, medianB) <= seedDistance { consider(index) }
+            }
+        }
+        for by in stride(from: 0, to: height, by: 2) {
+            for bx in [0, width - 1] {
+                let index = by * width + bx
+                let o = index * 4
+                let r = Double(pixels[o]) / 255.0
+                let g = Double(pixels[o + 1]) / 255.0
+                let b = Double(pixels[o + 2]) / 255.0
+                if norm2(r, g, b, medianR, medianG, medianB) <= seedDistance { consider(index) }
+            }
+        }
+        var head = 0
+        while head < queue.count {
+            let index = queue[head]
+            head += 1
+            let px = index % width
+            let py = index / width
+            let o = index * 4
+            let cr = Double(pixels[o]) / 255.0
+            let cg = Double(pixels[o + 1]) / 255.0
+            let cb = Double(pixels[o + 2]) / 255.0
+            let neighbors = [
+                px > 0 ? index - 1 : -1,
+                px < width - 1 ? index + 1 : -1,
+                py > 0 ? index - width : -1,
+                py < height - 1 ? index + width : -1,
+            ]
+            for neighbor in neighbors where neighbor >= 0 && !isBackground[neighbor] {
+                let no = neighbor * 4
+                let nr = Double(pixels[no]) / 255.0
+                let ng = Double(pixels[no + 1]) / 255.0
+                let nb = Double(pixels[no + 2]) / 255.0
+                guard norm2(nr, ng, nb, cr, cg, cb) <= growthDistance else { continue }
+                guard norm2(nr, ng, nb, medianR, medianG, medianB) <= maxDistance else { continue }
+                isBackground[neighbor] = true
+                queue.append(neighbor)
+            }
+        }
+        let bgCount = queue.count
+        let fraction = Double(bgCount) / Double(count)
+        if fraction < 0.05 || fraction > 0.95 {
+            return [Bool](repeating: false, count: count)
+        }
+        return isBackground
+    }
+
+    private static func smoothedAlpha(from background: [Bool], width: Int, height: Int) -> [UInt8] {
+        let count = width * height
+        var alpha = [UInt8](repeating: 0, count: count)
+        for i in 0..<count { alpha[i] = background[i] ? 0 : 255 }
+        var blurred = alpha
+        for py in 0..<height {
+            for px in 0..<width {
+                let i = py * width + px
+                if alpha[i] == 0 {
+                    // Keep fully transparent background; only soften near edges.
+                    let touchesForeground = (px > 0 && alpha[i - 1] > 0) || (px < width - 1 && alpha[i + 1] > 0)
+                        || (py > 0 && alpha[i - width] > 0) || (py < height - 1 && alpha[i + width] > 0)
+                    if !touchesForeground { continue }
+                }
+                var total = 0
+                var samples = 0
+                for dy in -1...1 {
+                    let sy = py + dy
+                    if sy < 0 || sy >= height { continue }
+                    for dx in -1...1 {
+                        let sx = px + dx
+                        if sx < 0 || sx >= width { continue }
+                        total += Int(alpha[sy * width + sx])
+                        samples += 1
+                    }
+                }
+                blurred[i] = UInt8(total / max(1, samples))
+            }
+        }
+        // Do not let smoothing make the outside border non-transparent.
+        for px in 0..<width {
+            blurred[px] = 0
+            blurred[(height - 1) * width + px] = 0
+        }
+        for py in 0..<height {
+            blurred[py * width] = 0
+            blurred[py * width + width - 1] = 0
+        }
+        return blurred
+    }
+
+    private static func smoothStep(_ edge0: Double, _ edge1: Double, _ value: Double) -> Double {
+        guard edge1 > edge0 else { return value >= edge1 ? 1 : 0 }
+        let t = max(0, min(1, (value - edge0) / (edge1 - edge0)))
+        return t * t * (3 - 2 * t)
     }
 }

@@ -67,6 +67,17 @@ That is macOS quarantine, not a corrupted app. After dragging **iOS Build Assist
 
 ---
 
+## 🆕 Version 0.45.0 — iOS 26 app icons with Light, Dark and Tinted (color) appearances
+
+- Every app icon written by iOS Build Assistant now follows the iOS 26+ rules with **three appearances** in `AppIcon.appiconset`:
+  - **Light** — `AppIcon-1024.png`, the opaque 1024×1024 full-bleed App Store icon.
+  - **Dark** — `AppIcon-1024-dark.png`, foreground artwork on a **transparent background** with a subdued palette so the system's dark glass backdrop shows through.
+  - **Tinted / color** — `AppIcon-1024-tinted.png`, a high-contrast **grayscale luminance mask** that the system colors with the user's tint.
+- `AppIcon.appiconset/Contents.json` now matches Xcode 27.2's Single Size App Icon template: the default entry plus `luminosity: dark` and `luminosity: tinted` entries and filenames. `xcrun assetutil` confirms the compiled `Assets.car` contains `UIAppearanceDark` and `ISAppearanceTintable` AppIcon renditions.
+- Applies to **all** icon paths: the free generated icon, a supplied 1024 PNG, the bundled **standard icon** (`DefaultAppIcon.png` — its blue device artwork is cleanly keyed out for Dark/Tinted), repaired projects, replaced icons in Edit with AI and materialized drafts. Existing projects with only a Light icon get missing Dark/Tinted variants and updated `Contents.json` when repaired/loaded; valid custom variants are preserved and Edit with AI backs up every changed icon file.
+- Help → App icon/AI generation and New Project preview/review text updated; About/Help/banner refreshed for 0.45.0 (79).
+- **Tests:** profile tests cover appearance-set derivation, PNG validity, distinct variants and Contents.json; `Tests/new_project.py` checks standard/generated/repaired icon sets, transparent Dark/Tinted alpha, incremental appearance repair and compiled `Assets.car` renditions; smoke, version guard 0.45.0 (79) and OCR pass.
+
 ## 🆕 Version 0.44.3 — add Apple capabilities when editing an existing app or project
 
 - **Edit with AI now shows Capabilities & Services** on both the Project and Change steps, just like New Project. Existing capabilities are detected from the entitlements plist, `project.yml`, `Capabilities/AppCapabilities.swift` and declared privacy permissions, and shown ticked.
@@ -440,7 +451,7 @@ The demo app uses five SwiftUI files — `App/ContentView.swift`, `Models/Greeti
 ### 📖 Built-in Help & About
 
 <p align="center">
-  <img src="docs/screenshots/help.png" alt="Built-in Help page showing the Capabilities &amp; Services topic with its embedded App-step screenshot, capabilities, entitlements, WidgetKit/Live Activities notes, generated Capabilities/ starter code and Version 0.44.3 (78) footer" width="620">
+  <img src="docs/screenshots/help.png" alt="Built-in Help page showing the Capabilities &amp; Services topic with its embedded App-step screenshot, capabilities, entitlements, WidgetKit/Live Activities notes, generated Capabilities/ starter code and Version 0.45.0 (79) footer" width="620">
   <br>
   <sub>Help → iOS Build Assistant Help (⌘?) opens in the same window and covers new projects, the tool check, destinations, signing, export methods and troubleshooting.</sub>
 </p>
@@ -637,7 +648,7 @@ The built app is at `.build/Build/Products/Release/iOS Build Assistant.app`. You
 The script regenerates the project, builds an Apple Silicon (arm64) Release app (`ARCHS=arm64`, verified arm64-only with `lipo`), verifies the ad-hoc signature, stages the app with an Applications symlink and volume icon, and creates and verifies:
 
 ```text
-dist/iOS-Build-Assistant-0.44.3.dmg
+dist/iOS-Build-Assistant-0.45.0.dmg
 ```
 
 ### Build an Intel (x86_64) or universal version

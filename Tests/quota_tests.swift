@@ -775,6 +775,34 @@ func runTests() async {
     check(!detected.contains(.pushNotifications) && !detected.contains(.camera) && !detected.contains(.associatedDomains), "declared capabilities does not invent unconfigured capabilities")
     try? fm.removeItem(at: detectRoot)
 
+    // iOS 26 app icon appearances: Light (opaque App Store icon), Dark and
+    // Tinted (color) variants, declared in Contents.json exactly like Xcode's
+    // Single Size AppIcon template.
+    let defaultIconURL = URL(fileURLWithPath: #filePath)
+        .deletingLastPathComponent()
+        .deletingLastPathComponent()
+        .appendingPathComponent("App/Resources/DefaultAppIcon.png")
+    if let defaultLight = try? Data(contentsOf: defaultIconURL),
+       let appearanceSet = try? AppIconGenerator.appearanceSet(for: defaultLight) {
+        check(appearanceSet.light == defaultLight && AppIconGenerator.isUsableIconPNG(appearanceSet.light), "standard app icon stays an opaque 1024×1024 Light icon")
+        check(AppIconGenerator.isUsableAppearanceVariantPNG(appearanceSet.dark) && AppIconGenerator.isUsableAppearanceVariantPNG(appearanceSet.tinted), "standard app icon generates 1024×1024 Dark and Tinted PNG variants")
+        check(appearanceSet.dark != defaultLight && appearanceSet.tinted != defaultLight && appearanceSet.dark != appearanceSet.tinted, "Dark, Light and Tinted icon appearance data are distinct")
+        let contents = AppIconGenerator.appIconSetContentsJSON()
+        check(contents.contains("\"appearance\" : \"luminosity\"") && contents.contains("\"value\" : \"dark\"") && contents.contains("\"value\" : \"tinted\""), "AppIcon Contents.json declares Dark and Tinted luminosity appearances")
+        check(contents.contains(AppIconGenerator.iconFileName) && contents.contains(AppIconGenerator.darkIconFileName) && contents.contains(AppIconGenerator.tintedIconFileName), "AppIcon Contents.json references Light, Dark and Tinted PNG filenames")
+    } else {
+        check(false, "standard app icon resource App/Resources/DefaultAppIcon.png is readable")
+    }
+    let appearanceDir = fm.temporaryDirectory.appendingPathComponent("iosba-icon-appearances-\(UUID().uuidString)", isDirectory: true)
+    if let defaultLight = try? Data(contentsOf: defaultIconURL) {
+        let iconSet = appearanceDir.appendingPathComponent("AppIcon.appiconset", isDirectory: true)
+        let written = (try? AppIconGenerator.writeIconSet(lightPNG: defaultLight, to: iconSet)) ?? []
+        check(written.contains(AppIconGenerator.darkIconFileName) && written.contains(AppIconGenerator.tintedIconFileName) && written.contains("Contents.json"), "writeIconSet writes Light, Dark, Tinted PNGs and Contents.json")
+        let secondPass = (try? AppIconGenerator.writeIconSet(lightPNG: defaultLight, to: iconSet)) ?? ["error"]
+        check(secondPass.isEmpty, "writeIconSet is idempotent when the appearance set is already current")
+        try? fm.removeItem(at: appearanceDir)
+    }
+
     // MARK: cleanup
     AIProfileStore.reset()
     ModelCatalogCache.resetAll()

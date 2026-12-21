@@ -152,10 +152,8 @@ struct ProjectCreator {
             try write(accentContents, to: accent.appendingPathComponent("Contents.json"))
             if let usableIcon {
                 let iconSet = assets.appendingPathComponent("AppIcon.appiconset", isDirectory: true)
-                try fm.createDirectory(at: iconSet, withIntermediateDirectories: true)
-                try usableIcon.write(to: iconSet.appendingPathComponent(AppIconGenerator.iconFileName), options: .atomic)
-                try write(AppIconGenerator.appIconSetContentsJSON(), to: iconSet.appendingPathComponent("Contents.json"))
-                log("App icon: wrote AppIcon-1024.png (1024×1024 opaque PNG, iOS 26 rules).\n")
+                _ = try AppIconGenerator.writeIconSet(lightPNG: usableIcon, to: iconSet)
+                log("App icon: wrote AppIcon-1024.png (1024×1024 opaque PNG, iOS 26 rules) with Light, Dark and Tinted appearance variants (AppIcon-1024-dark.png, AppIcon-1024-tinted.png) and Contents.json.\n")
             }
             if hasWidgetExtension {
                 let widgetFolder = folder.appendingPathComponent(widgetName, isDirectory: true)
@@ -328,17 +326,16 @@ struct ProjectCreator {
             let existing = try? Data(contentsOf: iconFile)
             let usable = existing.map { AppIconGenerator.isUsableIconPNG($0) } ?? false
             if !usable, let fallback = AppIconGenerator.defaultAppIconPNG(), AppIconGenerator.isUsableIconPNG(fallback) {
-                try fm.createDirectory(at: iconSet, withIntermediateDirectories: true)
-                try fallback.write(to: iconFile, options: .atomic)
-                if !fm.fileExists(atPath: iconSet.appendingPathComponent("Contents.json").path) {
-                    try AppIconGenerator.appIconSetContentsJSON().write(to: iconSet.appendingPathComponent("Contents.json"), atomically: true, encoding: .utf8)
-                }
+                try AppIconGenerator.writeIconSet(lightPNG: fallback, to: iconSet)
                 let catalogContents = assets.appendingPathComponent("Contents.json")
                 if !fm.fileExists(atPath: catalogContents.path) {
                     try "{\n  \"info\" : {\n    \"author\" : \"xcode\",\n    \"version\" : 1\n  }\n}\n".write(to: catalogContents, atomically: true, encoding: .utf8)
                 }
                 changed = true
-                log("App icon: wrote the bundled standard app icon (DefaultAppIcon.png) to \(iconFile.path)\n")
+                log("App icon: wrote the bundled standard app icon (DefaultAppIcon.png) with Light, Dark and Tinted iOS 26 appearance variants to \(iconSet.path)\n")
+            } else if usable, try AppIconGenerator.ensureIconSetAppearances(in: iconSet) {
+                changed = true
+                log("App icon: added missing iOS 26 Dark/Tinted appearance variants or Contents.json appearances to \(iconSet.path)\n")
             }
             if fm.fileExists(atPath: iconFile.path) {
                 if try enableAppIconSetting(in: folder, log: log) { changed = true }

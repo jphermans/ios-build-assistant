@@ -55,8 +55,17 @@ with tempfile.TemporaryDirectory(prefix='ios-builder-newproject-') as tmp:
     assert 'ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon' in spec, spec
     default_icon_set = folder / 'StarterApp/Resources/Assets.xcassets/AppIcon.appiconset'
     assert (default_icon_set / 'AppIcon-1024.png').is_file()
-    assert '1024x1024' in (default_icon_set / 'Contents.json').read_text()
+    assert (default_icon_set / 'AppIcon-1024-dark.png').is_file(), 'Dark appearance icon missing'
+    assert (default_icon_set / 'AppIcon-1024-tinted.png').is_file(), 'Tinted/color appearance icon missing'
+    default_contents = (default_icon_set / 'Contents.json').read_text()
+    assert '1024x1024' in default_contents
+    assert '"value" : "dark"' in default_contents and '"value" : "tinted"' in default_contents, default_contents
+    assert 'AppIcon-1024-dark.png' in default_contents and 'AppIcon-1024-tinted.png' in default_contents, default_contents
+    assert '"appearance" : "luminosity"' in default_contents, default_contents
     assert 'using the bundled default app icon' in create.stdout, create.stdout
+    assert 'Light, Dark and Tinted appearance variants' in create.stdout, create.stdout
+    default_alpha_check = subprocess.run(['/usr/bin/sips', '-g', 'hasAlpha', str(default_icon_set / 'AppIcon-1024.png'), str(default_icon_set / 'AppIcon-1024-dark.png'), str(default_icon_set / 'AppIcon-1024-tinted.png')], capture_output=True, text=True)
+    assert default_alpha_check.stdout.count('hasAlpha: no') == 1 and default_alpha_check.stdout.count('hasAlpha: yes') == 2, default_alpha_check.stdout
     for relative in [
         'StarterApp/App/StarterAppApp.swift',
         'StarterApp/App/ContentView.swift',
@@ -77,8 +86,12 @@ with tempfile.TemporaryDirectory(prefix='ios-builder-newproject-') as tmp:
     repair = subprocess.run([str(exe), '--repair-app-icon', str(repair_folder)], check=True, capture_output=True, text=True)
     assert 'Repaired: true' in repair.stdout, repair.stdout + repair.stderr
     assert 'ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon' in repair_yml.read_text()
-    repaired_icon = repair_folder / 'StarterApp' / 'Resources' / 'Assets.xcassets' / 'AppIcon.appiconset' / 'AppIcon-1024.png'
+    repaired_icon_set = repair_folder / 'StarterApp' / 'Resources' / 'Assets.xcassets' / 'AppIcon.appiconset'
+    repaired_icon = repaired_icon_set / 'AppIcon-1024.png'
     assert repaired_icon.is_file() and repaired_icon.stat().st_size > 1000
+    assert (repaired_icon_set / 'AppIcon-1024-dark.png').is_file() and (repaired_icon_set / 'AppIcon-1024-tinted.png').is_file(), 'repair must write Dark and Tinted variants'
+    repaired_contents = (repaired_icon_set / 'Contents.json').read_text()
+    assert '"value" : "dark"' in repaired_contents and '"value" : "tinted"' in repaired_contents, repaired_contents
     repair_pbx = (repair_folder / 'StarterApp.xcodeproj' / 'project.pbxproj').read_text()
     assert 'Assets.xcassets' in repair_pbx and 'ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon' in repair_pbx, 'Xcode project was not refreshed with the repaired icon setting'
     repair_again = subprocess.run([str(exe), '--repair-app-icon', str(repair_folder)], check=True, capture_output=True, text=True)
@@ -142,15 +155,37 @@ with tempfile.TemporaryDirectory(prefix='ios-builder-newproject-') as tmp:
     icon_folder = icon_root / 'IconApp'
     icon_set = icon_folder / 'IconApp' / 'Resources' / 'Assets.xcassets' / 'AppIcon.appiconset'
     assert (icon_set / 'AppIcon-1024.png').is_file(), 'AppIcon-1024.png missing'
-    assert '1024x1024' in (icon_set / 'Contents.json').read_text()
+    assert (icon_set / 'AppIcon-1024-dark.png').is_file() and (icon_set / 'AppIcon-1024-tinted.png').is_file(), 'generated icon Dark/Tinted variants missing'
+    icon_contents = (icon_set / 'Contents.json').read_text()
+    assert '1024x1024' in icon_contents and '"value" : "dark"' in icon_contents and '"value" : "tinted"' in icon_contents, icon_contents
+    assert (icon_set / 'AppIcon-1024-dark.png').stat().st_size > 1000 and (icon_set / 'AppIcon-1024-tinted.png').stat().st_size > 1000
     icon_spec = (icon_folder / 'project.yml').read_text()
     assert 'ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon' in icon_spec, icon_spec
+    # Existing project with a valid custom Light icon but no Dark/Tinted variants:
+    # repair adds the iOS 26 appearance variants and updates Contents.json.
+    variant_repair_root = tmp / 'iconvariantrepair'
+    shutil.copytree(icon_folder, variant_repair_root / 'IconApp')
+    variant_repair = variant_repair_root / 'IconApp'
+    variant_set = variant_repair / 'IconApp' / 'Resources' / 'Assets.xcassets' / 'AppIcon.appiconset'
+    (variant_set / 'AppIcon-1024-dark.png').unlink()
+    (variant_set / 'AppIcon-1024-tinted.png').unlink()
+    (variant_set / 'Contents.json').write_text('{"images":[{"filename":"AppIcon-1024.png","idiom":"universal","platform":"ios","size":"1024x1024"}],"info":{"author":"xcode","version":1}}')
+    variant_fixed = subprocess.run([str(exe), '--repair-app-icon', str(variant_repair)], check=True, capture_output=True, text=True)
+    assert 'Repaired: true' in variant_fixed.stdout, variant_fixed.stdout + variant_fixed.stderr
+    assert (variant_set / 'AppIcon-1024-dark.png').is_file() and (variant_set / 'AppIcon-1024-tinted.png').is_file()
+    fixed_contents = (variant_set / 'Contents.json').read_text()
+    assert '"value" : "dark"' in fixed_contents and '"value" : "tinted"' in fixed_contents, fixed_contents
     icon_build = subprocess.run(
         [str(exe), '--verify-simulator', str(icon_folder / 'IconApp.xcodeproj'), 'IconApp', str(icon_root / 'out')],
         check=True, text=True, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
     )
     assert 'ARCHIVE SUCCEEDED' in icon_build.stdout, icon_build.stdout
-    print('AppIcon.appiconset generation, project setting and asset-catalog compile verified.')
+    icon_car = list((icon_root / 'out').glob('*/App.xcarchive/Products/Applications/*.app/Assets.car'))
+    assert icon_car, icon_build.stdout
+    asset_info = subprocess.run(['/usr/bin/xcrun', 'assetutil', '--info', str(icon_car[0])], check=True, capture_output=True, text=True)
+    assert 'UIAppearanceDark' in asset_info.stdout and 'ISAppearanceTintable' in asset_info.stdout, asset_info.stdout
+    assert 'AppIcon-1024-dark.png' in asset_info.stdout and 'AppIcon-1024-tinted.png' in asset_info.stdout, asset_info.stdout
+    print('AppIcon.appiconset generation (Light, Dark, Tinted iOS 26 appearances compiled into Assets.car), project setting and asset-catalog compile verified.')
 
     # Configurable initial version: --version sets MARKETING_VERSION while build stays 1.
     version_root = tmp / 'versioned'

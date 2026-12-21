@@ -251,6 +251,51 @@ struct ProjectAdapter {
             overwrittenRel.append(relativePath(url))
         }
 
+        @discardableResult
+        func writeBackedUp(_ data: Data, to url: URL) throws -> Bool {
+            try recordExisting(url)
+            let existed = fm.fileExists(atPath: url.path)
+            try fm.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+            try data.write(to: url, options: .atomic)
+            if !existed {
+                created.append(url)
+                createdRel.append(relativePath(url))
+            }
+            return true
+        }
+
+        func validIconFile(_ name: String, at url: URL) -> Bool {
+            guard let data = try? Data(contentsOf: url) else { return false }
+            return name == AppIconGenerator.iconFileName
+                ? AppIconGenerator.isUsableIconPNG(data)
+                : AppIconGenerator.isUsableAppearanceVariantPNG(data)
+        }
+
+        /// Writes the Light icon, Dark/Tinted appearance variants and
+        /// Contents.json. With `overwrite` false, valid existing variant files
+        /// (for example custom artwork) are preserved and only missing/invalid
+        /// appearance files and stale Contents.json are written.
+        @discardableResult
+        func writeIconSetFiles(_ set: AppIconAppearanceSet, to iconSet: URL, overwrite: Bool) throws -> Bool {
+            var didChange = false
+            let files: [(String, Data)] = [
+                (AppIconGenerator.iconFileName, set.light),
+                (AppIconGenerator.darkIconFileName, set.dark),
+                (AppIconGenerator.tintedIconFileName, set.tinted),
+            ]
+            for (name, data) in files {
+                let url = iconSet.appendingPathComponent(name)
+                if !overwrite, validIconFile(name, at: url) { continue }
+                didChange = try writeBackedUp(data, to: url) || didChange
+            }
+            let contentsURL = iconSet.appendingPathComponent("Contents.json")
+            let contents = AppIconGenerator.appIconSetContentsJSON()
+            if overwrite || (try? String(contentsOf: contentsURL, encoding: .utf8)) != contents {
+                didChange = try writeBackedUp(Data(contents.utf8), to: contentsURL) || didChange
+            }
+            return didChange
+        }
+
         func applyCapabilityChanges() throws {
             guard capabilityChange else { return }
             let allCapabilities = AppleCapability.expanded(selected: Set(declaredCapabilitiesBefore).union(pendingCapabilities))
@@ -458,45 +503,42 @@ struct ProjectAdapter {
             try applyCapabilityChanges()
             if let usableIcon {
                 let iconURL = project.iconURL ?? project.sourceRoot.appendingPathComponent("Resources/Assets.xcassets/AppIcon.appiconset/\(AppIconGenerator.iconFileName)")
-                try recordExisting(iconURL)
-                let existed = fm.fileExists(atPath: iconURL.path)
                 let iconSet = iconURL.deletingLastPathComponent()
-                try fm.createDirectory(at: iconSet, withIntermediateDirectories: true)
-                try usableIcon.write(to: iconURL, options: .atomic)
-                if !existed {
-                    created.append(iconURL)
-                    createdRel.append(relativePath(iconURL))
-                }
-                let contentsURL = iconSet.appendingPathComponent("Contents.json")
-                if !fm.fileExists(atPath: contentsURL.path) {
-                    try AppIconGenerator.appIconSetContentsJSON().write(to: contentsURL, atomically: true, encoding: .utf8)
-                }
+                let appearanceSet = try AppIconGenerator.appearanceSet(for: usableIcon)
+                try writeIconSetFiles(appearanceSet, to: iconSet, overwrite: true)
                 iconReplaced = true
                 changed.append("AppIcon-1024.png")
-                log("Replaced the app icon: AppIcon-1024.png (1024×1024 opaque PNG, iOS 26 rules).")
+                log("Replaced the app icon: AppIcon-1024.png (1024×1024 opaque PNG, iOS 26 rules) with Light, Dark and Tinted appearance variants (AppIcon-1024-dark.png, AppIcon-1024-tinted.png) and Contents.json.")
             } else {
-                // Standard fallback: when no custom icon is applied and the project
-                // has no usable AppIcon-1024.png, write the bundled standard icon.
+                // Standard fallback or appearance repair: use the bundled
+                // standard icon when no usable Light icon exists; otherwise
+                // add missing iOS 26 Dark/Tinted variants without replacing
+                // valid custom variant artwork.
                 let iconURL = project.iconURL ?? project.sourceRoot.appendingPathComponent("Resources/Assets.xcassets/AppIcon.appiconset/\(AppIconGenerator.iconFileName)")
                 let existing = (try? Data(contentsOf: iconURL))
                 let usableExisting = existing.map { AppIconGenerator.isUsableIconPNG($0) } ?? false
-                if !usableExisting, let fallback = AppIconGenerator.defaultAppIconPNG(), AppIconGenerator.isUsableIconPNG(fallback) {
-                    try recordExisting(iconURL)
-                    let existed = fm.fileExists(atPath: iconURL.path)
-                    let iconSet = iconURL.deletingLastPathComponent()
-                    try fm.createDirectory(at: iconSet, withIntermediateDirectories: true)
-                    try fallback.write(to: iconURL, options: .atomic)
-                    if !existed {
-                        created.append(iconURL)
-                        createdRel.append(relativePath(iconURL))
+                let iconSet = iconURL.deletingLastPathComponent()
+                if !usableExisting {
+                    if let fallback = AppIconGenerator.defaultAppIconPNG(), AppIconGenerator.isUsableIconPNG(fallback) {
+                        let appearanceSet = try AppIconGenerator.appearanceSet(for: fallback)
+                        try writeIconSetFiles(appearanceSet, to: iconSet, overwrite: true)
+                        iconReplaced = true
+                        changed.append("AppIcon-1024.png (standard)")
+                        log("App icon: no usable app icon found — wrote the bundled standard app icon (DefaultAppIcon.png) with Light, Dark and Tinted iOS 26 appearance variants.")
                     }
+                } else if let existing {
+                    let darkURL = iconSet.appendingPathComponent(AppIconGenerator.darkIconFileName)
+                    let tintedURL = iconSet.appendingPathComponent(AppIconGenerator.tintedIconFileName)
                     let contentsURL = iconSet.appendingPathComponent("Contents.json")
-                    if !fm.fileExists(atPath: contentsURL.path) {
-                        try AppIconGenerator.appIconSetContentsJSON().write(to: contentsURL, atomically: true, encoding: .utf8)
+                    let needsVariants = !validIconFile(AppIconGenerator.darkIconFileName, at: darkURL)
+                        || !validIconFile(AppIconGenerator.tintedIconFileName, at: tintedURL)
+                    let needsContents = (try? String(contentsOf: contentsURL, encoding: .utf8)) != AppIconGenerator.appIconSetContentsJSON()
+                    if needsVariants || needsContents {
+                        let appearanceSet = try AppIconGenerator.appearanceSet(for: existing)
+                        if try writeIconSetFiles(appearanceSet, to: iconSet, overwrite: false) {
+                            log("App icon: added missing iOS 26 Dark/Tinted appearance variants and Contents.json appearance entries.")
+                        }
                     }
-                    iconReplaced = true
-                    changed.append("AppIcon-1024.png (standard)")
-                    log("App icon: no usable app icon found — wrote the bundled standard app icon (DefaultAppIcon.png).")
                 }
             }
 
