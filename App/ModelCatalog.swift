@@ -142,6 +142,38 @@ enum ModelCatalog {
             return []
         }
     }
+    /// Heuristic vision-input detection for the New Project reference image
+    /// warning. Providers with universally multimodal current model lines
+    /// (Anthropic, Gemini) are trusted; elsewhere well-known vision families
+    /// are matched by id. Unknown models return false so the UI can warn rather
+    /// than fail silently; the provider remains the source of truth.
+    static func supportsVision(provider: AIProviderKind, modelID: String) -> Bool {
+        let lower = modelID.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        guard !lower.isEmpty else { return false }
+        switch provider {
+        case .anthropic, .google:
+            return true
+        default:
+            break
+        }
+        let textOnlySignals = [
+            "deepseek-chat", "deepseek-reasoner", "deepseek-v3", "deepseek-r1", "deepseek-v4",
+            "codestral", "gpt-oss", "llama-3.1-8b", "llama-3.3-70b", "qwen3-coder",
+        ]
+        if textOnlySignals.contains(where: { lower.contains($0) }) && !lower.contains("vision") && !lower.contains("-vl") && !lower.contains("omni") {
+            return false
+        }
+        let visionSignals = [
+            "gpt-4o", "gpt-4.1", "gpt-4.5", "gpt-5", "chatgpt-4o", "o1", "o3", "o4",
+            "claude", "gemini", "gemma-3", "gemma-4", "grok-2-vision", "grok-3", "grok-4",
+            "vision", "-vl", "qwen-vl", "qwen2.5-vl", "qwen3-vl", "qwen-omni", "llava",
+            "pixtral", "llama-3.2", "llama-4", "internvl", "minicpm-v", "glm-4v", "glm-4.1v",
+            "glm-4.5v", "molmo", "kimi-vl", "phi-3.5-vision", "phi-4-multimodal", "multimodal",
+            "mistral-small-3.1", "mistral-medium", "seed-1.6", "doubao-vision", "omni",
+        ]
+        return visionSignals.contains(where: { lower.contains($0) })
+    }
+
     /// Uses the saved model when it is still offered, otherwise returns the
     /// first preferred model that exists in the loaded list. Preferences are
     /// only preferences — they are always verified against the live list.

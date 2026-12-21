@@ -624,9 +624,30 @@ enum AgentRole: String {
     case assistant
 }
 
+struct AgentImage: Equatable {
+    let mimeType: String
+    let base64: String
+    let pixelWidth: Int?
+    let pixelHeight: Int?
+
+    init(mimeType: String, base64: String, pixelWidth: Int? = nil, pixelHeight: Int? = nil) {
+        self.mimeType = mimeType
+        self.base64 = base64
+        self.pixelWidth = pixelWidth
+        self.pixelHeight = pixelHeight
+    }
+}
+
 struct AgentMessage {
     let role: AgentRole
     let content: String
+    let images: [AgentImage]
+
+    init(role: AgentRole, content: String, images: [AgentImage] = []) {
+        self.role = role
+        self.content = content
+        self.images = images
+    }
 }
 
 struct ProviderHTTPError: Error, LocalizedError, Equatable {
@@ -867,6 +888,83 @@ struct AgentClient {
         return request
     }
 
+    /// OpenAI-compatible chat messages: plain string content for text-only
+    /// turns and an array of text + image_url data-URI parts when images are
+    /// attached (vision models expect `image_url` data URIs).
+    static func openAIMessages(_ messages: [AgentMessage]) -> [[String: Any]] {
+        messages.map { message in
+            let content: Any
+            if message.images.isEmpty {
+                content = message.content
+            } else {
+                var parts: [[String: Any]] = []
+                if !message.content.isEmpty {
+                    parts.append(["type": "text", "text": message.content])
+                }
+                for image in message.images {
+                    parts.append([
+                        "type": "image_url",
+                        "image_url": ["url": "data:\(image.mimeType);base64,\(image.base64)"],
+                    ])
+                }
+                content = parts
+            }
+            return ["role": message.role.rawValue, "content": content]
+        }
+    }
+
+    /// Anthropic Messages API turns: system messages are sent separately;
+    /// image turns use `image` content blocks with base64 sources.
+    static func anthropicTurns(_ messages: [AgentMessage]) -> [[String: Any]] {
+        messages.filter { $0.role != .system }.map { message in
+            let role = message.role == .assistant ? "assistant" : "user"
+            let content: Any
+            if message.images.isEmpty {
+                content = message.content
+            } else {
+                var blocks: [[String: Any]] = []
+                if !message.content.isEmpty {
+                    blocks.append(["type": "text", "text": message.content])
+                }
+                for image in message.images {
+                    blocks.append([
+                        "type": "image",
+                        "source": [
+                            "type": "base64",
+                            "media_type": image.mimeType,
+                            "data": image.base64,
+                        ],
+                    ])
+                }
+                content = blocks
+            }
+            return ["role": role, "content": content]
+        }
+    }
+
+    /// Google Gemini contents: user/model turns with `text` and `inlineData`
+    /// parts for attached images.
+    static func googleContents(_ messages: [AgentMessage]) -> [[String: Any]] {
+        messages.filter { $0.role != .system }.map { message in
+            var parts: [[String: Any]] = []
+            if !message.content.isEmpty || message.images.isEmpty {
+                parts.append(["text": message.content])
+            }
+            for image in message.images {
+                parts.append([
+                    "inlineData": [
+                        "mimeType": image.mimeType,
+                        "data": image.base64,
+                    ],
+                ])
+            }
+            return [
+                "role": message.role == .assistant ? "model" : "user",
+                "parts": parts,
+            ]
+        }
+    }
+
     private func completeOpenAI(messages: [AgentMessage], settings: AISettings, base: String, key: String, maxOutputTokens: Int?) async throws -> String {
         let url = try endpoint(base, "chat/completions")
         var headers: [String: String] = [:]
@@ -885,7 +983,7 @@ struct AgentClient {
         if useStreaming { headers["Accept"] = "text/event-stream" }
         var payload: [String: Any] = [
             "model": settings.trimmedModel,
-            "messages": messages.map { ["role": $0.role.rawValue, "content": $0.content] },
+            "messages": Self.openAIMessages(messages),
         ]
         if useStreaming { payload["stream"] = true }
         if let maxOutputTokens { payload["max_tokens"] = maxOutputTokens }
@@ -958,9 +1056,7 @@ struct AgentClient {
     private func completeAnthropic(messages: [AgentMessage], settings: AISettings, base: String, key: String, maxOutputTokens: Int?) async throws -> String {
         let url = try endpoint(base, "messages")
         let system = messages.filter { $0.role == .system }.map(\.content).joined(separator: "\n\n")
-        let turns = messages.filter { $0.role != .system }.map { message -> [String: Any] in
-            ["role": message.role == .assistant ? "assistant" : "user", "content": message.content]
-        }
+        let turns = Self.anthropicTurns(messages)
         var payload: [String: Any] = [
             "model": settings.trimmedModel,
             "max_tokens": maxOutputTokens ?? 8192,
@@ -986,9 +1082,7 @@ struct AgentClient {
         let encodedModel = rawModel.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? rawModel
         let url = try endpoint(base, "models/\(encodedModel):generateContent")
         let system = messages.filter { $0.role == .system }.map(\.content).joined(separator: "\n\n")
-        let turns = messages.filter { $0.role != .system }.map { message -> [String: Any] in
-            ["role": message.role == .assistant ? "model" : "user", "parts": [["text": message.content]]]
-        }
+        let turns = Self.googleContents(messages)
         var payload: [String: Any] = ["contents": turns]
         if !system.isEmpty { payload["systemInstruction"] = ["parts": [["text": system]]] }
         if let maxOutputTokens { payload["generationConfig"] = ["maxOutputTokens": maxOutputTokens] }

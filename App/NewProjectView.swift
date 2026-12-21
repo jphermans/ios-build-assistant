@@ -80,6 +80,10 @@ extension Notification.Name {
     @State private var referenceAnalysisSummary: String?
     @State private var referenceInspectionError: String?
     @State private var inspectingReference = false
+    @State private var referenceImage: ReferenceImageAttachment?
+    @State private var referenceImageError: String?
+    @State private var referenceImageLoading = false
+    @State private var referenceDropTargeted = false
     @State private var useDeveloperIdentityInAbout = false
     @State private var developerIdentityName = ""
     @State private var developerIdentityHasLogo = false
@@ -126,6 +130,27 @@ extension Notification.Name {
     }
     private var hasPendingCapabilityChanges: Bool { adaptMode && adaptedProject != nil && !pendingCapabilities.isEmpty }
     private var hasPendingPermissionChanges: Bool { adaptMode && adaptedProject != nil && !pendingPermissionKeys.isEmpty }
+    /// True when the selected API/transport can forward the image binary.
+    private var referenceImageTransportWarning: String? {
+        guard referenceImage != nil else { return nil }
+        if let agent = selectedExternalAgent {
+            return "External Agent “\(agent.trimmedName)” receives only the text prompt; the image is not forwarded. Use a vision-capable API provider/model for the screenshot."
+        }
+        if aiSettings.provider == .codex {
+            return "Codex CLI (local) is text-only in this app; the image is not forwarded. Choose a vision-capable API model in AI Settings."
+        }
+        if !aiReady { return aiSettings.validationError(token: aiKey) ?? "Configure a vision-capable AI provider in Settings." }
+        if !ModelCatalog.supportsVision(provider: aiSettings.provider, modelID: aiSettings.trimmedModel) {
+            return "The selected model (\(aiSettings.trimmedModel)) may not accept image input. Choose a vision-capable model (GPT-4o/4.1/5, Claude, Gemini, …) in AI Settings for the best screenshot understanding."
+        }
+        return nil
+    }
+    private var referenceImageSummaryText: String {
+        guard let referenceImage else { return "None" }
+        var text = referenceImage.summary
+        if referenceAnalysisSummary != nil { text += " · with reference app analysis" }
+        return text
+    }
     private var trimmedIconDescription: String { iconDescription.trimmingCharacters(in: .whitespacesAndNewlines) }
     private var developerIdentityAvailable: Bool {
         !developerIdentityName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || developerIdentityHasLogo
@@ -134,12 +159,19 @@ extension Notification.Name {
         guard useDeveloperIdentityInAbout, developerIdentityAvailable, !adaptMode else { return nil }
         return DeveloperIdentityStore.aboutScreenInstruction
     }
-    /// App idea plus the automatic About-screen instruction when checked.
+    /// App idea plus the attached reference image fallback and the automatic
+    /// About-screen instruction when checked.
     private var generationPrompt: String {
-        guard let about = aboutIdentityInstruction else { return trimmedPrompt }
-        return trimmedPrompt.isEmpty ? about : trimmedPrompt + "\n\n" + about
+        var base = trimmedPrompt
+        if let referenceImage, base.isEmpty {
+            base = ReferenceImageAttachment.fallbackPrompt
+        }
+        if let about = aboutIdentityInstruction {
+            base = base.isEmpty ? about : base + "\n\n" + about
+        }
+        return base
     }
-    private var usingAI: Bool { !trimmedPrompt.isEmpty || aboutIdentityInstruction != nil }
+    private var usingAI: Bool { !trimmedPrompt.isEmpty || aboutIdentityInstruction != nil || referenceImage != nil }
     private var selectedExternalAgent: ExternalAgent? {
         guard let id = selectedExternalAgentID else { return nil }
         return externalAgents.first(where: { $0.id == id && $0.enabled })
@@ -735,6 +767,7 @@ extension Notification.Name {
                 .background(.primary.opacity(0.04), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
                 .overlay(RoundedRectangle(cornerRadius: 8, style: .continuous).strokeBorder(.primary.opacity(0.10)))
 
+                if !adaptMode { referenceImageSection }
                 promptProfilePickerRow
                 PermissionPickerView(selected: $selectedPermissions, autoDetected: autoDetectedPermissions)
                 HStack(alignment: .top, spacing: 7) {
@@ -829,6 +862,202 @@ extension Notification.Name {
         }
     }
 
+    private var referenceImageSection: some View {
+        VStack(alignment: .leading, spacing: 7) {
+            HStack(spacing: 7) {
+                Image(systemName: "photo.on.rectangle.angled")
+                    .appFont(.caption2, weight: .semibold)
+                    .foregroundStyle(.secondary)
+                Text("Reference image (optional)")
+                    .appFont(.caption, weight: .semibold)
+                Spacer(minLength: 4)
+                Button {
+                    chooseReferenceImage()
+                } label: {
+                    Label(referenceImage == nil ? "Attach Reference Image…" : "Change Image…", systemImage: "photo.badge.plus")
+                }
+                .controlSize(.small)
+                .disabled(busy || referenceImageLoading)
+                .help("Attach a screenshot, wireframe or UI mockup (PNG, JPEG, HEIC or WebP). It is resized to max 1568 px and sent to the vision-capable AI as visual reference. You can also drag & drop or press ⌘V.")
+                if referenceImage != nil {
+                    Button("Remove") { removeReferenceImage() }
+                        .controlSize(.small)
+                        .disabled(busy)
+                        .help("Remove the reference image from the prompt")
+                }
+            }
+            if referenceImageLoading {
+                HStack(spacing: 6) {
+                    ProgressView().controlSize(.small)
+                    Text("Preparing reference image…").appFont(.caption).foregroundStyle(.secondary)
+                }
+            } else if let image = referenceImage {
+                HStack(alignment: .top, spacing: 10) {
+                    if let nsImage = NSImage(data: image.data) {
+                        Image(nsImage: nsImage)
+                            .resizable()
+                            .interpolation(.high)
+                            .aspectRatio(contentMode: .fill)
+                            .frame(width: 72, height: 72)
+                            .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+                            .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).strokeBorder(.primary.opacity(0.14)))
+                            .accessibilityLabel("Reference image preview")
+                    }
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(image.originalName ?? "Reference image")
+                            .appFont(.caption, weight: .semibold)
+                            .lineLimit(1)
+                            .truncationMode(.middle)
+                        Text(image.summary)
+                            .appFont(.caption2)
+                            .foregroundStyle(.secondary)
+                            .fixedSize(horizontal: false, vertical: true)
+                        if let warning = referenceImageTransportWarning {
+                            Label(warning, systemImage: "exclamationmark.triangle.fill")
+                                .appFont(.caption2)
+                                .foregroundStyle(.orange)
+                                .fixedSize(horizontal: false, vertical: true)
+                        } else {
+                            Text("Sent to the AI as visual reference with your prompt\(referenceAnalysisSummary == nil ? "" : " and the reference app analysis") — drag & drop or ⌘V also works.")
+                                .appFont(.caption2)
+                                .foregroundStyle(.secondary)
+                                .fixedSize(horizontal: false, vertical: true)
+                        }
+                    }
+                }
+                .padding(7)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .background(.primary.opacity(0.03), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+            } else {
+                Text("Drag & drop a screenshot or mockup here, or press ⌘V. PNG, JPEG, HEIC and WebP are supported; images are resized to max 1568 px before sending. Works together with Inspect Reference App below.")
+                    .appFont(.caption2)
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            if let referenceImageError {
+                Label(referenceImageError, systemImage: "exclamationmark.triangle.fill")
+                    .appFont(.caption2)
+                    .foregroundStyle(.orange)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+        }
+        .padding(8)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(
+            referenceDropTargeted ? Color.accentColor.opacity(0.10) : Color.primary.opacity(0.025),
+            in: RoundedRectangle(cornerRadius: 9, style: .continuous)
+        )
+        .overlay(
+            RoundedRectangle(cornerRadius: 9, style: .continuous)
+                .strokeBorder(
+                    referenceDropTargeted ? Color.accentColor : Color.primary.opacity(0.10),
+                    style: StrokeStyle(lineWidth: referenceDropTargeted ? 2 : 1, dash: referenceDropTargeted ? [] : [4, 3])
+                )
+        )
+        .onDrop(of: [UTType.fileURL.identifier, UTType.image.identifier], isTargeted: $referenceDropTargeted) { providers in
+            handleReferenceProviders(providers)
+            return true
+        }
+        .onPasteCommand(of: [UTType.image, UTType.fileURL]) { providers in
+            handleReferenceProviders(providers)
+        }
+        .help("Reference image for Vision-to-SwiftUI: attach, drag & drop or paste a screenshot so the AI can analyze its layout, palette, typography and components and generate a similar SwiftUI app. It can be combined with Inspect Reference App binary analysis.")
+    }
+
+    private func chooseReferenceImage() {
+        let panel = NSOpenPanel()
+        panel.title = "Attach Reference Image"
+        panel.message = "Choose a screenshot, UI mockup or wireframe (PNG, JPEG, HEIC or WebP)"
+        panel.prompt = "Attach"
+        panel.allowedContentTypes = [.image]
+        panel.allowsMultipleSelection = false
+        panel.canChooseDirectories = false
+        panel.canChooseFiles = true
+        if panel.runModal() == .OK, let url = panel.url {
+            loadReferenceImage(from: url)
+        }
+    }
+
+    private func loadReferenceImage(from url: URL) {
+        referenceImageError = nil
+        referenceImageLoading = true
+        let name = url.lastPathComponent
+        Task { @MainActor in
+            do {
+                let attachment = try await Task.detached(priority: .userInitiated) {
+                    let data = try Data(contentsOf: url)
+                    return try ReferenceImageAttachment.normalized(from: data, originalName: name)
+                }.value
+                referenceImage = attachment
+                referenceImageLoading = false
+                errorMessage = nil
+                appendAgentOutput("Reference image attached: \(attachment.summary).")
+            } catch {
+                referenceImageLoading = false
+                referenceImageError = error.localizedDescription
+                appendAgentOutput("Reference image not attached: \(error.localizedDescription)")
+            }
+        }
+    }
+
+    private func loadReferenceImage(data: Data, name: String) {
+        referenceImageError = nil
+        referenceImageLoading = true
+        Task { @MainActor in
+            do {
+                let attachment = try await Task.detached(priority: .userInitiated) {
+                    try ReferenceImageAttachment.normalized(from: data, originalName: name)
+                }.value
+                referenceImage = attachment
+                referenceImageLoading = false
+                errorMessage = nil
+                appendAgentOutput("Reference image attached: \(attachment.summary).")
+            } catch {
+                referenceImageLoading = false
+                referenceImageError = error.localizedDescription
+                appendAgentOutput("Reference image not attached: \(error.localizedDescription)")
+            }
+        }
+    }
+
+    private func handleReferenceProviders(_ providers: [NSItemProvider]) {
+        for provider in providers {
+            if provider.hasItemConformingToTypeIdentifier(UTType.fileURL.identifier) {
+                provider.loadItem(forTypeIdentifier: UTType.fileURL.identifier, options: nil) { item, _ in
+                    var url: URL?
+                    if let data = item as? Data {
+                        url = URL(dataRepresentation: data, relativeTo: nil)
+                    } else if let nsURL = item as? NSURL {
+                        url = nsURL as URL
+                    } else if let direct = item as? URL {
+                        url = direct
+                    } else if let path = item as? String {
+                        url = URL(fileURLWithPath: path)
+                    }
+                    guard let url else { return }
+                    Task { @MainActor in self.loadReferenceImage(from: url) }
+                }
+                return
+            }
+            if provider.hasItemConformingToTypeIdentifier(UTType.image.identifier) {
+                provider.loadDataRepresentation(forTypeIdentifier: UTType.image.identifier) { data, _ in
+                    guard let data else { return }
+                    Task { @MainActor in self.loadReferenceImage(data: data, name: "Pasted image") }
+                }
+                return
+            }
+        }
+        referenceImageError = "No supported image was found in the drop or pasteboard. Use PNG, JPEG, HEIC or WebP."
+    }
+
+    private func removeReferenceImage() {
+        referenceImage = nil
+        referenceImageError = nil
+        referenceDropTargeted = false
+        appendAgentOutput("Reference image removed.")
+        errorMessage = nil
+    }
+
     private func insertMention(_ token: String) {
         let trimmed = prompt.trimmingCharacters(in: .whitespacesAndNewlines)
         prompt = trimmed.isEmpty ? token + " " : trimmed + " " + token + " "
@@ -880,17 +1109,21 @@ extension Notification.Name {
     }
 
     private var promptProfilePickerRow: some View {
-        HStack(alignment: .center, spacing: 7) {
-            Image(systemName: "cpu")
-                .foregroundStyle(.secondary)
-                .font(.system(size: 12 * appFontScale, weight: .semibold))
-            Text("Provider & model for this prompt:")
-                .appFont(.caption, weight: .semibold)
-                .foregroundStyle(.secondary)
+        VStack(alignment: .leading, spacing: 4) {
+            HStack(spacing: 7) {
+                Image(systemName: "cpu")
+                    .foregroundStyle(.secondary)
+                    .font(.system(size: 12 * appFontScale, weight: .semibold))
+                Text("Provider & model for this prompt")
+                    .appFont(.caption, weight: .semibold)
+                    .foregroundStyle(.secondary)
+                Spacer(minLength: 4)
+            }
             if promptAgentChoices.isEmpty {
                 Text("No saved choices — open AI Settings and Save one, or enable an External Agent in Settings → External Agents.")
                     .appFont(.caption)
                     .foregroundStyle(.orange)
+                    .fixedSize(horizontal: false, vertical: true)
             } else {
                 Picker("Provider & model for this prompt", selection: profileSelectionBinding) {
                     ForEach(promptAgentChoices.sorted { $0.displayName.localizedCaseInsensitiveCompare($1.displayName) == .orderedAscending }) { choice in
@@ -899,10 +1132,9 @@ extension Notification.Name {
                 }
                 .labelsHidden()
                 .controlSize(.small)
-                .frame(minWidth: 300, maxWidth: 460)
+                .frame(maxWidth: 460, alignment: .leading)
                 .help("Choose which saved provider/model or enabled External Agent this prompt uses. Nothing is routed automatically.")
             }
-            Spacer(minLength: 4)
         }
         .animation(.easeInOut(duration: 0.18), value: promptAgentChoices)
         .alert("No tokens saved for \(freeTokenAlertProfileName)", isPresented: $showFreeTokenAlert) {
@@ -1286,13 +1518,16 @@ extension Notification.Name {
                 reviewRow("App", "\(previewName) · \(previewBundleID)", help: "App name and bundle ID that will be written into project.yml")
                 reviewRow("Version", "Version \(previewVersion) (build 1) · iOS \(previewMinimum)+ · \(devices.rawValue)", help: "Initial version, minimum iOS deployment target and supported device families")
                 reviewRow("Capabilities", capabilitySummary, help: "Apple capabilities, services and privacy permissions written to the entitlements file, Info.plist and extension targets: \(capabilitySummary)")
+                if referenceImage != nil {
+                    reviewRow("Reference", referenceImageSummaryText, help: "The attached reference image is sent to the AI as multimodal image input together with the prompt. It can be combined with the Inspect Reference App binary analysis.")
+                }
                 reviewRow("Location", previewFolder.path, help: previewFolder.path)
                 reviewRow("App icon", approvedIconPNG != nil ? "Custom icon accepted — Light, Dark & Tinted iOS 26 appearance variants written as AppIcon-1024*.png" : (generateIcon ? "Icon generator on — choose Use icon or Keep current on the previous step" : "Standard app icon — bundled DefaultAppIcon.png (Light, Dark & Tinted iOS 26 appearances written as AppIcon-1024*.png)"), help: "The app icon that will be written into the project, including iOS 26 Light, Dark and Tinted (color) appearance variants")
                 reviewRow("AI", usingAI ? "\(aiSettings.provider.rawValue) · \(aiSettings.trimmedModel)" : "SwiftUI starter (no AI prompt)", help: "How the app code will be created")
                 if usingAI {
                     VStack(alignment: .leading, spacing: 3) {
                         Text("App idea prompt").appFont(.caption, weight: .semibold).foregroundStyle(.secondary)
-                        Text(prompt)
+                        Text(generationPrompt)
                             .appFont(.caption)
                             .foregroundStyle(.primary.opacity(0.80))
                             .lineLimit(4)
@@ -2362,8 +2597,8 @@ extension Notification.Name {
         if let issue {
             return ("circle", .secondary, issue, nil)
         }
-        if usingAI && trimmedPrompt.count < 6 {
-            return ("circle", .secondary, "Describe the app a bit more", "Use at least a short sentence so the agent knows what to build.")
+        if usingAI && effectivePrompt.count < 6 {
+            return ("circle", .secondary, "Describe the app a bit more", referenceImage != nil ? "Add a few words about what to build from the reference image, or leave it empty to use the default screenshot instruction." : "Use at least a short sentence so the agent knows what to build.")
         }
         if usingAI && !aiReady {
             return ("exclamationmark.triangle.fill", .orange, "AI provider not ready", aiSettings.validationError(token: aiKey) ?? "Open AI Settings to configure it.")
@@ -2600,6 +2835,10 @@ extension Notification.Name {
         referenceAnalysisSummary = nil
         referenceInspectionError = nil
         inspectingReference = false
+        referenceImage = nil
+        referenceImageError = nil
+        referenceImageLoading = false
+        referenceDropTargeted = false
         agentOutput = []
         activity = nil
         agentStartedAt = nil
@@ -2807,6 +3046,9 @@ extension Notification.Name {
             useDeveloperIdentityInAbout: useDeveloperIdentityInAbout ? true : nil,
             selectedPermissions: permissionValues,
             capabilities: capabilityValues,
+            referenceImageData: referenceImage?.data,
+            referenceImageMediaType: referenceImage?.mediaType,
+            referenceImageName: referenceImage?.originalName,
             adaptations: adaptations.isEmpty ? nil : adaptations
         )
     }
@@ -2871,6 +3113,15 @@ extension Notification.Name {
         let loadedCapabilities = normalizedCapabilities(Set((draft.capabilities ?? []).compactMap { AppleCapability(rawValue: $0) }))
         selectedCapabilities = loadedCapabilities
         if permissionsLoaded { AppleCapabilitySelectionStore.save(loadedCapabilities) }
+        if let imageData = draft.referenceImageData,
+           let restored = try? ReferenceImageAttachment(storedData: imageData, mediaType: draft.referenceImageMediaType ?? "image/png", originalName: draft.referenceImageName) {
+            referenceImage = restored
+        } else {
+            referenceImage = nil
+        }
+        referenceImageError = nil
+        referenceImageLoading = false
+        referenceDropTargeted = false
         if let snapshot = draft.externalAgent {
             let enabled = ExternalAgentStore.enabledAgents()
             externalAgents = enabled
@@ -3673,6 +3924,7 @@ extension Notification.Name {
                     },
                     selectedPermissions: permissions,
                     selectedCapabilities: capabilities,
+                    referenceImage: referenceImage,
                     externalAgent: selectedAgent,
                     onOutput: { line in
                         appendAgentOutput(line)

@@ -473,4 +473,36 @@ with tempfile.TemporaryDirectory(prefix='ios-builder-newproject-') as tmp:
     assert 'ARCHIVE SUCCEEDED' in adapt_build.stdout, adapt_build.stdout
     print('Editing an existing project adds, detects and preserves Apple capabilities and the result archives.')
 
+    # Reference image CLI support (issue 14): --reference-image-info normalizes
+    # a screenshot, and --agent-create accepts --reference-image <path> while
+    # rejecting a missing path before any network call.
+    ref_png = tmp / 'reference-shot.png'
+    write_test_png(ref_png)
+    ref_info = subprocess.run([str(exe), '--reference-image-info', str(ref_png)], check=True, capture_output=True, text=True)
+    assert 'dimensions=1024x1024' in ref_info.stdout, ref_info.stdout
+    assert 'mediaType=image/' in ref_info.stdout and 'Reference image:' in ref_info.stdout, ref_info.stdout
+    assert 'base64' not in ref_info.stdout.lower(), 'reference-image-info must not print base64 data'
+    huge_root = tmp / 'huge-ref'
+    huge_root.mkdir()
+    huge_png = huge_root / 'large.png'
+    # 2048×1024 opaque PNG should be resized to 1568×784 by the normalizer.
+    def write_large_png(path, width=2048, height=1024):
+        def chunk(kind, payload):
+            return struct.pack('>I', len(payload)) + kind + payload + struct.pack('>I', zlib.crc32(kind + payload) & 0xFFFFFFFF)
+        row = bytearray([0])
+        row.extend(bytes([30, 120, 220]) * width)
+        png = b'\x89PNG\r\n\x1a\n'
+        png += chunk(b'IHDR', struct.pack('>IIBBBBB', width, height, 8, 2, 0, 0, 0))
+        png += chunk(b'IDAT', zlib.compress(bytes(row) * height, 6))
+        png += chunk(b'IEND', b'')
+        pathlib.Path(path).write_bytes(png)
+    write_large_png(huge_png)
+    huge_info = subprocess.run([str(exe), '--reference-image-info', str(huge_png)], check=True, capture_output=True, text=True)
+    assert 'dimensions=1568x784' in huge_info.stdout, huge_info.stdout
+    bad_ref = subprocess.run([str(exe), '--agent-create', 'RefBad', 'com.example', '18.0', str(huge_root), 'iPhone', 'Build an app like the attached screenshot', '--reference-image', str(huge_root / 'missing.png')], capture_output=True, text=True)
+    assert bad_ref.returncode == 1 and 'Could not prepare the reference image' in bad_ref.stdout, bad_ref.stdout + bad_ref.stderr
+    missing_value = subprocess.run([str(exe), '--agent-create', 'RefBad', 'com.example', '18.0', str(huge_root), 'iPhone', 'Build an app like the attached screenshot', '--reference-image'], capture_output=True, text=True)
+    assert missing_value.returncode == 64 and '--reference-image needs a path' in missing_value.stdout, missing_value.stdout + missing_value.stderr
+    print('Reference image CLI normalization and --reference-image validation verified.')
+
     print('New project creation, validation, shared scheme, starter build and archive verified.')

@@ -803,6 +803,100 @@ func runTests() async {
         try? fm.removeItem(at: appearanceDir)
     }
 
+    // Reference image attachment (Vision-to-SwiftUI): normalization, resizing,
+    // draft round-trip and multimodal request payloads for all API formats.
+    if let defaultLight = try? Data(contentsOf: defaultIconURL) {
+        do {
+            let normalized = try ReferenceImageAttachment.normalized(from: defaultLight, originalName: "reference-shot.png", maxLongestEdge: 512)
+            check(normalized.pixelWidth == 512 && normalized.pixelHeight == 512, "reference image is resized to the maximum longest edge")
+            check(normalized.mediaType == "image/png" || normalized.mediaType == "image/jpeg", "reference image normalizes to PNG or JPEG")
+            check(!normalized.data.isEmpty && normalized.base64 == normalized.data.base64EncodedString(), "reference image keeps normalized data and base64 encoding")
+            check(normalized.dataURI.hasPrefix("data:\(normalized.mediaType);base64,"), "reference image builds a data URI for multimodal payloads")
+            check(normalized.summary.contains("512×512") && normalized.summary.contains("reference-shot.png") && !normalized.summary.contains(normalized.base64), "reference image summary logs dimensions/format/name without base64")
+            check(ReferenceImageAttachment.promptSection.contains("REFERENCE IMAGE") && ReferenceImageAttachment.promptSection.contains("REFERENCE BINARY ANALYSIS"), "reference image prompt section explains visual extraction and cooperation with binary analysis")
+            check(!ReferenceImageAttachment.fallbackPrompt.isEmpty && !ReferenceImageAttachment.userPromptNote.isEmpty, "reference image supplies fallback prompt and user note")
+            let restored = try ReferenceImageAttachment(storedData: normalized.data, mediaType: normalized.mediaType, originalName: normalized.originalName)
+            check(restored == normalized, "reference image round-trips through stored draft fields")
+            do {
+                _ = try ReferenceImageAttachment.normalized(from: Data())
+                check(false, "empty reference image is rejected")
+            } catch {
+                check(true, "empty reference image is rejected")
+            }
+            do {
+                _ = try ReferenceImageAttachment.normalized(from: Data("not an image".utf8))
+                check(false, "unreadable reference image is rejected")
+            } catch {
+                check(true, "unreadable reference image is rejected")
+            }
+            let draft = ProjectDraft(
+                name: "RefDraft",
+                organization: "com.example",
+                minimum: "18.0",
+                devices: .phone,
+                destinationPath: "/tmp",
+                prompt: "Build an app like the attached screenshot",
+                referenceImageData: normalized.data,
+                referenceImageMediaType: normalized.mediaType,
+                referenceImageName: normalized.originalName
+            )
+            do {
+                let encoded = try draft.encoded()
+                let decoded = try ProjectDraft.decode(encoded)
+                check(decoded.referenceImageData == normalized.data && decoded.referenceImageMediaType == normalized.mediaType && decoded.referenceImageName == "reference-shot.png", "reference image persists in .iosproject draft encode/decode")
+                let json = String(data: encoded, encoding: .utf8) ?? ""
+                check(json.contains("\"referenceImageData\"") && json.contains("\"referenceImageMediaType\""), "reference image is stored as base64 data fields in the draft JSON")
+            } catch {
+                check(false, "reference image draft round-trip failed: \(error.localizedDescription)")
+            }
+        } catch {
+            check(false, "reference image normalization failed: \(error.localizedDescription)")
+        }
+    }
+
+    let sampleImage = AgentImage(mimeType: "image/png", base64: "QUJD", pixelWidth: 10, pixelHeight: 20)
+    let multimodalMessages = [
+        AgentMessage(role: .system, content: "System instructions"),
+        AgentMessage(role: .user, content: "Build an app like this screenshot", images: [sampleImage]),
+    ]
+    let openAI = AgentClient.openAIMessages(multimodalMessages)
+    if let content = openAI.last?["content"] as? [[String: Any]],
+       let imageURL = content.last?["image_url"] as? [String: Any] {
+        check(content.first?["type"] as? String == "text" && content.first?["text"] as? String == "Build an app like this screenshot", "OpenAI messages keep the text part with the image")
+        check(content.last?["type"] as? String == "image_url" && imageURL["url"] as? String == "data:image/png;base64,QUJD", "OpenAI messages send image_url data URI")
+        check(JSONSerialization.isValidJSONObject(openAI), "OpenAI multimodal messages are valid JSON")
+    } else {
+        check(false, "OpenAI multimodal messages use text + image_url content parts")
+    }
+    let anthropic = AgentClient.anthropicTurns(multimodalMessages)
+    if let content = anthropic.first?["content"] as? [[String: Any]],
+       let source = content.last?["source"] as? [String: Any] {
+        check(anthropic.count == 1 && anthropic.first?["role"] as? String == "user", "Anthropic turns keep user role and omit system messages")
+        check(content.last?["type"] as? String == "image" && source["type"] as? String == "base64" && source["media_type"] as? String == "image/png" && source["data"] as? String == "QUJD", "Anthropic messages send image source base64 blocks")
+        check(JSONSerialization.isValidJSONObject(anthropic), "Anthropic multimodal turns are valid JSON")
+    } else {
+        check(false, "Anthropic multimodal turns use image source blocks")
+    }
+    let google = AgentClient.googleContents(multimodalMessages)
+    if let parts = google.first?["parts"] as? [[String: Any]],
+       let inline = parts.last?["inlineData"] as? [String: Any] {
+        check(parts.first?["text"] as? String == "Build an app like this screenshot", "Gemini contents keep the text part with the image")
+        check(inline["mimeType"] as? String == "image/png" && inline["data"] as? String == "QUJD", "Gemini contents send inlineData image parts")
+        check(JSONSerialization.isValidJSONObject(google), "Gemini multimodal contents are valid JSON")
+    } else {
+        check(false, "Gemini contents use inlineData image parts")
+    }
+    let textOnly = AgentClient.openAIMessages([AgentMessage(role: .user, content: "Plain text")])
+    check(textOnly.first?["content"] as? String == "Plain text", "text-only OpenAI messages stay plain string content")
+    check(AgentClient.anthropicTurns([AgentMessage(role: .user, content: "Plain text")]).first?["content"] as? String == "Plain text", "text-only Anthropic turns stay plain string content")
+
+    check(ModelCatalog.supportsVision(provider: .openAI, modelID: "gpt-4o-mini"), "vision detection recognizes GPT-4o")
+    check(ModelCatalog.supportsVision(provider: .anthropic, modelID: "claude-sonnet-4-6"), "vision detection trusts Anthropic Claude models")
+    check(ModelCatalog.supportsVision(provider: .google, modelID: "gemini-2.5-flash"), "vision detection trusts Google Gemini models")
+    check(ModelCatalog.supportsVision(provider: .openRouter, modelID: "qwen/qwen2.5-vl-72b-instruct"), "vision detection recognizes VL models")
+    check(!ModelCatalog.supportsVision(provider: .deepSeek, modelID: "deepseek-chat"), "vision detection flags text-only DeepSeek chat")
+    check(!ModelCatalog.supportsVision(provider: .openAI, modelID: "gpt-3.5-turbo"), "vision detection flags legacy text-only models")
+
     // MARK: cleanup
     AIProfileStore.reset()
     ModelCatalogCache.resetAll()

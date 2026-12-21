@@ -1,21 +1,5 @@
 import Foundation
 
-enum ProjectDeviceSupport: String, CaseIterable, Identifiable {
-    case phone = "iPhone"
-    case pad = "iPad"
-    case universal = "iPhone + iPad"
-
-    var id: String { rawValue }
-
-    var family: String {
-        switch self {
-        case .phone: return "1"
-        case .pad: return "2"
-        case .universal: return "1,2"
-        }
-    }
-}
-
 struct NewProjectRequest {
     static let defaultVersion = "0.1.0"
     let name: String

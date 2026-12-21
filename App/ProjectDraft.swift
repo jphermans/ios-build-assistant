@@ -1,5 +1,21 @@
 import Foundation
 
+enum ProjectDeviceSupport: String, CaseIterable, Identifiable {
+    case phone = "iPhone"
+    case pad = "iPad"
+    case universal = "iPhone + iPad"
+
+    var id: String { rawValue }
+
+    var family: String {
+        switch self {
+        case .phone: return "1"
+        case .pad: return "2"
+        case .universal: return "1,2"
+        }
+    }
+}
+
 enum ProjectDraftError: LocalizedError {
     case tooLarge(Int)
     case unsupportedSchema(Int)
@@ -118,6 +134,12 @@ struct ProjectDraft: Codable, Equatable {
     var useDeveloperIdentityInAbout: Bool?
     var selectedPermissions: [String]?
     var capabilities: [String]?
+    /// Normalized reference image attached in New Project (opaque PNG/JPEG,
+    /// longest edge <= 1568 px), plus its media type and original file name.
+    /// Stored as base64 inside the JSON `.iosproject` / autosave format.
+    var referenceImageData: Data?
+    var referenceImageMediaType: String?
+    var referenceImageName: String?
     var adaptations: [AdaptationSnapshot]?
 
     init(
@@ -148,6 +170,9 @@ struct ProjectDraft: Codable, Equatable {
         useDeveloperIdentityInAbout: Bool? = nil,
         selectedPermissions: [String]? = nil,
         capabilities: [String]? = nil,
+        referenceImageData: Data? = nil,
+        referenceImageMediaType: String? = nil,
+        referenceImageName: String? = nil,
         adaptations: [AdaptationSnapshot]? = nil
     ) {
         self.schemaVersion = Self.currentSchemaVersion
@@ -178,6 +203,9 @@ struct ProjectDraft: Codable, Equatable {
         self.useDeveloperIdentityInAbout = useDeveloperIdentityInAbout
         self.selectedPermissions = selectedPermissions
         self.capabilities = capabilities
+        self.referenceImageData = referenceImageData
+        self.referenceImageMediaType = referenceImageMediaType
+        self.referenceImageName = referenceImageName
         self.adaptations = adaptations
     }
 
@@ -210,6 +238,9 @@ struct ProjectDraft: Codable, Equatable {
         case useDeveloperIdentityInAbout
         case selectedPermissions
         case capabilities
+        case referenceImageData
+        case referenceImageMediaType
+        case referenceImageName
         case adaptations
     }
 
@@ -243,6 +274,9 @@ struct ProjectDraft: Codable, Equatable {
         try container.encodeIfPresent(useDeveloperIdentityInAbout, forKey: .useDeveloperIdentityInAbout)
         try container.encodeIfPresent(selectedPermissions, forKey: .selectedPermissions)
         try container.encodeIfPresent(capabilities, forKey: .capabilities)
+        try container.encodeIfPresent(referenceImageData, forKey: .referenceImageData)
+        try container.encodeIfPresent(referenceImageMediaType, forKey: .referenceImageMediaType)
+        try container.encodeIfPresent(referenceImageName, forKey: .referenceImageName)
         try container.encodeIfPresent(adaptations, forKey: .adaptations)
     }
 
@@ -422,6 +456,9 @@ extension ProjectDraft {
         useDeveloperIdentityInAbout = try container.decodeIfPresent(Bool.self, forKey: .useDeveloperIdentityInAbout)
         selectedPermissions = try container.decodeIfPresent([String].self, forKey: .selectedPermissions)
         capabilities = try container.decodeIfPresent([String].self, forKey: .capabilities)
+        referenceImageData = try container.decodeIfPresent(Data.self, forKey: .referenceImageData)
+        referenceImageMediaType = try container.decodeIfPresent(String.self, forKey: .referenceImageMediaType)
+        referenceImageName = try container.decodeIfPresent(String.self, forKey: .referenceImageName)
         adaptations = try container.decodeIfPresent([AdaptationSnapshot].self, forKey: .adaptations)
     }
 }

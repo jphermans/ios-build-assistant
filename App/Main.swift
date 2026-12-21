@@ -197,6 +197,19 @@ import SwiftUI
                 exit(1)
             }
         }
+        if args.count == 3 && args[1] == "--reference-image-info" {
+            do {
+                let url = URL(fileURLWithPath: args[2])
+                let data = try Data(contentsOf: url)
+                let normalized = try ReferenceImageAttachment.normalized(from: data, originalName: url.lastPathComponent)
+                print("Reference image: \(normalized.summary)")
+                print("dimensions=\(normalized.pixelWidth)x\(normalized.pixelHeight) mediaType=\(normalized.mediaType) bytes=\(normalized.data.count)")
+                exit(0)
+            } catch {
+                print("Reference image error: \(error.localizedDescription)")
+                exit(1)
+            }
+        }
         if args.count >= 8 && args[1] == "--agent-create" {
             guard let devices = ProjectDeviceSupport(rawValue: args[6]) else {
                 print("Device support must be one of: \(ProjectDeviceSupport.allCases.map(\.rawValue).joined(separator: ", "))")
@@ -205,6 +218,19 @@ import SwiftUI
             guard let options = parseCreateOptions(Array(args[8...]), allowSkills: true) else { exit(64) }
             let request = NewProjectRequest(name: args[2], organization: args[3], minimum: args[4], version: options.version, devices: devices, destination: URL(fileURLWithPath: args[5], isDirectory: true))
             let idea = args[7]
+            var referenceImage: ReferenceImageAttachment?
+            if let imagePath = options.referenceImagePath {
+                do {
+                    let imageURL = URL(fileURLWithPath: imagePath)
+                    let data = try Data(contentsOf: imageURL)
+                    let normalized = try ReferenceImageAttachment.normalized(from: data, originalName: imageURL.lastPathComponent)
+                    referenceImage = normalized
+                    print("Reference image: \(normalized.summary)")
+                } catch {
+                    print("Could not prepare the reference image at \(imagePath): \(error.localizedDescription)")
+                    exit(1)
+                }
+            }
             let skillsStore = SkillsStore()
             let allSkills = skillsStore.load()
             var activeSkills: [AgentSkill]?
@@ -225,7 +251,7 @@ import SwiftUI
             let key = AISettingsStore.apiKey(for: settings)
             Task { @MainActor in
                 do {
-                    let files = try await CodingAgent.generate(request: request, prompt: idea, settings: settings, token: key, skills: activeSkills, memoryNotes: AgentMemoryStore.notes, projectMemory: AgentMemoryStore().load(), selectedCapabilities: options.capabilities, onOutput: { line in print(line) })
+                    let files = try await CodingAgent.generate(request: request, prompt: idea, settings: settings, token: key, skills: activeSkills, memoryNotes: AgentMemoryStore.notes, projectMemory: AgentMemoryStore().load(), selectedCapabilities: options.capabilities, referenceImage: referenceImage, onOutput: { line in print(line) })
                     let created = try ProjectCreator(log: { print($0, terminator: "") }).create(request, generatedFiles: files, capabilities: options.capabilities)
                     AgentMemoryStore().add(appName: request.name, prompt: idea, files: files, provider: settings.provider.rawValue, model: settings.trimmedModel)
                     print("Created: \(created.project.path)")
@@ -296,6 +322,7 @@ import SwiftUI
         let version: String
         let skillIDs: [String]
         let capabilities: [AppleCapability]
+        let referenceImagePath: String?
     }
 
     /// Optional flags appended after the positional arguments of a create hook:
@@ -306,6 +333,7 @@ import SwiftUI
         var version = NewProjectRequest.defaultVersion
         var skillIDs: [String] = []
         var capabilities: [AppleCapability] = []
+        var referenceImagePath: String?
         var index = 0
         while index < tokens.count {
             let token = tokens[index]
@@ -354,12 +382,27 @@ import SwiftUI
                 }
                 if !capabilities.contains(capability) { capabilities.append(capability) }
                 index += 1
+            } else if allowSkills && token == "--reference-image" {
+                guard index + 1 < tokens.count, !tokens[index + 1].isEmpty else {
+                    print("--reference-image needs a path to a PNG, JPEG, HEIC or WebP image.")
+                    return nil
+                }
+                referenceImagePath = tokens[index + 1]
+                index += 2
+            } else if allowSkills && token.hasPrefix("--reference-image=") {
+                let value = String(token.dropFirst("--reference-image=".count))
+                guard !value.isEmpty else {
+                    print("--reference-image needs a path to a PNG, JPEG, HEIC or WebP image.")
+                    return nil
+                }
+                referenceImagePath = value
+                index += 1
             } else {
-                print("Unknown option: \(token). Supported options: --version <version>, --capability <id>\(allowSkills ? ", --skill <id>" : "").")
+                print("Unknown option: \(token). Supported options: --version <version>, --capability <id>\(allowSkills ? ", --skill <id>, --reference-image <path>" : "").")
                 return nil
             }
         }
-        return CreateOptions(version: version, skillIDs: skillIDs, capabilities: capabilities)
+        return CreateOptions(version: version, skillIDs: skillIDs, capabilities: capabilities, referenceImagePath: referenceImagePath)
     }
 }
 

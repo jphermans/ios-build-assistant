@@ -67,6 +67,17 @@ That is macOS quarantine, not a corrupted app. After dragging **iOS Build Assist
 
 ---
 
+## 🆕 Version 0.46.0 — Reference Image Upload (Vision-to-SwiftUI) working together with reference-app inspection
+
+- **Attach a screenshot, mockup or wireframe in New Project → AI**: press **Attach Reference Image…**, drag & drop an image onto the Reference image box, or press **⌘V** while it is focused. Supports PNG, JPEG, HEIC and WebP; images are EXIF-oriented, resized to max **1568 px** longest edge, flattened opaque and encoded PNG (JPEG if the PNG would exceed 3 MB). A compact thumbnail with dimensions/format/name (never base64) appears with **Change Image…** and **Remove** buttons.
+- **Vision-to-SwiftUI:** leave the prompt empty to use the built-in “Recreate the attached reference screenshot…” instruction, or write e.g. “Build an app like the attached image”. The agent receives detailed visual-extraction instructions (screen inventory, layout hierarchy/spacing, adaptive iPhone/iPhone Duo/iPad layouts, color palette, typography, SF Symbols, interactive controls, realistic data) and asks for an original working SwiftUI app matching the reference's layout, palette, components and navigation rather than a static mockup.
+- **Real multimodal provider payloads:** OpenAI-compatible endpoints get `text` + `image_url` data-URI content parts; Anthropic gets `image` base64 source blocks; Google Gemini gets `inlineData` parts. Text-only turns stay plain strings. A vision-model warning flags models/agents that look text-only (GPT-4o/4.1/5, Claude, Gemini and vision-tagged models are recognized; External Agents and Codex CLI receive text only) — Agent output logs only dimensions/format/name/size, never base64.
+- **Works with Leanrea / reference-app inspection:** the existing **Inspect Reference App (.app / .ipa)…** binary analysis stays in the system prompt while the screenshot is attached to the same request, so the agent combines the reverse-engineered feature inventory with the screenshot's visual design; both are listed on Review.
+- **Drafts & CLI:** the normalized image is persisted in `.iosproject` and `Autosave.iosproject` (base64 data fields), restored by Load/reopen, cleared by Clean Project…, and supported by `--agent-create … --reference-image <path>` plus `--reference-image-info <path>`.
+- **Tests:** profile tests verify normalization/resizing, data URI/summary without base64, draft encode/decode, OpenAI/Anthropic/Gemini multimodal payload shapes, text-only compatibility and vision detection; `Tests/new_project.py` verifies CLI normalization (1024×1024 and 2048×1024 → 1568×784) and `--reference-image` validation; an end-to-end local mock provider confirmed the uploaded screenshot arrives as multimodal content and a SwiftUI project is generated. Help, README and About/Help screenshots updated for 0.46.0 (80).
+
+<img src="docs/screenshots/reference-image.png" alt="New Project AI step with a reference screenshot thumbnail, dimensions and format summary, Change Image and Remove buttons, and the Inspect Reference App button for analysing another app binary alongside the screenshot" width="860">
+
 ## 🆕 Version 0.45.0 — iOS 26 app icons with Light, Dark and Tinted (color) appearances
 
 - Every app icon written by iOS Build Assistant now follows the iOS 26+ rules with **three appearances** in `AppIcon.appiconset`:
@@ -451,7 +462,7 @@ The demo app uses five SwiftUI files — `App/ContentView.swift`, `Models/Greeti
 ### 📖 Built-in Help & About
 
 <p align="center">
-  <img src="docs/screenshots/help.png" alt="Built-in Help page showing the Capabilities &amp; Services topic with its embedded App-step screenshot, capabilities, entitlements, WidgetKit/Live Activities notes, generated Capabilities/ starter code and Version 0.45.0 (79) footer" width="620">
+  <img src="docs/screenshots/help.png" alt="Built-in Help page showing the Capabilities &amp; Services topic with its embedded App-step screenshot, capabilities, entitlements, WidgetKit/Live Activities notes, generated Capabilities/ starter code and Version 0.46.0 (80) footer" width="620">
   <br>
   <sub>Help → iOS Build Assistant Help (⌘?) opens in the same window and covers new projects, the tool check, destinations, signing, export methods and troubleshooting.</sub>
 </p>
@@ -648,7 +659,7 @@ The built app is at `.build/Build/Products/Release/iOS Build Assistant.app`. You
 The script regenerates the project, builds an Apple Silicon (arm64) Release app (`ARCHS=arm64`, verified arm64-only with `lipo`), verifies the ad-hoc signature, stages the app with an Applications symlink and volume icon, and creates and verifies:
 
 ```text
-dist/iOS-Build-Assistant-0.45.0.dmg
+dist/iOS-Build-Assistant-0.46.0.dmg
 ```
 
 ### Build an Intel (x86_64) or universal version

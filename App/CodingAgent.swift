@@ -150,6 +150,7 @@ enum CodingAgent {
         tierSwitchPrompt: (@MainActor (TierSwitchPrompt) async -> AIProfile?)? = nil,
         selectedPermissions: [AppPermission] = [],
         selectedCapabilities: [AppleCapability] = [],
+        referenceImage: ReferenceImageAttachment? = nil,
         externalAgent: ExternalAgent? = nil,
         onOutput: (@MainActor (String) -> Void)? = nil
     ) async throws -> [AgentFile] {
@@ -208,7 +209,7 @@ enum CodingAgent {
             referenceSection = "\n\n=== REFERENCE BINARY ANALYSIS — FUNCTIONAL REFERENCE ONLY ===\nUse the analyzed reference architecture, screens, data models and API structure as a functional reference to build a clean, original iOS 18 SwiftUI app using @Observable, NavigationStack and iPhone Duo adaptive layout. Do not copy protected assets, branding, credentials or literal source code from the reference; write fresh code that fits the requested app.\n\(referenceText)"
             await onOutput?("Reference app analysis: \(referenceText.count) characters included in the prompt as architectural reference context.")
         }
-        let systemMessage: AgentMessage
+        var systemMessage: AgentMessage
         var userMessage: AgentMessage
         var adaptCompact = false
         var adaptDigest = ""
@@ -263,7 +264,32 @@ enum CodingAgent {
             systemMessage = AgentMessage(role: .system, content: system)
             userMessage = AgentMessage(role: .user, content: "App idea:\n\(effectivePromptWithPermissions)")
         }
+        if let referenceImage {
+            systemMessage = AgentMessage(role: .system, content: systemMessage.content + ReferenceImageAttachment.promptSection)
+            let image = AgentImage(
+                mimeType: referenceImage.mediaType,
+                base64: referenceImage.base64,
+                pixelWidth: referenceImage.pixelWidth,
+                pixelHeight: referenceImage.pixelHeight
+            )
+            userMessage = AgentMessage(
+                role: .user,
+                content: userMessage.content + ReferenceImageAttachment.userPromptNote,
+                images: [image]
+            )
+        }
         await onOutput?("Using your selected provider and model: \(settings.provider.rawValue) · \(settings.trimmedModel) — no automatic routing or fallback.")
+        if let referenceImage {
+            let target = externalAgent.map { "\($0.trimmedName) (\($0.transport.displayName))" } ?? "\(settings.provider.rawValue) · \(settings.trimmedModel)"
+            await onOutput?("Reference image attached: \(referenceImage.summary) — sent to \(target) as multimodal image input (dimensions and format only; base64 data is never logged).")
+            if let externalAgent {
+                await onOutput?("Note: External Agent ‘\(externalAgent.trimmedName)’ receives only the text prompt; the image binary is not forwarded. Use a vision-capable API provider/model to send the screenshot.")
+            } else if settings.provider == .codex {
+                await onOutput?("Note: Codex CLI (local) is text-only in this app; the reference image is not forwarded. Choose a vision-capable API model in AI Settings to analyse the screenshot.")
+            } else if !ModelCatalog.supportsVision(provider: settings.provider, modelID: settings.trimmedModel) {
+                await onOutput?("Warning: the selected model (\(settings.trimmedModel)) may not support image input according to its family name. If the request fails or ignores the image, switch to a vision-capable model (for example GPT-4o/4.1/5, Claude, Gemini or a vision-tagged model) in AI Settings.")
+            }
+        }
 
         var messages = [systemMessage, userMessage]
         var lastFailure = ""
