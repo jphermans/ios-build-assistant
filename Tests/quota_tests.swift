@@ -441,6 +441,11 @@ func runTests() async {
     let uniqueDarks = Set(themes.map { String(describing: $0.darkCanvas) }).count
     let uniqueLights = Set(themes.map { String(describing: $0.lightCanvas) }).count
     check(uniqueAccents == themes.count && uniqueDarks == themes.count && uniqueLights == themes.count, "all accents, dark canvases and light canvases are unique across themes")
+    let accentTextDarks = themes.map { String(describing: $0.accentForeground(for: .dark)) }
+    let accentTextLights = themes.map { String(describing: $0.accentForeground(for: .light)) }
+    check(Set(accentTextDarks).count == themes.count && Set(accentTextLights).count == themes.count, "each theme has unique dark and light accent foreground colours for text and icons")
+    check(themes.allSatisfy { $0.accentForeground(for: .dark) != $0.accentForeground(for: .light) }, "each theme uses a different accent foreground for dark and light appearances")
+    check(themes.allSatisfy { $0.accentForeground(for: .dark) != $0.accentColor && $0.accentForeground(for: .light) != $0.accentColor }, "accent foregrounds are distinct from the button fill accent")
     SettingsDatabase.resetAll()
 
     // MARK: Skills in SQLite (migration + CRUD)

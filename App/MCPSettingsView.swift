@@ -5,6 +5,7 @@ import SwiftUI
 /// user-added remote Streamable HTTP servers.
 @MainActor struct MCPSettingsView: View {
     @Environment(\.appFontScale) private var appFontScale
+    @Environment(\.appAccent) private var appAccent
     @State private var servers: [MCPServerConfig] = MCPStore.load()
     @State private var tokens: [String: String] = [:]
     @State private var showTokens: Set<String> = []
@@ -48,10 +49,10 @@ import SwiftUI
         VStack(alignment: .leading, spacing: 9) {
             HStack(alignment: .top, spacing: 10) {
                 Image(systemName: "puzzlepiece.extension.fill")
-                    .foregroundStyle(Color.accentColor)
+                    .foregroundStyle(appAccent)
                     .font(.system(size: 16 * appFontScale, weight: .semibold))
                     .frame(width: 28, height: 28)
-                    .background(Color.accentColor.opacity(0.12), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+                    .background(appAccent.opacity(0.12), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
                 VStack(alignment: .leading, spacing: 3) {
                     Text("Optional up-to-date context for the AI")
                         .appFont(.callout, weight: .semibold)
@@ -81,8 +82,8 @@ import SwiftUI
         }
         .padding(12)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(Color.accentColor.opacity(0.06), in: RoundedRectangle(cornerRadius: 11, style: .continuous))
-        .overlay(RoundedRectangle(cornerRadius: 11, style: .continuous).strokeBorder(Color.accentColor.opacity(0.18)))
+        .background(appAccent.opacity(0.06), in: RoundedRectangle(cornerRadius: 11, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: 11, style: .continuous).strokeBorder(appAccent.opacity(0.18)))
     }
 
     private func mcpPill(icon: String, text: String) -> some View {
@@ -138,10 +139,10 @@ import SwiftUI
                         if server.builtIn {
                             Text("Built-in")
                                 .appFont(.caption2, weight: .semibold)
-                                .foregroundStyle(Color.accentColor)
+                                .foregroundStyle(appAccent)
                                 .padding(.horizontal, 6)
                                 .padding(.vertical, 2)
-                                .background(Color.accentColor.opacity(0.12), in: Capsule())
+                                .background(appAccent.opacity(0.12), in: Capsule())
                         }
                     }
                     Text(server.url)
@@ -271,6 +272,7 @@ import SwiftUI
                     HStack(spacing: 8) {
                         Button("Add server") { addServer() }
                             .buttonStyle(.borderedProminent)
+                            .tint(Color.accentColor)
                             .controlSize(.small)
                         Button("Cancel") {
                             showingAdd = false

@@ -78,6 +78,7 @@ struct TierSwitchSheet: View {
                     if let selectedProfile { onConfirm(selectedProfile) }
                 }
                 .buttonStyle(.borderedProminent)
+                .tint(Color.accentColor)
                 .keyboardShortcut(.defaultAction)
                 .disabled(selectedProfile == nil)
             }

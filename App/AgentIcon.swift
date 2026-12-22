@@ -1,6 +1,7 @@
 import SwiftUI
 
 struct AgentIcon: View {
+    @Environment(\.appAccent) private var appAccent
     var active: Bool
     var size: CGFloat = 14
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -13,7 +14,7 @@ struct AgentIcon: View {
                 let pulse = 1.0 + 0.10 * sin(time * 2.0 * .pi / 0.8)
                 Image(systemName: "sparkles")
                     .font(.system(size: size, weight: .semibold))
-                    .foregroundStyle(Color.accentColor)
+                    .foregroundStyle(appAccent)
                     .rotationEffect(.degrees(turn))
                     .scaleEffect(pulse)
                     .accessibilityHidden(true)
@@ -21,7 +22,7 @@ struct AgentIcon: View {
         } else {
             Image(systemName: "sparkles")
                 .font(.system(size: size, weight: .semibold))
-                .foregroundStyle(active ? Color.accentColor : Color.secondary)
+                .foregroundStyle(active ? appAccent : Color.secondary)
                 .accessibilityHidden(true)
         }
     }

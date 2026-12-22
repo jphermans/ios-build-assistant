@@ -5,6 +5,7 @@ import AppKit
 struct GitHubPullSheet: View {
     @Environment(\.colorScheme) private var appearance
     @Environment(\.appTheme) private var appTheme
+    @Environment(\.appAccent) private var appAccent
     @Environment(\.dismiss) private var dismiss
     var onOpen: (URL) -> Void = { _ in }
 
@@ -48,7 +49,7 @@ struct GitHubPullSheet: View {
             HStack(spacing: 12) {
                 Image(systemName: "arrow.down.to.line.circle.fill")
                     .font(.system(size: 28))
-                    .foregroundStyle(Color.accentColor)
+                    .foregroundStyle(appAccent)
                 VStack(alignment: .leading, spacing: 2) {
                     Text("Pull from GitHub").appFont(.title3, weight: .bold)
                     Text("Clone a public repository or pull updates for a public/private repository you can access")
@@ -89,6 +90,7 @@ struct GitHubPullSheet: View {
                     .keyboardShortcut(.cancelAction)
                 Button("Clone / Pull") { startPull() }
                     .buttonStyle(.borderedProminent)
+                    .tint(Color.accentColor)
                     .disabled(!canPull)
                     .help("Clone into the parent folder/<repo>, or pull --ff-only when that folder is already a Git checkout. Remote URLs never contain the PAT.")
             }
@@ -210,6 +212,7 @@ struct GitHubPullSheet: View {
                     Label("Open Project", systemImage: "hammer")
                 }
                 .buttonStyle(.borderedProminent)
+                .tint(Color.accentColor)
                 .controlSize(.small)
                 Button("Done") { closeSheet() }.controlSize(.small)
             }

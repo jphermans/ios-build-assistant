@@ -5,6 +5,7 @@ import AppKit
 struct CodeDiffSheet: View {
     @Environment(\.colorScheme) private var appearance
     @Environment(\.appTheme) private var appTheme
+    @Environment(\.appAccent) private var appAccent
     @Environment(\.dismiss) private var dismiss
     let diffs: [CodeDiffFile]
     @State private var selectedPath: String?
@@ -25,7 +26,7 @@ struct CodeDiffSheet: View {
             HStack(spacing: 12) {
                 Image(systemName: "plus.forwardslash.minus")
                     .font(.system(size: 26))
-                    .foregroundStyle(Color.accentColor)
+                    .foregroundStyle(appAccent)
                 VStack(alignment: .leading, spacing: 2) {
                     Text("Code Diff").appFont(.title3, weight: .bold)
                     Text("\(diffs.count) file\(diffs.count == 1 ? "" : "s") changed · +\(totalAdded) −\(totalRemoved) lines")
@@ -64,7 +65,7 @@ struct CodeDiffSheet: View {
                                     }
                                     .padding(8)
                                     .frame(maxWidth: .infinity, alignment: .leading)
-                                    .background(selectedDiff?.path == diff.path ? Color.accentColor.opacity(0.16) : Color.primary.opacity(0.035), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+                                    .background(selectedDiff?.path == diff.path ? appAccent.opacity(0.16) : Color.primary.opacity(0.035), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
                                 }
                                 .buttonStyle(.plain)
                             }

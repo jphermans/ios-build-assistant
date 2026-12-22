@@ -6,6 +6,7 @@ import SwiftUI
 /// tokens live in the `tokens` table under `agent.<id>` and are masked in the UI.
 @MainActor struct ExternalAgentsSettingsView: View {
     @Environment(\.appFontScale) private var appFontScale
+    @Environment(\.appAccent) private var appAccent
     @State private var agents: [ExternalAgent] = []
     @State private var tokenInputs: [String: String] = [:]
     @State private var showTokenInputs: Set<String> = []
@@ -51,10 +52,10 @@ import SwiftUI
         VStack(alignment: .leading, spacing: 9) {
             HStack(alignment: .top, spacing: 10) {
                 Image(systemName: "terminal.fill")
-                    .foregroundStyle(Color.accentColor)
+                    .foregroundStyle(appAccent)
                     .font(.system(size: 16 * appFontScale, weight: .semibold))
                     .frame(width: 28, height: 28)
-                    .background(Color.accentColor.opacity(0.12), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+                    .background(appAccent.opacity(0.12), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
                 VStack(alignment: .leading, spacing: 3) {
                     Text("Bring your own agent — optional")
                         .appFont(.callout, weight: .semibold)
@@ -84,8 +85,8 @@ import SwiftUI
         }
         .padding(12)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(Color.accentColor.opacity(0.06), in: RoundedRectangle(cornerRadius: 11, style: .continuous))
-        .overlay(RoundedRectangle(cornerRadius: 11, style: .continuous).strokeBorder(Color.accentColor.opacity(0.18)))
+        .background(appAccent.opacity(0.06), in: RoundedRectangle(cornerRadius: 11, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: 11, style: .continuous).strokeBorder(appAccent.opacity(0.18)))
     }
 
     private func agentPill(icon: String, text: String) -> some View {
@@ -151,9 +152,9 @@ import SwiftUI
                         Text(agent.name).appFont(.callout, weight: .semibold)
                         Label(agent.transport.shortLabel, systemImage: transportIcon(agent.transport))
                             .appFont(.caption2, weight: .semibold)
-                            .foregroundStyle(Color.accentColor)
+                            .foregroundStyle(appAccent)
                             .padding(.horizontal, 6).padding(.vertical, 2)
-                            .background(Color.accentColor.opacity(0.12), in: Capsule())
+                            .background(appAccent.opacity(0.12), in: Capsule())
                         if agent.builtIn {
                             Text("Built-in")
                                 .appFont(.caption2, weight: .semibold)
@@ -419,6 +420,7 @@ import SwiftUI
                     HStack(spacing: 8) {
                         Button("Add agent") { addAgent() }
                             .buttonStyle(.borderedProminent).controlSize(.small)
+                            .tint(Color.accentColor)
                         Button("Cancel") {
                             addingAgent = false
                             newName = ""; newExecutable = ""; newArguments = ""; newModel = ""; newToken = ""

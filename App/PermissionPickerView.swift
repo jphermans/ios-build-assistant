@@ -8,6 +8,7 @@ struct PermissionPickerView: View {
     let autoDetected: [AppPermission]
     @Environment(\.colorScheme) private var appearance
     @Environment(\.appFontScale) private var appFontScale
+    @Environment(\.appAccent) private var appAccent
     @State private var expanded = false
 
     private var effective: [AppPermission] {
@@ -65,7 +66,7 @@ struct PermissionPickerView: View {
                                     if autoDetected.contains(permission) {
                                         Image(systemName: "sparkles")
                                             .font(.system(size: 8 * appFontScale))
-                                            .foregroundStyle(Color.accentColor)
+                                            .foregroundStyle(appAccent)
                                             .help("Detected automatically from the prompt")
                                     }
                                 }

@@ -142,7 +142,8 @@ extension EnvironmentValues {
             .environment(\.confirmBeforeBuild, model.prefs.confirmBeforeBuild)
             .environment(\.autoOpenOutput, model.prefs.autoOpenOutput)
             .environment(\.appTheme, themeModel.theme)
-            .tint(themeModel.theme.accentColor)
+            .environment(\.appAccent, themeModel.theme.accentForeground)
+            .tint(themeModel.theme.accentForeground)
             .accentColor(themeModel.theme.accentColor)
             .font(.system(size: 13 * model.prefs.fontSize.scale))
     }

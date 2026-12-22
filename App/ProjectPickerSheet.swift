@@ -13,6 +13,7 @@ struct ProjectPickerSheet: View {
 
     @Environment(\.colorScheme) private var appearance
     @Environment(\.appTheme) private var appTheme
+    @Environment(\.appAccent) private var appAccent
     @Environment(\.appFontScale) private var appFontScale
     @State private var projects: [StoredProject] = []
     @State private var selectedID: String?
@@ -82,6 +83,7 @@ struct ProjectPickerSheet: View {
                     if let selectedProject { onOpen(selectedProject) }
                 }
                 .buttonStyle(.borderedProminent)
+                .tint(Color.accentColor)
                 .keyboardShortcut(.defaultAction)
                 .disabled(selectedProject == nil)
             }
@@ -111,7 +113,7 @@ struct ProjectPickerSheet: View {
         return HStack(spacing: 10) {
             Image(systemName: "app.badge.checkmark")
                 .font(.system(size: 18 * appFontScale, weight: .semibold))
-                .foregroundStyle(isSelected ? Color.accentColor : Color.secondary)
+                .foregroundStyle(isSelected ? appAccent : Color.secondary)
                 .frame(width: 26)
             VStack(alignment: .leading, spacing: 2) {
                 HStack(spacing: 6) {
@@ -140,7 +142,7 @@ struct ProjectPickerSheet: View {
         }
         .padding(.horizontal, 10)
         .padding(.vertical, 8)
-        .background(isSelected ? Color.accentColor.opacity(0.14) : Color.primary.opacity(0.035), in: RoundedRectangle(cornerRadius: 9, style: .continuous))
+        .background(isSelected ? appAccent.opacity(0.14) : Color.primary.opacity(0.035), in: RoundedRectangle(cornerRadius: 9, style: .continuous))
         .contentShape(RoundedRectangle(cornerRadius: 9, style: .continuous))
         .onTapGesture { selectedID = project.id }
         .onTapGesture(count: 2) { onOpen(project) }

@@ -8,6 +8,7 @@ struct HelpView: View {
     @State private var searchText = ""
     @Environment(\.colorScheme) private var appearance
     @Environment(\.appTheme) private var appTheme
+    @Environment(\.appAccent) private var appAccent
     @Environment(\.appFontScale) private var appFontScale
 
     init() {
@@ -70,7 +71,7 @@ struct HelpView: View {
                 HStack(spacing: 8) {
                     Image(systemName: "questionmark.circle.fill")
                         .font(.system(size: 19, weight: .semibold))
-                        .foregroundStyle(Color.accentColor)
+                        .foregroundStyle(appAccent)
                     VStack(alignment: .leading, spacing: 1) {
                         Text("Help Center").appFont(.headline, weight: .bold)
                         Text("iOS Build Assistant").appFont(.caption2).foregroundStyle(.secondary)
@@ -158,9 +159,9 @@ struct HelpView: View {
             HStack(spacing: 10) {
                 Image(systemName: doc.icon)
                     .font(.system(size: 12, weight: .semibold))
-                    .foregroundStyle(isSelected ? Color.accentColor : Color.secondary)
+                    .foregroundStyle(isSelected ? appAccent : Color.secondary)
                     .frame(width: 24, height: 24)
-                    .background(isSelected ? Color.accentColor.opacity(0.16) : Color.clear, in: RoundedRectangle(cornerRadius: 7, style: .continuous))
+                    .background(isSelected ? appAccent.opacity(0.16) : Color.clear, in: RoundedRectangle(cornerRadius: 7, style: .continuous))
                 Text(doc.title)
                     .font(.system(size: 13 * appFontScale, weight: isSelected ? .semibold : .regular))
                     .foregroundStyle(.primary)
@@ -169,7 +170,7 @@ struct HelpView: View {
             }
             .padding(.horizontal, 8)
             .padding(.vertical, 6)
-            .background(isSelected ? Color.accentColor.opacity(0.13) : Color.clear, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+            .background(isSelected ? appAccent.opacity(0.13) : Color.clear, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
@@ -221,17 +222,17 @@ struct HelpView: View {
             Text(doc.category.uppercased())
                 .font(.system(size: 10.5 * appFontScale, weight: .bold))
                 .tracking(0.9)
-                .foregroundStyle(Color.accentColor)
+                .foregroundStyle(appAccent)
                 .padding(.horizontal, 8)
                 .padding(.vertical, 4)
-                .background(Color.accentColor.opacity(0.12), in: Capsule())
+                .background(appAccent.opacity(0.12), in: Capsule())
             HStack(alignment: .top, spacing: 14) {
                 ZStack {
                     RoundedRectangle(cornerRadius: 14, style: .continuous)
-                        .fill(Color.accentColor.opacity(0.13))
+                        .fill(appAccent.opacity(0.13))
                     Image(systemName: doc.icon)
                         .font(.system(size: 22 * appFontScale, weight: .semibold))
-                        .foregroundStyle(Color.accentColor)
+                        .foregroundStyle(appAccent)
                 }
                 .frame(width: 50, height: 50)
                 VStack(alignment: .leading, spacing: 5) {
@@ -285,7 +286,7 @@ struct HelpView: View {
                 ForEach(Array(items.enumerated()), id: \.offset) { _, item in
                     HStack(alignment: .firstTextBaseline, spacing: 10) {
                         Circle()
-                            .fill(Color.accentColor)
+                            .fill(appAccent)
                             .frame(width: 5, height: 5)
                             .padding(.top, 6)
                         Text(inline(item))
@@ -321,7 +322,7 @@ struct HelpView: View {
         case .quote(let text):
             HStack(alignment: .top, spacing: 12) {
                 RoundedRectangle(cornerRadius: 2)
-                    .fill(Color.accentColor.opacity(0.85))
+                    .fill(appAccent.opacity(0.85))
                     .frame(width: 3)
                 Text(inline(text))
                     .font(.system(size: 13.5 * appFontScale))
@@ -332,8 +333,8 @@ struct HelpView: View {
             .padding(.vertical, 10)
             .padding(.horizontal, 14)
             .frame(maxWidth: .infinity, alignment: .leading)
-            .background(Color.accentColor.opacity(0.07), in: RoundedRectangle(cornerRadius: 9, style: .continuous))
-            .overlay(RoundedRectangle(cornerRadius: 9, style: .continuous).strokeBorder(Color.accentColor.opacity(0.18)))
+            .background(appAccent.opacity(0.07), in: RoundedRectangle(cornerRadius: 9, style: .continuous))
+            .overlay(RoundedRectangle(cornerRadius: 9, style: .continuous).strokeBorder(appAccent.opacity(0.18)))
         case .code(let code):
             ScrollView(.horizontal, showsIndicators: false) {
                 Text(code)

@@ -9,6 +9,7 @@ struct ProviderKeysView: View {
     @Environment(\.dismiss) private var dismiss
     @Environment(\.colorScheme) private var appearance
     @Environment(\.appTheme) private var appTheme
+    @Environment(\.appAccent) private var appAccent
 
     @State private var searchText = ""
     @State private var drafts: [String: String] = [:]
@@ -85,7 +86,7 @@ struct ProviderKeysView: View {
         HStack(spacing: 10) {
             Image(systemName: "key.horizontal.fill")
                 .font(.system(size: 21, weight: .semibold))
-                .foregroundStyle(Color.accentColor)
+                .foregroundStyle(appAccent)
             VStack(alignment: .leading, spacing: 2) {
                 Text("All Providers & API Keys")
                     .appFont(.title3, weight: .bold)
@@ -152,7 +153,7 @@ struct ProviderKeysView: View {
         return VStack(alignment: .leading, spacing: 4) {
             HStack(alignment: .center, spacing: 8) {
                 Image(systemName: hasStored ? "checkmark.circle.fill" : (provider.isKeylessProvider ? "bolt.circle" : "circle.dashed"))
-                    .foregroundStyle(hasStored ? Color.green : (provider.isKeylessProvider ? Color.accentColor : Color.secondary))
+                    .foregroundStyle(hasStored ? Color.green : (provider.isKeylessProvider ? appAccent : Color.secondary))
                     .help(hasStored ? "API key saved in protected file" : (provider.isKeylessProvider ? "Keyless free tier — no key required" : "No API key saved yet"))
                 VStack(alignment: .leading, spacing: 1) {
                     HStack(spacing: 5) {
@@ -166,8 +167,8 @@ struct ProviderKeysView: View {
                         if provider.isKeylessProvider {
                             Text("NO KEY").font(.system(size: 7.5, weight: .bold))
                                 .padding(.horizontal, 4).padding(.vertical, 1)
-                                .background(Color.accentColor.opacity(0.14), in: Capsule())
-                                .foregroundStyle(Color.accentColor)
+                                .background(appAccent.opacity(0.14), in: Capsule())
+                                .foregroundStyle(appAccent)
                         }
                     }
                     Text(rowSubtitle(provider: provider, hasStored: hasStored, fingerprint: fingerprint))

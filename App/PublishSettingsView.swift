@@ -7,6 +7,7 @@ import UniformTypeIdentifiers
 /// SQLite tokens table (`asc.issuerID`, `asc.keyID`, `asc.privateKey`).
 @MainActor struct PublishSettingsView: View {
     @Environment(\.appFontScale) private var appFontScale
+    @Environment(\.appAccent) private var appAccent
     @State private var issuerID = ""
     @State private var keyID = ""
     @State private var privateKeyInput = ""
@@ -45,10 +46,10 @@ import UniformTypeIdentifiers
         VStack(alignment: .leading, spacing: 10) {
             HStack(alignment: .top, spacing: 10) {
                 Image(systemName: "paperplane.circle.fill")
-                    .foregroundStyle(Color.accentColor)
+                    .foregroundStyle(appAccent)
                     .font(.system(size: 18 * appFontScale, weight: .semibold))
                     .frame(width: 30, height: 30)
-                    .background(Color.accentColor.opacity(0.12), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+                    .background(appAccent.opacity(0.12), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
                 VStack(alignment: .leading, spacing: 3) {
                     Text("Publish to TestFlight and the App Store")
                         .appFont(.callout, weight: .semibold)
@@ -84,8 +85,8 @@ import UniformTypeIdentifiers
         }
         .padding(12)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(Color.accentColor.opacity(0.06), in: RoundedRectangle(cornerRadius: 11, style: .continuous))
-        .overlay(RoundedRectangle(cornerRadius: 11, style: .continuous).strokeBorder(Color.accentColor.opacity(0.18)))
+        .background(appAccent.opacity(0.06), in: RoundedRectangle(cornerRadius: 11, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: 11, style: .continuous).strokeBorder(appAccent.opacity(0.18)))
     }
 
     private func publishStep(_ number: String, _ title: String, _ detail: String) -> some View {
@@ -156,6 +157,7 @@ import UniformTypeIdentifiers
                     }
                     Button("Save App Store Connect Key") { saveCredentials() }
                         .buttonStyle(.borderedProminent)
+                        .tint(Color.accentColor)
                         .controlSize(.small)
                         .help("Save Issuer ID, Key ID and private key in the protected SQLite tokens table")
                 }

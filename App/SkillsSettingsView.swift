@@ -10,6 +10,7 @@ extension Notification.Name {
 /// the skills table of the SQLite settings database.
 @MainActor struct SkillsSettingsView: View {
     @Environment(\.appFontScale) private var appFontScale
+    @Environment(\.appAccent) private var appAccent
     @State private var store = SkillsStore()
     @State private var skills: [AgentSkill] = []
     @State private var statusMessage: String?
@@ -52,10 +53,10 @@ extension Notification.Name {
             VStack(alignment: .leading, spacing: 11) {
                 HStack(alignment: .top, spacing: 10) {
                     Image(systemName: "book.closed.fill")
-                        .foregroundStyle(Color.accentColor)
+                        .foregroundStyle(appAccent)
                         .font(.system(size: 16 * appFontScale, weight: .semibold))
                         .frame(width: 28, height: 28)
-                        .background(Color.accentColor.opacity(0.12), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+                        .background(appAccent.opacity(0.12), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
                     VStack(alignment: .leading, spacing: 3) {
                         Text("Reusable instructions for your AI agent")
                             .appFont(.callout, weight: .semibold)
@@ -140,10 +141,10 @@ extension Notification.Name {
                         if skill.builtIn {
                             Text(SkillsStore.isProtectedBuiltIn(id: skill.id) ? "Built-in · Protected" : "Built-in")
                                 .appFont(.caption2, weight: .semibold)
-                                .foregroundStyle(Color.accentColor)
+                                .foregroundStyle(appAccent)
                                 .padding(.horizontal, 6)
                                 .padding(.vertical, 2)
-                                .background(Color.accentColor.opacity(0.12), in: Capsule())
+                                .background(appAccent.opacity(0.12), in: Capsule())
                         }
                         if SkillsStore.isDeepSeekOnlySkill(id: skill.id) {
                             Text("DeepSeek only")
@@ -215,15 +216,15 @@ extension Notification.Name {
     private var editorSheet: some View {
         VStack(alignment: .leading, spacing: 12) {
             HStack(spacing: 8) {
-                Image(systemName: "book.closed.fill").foregroundStyle(Color.accentColor)
+                Image(systemName: "book.closed.fill").foregroundStyle(appAccent)
                 Text(editingID == nil ? "New Skill" : "Edit Skill").appFont(.title3, weight: .bold)
                 if editorBuiltIn {
                     Text("Built-in")
                         .appFont(.caption2, weight: .semibold)
-                        .foregroundStyle(Color.accentColor)
+                        .foregroundStyle(appAccent)
                         .padding(.horizontal, 6)
                         .padding(.vertical, 2)
-                        .background(Color.accentColor.opacity(0.12), in: Capsule())
+                        .background(appAccent.opacity(0.12), in: Capsule())
                 }
                 Spacer()
             }
@@ -262,6 +263,7 @@ extension Notification.Name {
                     .keyboardShortcut(.cancelAction)
                 Button("Save Skill") { saveEditor() }
                     .buttonStyle(.borderedProminent)
+                    .tint(Color.accentColor)
                     .keyboardShortcut(.defaultAction)
             }
         }

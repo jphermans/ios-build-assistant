@@ -10,8 +10,8 @@ enum AppWindowMetrics {
 }
 
 enum AppWindows {
-    static let marketingVersion = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "0.75.0"
-    static let buildNumber = Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? "116"
+    static let marketingVersion = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "0.76.0"
+    static let buildNumber = Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? "117"
 
     @MainActor private static func focusMainWindow() {
         NSApp.activate(ignoringOtherApps: true)
@@ -69,6 +69,7 @@ enum AppWindows {
 }
 struct AboutView: View {
     @Environment(\.appFontScale) private var appFontScale
+    @Environment(\.appAccent) private var appAccent
     var body: some View {
         VStack(spacing: 11) {
             if let icon = NSApp.applicationIconImage {
@@ -78,7 +79,7 @@ struct AboutView: View {
             Text("Version \(AppWindows.marketingVersion) (build \(AppWindows.buildNumber))").foregroundStyle(.secondary)
             Text("Compiler + AI app builder")
                 .appFont(.caption, weight: .semibold)
-                .foregroundStyle(Color.accentColor)
+                .foregroundStyle(appAccent)
             Text("Generate a multi-file SwiftUI app from a prompt with your own AI provider, then archive, sign, export and install iOS and iPadOS projects with Xcode’s command-line tools.")
                 .multilineTextAlignment(.center)
                 .foregroundStyle(.secondary)

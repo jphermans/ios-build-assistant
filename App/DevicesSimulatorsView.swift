@@ -33,6 +33,7 @@ struct DevicesSimulatorsView: View {
 
     @Environment(\.colorScheme) private var appearance
     @Environment(\.appTheme) private var appTheme
+    @Environment(\.appAccent) private var appAccent
     @Environment(\.appFontScale) private var appFontScale
 
     @State private var simulators: [ManagedSimulator] = []
@@ -169,10 +170,10 @@ struct DevicesSimulatorsView: View {
         HStack(spacing: 12) {
             ZStack {
                 RoundedRectangle(cornerRadius: 12, style: .continuous)
-                    .fill(Color.accentColor.opacity(0.14))
+                    .fill(appAccent.opacity(0.14))
                 Image(systemName: "iphone.gen3")
                     .font(.system(size: 19 * appFontScale, weight: .semibold))
-                    .foregroundStyle(Color.accentColor)
+                    .foregroundStyle(appAccent)
             }
             .frame(width: 44, height: 44)
             .accessibilityHidden(true)
@@ -232,6 +233,7 @@ struct DevicesSimulatorsView: View {
                     }
                 }
                 .pickerStyle(.segmented)
+                .tint(appTheme.accentColor)
                 .labelsHidden()
                 .frame(width: 310)
                 .controlSize(.small)
@@ -318,7 +320,7 @@ struct DevicesSimulatorsView: View {
                 HStack(spacing: 8) {
                     Image(systemName: sim.isiPhone ? "iphone" : "ipad")
                         .font(.system(size: 14 * appFontScale, weight: .medium))
-                        .foregroundStyle(selected ? Color.accentColor : Color.secondary)
+                        .foregroundStyle(selected ? appAccent : Color.secondary)
                         .frame(width: 18)
                     VStack(alignment: .leading, spacing: 1) {
                         Text(sim.name)
@@ -355,12 +357,12 @@ struct DevicesSimulatorsView: View {
         .padding(.horizontal, 9)
         .padding(.vertical, 6)
         .background(
-            selected ? Color.accentColor.opacity(0.10) : Color.primary.opacity(0.025),
+            selected ? appAccent.opacity(0.10) : Color.primary.opacity(0.025),
             in: RoundedRectangle(cornerRadius: 9, style: .continuous)
         )
         .overlay(
             RoundedRectangle(cornerRadius: 9, style: .continuous)
-                .strokeBorder(selected ? Color.accentColor.opacity(0.35) : Color.primary.opacity(0.06))
+                .strokeBorder(selected ? appAccent.opacity(0.35) : Color.primary.opacity(0.06))
         )
     }
 
@@ -373,16 +375,19 @@ struct DevicesSimulatorsView: View {
             if sim.isBooted {
                 Button("Shutdown") { shutdownSimulator(sim) }
                     .buttonStyle(.bordered)
+                    .tint(appAccent)
                     .controlSize(.small)
                     .disabled(busyAction != nil)
                     .help("Shut down \(sim.name) (xcrun simctl shutdown)")
                 Button("Screenshot") { captureScreenshot(sim) }
                     .buttonStyle(.bordered)
+                    .tint(appAccent)
                     .controlSize(.small)
                     .disabled(busyAction != nil)
                     .help("Save a PNG screenshot of \(sim.name) to ~/Downloads/iOS Build Assistant/Screenshots and reveal it in Finder")
                 Button("App Data") { revealAppData(sim) }
                     .buttonStyle(.bordered)
+                    .tint(appAccent)
                     .controlSize(.small)
                     .disabled(busyAction != nil)
                     .help("Open the selected app's sandbox data container on this simulator in Finder")
@@ -390,11 +395,13 @@ struct DevicesSimulatorsView: View {
                 Button("Boot") { bootSimulator(sim) }
                     .controlSize(.small)
                     .buttonStyle(.borderedProminent)
+                    .tint(Color.accentColor)
                     .disabled(busyAction != nil)
                     .help("Boot \(sim.name) and open it in Simulator / Device Hub")
             }
             Button("Erase…") { confirmation = .erase(sim) }
                 .buttonStyle(.bordered)
+                .tint(appAccent)
                 .controlSize(.small)
                 .disabled(busyAction != nil)
                 .help("Shut down if needed and erase all content and settings on \(sim.name) (xcrun simctl erase)")
@@ -432,6 +439,7 @@ struct DevicesSimulatorsView: View {
                 .fixedSize(horizontal: true, vertical: false)
             Button("Remove…") { confirmation = .removePhysical(device) }
                 .buttonStyle(.bordered)
+                .tint(appAccent)
                 .controlSize(.small)
                 .disabled(busyAction != nil)
                 .help("Remove the pairing record for this device from this Mac (xcrun devicectl manage unpair). It does not erase the device. Use this for a stale or unavailable device.")
@@ -525,7 +533,7 @@ struct DevicesSimulatorsView: View {
                 HStack(spacing: 7) {
                     Image(systemName: "app.fill")
                         .font(.system(size: 12 * appFontScale, weight: .medium))
-                        .foregroundStyle(selected ? Color.accentColor : Color.secondary)
+                        .foregroundStyle(selected ? appAccent : Color.secondary)
                     VStack(alignment: .leading, spacing: 1) {
                         HStack(spacing: 5) {
                             Text(app.name).appFont(.callout, weight: selected ? .semibold : .medium).lineLimit(1)
@@ -534,8 +542,8 @@ struct DevicesSimulatorsView: View {
                                     .font(.system(size: 8 * appFontScale, weight: .heavy))
                                     .padding(.horizontal, 5)
                                     .padding(.vertical, 1.5)
-                                    .background(Color.accentColor.opacity(0.16), in: Capsule())
-                                    .foregroundStyle(Color.accentColor)
+                                    .background(appAccent.opacity(0.16), in: Capsule())
+                                    .foregroundStyle(appAccent)
                             }
                         }
                         Text(app.subtitle)
@@ -554,14 +562,15 @@ struct DevicesSimulatorsView: View {
                 if let sim = selectedSimulator { confirmation = .uninstall(app, sim) }
             }
             .buttonStyle(.bordered)
+            .tint(appAccent)
             .controlSize(.small)
             .disabled(selectedSimulator == nil || busyAction != nil)
             .help("Remove \(app.name) from this simulator to clear its data or refresh its SpringBoard icon cache")
         }
         .padding(.horizontal, 8)
         .padding(.vertical, 5)
-        .background(selected ? Color.accentColor.opacity(0.10) : Color.primary.opacity(0.025), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
-        .overlay(RoundedRectangle(cornerRadius: 8, style: .continuous).strokeBorder(selected ? Color.accentColor.opacity(0.32) : Color.primary.opacity(0.05)))
+        .background(selected ? appAccent.opacity(0.10) : Color.primary.opacity(0.025), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: 8, style: .continuous).strokeBorder(selected ? appAccent.opacity(0.32) : Color.primary.opacity(0.05)))
     }
 
     // MARK: - Live Log card
@@ -611,6 +620,7 @@ struct DevicesSimulatorsView: View {
                     }
                     .controlSize(.small)
                     .buttonStyle(.borderedProminent)
+                    .tint(Color.accentColor)
                     .disabled(!isSelectedSimulatorBooted)
                     .help(isSelectedSimulatorBooted ? "Run xcrun simctl spawn <udid> log stream --style compact" : "Boot and select a simulator first")
                 }

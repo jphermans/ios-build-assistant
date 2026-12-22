@@ -19,6 +19,7 @@ enum SettingsTab: String, CaseIterable, Identifiable {
 @MainActor struct SettingsView: View {
     @Environment(\.colorScheme) private var appearance
     @Environment(\.appTheme) private var appTheme
+    @Environment(\.appAccent) private var appAccent
     @Environment(\.appFontScale) private var appFontScale
     @ObservedObject private var preferences = AppPreferencesModel.shared
     @ObservedObject private var themeModel = AppThemeModel.shared
@@ -181,9 +182,9 @@ enum SettingsTab: String, CaseIterable, Identifiable {
         HStack(alignment: .top, spacing: 12) {
             Image(systemName: "gearshape.fill")
                 .font(.system(size: 16 * appFontScale, weight: .semibold))
-                .foregroundStyle(Color.accentColor)
+                .foregroundStyle(appAccent)
                 .frame(width: 28, height: 28)
-                .background(Color.accentColor.opacity(0.12), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+                .background(appAccent.opacity(0.12), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
             VStack(alignment: .leading, spacing: 3) {
                 Text("Make the app feel like yours").appFont(.callout, weight: .semibold)
                 Text("Appearance and preferences save immediately. Your name and logo are included automatically in every new app’s About screen (DeveloperAboutView + DeveloperLogo). Text, font sizes and reset options live under the collapsed drawer below.")
@@ -195,14 +196,14 @@ enum SettingsTab: String, CaseIterable, Identifiable {
         }
         .padding(12)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(Color.accentColor.opacity(0.06), in: RoundedRectangle(cornerRadius: 11, style: .continuous))
-        .overlay(RoundedRectangle(cornerRadius: 11, style: .continuous).strokeBorder(Color.accentColor.opacity(0.18)))
+        .background(appAccent.opacity(0.06), in: RoundedRectangle(cornerRadius: 11, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: 11, style: .continuous).strokeBorder(appAccent.opacity(0.18)))
     }
 
     private var aiSettingsGuide: some View {
         VStack(alignment: .leading, spacing: 8) {
             HStack(spacing: 8) {
-                Image(systemName: "key.fill").foregroundStyle(Color.accentColor)
+                Image(systemName: "key.fill").foregroundStyle(appAccent)
                 Text("Set up AI in four short steps").appFont(.callout, weight: .semibold)
                 Spacer(minLength: 4)
             }
@@ -215,8 +216,8 @@ enum SettingsTab: String, CaseIterable, Identifiable {
         }
         .padding(12)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(Color.accentColor.opacity(0.06), in: RoundedRectangle(cornerRadius: 11, style: .continuous))
-        .overlay(RoundedRectangle(cornerRadius: 11, style: .continuous).strokeBorder(Color.accentColor.opacity(0.18)))
+        .background(appAccent.opacity(0.06), in: RoundedRectangle(cornerRadius: 11, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: 11, style: .continuous).strokeBorder(appAccent.opacity(0.18)))
     }
 
     private func aiGuideStep(_ number: String, _ title: String, _ detail: String) -> some View {
@@ -256,10 +257,10 @@ enum SettingsTab: String, CaseIterable, Identifiable {
             Spacer()
             Label(settingsBadgeTitle, systemImage: settingsBadgeIcon)
                 .appFont(.caption, weight: .semibold)
-                .foregroundStyle(Color.accentColor)
+                .foregroundStyle(appAccent)
                 .padding(.horizontal, 10)
                 .padding(.vertical, 6)
-                .background(Color.accentColor.opacity(0.12), in: Capsule())
+                .background(appAccent.opacity(0.12), in: Capsule())
         }
         .padding(.horizontal, 22)
         .padding(.vertical, 16)
@@ -328,6 +329,7 @@ enum SettingsTab: String, CaseIterable, Identifiable {
                 }
             }
             .pickerStyle(.segmented)
+            .tint(appTheme.accentColor)
             .labelsHidden()
             .frame(width: 580)
             .accessibilityLabel("Settings area")
@@ -386,6 +388,7 @@ enum SettingsTab: String, CaseIterable, Identifiable {
                     }
                 }
                 .pickerStyle(.segmented)
+                .tint(appTheme.accentColor)
                 .labelsHidden()
                 .frame(width: 430)
                 .help("Scales the interface text across every window immediately. Default follows the system text size.")
@@ -397,6 +400,7 @@ enum SettingsTab: String, CaseIterable, Identifiable {
                     }
                 }
                 .pickerStyle(.segmented)
+                .tint(appTheme.accentColor)
                 .labelsHidden()
                 .frame(width: 330)
                 .help("Changes the monospaced text in Build Log and the New Project Agent output panel.")
@@ -579,6 +583,7 @@ enum SettingsTab: String, CaseIterable, Identifiable {
                     }
                 }
                 .pickerStyle(.segmented)
+                .tint(appTheme.accentColor)
                 .labelsHidden()
                 .frame(width: 300)
                 Text(appearanceMode == .system ? "Follows macOS. Changes apply to every window immediately." : "\(appearanceMode.rawValue) mode applies to every window immediately.")
@@ -610,9 +615,12 @@ enum SettingsTab: String, CaseIterable, Identifiable {
                                         Rectangle().fill(theme.darkCanvas)
                                         Rectangle().fill(theme.lightCanvas)
                                     }
-                                    Rectangle()
-                                        .fill(theme.accentColor)
-                                        .frame(height: 9)
+                                    HStack(spacing: 0) {
+                                        Rectangle().fill(theme.accentColor)
+                                        Rectangle().fill(theme.accentForeground(for: .dark))
+                                        Rectangle().fill(theme.accentForeground(for: .light))
+                                    }
+                                    .frame(height: 9)
                                 }
                                 .frame(width: 58, height: 38)
                                 .clipShape(RoundedRectangle(cornerRadius: 7, style: .continuous))
@@ -627,13 +635,13 @@ enum SettingsTab: String, CaseIterable, Identifiable {
                                 Spacer(minLength: 2)
                                 if selected {
                                     Image(systemName: "checkmark.circle.fill")
-                                        .foregroundStyle(Color.accentColor)
+                                        .foregroundStyle(appAccent)
                                 }
                             }
                             .padding(8)
                             .frame(maxWidth: .infinity, alignment: .leading)
-                            .background(selected ? Color.accentColor.opacity(0.12) : .primary.opacity(0.035), in: RoundedRectangle(cornerRadius: 9, style: .continuous))
-                            .overlay(RoundedRectangle(cornerRadius: 9, style: .continuous).strokeBorder(selected ? Color.accentColor.opacity(0.55) : .primary.opacity(0.08), lineWidth: selected ? 1.4 : 1))
+                            .background(selected ? appAccent.opacity(0.12) : .primary.opacity(0.035), in: RoundedRectangle(cornerRadius: 9, style: .continuous))
+                            .overlay(RoundedRectangle(cornerRadius: 9, style: .continuous).strokeBorder(selected ? appAccent.opacity(0.55) : .primary.opacity(0.08), lineWidth: selected ? 1.4 : 1))
                         }
                         .buttonStyle(.plain)
                         .help("\(theme.title) — \(theme.subtitle). Saved to settings.sqlite3 and restored on restart.")
@@ -736,7 +744,7 @@ enum SettingsTab: String, CaseIterable, Identifiable {
                         Label("Get a \(provider.rawValue) API key here ↗", systemImage: "arrow.up.right.square")
                             .font(.system(size: 14.5 * appFontScale, weight: .semibold))
                     }
-                    .foregroundStyle(Color.accentColor)
+                    .foregroundStyle(appAccent)
                     .help("Open the official \(provider.rawValue) page to create or copy your API key: \(keyURL.absoluteString)")
                 } else {
                     aiCaption("Custom endpoint — no provider key page. Enter an optional key for your local/OpenAI-compatible server.")
@@ -816,6 +824,7 @@ enum SettingsTab: String, CaseIterable, Identifiable {
                         }
                         .controlSize(.small)
                         .buttonStyle(.borderedProminent)
+                        .tint(Color.accentColor)
                         aiCaption("Codex is signed in. Switch the provider to Codex CLI (local) to pick a Codex model here — only Codex/OpenAI subscription models are shown, never another provider's model list.")
                     }
                 }
@@ -879,6 +888,7 @@ enum SettingsTab: String, CaseIterable, Identifiable {
                         }
                         .controlSize(.small)
                         .buttonStyle(.borderedProminent)
+                        .tint(Color.accentColor)
                     }
                     if loadingCodexUsage { ProgressView().controlSize(.small) }
                     Spacer(minLength: 4)
@@ -1262,13 +1272,13 @@ enum SettingsTab: String, CaseIterable, Identifiable {
         return Button { chooseModel(item.id) } label: {
             HStack(alignment: .top, spacing: 8) {
                 Image(systemName: selected ? "checkmark.circle.fill" : "circle")
-                    .foregroundStyle(selected ? Color.accentColor : Color.secondary)
+                    .foregroundStyle(selected ? appAccent : Color.secondary)
                     .font(.system(size: 13 * appFontScale))
                     .padding(.top, 2)
                 VStack(alignment: .leading, spacing: 2) {
                     Text(item.id)
                         .font(.system(size: 15 * appFontScale, weight: .medium, design: .monospaced))
-                        .foregroundStyle(selected ? Color.accentColor : Color.primary)
+                        .foregroundStyle(selected ? appAccent : Color.primary)
                         .multilineTextAlignment(.leading)
                     if !name.isEmpty, name.caseInsensitiveCompare(item.id) != .orderedSame {
                         Text(name)
@@ -1290,7 +1300,7 @@ enum SettingsTab: String, CaseIterable, Identifiable {
             .padding(.horizontal, 8)
             .padding(.vertical, 6)
             .frame(maxWidth: .infinity, alignment: .leading)
-            .background(selected ? Color.accentColor.opacity(0.14) : Color.primary.opacity(0.035), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+            .background(selected ? appAccent.opacity(0.14) : Color.primary.opacity(0.035), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
         }
         .buttonStyle(.plain)
     }
@@ -1355,6 +1365,7 @@ enum SettingsTab: String, CaseIterable, Identifiable {
             if selectedTab == .ai {
                 Button("Save") { save() }
                     .buttonStyle(.borderedProminent)
+                    .tint(Color.accentColor)
                     .keyboardShortcut(.defaultAction)
                     .disabled(testing)
             }

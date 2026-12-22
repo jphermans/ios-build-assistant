@@ -9,6 +9,7 @@ extension Notification.Name {
 @MainActor struct NewProjectView: View {
     @Environment(\.colorScheme) private var appearance
     @Environment(\.appTheme) private var appTheme
+    @Environment(\.appAccent) private var appAccent
     @Environment(\.logFontScale) private var logFontScale
     @Environment(\.appFontScale) private var appFontScale
     @FocusState private var focusedField: Field?
@@ -640,6 +641,7 @@ extension Notification.Name {
                 Text("Edit with AI").tag(true)
             }
             .pickerStyle(.segmented)
+            .tint(appTheme.accentColor)
             .labelsHidden()
             .frame(width: 224)
             .controlSize(.small)
@@ -689,10 +691,10 @@ extension Notification.Name {
                 Text(usingAI ? (busy ? "AI agent working" : "AI agent") : "SwiftUI starter")
             }
                 .appFont(.caption, weight: .medium)
-                .foregroundStyle(Color.accentColor)
+                .foregroundStyle(appAccent)
                 .padding(.horizontal, 10)
                 .padding(.vertical, 6)
-                .background(Color.accentColor.opacity(busy && usingAI ? 0.18 : 0.12), in: Capsule())
+                .background(appAccent.opacity(busy && usingAI ? 0.18 : 0.12), in: Capsule())
                 .animation(.easeInOut(duration: 0.25), value: busy)
         }
         .padding(.horizontal, 22)
@@ -747,7 +749,7 @@ extension Notification.Name {
         HStack(spacing: 5) {
             Image(systemName: icon)
                 .font(.system(size: 10 * appFontScale, weight: .semibold))
-                .foregroundStyle(Color.accentColor)
+                .foregroundStyle(appAccent)
             Text(title)
                 .appFont(.caption2, weight: .semibold)
                 .foregroundStyle(.secondary)
@@ -1060,6 +1062,7 @@ extension Notification.Name {
                         Spacer(minLength: 4)
                         Button("Set up AI Key…") { AppWindows.showSettings(tab: .ai) }
                             .buttonStyle(.borderedProminent)
+                            .tint(Color.accentColor)
                             .controlSize(.small)
                             .fixedSize(horizontal: true, vertical: false)
                             .help("Open AI Settings to choose a provider, model and API key. Tokens are stored only in the protected SQLite database.")
@@ -1235,13 +1238,13 @@ extension Notification.Name {
         .padding(8)
         .frame(maxWidth: .infinity, alignment: .leading)
         .background(
-            referenceDropTargeted ? Color.accentColor.opacity(0.10) : Color.primary.opacity(0.025),
+            referenceDropTargeted ? appAccent.opacity(0.10) : Color.primary.opacity(0.025),
             in: RoundedRectangle(cornerRadius: 9, style: .continuous)
         )
         .overlay(
             RoundedRectangle(cornerRadius: 9, style: .continuous)
                 .strokeBorder(
-                    referenceDropTargeted ? Color.accentColor : Color.primary.opacity(0.10),
+                    referenceDropTargeted ? appAccent : Color.primary.opacity(0.10),
                     style: StrokeStyle(lineWidth: referenceDropTargeted ? 2 : 1, dash: referenceDropTargeted ? [] : [4, 3])
                 )
         )
@@ -1551,6 +1554,7 @@ extension Notification.Name {
                     Text("iPhone & iPad").tag(ProjectDeviceSupport.universal)
                 }
                 .pickerStyle(.segmented)
+                .tint(appTheme.accentColor)
                 .labelsHidden()
                 .help("Device families the generated app supports: iPhone, iPad or both (universal). Sets TARGETED_DEVICE_FAMILY in the project.")
                 Text(deviceSupportExplanation)
@@ -2050,12 +2054,12 @@ extension Notification.Name {
                 let stepChip = HStack(spacing: 6) {
                     ZStack {
                         Circle()
-                            .fill(index == currentStepIndex ? Color.accentColor : (index < currentStepIndex ? Color.accentColor.opacity(0.22) : Color.primary.opacity(0.08)))
+                            .fill(index == currentStepIndex ? Color.accentColor : (index < currentStepIndex ? appAccent.opacity(0.22) : Color.primary.opacity(0.08)))
                             .frame(width: 20, height: 20)
                         if index < currentStepIndex {
                             Image(systemName: "checkmark")
                                 .font(.system(size: 9 * appFontScale, weight: .bold))
-                                .foregroundStyle(Color.accentColor)
+                                .foregroundStyle(appAccent)
                         } else {
                             Text("\(index + 1)")
                                 .font(.system(size: 10 * appFontScale, weight: .bold))
@@ -2068,7 +2072,7 @@ extension Notification.Name {
                 }
                 .padding(.horizontal, 8)
                 .padding(.vertical, 4)
-                .background(index == currentStepIndex ? Color.accentColor.opacity(0.10) : Color.clear, in: Capsule())
+                .background(index == currentStepIndex ? appAccent.opacity(0.10) : Color.clear, in: Capsule())
                 if adaptMode {
                     Button {
                         if let next = AdaptStep(rawValue: index) { adaptStep = next }
@@ -2084,7 +2088,7 @@ extension Notification.Name {
                 }
                 if index < stepTitles.count - 1 {
                     Rectangle()
-                        .fill((index < currentStepIndex ? Color.accentColor : Color.primary).opacity(index < currentStepIndex ? 0.30 : 0.10))
+                        .fill((index < currentStepIndex ? appAccent : Color.primary).opacity(index < currentStepIndex ? 0.30 : 0.10))
                         .frame(height: 1)
                         .frame(maxWidth: .infinity)
                 }
@@ -2137,15 +2141,15 @@ extension Notification.Name {
                 VStack(alignment: .leading, spacing: 6) {
                     Text("WHAT WILL HAPPEN NEXT")
                         .appFont(.caption2, weight: .semibold)
-                        .foregroundStyle(Color.accentColor)
+                        .foregroundStyle(appAccent)
                     reviewNextStep("1", usingAI ? "AI writes your app" : "Your starter app is written", usingAI ? "\(aiSettings.provider.rawValue) · \(aiSettings.trimmedModel) creates the SwiftUI files from your prompt. Files are validated before saving." : "A clean SwiftUI starter is created with App, Models, Views, Components, Store and Resources folders.")
                     reviewNextStep("2", "Xcode project is generated", "XcodeGen creates \(previewName).xcodeproj with a shared scheme in \(displayPath(previewFolder)).")
                     reviewNextStep("3", "Build & Install opens", "Choose Simulator to test on this Mac with no Apple account or signing, or a real iPhone/iPad to install on your device.")
                 }
                 .padding(11)
                 .frame(maxWidth: .infinity, alignment: .leading)
-                .background(Color.accentColor.opacity(0.07), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
-                .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).strokeBorder(Color.accentColor.opacity(0.20)))
+                .background(appAccent.opacity(0.07), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).strokeBorder(appAccent.opacity(0.20)))
                 Divider().opacity(0.5)
                 reviewRow("App", "\(previewName) · \(previewBundleID)", help: "App name and bundle ID that will be written into project.yml")
                 reviewRow("Version", "Version \(previewVersion) (build 1) · iOS \(previewMinimum)+ · \(devices.rawValue)", help: "Initial version, minimum iOS deployment target and supported device families")
@@ -2465,6 +2469,7 @@ extension Notification.Name {
                                 Label("1. Build & Test in Build & Install", systemImage: "play.fill")
                             }
                             .buttonStyle(.borderedProminent)
+                            .tint(Color.accentColor)
                             .controlSize(.small)
                             .fixedSize(horizontal: true, vertical: false)
                             .disabled(adapted.xcodeProject == nil)
@@ -2685,6 +2690,7 @@ extension Notification.Name {
                 HStack(spacing: 8) {
                     Button("Use icon") { acceptIconPreview() }
                         .buttonStyle(.borderedProminent)
+                        .tint(Color.accentColor)
                         .controlSize(.small)
                         .disabled(busy || iconGenerating || iconUploading || iconChoice == .accepted)
                         .help("Accept this icon and write AppIcon-1024.png into AppIcon.appiconset when the project is created")
@@ -2880,6 +2886,7 @@ extension Notification.Name {
             HStack(spacing: 6) {
                 Button("Use") { useSavedIcon(saved) }
                     .buttonStyle(.borderedProminent)
+                    .tint(Color.accentColor)
                     .controlSize(.small)
                     .disabled(busy || iconGenerating)
                     .help("Apply this saved icon — no regeneration needed")
@@ -3419,18 +3426,21 @@ extension Notification.Name {
             if !isLastStep {
                 Button("Continue") { goNextStep() }
                     .buttonStyle(.borderedProminent)
+                    .tint(Color.accentColor)
                     .keyboardShortcut(.defaultAction)
                     .disabled(!canContinueCurrentStep || busy)
                     .help("Go to step \(currentStepIndex + 2) of \(stepTitles.count): \(stepTitles[min(currentStepIndex + 1, stepTitles.count - 1)])")
             } else if adaptMode {
                 Button(busy ? "Applying…" : "Apply Changes") { adaptProject() }
                     .buttonStyle(.borderedProminent)
+                    .tint(Color.accentColor)
                     .keyboardShortcut(.defaultAction)
                     .disabled(!adaptCanApply)
                     .help("Apply the requested change (and any accepted replacement icon), back up overwritten files and automatically overwrite the project file with the new prompt and settings.")
             } else {
                 Button(busy ? "Creating…" : (usingAI ? "Create with AI" : "Create Project")) { createProject() }
                     .buttonStyle(.borderedProminent)
+                    .tint(Color.accentColor)
                     .keyboardShortcut(.defaultAction)
                     .disabled(!canCreate)
                     .help(usingAI ? "Ask the coding agent to create the app, validate the Swift files and generate the Xcode project" : "Create the SwiftUI starter and generate the Xcode project")
@@ -4018,7 +4028,7 @@ extension Notification.Name {
             HStack(alignment: .top, spacing: 7) {
                 Image(systemName: "person.crop.circle.badge.checkmark")
                     .appFont(.caption)
-                    .foregroundStyle(Color.accentColor)
+                    .foregroundStyle(appAccent)
                 VStack(alignment: .leading, spacing: 2) {
                     Text("Developer identity included automatically")
                         .appFont(.caption, weight: .semibold)
@@ -4030,8 +4040,8 @@ extension Notification.Name {
             }
             .padding(9)
             .frame(maxWidth: .infinity, alignment: .leading)
-            .background(Color.accentColor.opacity(0.07), in: RoundedRectangle(cornerRadius: 9, style: .continuous))
-            .overlay(RoundedRectangle(cornerRadius: 9, style: .continuous).strokeBorder(Color.accentColor.opacity(0.18)))
+            .background(appAccent.opacity(0.07), in: RoundedRectangle(cornerRadius: 9, style: .continuous))
+            .overlay(RoundedRectangle(cornerRadius: 9, style: .continuous).strokeBorder(appAccent.opacity(0.18)))
             .help("The saved Developer name (canonical JPHsystems) and logo from App Settings are bundled into every created app's About screen automatically.")
         }
     }

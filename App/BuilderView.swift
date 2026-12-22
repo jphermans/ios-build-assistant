@@ -26,6 +26,7 @@ import UniformTypeIdentifiers
 
     @Environment(\.colorScheme) private var appearance
     @Environment(\.appTheme) private var appTheme
+    @Environment(\.appAccent) private var appAccent
     @Environment(\.confirmBeforeBuild) private var confirmBeforeBuild
     @Environment(\.autoOpenOutput) private var autoOpenOutput
     @Environment(\.logFontScale) private var logFontScale
@@ -176,6 +177,7 @@ import UniformTypeIdentifiers
     @ViewBuilder private var projectHeaderButtons: some View {
         Button { AppWindows.showNewProject() } label: { Label("New Project…", systemImage: "plus") }
             .buttonStyle(.bordered)
+            .tint(appAccent)
             .help("Create a new SwiftUI iOS project")
         if project != nil {
             Button { returnToStartScreen() } label: { Label("Start", systemImage: "house") }
@@ -287,6 +289,7 @@ import UniformTypeIdentifiers
                                     .font(.title2)
                                 Button("Add one") { count += 1 }
                                     .buttonStyle(.borderedProminent)
+                                    .tint(Color.accentColor)
                             }
                             .padding()
                         }
@@ -310,6 +313,7 @@ import UniformTypeIdentifiers
                                         .buttonStyle(.bordered)
                                     Button("Add one") { count += 1 }
                                         .buttonStyle(.borderedProminent)
+                                        .tint(Color.accentColor)
                                 }
                             }
                             .padding()
@@ -537,7 +541,7 @@ import UniformTypeIdentifiers
             VStack(alignment: .leading, spacing: 4) {
                 Text("START HERE")
                     .appFont(.caption2, weight: .semibold)
-                    .foregroundStyle(Color.accentColor)
+                    .foregroundStyle(appAccent)
                 Text("What would you like to do?")
                     .appFont(.title2, weight: .bold)
                 Text("Start with an idea and let AI build the app, continue a project, pull one from GitHub, or manage your simulators. Everything stays in this one window.")
@@ -579,6 +583,7 @@ import UniformTypeIdentifiers
                 .frame(maxWidth: .infinity, alignment: .leading)
             }
             .buttonStyle(.borderedProminent)
+            .tint(Color.accentColor)
             .controlSize(.large)
             .fixedSize(horizontal: false, vertical: true)
             .help("Open the New Project wizard in Create mode. Enter an app name and prompt; the selected AI provider writes the SwiftUI files and Xcode project.")
@@ -655,7 +660,7 @@ import UniformTypeIdentifiers
                         Button { openStoredProject(id: stored.id) } label: {
                             HStack(spacing: 10) {
                                 Image(systemName: "clock.arrow.circlepath")
-                                    .foregroundStyle(Color.accentColor)
+                                    .foregroundStyle(appAccent)
                                 VStack(alignment: .leading, spacing: 1) {
                                     Text(stored.name).appFont(.callout, weight: .semibold)
                                     Text("\(stored.bundleID) · Updated \(stored.updatedLabel)")
@@ -666,7 +671,7 @@ import UniformTypeIdentifiers
                                 Spacer(minLength: 6)
                                 Text("Resume")
                                     .appFont(.caption, weight: .semibold)
-                                    .foregroundStyle(Color.accentColor)
+                                    .foregroundStyle(appAccent)
                             }
                             .padding(.horizontal, 11)
                             .padding(.vertical, 8)
@@ -706,9 +711,9 @@ import UniformTypeIdentifiers
             HStack(spacing: 8) {
                 Image(systemName: icon)
                     .font(.system(size: 15 * appFontScale, weight: .semibold))
-                    .foregroundStyle(Color.accentColor)
+                    .foregroundStyle(appAccent)
                     .frame(width: 28, height: 28)
-                    .background(Color.accentColor.opacity(0.12), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+                    .background(appAccent.opacity(0.12), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
                 Text(title).appFont(.headline, weight: .semibold)
             }
             Text(detail)
@@ -749,6 +754,7 @@ import UniformTypeIdentifiers
                     Label("1. Build & Run on Simulator / iPhone", systemImage: "play.fill")
                 }
                 .buttonStyle(.borderedProminent)
+                .tint(Color.accentColor)
                 .controlSize(.small)
                 .disabled(busy)
                 .help("Continue through Build & Install to build and run this new app")
@@ -858,14 +864,14 @@ import UniformTypeIdentifiers
                 HStack(spacing: 6) {
                     ZStack {
                         Circle()
-                            .fill(done ? Color.accentColor : (current ? Color.accentColor.opacity(0.22) : Color.primary.opacity(0.08)))
+                            .fill(done ? Color.accentColor : (current ? appAccent.opacity(0.22) : Color.primary.opacity(0.08)))
                             .frame(width: 22, height: 22)
                         if done {
                             Image(systemName: "checkmark").font(.system(size: 9 * appFontScale, weight: .bold)).foregroundStyle(.white)
                         } else {
                             Text("\(index + 1)")
                                 .appFont(.caption2, weight: .semibold)
-                                .foregroundStyle(current ? Color.accentColor : Color.secondary)
+                                .foregroundStyle(current ? appAccent : Color.secondary)
                         }
                     }
                     VStack(alignment: .leading, spacing: 0) {
@@ -882,7 +888,7 @@ import UniformTypeIdentifiers
                 }
                 if index < wizardSteps.count - 1 {
                     Rectangle()
-                        .fill(done ? Color.accentColor.opacity(0.6) : Color.primary.opacity(0.12))
+                        .fill(done ? appAccent.opacity(0.6) : Color.primary.opacity(0.12))
                         .frame(height: 1)
                         .frame(maxWidth: .infinity)
                 }
@@ -926,7 +932,7 @@ import UniformTypeIdentifiers
                 VStack(alignment: .leading, spacing: 4) {
                     Text("STEP \(wizardIndex + 1) OF \(wizardSteps.count)")
                         .appFont(.caption2, weight: .semibold)
-                        .foregroundStyle(Color.accentColor)
+                        .foregroundStyle(appAccent)
                     Text(stepTitle(wizardStep))
                         .appFont(.title3, weight: .bold)
                     Text(stepQuestion(wizardStep))
@@ -936,7 +942,7 @@ import UniformTypeIdentifiers
                     HStack(alignment: .top, spacing: 5) {
                         Image(systemName: "lightbulb")
                             .font(.system(size: 10 * appFontScale, weight: .semibold))
-                            .foregroundStyle(Color.accentColor)
+                            .foregroundStyle(appAccent)
                             .padding(.top, 1)
                         Text(stepHelper(wizardStep))
                             .appFont(.caption)
@@ -947,9 +953,9 @@ import UniformTypeIdentifiers
                 Spacer(minLength: 8)
                 Image(systemName: stepIcon(wizardStep))
                     .font(.system(size: 20 * appFontScale, weight: .semibold))
-                    .foregroundStyle(Color.accentColor)
+                    .foregroundStyle(appAccent)
                     .frame(width: 42, height: 42)
-                    .background(Color.accentColor.opacity(0.12), in: RoundedRectangle(cornerRadius: 11, style: .continuous))
+                    .background(appAccent.opacity(0.12), in: RoundedRectangle(cornerRadius: 11, style: .continuous))
             }
             Divider().opacity(0.6)
             switch wizardStep {
@@ -988,13 +994,14 @@ import UniformTypeIdentifiers
                     .buttonStyle(.borderedProminent)
                     .controlSize(.large)
                     .tint(canStart ? Color.accentColor : Color.secondary)
-                    .shadow(color: canStart ? Color.accentColor.opacity(0.55) : Color.clear, radius: 10, x: 0, y: 2)
+                    .shadow(color: canStart ? appAccent.opacity(0.55) : Color.clear, radius: 10, x: 0, y: 2)
                     .disabled(!canStart)
                     .keyboardShortcut(.defaultAction)
                     .help(confirmBeforeBuild ? "Show a summary of your choices, then start the build" : "Start the build now")
                 } else {
                     Button("Continue") { goNext() }
                         .buttonStyle(.borderedProminent)
+                        .tint(Color.accentColor)
                         .keyboardShortcut(.defaultAction)
                         .disabled(!canContinue)
                 }
@@ -1012,7 +1019,7 @@ import UniformTypeIdentifiers
                 HStack(spacing: 12) {
                     Image(systemName: "hammer.circle.fill")
                         .font(.system(size: 30 * appFontScale))
-                        .foregroundStyle(Color.accentColor)
+                        .foregroundStyle(appAccent)
                         .symbolEffect(.pulse, options: .repeating, isActive: canStart)
                     VStack(alignment: .leading, spacing: 2) {
                         Text("Ready to build")
@@ -1032,13 +1039,13 @@ import UniformTypeIdentifiers
                     .buttonStyle(.borderedProminent)
                     .controlSize(.large)
                     .tint(Color.accentColor)
-                    .shadow(color: Color.accentColor.opacity(0.45), radius: 8, y: 2)
+                    .shadow(color: appAccent.opacity(0.45), radius: 8, y: 2)
                     .help(confirmBeforeBuild ? "Show a summary of your choices, then start the build" : "Start the build now")
                 }
                 .padding(12)
                 .frame(maxWidth: .infinity, alignment: .leading)
-                .background(Color.accentColor.opacity(0.10), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
-                .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).strokeBorder(Color.accentColor.opacity(0.32), lineWidth: 1.2))
+                .background(appAccent.opacity(0.10), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).strokeBorder(appAccent.opacity(0.32), lineWidth: 1.2))
             }
             outputInstallContent
             VStack(alignment: .leading, spacing: 7) {
@@ -1216,6 +1223,7 @@ import UniformTypeIdentifiers
                                     Label("Test Changes with Edit with AI…", systemImage: "pencil.and.sparkles")
                                 }
                                 .buttonStyle(.bordered)
+                                .tint(appAccent)
                                 .controlSize(.small)
                                 .disabled(materializingProjectFile)
                                 .help("Open this app in Edit with AI to change features or the icon, then build again")
@@ -1224,6 +1232,7 @@ import UniformTypeIdentifiers
                                     Label("Test Changes with Edit with AI…", systemImage: "pencil.and.sparkles")
                                 }
                                 .buttonStyle(.borderedProminent)
+                                .tint(Color.accentColor)
                                 .controlSize(.small)
                                 .disabled(materializingProjectFile)
                                 .help("Open this app in Edit with AI to change features or the icon, then build again")
@@ -1264,7 +1273,7 @@ import UniformTypeIdentifiers
                                 ProgressView().controlSize(.small)
                                 Text("Uploading to App Store Connect for TestFlight…")
                                     .appFont(.caption, weight: .semibold)
-                                    .foregroundStyle(Color.accentColor)
+                                    .foregroundStyle(appAccent)
                             } else if let message = testFlightUploadMessage {
                                 Label(message, systemImage: "checkmark.seal.fill")
                                     .appFont(.caption, weight: .semibold)
@@ -1283,6 +1292,7 @@ import UniformTypeIdentifiers
                                         Label("Upload to TestFlight…", systemImage: "arrow.up.circle.fill")
                                     }
                                     .buttonStyle(.borderedProminent)
+                                    .tint(Color.accentColor)
                                     .controlSize(.small)
                                     .fixedSize(horizontal: true, vertical: false)
                                     .help("Upload this exported IPA to App Store Connect with your saved API key, then check TestFlight after Apple processes it")
@@ -1291,6 +1301,7 @@ import UniformTypeIdentifiers
                                         Label("Set Up App Store Connect Key…", systemImage: "key.fill")
                                     }
                                     .buttonStyle(.borderedProminent)
+                                    .tint(Color.accentColor)
                                     .controlSize(.small)
                                     .fixedSize(horizontal: true, vertical: false)
                                     .help("Save your App Store Connect API key once in Settings › Publish, then upload this IPA to TestFlight")
@@ -1319,6 +1330,7 @@ import UniformTypeIdentifiers
                     }
                     Button("Rebuild Now") { startBuild() }
                         .buttonStyle(.borderedProminent)
+                        .tint(Color.accentColor)
                         .controlSize(.small)
                         .disabled(!canStart)
                         .help("Build the project again with the AI-corrected files")
@@ -1864,6 +1876,7 @@ import UniformTypeIdentifiers
                             Label("New iOS App", systemImage: "plus")
                         }
                         .buttonStyle(.borderedProminent)
+                        .tint(Color.accentColor)
                         .controlSize(.small)
                         .help("Open New Project in Create mode to start a new iOS app")
                         if let project {
@@ -2045,6 +2058,7 @@ import UniformTypeIdentifiers
                 Text("Simulator").tag(Destination.simulator)
             }
             .pickerStyle(.segmented)
+            .tint(appTheme.accentColor)
             .help("iPhone & iPhone Duo builds for all iPhones including iPhone Duo; iPhone & iPad uses the generic iOS destination and lists paired iPhones and iPads for installation; Simulator builds for the Simulator SDK and skips signing.")
             destinationExplanation
             Divider().opacity(0.4)
@@ -2072,7 +2086,7 @@ import UniformTypeIdentifiers
             .help("Simulator builds for the Simulator SDK, skip code signing entirely and need no Apple Developer account.")
         } else {
             HStack(alignment: .top, spacing: 7) {
-                Image(systemName: "info.circle").foregroundStyle(Color.accentColor).appFont(.caption)
+                Image(systemName: "info.circle").foregroundStyle(appAccent).appFont(.caption)
                 VStack(alignment: .leading, spacing: 2) {
                     Text("\(target.rawValue) — installs on a real device")
                         .appFont(.caption, weight: .semibold)
@@ -2085,8 +2099,8 @@ import UniformTypeIdentifiers
             }
             .padding(9)
             .frame(maxWidth: .infinity, alignment: .leading)
-            .background(Color.accentColor.opacity(0.07), in: RoundedRectangle(cornerRadius: 9, style: .continuous))
-            .overlay(RoundedRectangle(cornerRadius: 9, style: .continuous).strokeBorder(Color.accentColor.opacity(0.20)))
+            .background(appAccent.opacity(0.07), in: RoundedRectangle(cornerRadius: 9, style: .continuous))
+            .overlay(RoundedRectangle(cornerRadius: 9, style: .continuous).strokeBorder(appAccent.opacity(0.20)))
         }
     }
 
@@ -2097,6 +2111,7 @@ import UniformTypeIdentifiers
                 Text("Manual").tag(Signing.manual)
             }
             .pickerStyle(.segmented)
+            .tint(appTheme.accentColor)
             if team.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
                 HStack(alignment: .top, spacing: 7) {
                     Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(.orange).appFont(.caption)
@@ -2199,7 +2214,7 @@ import UniformTypeIdentifiers
                         }
                     } else {
                         HStack(alignment: .top, spacing: 8) {
-                            Image(systemName: "paperplane.circle.fill").foregroundStyle(Color.accentColor).appFont(.callout)
+                            Image(systemName: "paperplane.circle.fill").foregroundStyle(appAccent).appFont(.callout)
                             VStack(alignment: .leading, spacing: 3) {
                                 Text("Publish to TestFlight without leaving the app")
                                     .appFont(.caption, weight: .semibold)
@@ -2216,8 +2231,8 @@ import UniformTypeIdentifiers
                         }
                         .padding(9)
                         .frame(maxWidth: .infinity, alignment: .leading)
-                        .background(Color.accentColor.opacity(0.07), in: RoundedRectangle(cornerRadius: 9, style: .continuous))
-                        .overlay(RoundedRectangle(cornerRadius: 9, style: .continuous).strokeBorder(Color.accentColor.opacity(0.20)))
+                        .background(appAccent.opacity(0.07), in: RoundedRectangle(cornerRadius: 9, style: .continuous))
+                        .overlay(RoundedRectangle(cornerRadius: 9, style: .continuous).strokeBorder(appAccent.opacity(0.20)))
                     }
                 }
             }

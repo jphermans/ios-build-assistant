@@ -13,6 +13,7 @@ struct GitHubPublishTarget: Identifiable {
 struct GitHubPublishSheet: View {
     @Environment(\.colorScheme) private var appearance
     @Environment(\.appTheme) private var appTheme
+    @Environment(\.appAccent) private var appAccent
     @Environment(\.dismiss) private var dismiss
     let target: GitHubPublishTarget
     var onPublished: (GitHubRepo) -> Void = { _ in }
@@ -64,7 +65,7 @@ struct GitHubPublishSheet: View {
             HStack(spacing: 12) {
                 Image(systemName: "arrow.up.to.line.circle.fill")
                     .font(.system(size: 28))
-                    .foregroundStyle(Color.accentColor)
+                    .foregroundStyle(appAccent)
                 VStack(alignment: .leading, spacing: 2) {
                     Text("Push to GitHub").appFont(.title3, weight: .bold)
                     Text(target.folder.lastPathComponent + " · publish to a new or existing GitHub repository")
@@ -111,6 +112,7 @@ struct GitHubPublishSheet: View {
                     .keyboardShortcut(.cancelAction)
                 Button("Push to GitHub") { startPublish() }
                     .buttonStyle(.borderedProminent)
+                    .tint(Color.accentColor)
                     .disabled(!canPublish)
                     .help("Create the repository if needed, prepare .gitignore/README, commit and push using a transient token helper (never stored in .git/config or logs).")
             }
@@ -243,6 +245,7 @@ struct GitHubPublishSheet: View {
                     Text("Public").tag(false)
                 }
                 .pickerStyle(.segmented)
+                .tint(appTheme.accentColor)
                 .frame(width: 210)
                 .accessibilityLabel("Repository visibility")
                 Spacer()
@@ -315,6 +318,7 @@ struct GitHubPublishSheet: View {
                     Label("Open on GitHub", systemImage: "safari")
                 }
                 .buttonStyle(.borderedProminent)
+                .tint(Color.accentColor)
                 .controlSize(.small)
                 Button("Done") { closeSheet() }
                     .controlSize(.small)
