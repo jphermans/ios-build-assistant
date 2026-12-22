@@ -1,0 +1,49 @@
+---
+id: settings
+title: Settings & database
+subtitle: One SQLite file holds your preferences, projects and protected tokens.
+icon: cylinder.split.1x2
+category: Reference
+order: 13
+---
+
+## What lives where
+
+Most things live in a single database: `~/Library/Application Support/iOS Build Assistant/settings.sqlite3`, created with mode `0600`. It contains:
+
+- **`tokens`** — API keys for AI providers, MCP tokens and your GitHub PAT (`mcp.github`).
+- **`settings`** — appearance, AI profiles, the model cache, New Project autosave, selected permissions, SPM packages, MCP server list, developer identity, linked GitHub repositories and similar preferences.
+- **`projects` and `project_files`** — project snapshots created in the app, stored as file rows with SHA-256 hashes and byte counts.
+- **`saved_icons`** — icons you generated or uploaded, ready to reuse.
+- **`profiles`** — your saved provider/model choices and endpoints.
+
+No loose settings JSON or plist files are left in Application Support. Older folders from previous versions (autosave drafts, saved icons, model cache) are imported into the database and removed the first time the app runs.
+
+Project source files also exist on disk in the folder you chose. The database snapshot is what makes Open Project… fast and lets an imported project reopen even if you move the folder. Backups of applied AI edits live under `Application Support/iOS Build Assistant/Backups/`, outside project folders.
+
+## Tokens and privacy
+
+API keys and the GitHub PAT are stored only in the `tokens` table. They are not written into project files, `.iosproject` drafts, build logs, diagnostics, Git remotes or commit messages. The UI shows at most the last four characters of a saved key or token.
+
+Only the endpoints you configure are contacted: your selected AI provider when you list models, test a token or run an AI action, and GitHub when you push, pull or use the GitHub MCP server. There is no account system and no analytics.
+
+If you want to remove a key, open AI Settings (or MCP settings for MCP tokens) and use **Clear**. Deleting a token does not affect your projects.
+
+## Appearance and identity
+
+**App Settings › Appearance** switches the whole app between System, Light and Dark. The single window stays in the same place; pages don't bounce around. Dark uses a deep slate background, Light a soft gray-blue one, both easy on the eyes for long sessions.
+
+Under App Settings you can also store a **Developer name** and **logo**. When set, New Project offers an About-screen checkbox that adds a simple About screen with your name and logo to the prompt.
+
+## iCloud sync
+
+If you turn on iCloud sync, preferences are mirrored through iCloud key-value storage so your app settings can follow you between Macs signed in to the same account. Tokens are deliberately not part of this: secrets stay local to each Mac in the SQLite database. Sync is optional and off until you enable it.
+
+## Reset options
+
+Two levels of cleanup are available:
+
+- **Clean Project…** in New Project (or App Settings › Reset) clears the New Project fields, autosave, prompt, icon preview, agent output, saved icons and AI edit/fix backups. App Settings, AI Settings, tokens, saved provider/model choices, developer identity, skills and MCP settings stay.
+- Deleting a project from the database picker removes its `projects` and `project_files` rows. The working folder on disk is left untouched.
+
+If you ever need a completely clean slate, quit the app and remove `settings.sqlite3` from Application Support. You will be asked for keys again and existing project folders remain where they are.

@@ -67,6 +67,13 @@ That is macOS quarantine, not a corrupted app. After dragging **iOS Build Assist
 
 ---
 
+## 🆕 Version 0.60.0 — Help rewritten as a Markdown Help Center
+
+- **Markdown-powered Help (`App/HelpMarkdown.swift`, `App/HelpView.swift`):** every Help page is now an editable Markdown file in `App/Resources/HelpDocs/` with simple front matter (`id`, `title`, `subtitle`, `icon`, `category`, `order`). The renderer supports `##`/`###` headings, paragraphs with inline bold/italic/code/links, bullet and numbered lists, `>` callouts, fenced code blocks, `---` rules and `![caption](resource)` screenshots from `Resources/Help`.
+- **Help Center design:** grouped sidebar (Getting started, AI tools, Ship & share, Reference), page headers with category pill/icon/title/subtitle, comfortable reading column, styled callouts/code blocks/captioned screenshots, live full-text search across titles and body, empty state with Clear Search, scroll-to-top on page change, and the release version footer.
+- **Rewritten content:** 14 humanized pages covering Welcome, Build & Install, New Project, Edit with AI, Fix with AI, AI providers & keys, MCP/Skills/External Agents, GitHub Push & Pull (with both sheet screenshots), Local Git & Code Diff, Capabilities, Signing, Icons, Settings & database, and Environment/troubleshooting/shortcuts. The GitHub pages explain plainly what Push and Pull do and what they mean for your project.
+- **Tests/docs:** quota tests cover front-matter parsing, headings, paragraphs, bullet/numbered lists, quotes, code fences, images and fallback titles. README/banner/about/help screenshots updated for 0.60.0 (98).
+
 ## 🆕 Version 0.59.0 — Help search + illustrated GitHub Push & Pull guide
 
 - **Help search:** the Help sidebar now has a search field (magnifying glass, clear button) that filters topics by title, section heading or paragraph text (case-insensitive). Selecting a result shows the full topic; when no topics match, a clear empty-state with Clear search is shown. A search that matches the currently selected topic keeps it; otherwise the first matching topic opens.
@@ -602,7 +609,7 @@ The demo app uses five SwiftUI files — `App/ContentView.swift`, `Models/Greeti
 ### 📖 Built-in Help & About
 
 <p align="center">
-  <img src="docs/screenshots/help.png" alt="Built-in Help page showing the Capabilities & Services topic with extra signing and real-device signing repair notes and Version 0.59.0 (97) footer" width="620">
+  <img src="docs/screenshots/help.png" alt="Built-in Help page showing the Capabilities & Services topic with extra signing and real-device signing repair notes and Version 0.60.0 (98) footer" width="620">
   <br>
   <sub>Help → iOS Build Assistant Help (⌘?) opens in the same window and covers new projects, the tool check, destinations, signing, export methods and troubleshooting.</sub>
 </p>
@@ -799,7 +806,7 @@ The built app is at `.build/Build/Products/Release/iOS Build Assistant.app`. You
 The script regenerates the project, builds an Apple Silicon (arm64) Release app (`ARCHS=arm64`, verified arm64-only with `lipo`), verifies the ad-hoc signature, stages the app with an Applications symlink and volume icon, and creates and verifies:
 
 ```text
-dist/iOS-Build-Assistant-0.59.0.dmg
+dist/iOS-Build-Assistant-0.60.0.dmg
 ```
 
 ### Build an Intel (x86_64) or universal version

@@ -1,0 +1,66 @@
+---
+id: github
+title: GitHub: Push & Pull
+subtitle: Publish a project to GitHub, or clone and pull a repository into the app.
+icon: arrow.up.arrow.down.circle
+category: Ship & share
+order: 8
+---
+
+## Push to GitHub
+
+**Push to GitHub…** takes your local iOS project — Swift sources, `project.yml`, assets, `README.md` and `.gitignore` — and publishes it as a Git repository on your GitHub account or an organization you belong to. You can create a new repository or update one that already exists and that your token can access.
+
+Press it from the Build & Install header, from the loaded project actions, from the success banner after a build, or from the Edit with AI success banner.
+
+### What Push actually does
+
+1. Makes sure `.gitignore` excludes the things that should never be committed: `build/`, `.build/`, `DerivedData/`, `*.ipa`, `*.xcarchive`, `.DS_Store`, `xcuserdata/`, `.iosbuildassistant/`, `.iosbuildassistant-backups/` and `.swiftpm/`. Existing custom entries are kept.
+2. Writes a `README.md` with the app name, description, bundle ID, minimum iOS, devices, capabilities and SPM dependencies — but only if you don't already have a non-empty one.
+3. Initializes Git with `git init -b main` if the folder isn't a repository yet, sets a local identity fallback if Git has none, stages everything and commits with your message.
+4. Creates the repository through the GitHub REST API when needed, sets `origin` to the clean URL `https://github.com/<owner>/<repo>.git` and pushes the branch.
+5. Opens the repository in your browser. The sheet closes itself when the push succeeds.
+
+If a repository with that name already exists and your token can access it, Push updates that repository instead of complaining. If the name is taken by someone else, the API's name-conflict message is shown clearly.
+
+### What it means for your project
+
+After a push, your project is a normal Git repository with a normal GitHub remote. Anyone with access can clone it, and you can keep working with command-line Git or Xcode without the app. The app remembers the linked `owner/repo` for later pushes — only the repository reference is stored, never a token.
+
+![Push to GitHub: authenticate, choose the owner, name and visibility, and follow the redacted progress log. The sheet closes automatically on success.](help-github-push)
+
+## Pull from GitHub
+
+**Pull from GitHub…** in the Build & Install header does the reverse. Enter the owner, repository, an optional branch and a parent folder:
+
+- If `<parent>/<repo>` doesn't exist, the app clones the repository there. Public repositories clone without a token; private repositories use your saved `mcp.github` token.
+- If `<parent>/<repo>` is already a Git checkout, the app checks that the remote is the clean GitHub URL and runs `git pull --ff-only`. It never force-merges or rewrites your history, and it refuses to drop a clone into a folder containing unrelated files.
+- When the clone or pull finishes, the sheet closes and the project opens in Build & Install. An `.xcworkspace` is opened if one exists, otherwise the `.xcodeproj`.
+
+Leave **Branch** empty to use the default branch for a clone or the current branch for an existing checkout. You can turn off **Use saved GitHub Personal Access Token for private repositories** when cloning something public; it's a handy way to fetch a repository without involving a token at all.
+
+![Pull from GitHub: clone a public repository without a token, or use the saved PAT for private repositories. The project opens in Build & Install when it finishes.](help-github-pull)
+
+## Tokens and permissions
+
+Push and Pull share the GitHub Personal Access Token stored in `settings.sqlite3` under `mcp.github` — the same token the built-in GitHub MCP server uses. You can save it from either sheet or from MCP settings.
+
+For private repositories you need a classic PAT with **repo** scope. For public-only work, **public_repo** is enough. To create or replace one, use the **Create a PAT…** link in the sheet or open `github.com/settings/tokens`. The token is checked with `GET /user`, your owned organizations are loaded for the owner picker, and only the last four characters of the token are ever displayed.
+
+If the token has expired or lacks scope you get a specific message rather than a generic failure: 401 means the token is invalid, 403/404 while creating or pushing points at the missing repository permission, and 422 explains a name conflict.
+
+## Safety
+
+This is the part worth knowing by heart:
+
+- The PAT is never written into the remote URL, `.git/config`, commit messages, project files, `.iosproject` drafts or logs.
+- Git authentication happens through a short-lived `GIT_ASKPASS` helper in a private temporary directory. The token is passed through the environment and the helper is deleted immediately afterwards.
+- Progress output in the sheet is redacted before it is shown.
+
+## A typical workflow
+
+Create or open a project, push it as a private repository, keep editing locally with Edit with AI, then press **Push to GitHub…** again to update the same repository. On another Mac, use **Pull from GitHub…** to bring it down; later pulls fast-forward it to the latest commit.
+
+## Requirements and the GitHub CLI
+
+Push and Pull use `/usr/bin/git` (installed with Xcode) and `api.github.com`. No extra tooling is required. The GitHub CLI (`gh`) is still checked in **Environment & tools** for people who use `gh auth login` or `gh repo` from the terminal: when it's installed you'll see its version, and if it's missing you can install it with Homebrew from the same panel.

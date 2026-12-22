@@ -1,497 +1,403 @@
 import SwiftUI
-
-private struct HelpTopic: Identifiable {
-    let id: String
-    let icon: String
-    let title: String
-    let sections: [(String, [String])]
-}
-
-private let topics: [HelpTopic] = [
-    .init(id: "quick", icon: "play.circle", title: "Quick start", sections: [
-        ("Build a project", [
-            "New Project… in the header (or File › New iOS Project, ⌘N) opens the New iOS Project page in the main window — there is still only one window. Add an app idea to let the AI builder write a multi-file SwiftUI app, or leave the prompt empty for the plain starter.",
-            "Edit with AI… in the Build & Install header (once a project is loaded) refines an existing app with natural-language prompts without starting over. When xcodebuild fails with Swift compiler errors, the Build Log offers Fix with AI with an error-count badge; see the Edit with AI and Fix with AI topics.",
-            "App Settings › Appearance switches the whole app between System, Light and Dark. The choice is saved and applied immediately to every page and window.",
-            "Build & Install is a short step-by-step flow: 1 Project → 2 Build → 3 Signing & export (skipped for Simulator) → 4 Output, install and build. Each step asks only for its choices and continues with Back / Continue; the last step shows a summary of your choices and the Build button. The Environment status at the top checks tools and expands only when you ask for details.",
-            "Open Project… opens the SQLite project database picker. Loading a stored project reads its files from settings.sqlite3 and materializes the working folder only for XcodeGen/xcodebuild. Import from Disk… is the explicit one-time way to add an existing project folder/.xcodeproj/.xcworkspace/.iosproject to the database. Terminal helpers: --db-import-project <folder>, --db-list-projects, --db-load-project <id> <destination>, --db-delete-project <id>.",
-            "Open Project from the database: Open Project… in Build & Install and Open Project… in Edit with AI now show a database-backed picker listing every project stored in settings.sqlite3 (name, bundle ID, version, file count, size, updated time). Opening a project loads its files from SQLite and materializes the working folder on disk only because XcodeGen/xcodebuild need real files; the project is not read from project files on disk. Double-click or select and press Open. The trash button (or context menu Delete from Database) deletes the project row and all project_files BLOB rows from SQLite; the working folder on disk is left untouched. Import from Disk… (Build & Install) / Import Folder… imports an existing project folder, .xcodeproj, .xcworkspace or .iosproject into SQLite once; after that it opens from the database. New projects are saved to SQLite automatically after creation; Edit with AI, Fix with AI and Revert update the database rows (changed files update, new files insert, removed files delete).",
-            "In step 1 choose one of the project’s shared schemes. Step 2 asks for the configuration (default Release), minimum iOS version (passed as IPHONEOS_DEPLOYMENT_TARGET) and destination.",
-            "Choose iPhone & iPhone Duo, iPad, iPhone & iPad or Simulator in step 2. iPhone & iPhone Duo builds for all iPhones including iPhone Duo; iPhone & iPad also uses the generic iOS device destination and lists paired iPhones and iPads for installation; Simulator uses the simulator SDK and skips the Signing step automatically.",
-            "For device builds, step 3 chooses Automatic or Manual signing, Team ID, optional manual profiles and the export method. Simulator builds need no signing.",
-            "Step 4 chooses the output folder and Install after build, shows a summary of your choices, and starts the build with the Build button. When Confirm before starting a build is on (default) a short summary alert asks Start the build? first; when off, Build starts immediately. While building, the window switches to the Build Log with your choices in the header. When the build and any requested install finish successfully, the app returns to the main Project step with a completion banner and buttons: New iOS App, Edit with AI…, Show Output and View Build Log. Failures stay on the Build Log so you can read the error, press Change setup to adjust, or press Fix with AI when Swift compiler errors were found."
-        ]),
-        ("What is produced", [
-            "Each run creates a timestamped and short-ID-named folder inside your selected build folder (default: build next to the project).",
-            "App.xcarchive contains the archived app. Device runs also get an Export folder with the exported .ipa.",
-            "The generated ExportOptions.plist is kept with the run so you can inspect the export settings. Show Output opens the run folder in Finder."
-        ])
-    ]),
-    .init(id: "newproject", icon: "plus.circle", title: "New project", sections: [
-        ("Create without Xcode", [
-            "New Project… in the header (or File › New iOS Project, ⌘N) opens a full-window New iOS Project page over Build & Install. New Project and Edit with AI are step-by-step wizards like Build & Install: a progress bar at the top shows the steps, Back / Continue move between screens, and the last screen reviews everything with the final Create or Apply Changes button.",
-            "Create New steps: 1 App (app name, organization identifier, bundle ID and optional free icon generation) → 2 AI (app idea prompt, skills, MCP servers and provider/model status) → 3 Target (device support, minimum iOS, initial version and parent folder) → 4 Review & create (summary plus Create Project / Create with AI). Edit with AI steps: 1 Project (open an existing project) → 2 Change (AI change request, or leave empty for icon-only) → 3 Icon (keep or generate a replacement icon) → 4 Review & apply (summary plus Apply Changes).",
-            "The app name must use letters and numbers and start with a letter; the bundle ID is built as organization.appname. The project is created in a new folder named after the app; an existing folder is refused so nothing is overwritten.",
-            "App icon repair for existing projects: when a generated project is loaded or edited, the app checks project.yml and the Assets.xcassets catalog. If ASSETCATALOG_COMPILER_APPICON_NAME was cleared or is missing, it is set back to AppIcon; if the AppIcon set or its 1024×1024 opaque PNG is missing, the bundled standard icon is written into AppIcon.appiconset with Light, Dark and Tinted iOS 26 appearance variants (AppIcon-1024.png, AppIcon-1024-dark.png, AppIcon-1024-tinted.png and Contents.json); if a valid Light icon exists but Dark/Tinted variants are missing, they are added. Valid custom icons and custom variants are never replaced.",
-            "Clean Project… in the New Project header asks for confirmation, then resets every New Project field, clears the prompt, icon preview and selection, Agent output and the autosave, and removes the saved app-icon library and AI edit/fix backups so you can start completely fresh. App Settings, AI Settings, tokens, saved provider/model choices, developer identity, Skills and MCP settings are kept. The same clean action is available in App Settings › Reset as Clean Project Data….",
-            "Automatic task version bumps: every applied edit updates the project version according to the task size — localized/small Edit with AI changes, icon replacements and Fix with AI repairs bump MINOR (0.1.0 → 0.2.0), while complex/multi-file or new-screen edits bump MAJOR (0.2.0 → 1.0.0, resetting minor/patch). project.yml and the generated .xcodeproj/project.pbxproj are updated before XcodeGen runs, the .iosproject stores the new version, and the version change is part of the revert backup. Existing projects edited before this feature at the initial 0.1.0 version are migrated once when opened: their recorded edit tasks are replayed (minor for small edits, major for complex ones) so the preview immediately shows a higher version.",
-            "Developer identity About screen: once a Developer name or logo is saved in App Settings, the New Project App step shows the checkbox “Use developer identity in an About screen”. When checked, the AI prompt automatically includes “Create an About screen with this identity and logo.” (or creates that About screen even when the app prompt is otherwise empty); the choice is saved in the .iosproject draft and autosave. Unchecked, nothing is added to the prompt.",
-            "Create Project writes a scaffold: App/<AppName>App.swift and App/ContentView.swift, plus Models/, Views/, Components/, Store/ and Resources/Assets.xcassets, project.yml and .gitignore. It runs xcodegen generate, creates a shared scheme, closes the page and loads the .xcodeproj into Build & Install.",
-            "XcodeGen is required only to create or regenerate projects; it is not needed to build existing apps. The preview panel shows whether it is installed and can run brew install xcodegen when Homebrew is available. Full Xcode and the iOS SDK are still required to compile and install the generated app.",
-            "Permissions (prompt and project check): if your New Project idea mentions a protected capability, the app detects it automatically from a 34-type iOS SDK catalog (35 usage-description keys): camera, microphone, photo library, save to Photos, location when in use, location always (+ when in use), temporary full-accuracy location, contacts, calendar (full access + legacy), calendar write-only, reminders (full access + legacy), health (read + update), clinical health records, Bluetooth (always + legacy peripheral), motion & fitness, speech recognition, Face ID, app tracking, local network, Siri, NFC, HomeKit, Apple Music/media library, Focus status, financial data, nearby interaction, SensorKit, VoIP, critical messaging, fall detection, device identity/attestation, TV provider, Game Center friends and notifications (no Info.plist key needed). Matching Info.plist usage descriptions with a clear purpose string are written into the generated project.yml (both location keys for background location; full-access + legacy keys for calendar/reminders; read + update keys for Health). The generated Swift code is also checked for protected APIs (AVCaptureSession, PHPhotoLibrary, CLLocationManager, CNContactStore, EKEventStore, HKHealthStore, CoreBluetooth, CoreMotion, SFSpeechRecognizer, LAContext, ATTrackingManager, Network/Bonjour, CoreNFC, HomeKit, MediaPlayer, UNUserNotificationCenter and more) and any missing usage-description keys are added automatically. The coding agent is instructed to request the real iOS permission at point of use, handle denied/restricted states gracefully and offer a Settings link. Prompts that do not ask for permissions still build a local, permission-free app. Editing an existing project with AI also adds missing keys to its project.yml (included in backup/revert). Terminal checks: --list-permissions prints every supported permission with its Info.plist key(s); --check-permissions <project folder or .xcodeproj> scans Swift sources and project.yml/Info.plist, prints permissions used by the code, declared keys and missing keys (exit code 1 when a key is missing).",
-            "Permissions after the first build: open Edit with AI…, load the project from the database and open the AI panel. Existing Info.plist usage descriptions from the project's project.yml are pre-selected in Permissions to implement. Tick any permission that was forgotten and press Apply Changes with an empty prompt — no AI request is made. The app backs up project.yml, adds the missing Info.plist usage descriptions, runs XcodeGen, updates the .iosproject history, stores the updated project files in SQLite and refreshes the selector. Applying an AI edit, icon replacement or permission-only update re-reads the declared permissions and saves the selection in settings.sqlite3.",
-            "Saved permission selections: ticking permissions in Edit with AI saves them immediately in the project .iosproject draft and settings.sqlite3; loading the project again restores the declared project.yml permissions plus the saved draft selection (all restored ticks are checked).",
-            "Permission selector (New Project and Edit with AI): in the AI panel open Choose… next to Permissions to implement. Tick any of the 34 iOS permission types (camera, photos, location, contacts, health, Bluetooth, notifications, etc.); permissions detected automatically from the prompt are marked with a sparkle. Selected + detected permissions are combined, sent to the coding agent with real API guidance and written as Info.plist usage descriptions in project.yml. The selection is saved immediately in settings.sqlite3 (project.permissions.selected.v1), in the New Project autosave/.iosproject draft, and the resulting project.yml keys are stored in the project_files table. When running, selected permissions are also appended to the prompt text itself (Permissions selected to implement: … with API hints and Info.plist keys) and Agent output logs Selected permissions added to the prompt.",
-            "The new project starts at the Initial version you enter (default 0.1.0, with 0.1.0 / 0.5.0 / 1.0.0 presets). It must be MAJOR.MINOR or MAJOR.MINOR.PATCH and is written as MARKETING_VERSION while CURRENT_PROJECT_VERSION stays 1. The project keeps iPhone/iPad orientations and a generated Info.plist. Add a signing team in the project afterwards if you need one.",
-            "Stop long-running AI work: while the agent is creating with AI, adapting, replacing an icon, or fixing compiler errors, press the red Stop button in the lower-right footer (or Stop in the Live agent output header, or Stop beside Fix with AI…). It cancels the in-flight request immediately and shows “Stopped by user.” No partial AI result is applied. In Create/Edit with AI, Stop is also the Escape/Cancel shortcut while busy; once stopped, normal Cancel/Back/Continue/Create controls return. The BuilderView Fix with AI Stop button cancels the AI repair request similarly without applying corrected files.",
-            "Reference app inspection (optional): in the New Project AI step press Inspect Reference App (.app / .ipa)… and choose an .ipa, .app bundle, .framework or Mach-O binary. BinaryInspector performs deterministic read-only analysis using Apple CLI tools (unzip for IPAs with guaranteed temp cleanup, Info.plist parsing, FairPlay LC_ENCRYPTION_INFO_64/cryptid check, otool -L linked libraries, nm -gU + xcrun swift-demangle symbols, strings -n 6 filtered for URLs, API paths, JSON keys, views/storyboards and error messages). FairPlay-encrypted App Store binaries are rejected with a clear message; use an unencrypted simulator, ad-hoc or local build. The compact Markdown report (max 7000 characters) is injected into the AI prompt as functional reference context with instructions to build an original iOS 18 SwiftUI app (@Observable, NavigationStack, iPhone Duo adaptive layout) without copying protected assets or literal code. Every inspection step streams live into Agent output; Clear removes the reference from the prompt.",
-            "Reference image upload (Vision-to-SwiftUI): in the New Project AI builder, below the prompt, press Attach Reference Image… or drag & drop a screenshot/mockup onto the Reference image box, or paste with ⌘V while it is focused. PNG, JPEG, HEIC and WebP are supported; the image is EXIF-oriented, resized to a maximum 1568 px longest edge, flattened opaque and encoded as PNG (JPEG if the PNG exceeds 3 MB). A compact thumbnail shows dimensions, format and file name (never base64) with Change Image… and Remove buttons. Leave the prompt empty to use the built-in “Recreate the attached reference screenshot…” instruction, or write e.g. “Build an app like the attached image”. The system prompt receives detailed visual-extraction instructions (screens, layout hierarchy and spacing, adaptive iPhone/iPhone Duo/iPad layout, color palette, typography, SF Symbols, interactive controls and sample data) and asks for an original working SwiftUI app rather than a static mockup. The image is sent as real multimodal input: OpenAI-compatible endpoints get text + image_url data-URI parts, Anthropic gets base64 image source blocks and Google Gemini gets inlineData parts. If the selected model/agent looks text-only a warning is shown (GPT-4o/4.1/5, Claude, Gemini and vision-tagged models are recognized; External Agents and Codex CLI receive the text prompt only). It works together with Inspect Reference App: the reference-binary analysis stays in the system prompt while the screenshot is attached to the same request, so the agent can combine the binary's feature inventory with the screenshot's visual design. Reference image data is stored in the .iosproject draft and Autosave (restored on Load/reopen, cleared by Clean Project…); Agent output logs only dimensions/format/name/size. CLI: --agent-create … --reference-image <path> sends the same normalized image, and --reference-image-info <path> prints its normalized dimensions/format without base64.",
-            "The free app icon generator is preview-first: turn on Generate app icon with free image generator, describe the icon, press Preview icon, and review the result with the iOS squircle mask on dark and light backgrounds. The 1024×1024 opaque PNG is not written to the project until you explicitly choose Use icon. Choose Regenerate for a new image variation, or Keep current to skip the custom icon. You can also press Upload Icon Image… to use your own PNG, JPEG, HEIC, WebP or TIFF image: it is center-cropped to 1024×1024, converted to an opaque sRGB PNG for iOS 26+ (transparent pixels become white), previewed and accepted automatically, with Dark and Tinted appearance variants derived when the icon is written. See the App icon generator topic for details.",
-            "If no custom app icon is generated, uploaded or supplied (Keep current, generator off, or an invalid icon file), the Project preview always shows that standard icon on dark and light tiles with a “Standard” badge, and the app writes its bundled standard app icon App/Resources/DefaultAppIcon.png (the dark-slate iOS device with terminal prompt — the same artwork as Tools/icon-master-1024.png) as AppIcon-1024.png in AppIcon.appiconset and sets ASSETCATALOG_COMPILER_APPICON_NAME to AppIcon. Only if that bundled resource is unavailable does the asset catalog stay clean with ASSETCATALOG_COMPILER_APPICON_NAME empty, so the app still builds without missing-icon warnings.",
-            "Most fields, switches and buttons on the New Project page show a short explanation when you hover over them — app name, organization identifier, bundle ID, icon description, device support, minimum iOS, initial version presets, destination, prompt, AI settings and skill/MCP controls.",
-            "HelloWorld example fills app name HelloWorld, a short AI prompt, the icon description and turns on the free icon generator — a standard demo for trying the app with low-cost models. The app idea prompt and app icon description are taller multi-line fields so longer prompts stay readable, and Agent output collapses into a compact status line when not in use (it expands automatically while the agent works). Work is saved continuously: New Project autosaves your fields, icon preview, used Agent Skills, enabled MCP servers and AI provider/model selection (never API tokens) to ~/Library/Application Support/iOS Build Assistant/Autosave.iosproject about a second after every change, restores it when you reopen New Project or relaunch the app, and clears the autosave after a project is created. Save saves the whole New Project draft — app name, organization, minimum iOS, initial version, device support, destination, AI prompt, icon description, the icon generator setting, any generated icon preview with its Use icon / Keep current decision, plus used skills, enabled MCP servers, AI provider/model selection and the Developer identity snapshot (name and logo PNG) — as a versioned JSON .iosproject file. Load opens a saved .iosproject file and restores the fields, preview, used skills, MCP servers, AI provider/model selection and Developer identity (writing the logo back to Application Support) so you can resume the project later; files from a newer format version or with invalid values are rejected with a clear message. Build & Install can also load a saved .iosproject file directly; when no Xcode project exists it creates the scaffold/project or regenerates the missing .xcodeproj from project.yml. Command-line hooks accept an optional --version <version> after the existing arguments (for example --create-project MyApp com.example 18.0 ~/Developer --version 1.2.3) and --materialize-draft <file.iosproject>; existing CLI invocations keep working unchanged."
-        ]),
-        ("Swift Package Manager (SPM) dependencies", [
-            "New Project and Edit with AI include a collapsible Swift Packages (SPM) panel below Capabilities & Services. Curated presets: swift-markdown (Markdown product, from 0.4.0), Lottie (airbnb/lottie-spm, 4.5.0), Kingfisher (7.10.0), Alamofire (5.9.0), KeychainAccess (4.2.2) and SQLite.swift (SQLite product, 0.15.3). Tick presets or add your own package with an HTTPS github.com repository URL, a semantic version (MAJOR.MINOR.PATCH) and a Swift module product name; invalid values are rejected with an explanation. Selections persist in settings.sqlite3 (project.spmPackages.v1) and in .iosproject drafts/autosave.",
-            "Packages are written into project.yml before XcodeGen runs: a top-level packages: block with each package URL and from: version, plus the app target's dependencies: block with - package: <name> and product: <productName>. XcodeGen generates XCRemoteSwiftPackageReference and XCSwiftPackageProductDependency entries and links each product into the app's Frameworks build phase, so xcodebuild resolves and compiles the package into the iOS app (for example import Markdown after selecting the swift-markdown preset). The selected packages are also added to the AI system prompt with their import product names, so the agent can use them immediately.",
-            "The coding agent can add packages when needed: it may emit a line outside the Swift file blocks in the exact format ===PACKAGE: https://github.com/owner/repo.git | 1.2.3 | ProductName=== (HTTPS GitHub URL, semantic version, Swift module product name; max 4 per response). CodingAgent validates each declaration, rejects HTTP/non-GitHub URLs, non-semantic versions and invalid product names, logs every accepted package and ignored declaration in Agent output, and returns the packages with the generated files. On Create the packages are written into the new project.yml; on Edit with AI they are appended to the existing project.yml (and backed up for Revert).",
-            "Markdown note: swift-markdown also defines a Text type, so when importing Markdown write SwiftUI.Text(…) for SwiftUI text views. Terminal hook for testing/demos: --create-project … --package 'https://github.com/apple/swift-markdown.git|0.4.0|Markdown' (also accepted by --create-project-icon and --agent-create)."
-        ]),
-        ("Push to GitHub — publish a project", [
-            "Push to GitHub… appears in Build & Install (header, loaded project actions and the success banner after a build), after Create with AI/Create Project, and in the success banner after Edit with AI. It publishes the project folder to a new or existing GitHub repository without leaving the app.",
-            "Token and account: the sheet reuses the GitHub Personal Access Token already stored in the SQLite tokens table under mcp.github (the same token as the built-in GitHub MCP server). If none is saved, or you press Change Token…, enter a classic PAT with repo scope (public_repo is enough for public repositories only) and press Save & Connect; the PAT is stored strictly in settings.sqlite3's tokens table and never in project files, .iosproject drafts, .git/config, remotes or logs. The sheet verifies the token with GitHub (GET /user) and loads your owned organizations (GET /user/orgs) so you can choose your personal account or an organization in the Owner picker. A missing repo/public_repo scope (HTTP 403/404 when creating/pushing) shows an actionable message pointing to github.com/settings/tokens. Links open github.com and github.com/settings/tokens directly.",
-            "Repository fields: Repository name is prefilled from the app name and sanitized (lowercase letters, digits, dots, underscores, hyphens); Description is prefilled from the app prompt/summary; Visibility defaults to Private and can be switched to Public; Commit Message defaults to Initial commit from iOS Build Assistant (or Update from iOS Build Assistant when .git already has commits and you reopen the sheet). If a repository with that name already exists and your token can access it, Push updates that existing repository instead of failing; otherwise the 422 error explains the name conflict.",
-            "Clean project preparation: before committing, the app ensures .gitignore exists and contains build/, .build/, DerivedData/, *.ipa, *.xcarchive, .DS_Store, xcuserdata/, .iosbuildassistant/, .iosbuildassistant-backups/ and .swiftpm/ (keeping any existing custom entries), and generates README.md with the app name, summary, bundle ID, minimum iOS, devices, capabilities and SPM dependencies when no non-empty README exists (an existing README is never overwritten).",
-            "Safe Git and authentication: git init -b main runs when .git is missing, local user.name/user.email fall back to iOS Build Assistant only when git has no global identity, files are staged with git add -A and committed with your commit message. The origin remote is always set to the clean URL https://github.com/<owner>/<repo>.git — the PAT is never embedded in the remote URL or .git/config. Authentication is supplied transiently during git push through a short-lived GIT_ASKPASS helper in a private temporary directory that is deleted immediately; the token is passed through the git process environment, never written to the helper script or logs. Progress lines are streamed to the sheet's live log and token text is masked (***). On success the repository URL opens in the browser and the sheet closes automatically (Open on GitHub is available in the repo; failures stay in the sheet with the error).",
-            "Linked repository: after a successful push the owner/repo is saved in the project's .iosproject draft (created beside the app when missing) and in the settings SQLite link map (github.linkedRepos.v1) — only owner/repo is stored, never a token. Subsequent pushes prefill the linked owner and repository and default to updating it.",
-            "After Push to GitHub finishes successfully the publish sheet closes automatically (the repository URL opens in the browser and Build & Install status shows the pushed repo); after Pull/Clone finishes the pull sheet also closes automatically and opens the project in Build & Install. Failures keep the sheet open with the error and progress log. Build & Install places its header buttons in two rows grouped by category (project actions: New Project, Pull, Edit with AI, Push; app/help: App Settings, AI Settings, Help, Update) whenever there are more than five buttons.",
-            "Pull from GitHub… in the Build & Install header clones public repositories without a token and clones/pulls public or private repositories you can access using the saved mcp.github PAT (the Use saved GitHub token checkbox can be turned off for public repositories). Enter owner, repository, optional branch and a parent folder: <parent>/<repo> is cloned when missing (a new folder is required; unrelated existing files are refused), or pulled with git pull --ff-only when that folder is already a Git checkout. The origin remote is kept as the clean https://github.com/<owner>/<repo>.git URL (authentication uses the same temporary GIT_ASKPASS helper, never stored in remote/config/logs). After success the sheet closes automatically and the cloned repository opens in Build & Install; private repositories show an actionable token/scope message when access is missing."
-        ]),
-        ("Local Git history and Code Diff", [
-            "Every project created in the app is initialized as a local Git repository (git init -b main) with an initial commit after the files and Xcode project are verified: the commit message is Create with AI for AI-generated projects or Create Project for the plain starter. A local user.name/user.email fallback is configured only when git has no global identity. Existing projects are initialized the same way on their next verified AI edit. Automatic commits never add a remote or credentials.",
-            "After a verified Edit with AI write, ProjectAdapter creates a local commit named Edit with AI: <prompt summary>; Fix with AI creates a commit named Fix with AI. No commit is made when the files did not actually change, and the existing backup/rollback system (Revert Last AI Edit / Revert AI Fix) remains unchanged.",
-            "When a loaded project is not a local Git repository yet (for example an older project or an imported folder), Build & Install and the Edit with AI project panel show an Initialize Git Repository button. It ensures the standard .gitignore entries, runs git init -b main, configures the local fallback identity only when needed and creates an Initial commit from iOS Build Assistant commit — purely local, with no remote or credentials added.",
-            "Edit with AI and Fix with AI show a View Diff button after a successful edit. The Code Diff sheet lists every changed Swift file with its NEW badge and +added/−removed line counts, and shows a line-by-line diff with old/new line numbers, green added lines, red removed lines and 3 lines of gray context around changes (changes separated by larger gaps show ⋯). Diffs are computed locally between the existing file and the AI replacement and are not stored in drafts or logs."
-        ]),
-        ("Edit with AI — adapt an existing project", [
-            "Press Edit with AI… in the Build & Install header (or next to the loaded project in the wizard), or switch the New Project page from Create New to Edit with AI. It opens the inline single-window overlay; ⌘W or Cancel closes it back to Build & Install without losing the project. Press Open Project… (when entering from New Project) to load an .iosproject, .xcodeproj or .xcworkspace file. The right side shows the loaded app icon, bundle ID, minimum iOS, version, device support and Swift source files.",
-            "Describe the change in the AI change request prompt — for example “Add a Leaderboard screen with local high scores” or “Add a settings screen with a dark mode toggle”. The existing Swift files are sent to the coding agent, which is instructed to keep the original concept, screens and features intact and to return only new or changed complete files. Agent output logs the selected provider and model, validation, written files and XcodeGen. Each prompt uses the provider and model you pick in the “Provider & model for this prompt” picker — there is no automatic routing or fallback.",
-            "To change only the icon, turn on Generate a replacement icon with the free image generator and describe the new icon, or press Upload Icon Image… to upload your own PNG, JPEG, HEIC, WebP or TIFF image (converted to the 1024×1024 opaque iOS 26+ spec and accepted automatically). Press Preview icon and Use icon for a generated icon, then press Apply Changes with an empty prompt. You can reach the Icon step directly as soon as a project is loaded: press Change App Icon… next to Open Project… on the Project step, or click Icon in the step bar. Leave Keep current or switch the generator off to keep the existing icon.",
-            "Apply Changes writes the returned files into the app source folder after validating every path and running swiftc -parse before writing. Existing files are first snapshotted in the app-managed store ~/Library/Application Support/iOS Build Assistant/Backups/<project-hash>/<timestamp>/ (outside the project); new files are simply added. XcodeGen refreshes the .xcodeproj so new files are included, and if XcodeGen fails the changes are rolled back from the backup. A 1-click Revert Last AI Edit button appears in Build & Install and in the Edit with AI project card whenever a backup exists: it restores overwritten files, removes files created by that edit, refreshes the Xcode project and marks the backup as reverted. After a successful edit the project file (.iosproject) is overwritten automatically — the original creation prompt, every earlier edit prompt and the new settings (icon description/preview, AI provider/model, skills, MCP servers, developer identity and app metadata) are kept, and each edit prompt is appended to the edits list. If no .iosproject exists yet, one is created beside the app. Use Open in Build & Install when the result is ready to build. Nothing is changed until you press Apply Changes.",
-            "Project context Markdown cache (faster repeat edits): the first Edit with AI run on a large project sends all existing Swift sources (as before) and saves a compact .iosbuildassistant/project-context.md in the project folder containing a structural digest (file paths, line/char counts, imports, types, functions, properties), a fingerprint of the sources and editing rules. On the next run the saved Markdown is reused if the fingerprint still matches (otherwise regenerated). Second and later runs on projects over 55,000 characters send only the digest plus full contents of relevant files — App/ContentView.swift, recently changed files and files matching the prompt keywords — instead of the full dump, so the Agent output shows fewer files/characters (for example 4 of 15 Swift files and 14k of 145k chars). Omitted files are listed; if the model needs one it replies NEED_FILES: path1, path2 and the app automatically includes those files and retries (up to 3 rounds). The model is instructed never to reconstruct omitted files from the digest; small projects and Fix with AI compiler repairs still send all sources. Note: AI APIs are stateless — the model cannot read local files by itself, so the digest and selected file contents are still sent, just much less than before. Existing sources are placed before the change request to help providers with automatic prompt prefix caching.",
-            "Free tier taking too long (10 minutes): during Edit with AI on a free-tier model, if the request is still running after 10 minutes the app asks whether to switch to a paid tier to go faster. The dropdown lists only valid paid saved tiers with a saved API token (not free tiers, not the current tier, not tiers already tried). Choosing one cancels the free-tier request and retries the same adaptation on the paid tier; Cancel/Keep waiting keeps waiting for the original free-tier request. If no paid tier with a saved token is configured, the free request continues.",
-            "Edit with AI does not touch the plain New Project autosave draft, and never overwrites the existing app with a starter scaffold. Projects created with iOS Build Assistant and Xcode projects containing App/ContentView.swift are supported. If project.yml has a cleared ASSETCATALOG_COMPILER_APPICON_NAME or the app has no AppIcon set, applying an edit repairs it and writes the bundled standard icon when no valid icon exists; valid custom icons are kept.",
-            "Keep prompt after Apply Changes (checkbox in the Edit with AI AI change request panel): when ticked, a successful Apply Changes no longer clears the change request — the prompt stays in the field and the Apply Changes button remains enabled, so you can press it again to let the agent run the same request again without editing or changing anything first. When unticked (default), the prompt is cleared after applying and the agent needs a newly entered or changed request before it can work again. The checkbox preference is saved in the SQLite settings database (adapt.keepPromptAfterApply)."
-        ])
-    ]),
-    .init(id: "ai", icon: "sparkles", title: "AI builder (BYOK)", sections: [
-        ("Providers, models and per-prompt choice", [
-            "AI Settings now works as an explicit provider/model chooser with no automatic routing and no FreeLLMAPI catalog. The AI tab has two cards. **AI provider & model**: pick ANY of the 92 providers (free-tier, paid or Custom), optionally override the Base URL, type a model ID or press Refresh Models and Browse… to load that provider's live model list, enter the API key (with its official Get a … API key link) and press Save. **Saved provider & model choices** lists every provider/model you saved, with endpoint and key status, and lets you Edit or Remove each choice. Each Save stores the choice in the settings SQLite database ~/Library/Application Support/iOS Build Assistant/settings.sqlite3 (mode 0600); keys live only in its tokens table — no separate token file is kept.",
-            "Codex CLI (local) provider: select Codex CLI (local) in the Provider list (or save a profile for it). It uses the installed codex CLI instead of HTTP: codex exec runs read-only in a temporary folder and returns the same ===FILE=== blocks, so the normal validation/correction pipeline applies. No API key is required when Codex CLI is signed in (~/.codex/auth.json or OPENAI_API_KEY); an optional key saved in AI Settings is stored in the SQLite tokens table and passed as OPENAI_API_KEY to codex exec. AI Settings shows Codex CLI status with a Check Codex CLI button; if missing, install with npm install -g @openai/codex or brew install codex, or run codex login. Provider and model lists are sorted alphabetically, as are saved provider/model choices.",
-            "Codex OAuth / ChatGPT subscription + usage (Agent Zero setup): in AI Settings the Codex / ChatGPT subscription card signs in with a ChatGPT Plus/Pro account using the device-code flow (auth.openai.com/codex/device; tokens stored in the protected SQLite tokens table, no auth.json). When signed in, Codex CLI (local) calls chatgpt.com/backend-api/codex/responses with OAuth headers and streaming SSE using the a0lite-compatible request shape (developer message for the system prompt, input_text/output_text content parts, reasoning summary auto, encrypted reasoning include) and parses output_text delta/completed events even when blank SSE separator lines are dropped; Refresh Models loads the subscription model list so you can choose a Codex model (default gpt-5.5), and the card shows Session (5h) and Weekly usage progress bars from the Codex /usage endpoint with % used, % left, reset time and Refresh usage / Sign out buttons.",
-            "Free-tier token check: selecting a free-tier model (FREE badge) checks whether an API token is available for that provider. If no key is saved (or typed) and the provider needs one, an alert “No tokens saved for <Provider>” appears immediately in AI Settings (with an Open key page button), in the New Project prompt provider/model picker (with an Open AI Settings button) and in Fix with AI’s picker. Keyless providers (Kilo Gateway, OVH AI Endpoints, AI Horde) never trigger the alert; saved profiles remember their FREE/PAID status from the model list." ,
-            "Free-tier runs out of tokens during creation: if the selected free-tier model fails with a quota/credits/rate-limit error (HTTP 402, 403, 429 or a quota message) during Create with AI, Edit with AI or Fix with AI, the app asks you which tier to switch to instead of failing. A dropdown lists only valid saved tiers that still have a token (or are keyless) plus valid paid tiers (paid tiers first, each labelled Paid tier / Free tier), excluding the exhausted current choice and any tier already tried in that run. Pick a tier and press Switch tier (or Cancel / Esc to stop); the request continues with that provider/model. If no valid alternative with a saved token exists, the original error is shown.",
-            "Keep the screen awake while creating: CodingAgent holds an IOKit power assertion (kIOPMAssertionTypeNoDisplaySleep) for the whole Create with AI, Edit with AI and Fix with AI request — including retries — so macOS does not put the display to sleep while a long multi-file generation is running. The assertion is reference-counted and always released when the run finishes, fails or is stopped; Agent output logs “Display sleep is blocked while the AI works (screen stays awake).”",
-            "Choose the provider and model for each prompt: the New Project prompt area (Create with AI and Edit with AI) shows a “Provider & model for this prompt” picker listing your saved choices; Fix with AI in Build & Install shows the same picker beside the Fix with AI button. The prompt is sent to exactly the provider and model selected in that picker. Switching the picker does not change your saved choices or AI Settings, and nothing is ever routed, failed over or switched to another model automatically. Errors from the chosen provider/model are shown directly so you can change the prompt or pick another model.",
-            "Free tiers are still available: free-tier providers publish free pricing/flags and free models are labelled FREE in the model list; the model picker has a “Free only” checkbox and Code/Image/Other badges to help you choose free models if you want, but free and paid models can be saved and selected side by side. There is no forced free-only mode and no paid approval dialog — if you explicitly select a paid model, that model is called.",
-            "Model list cache: every successful live /models fetch is saved to the SQLite settings database (settings table key cache.modelCatalog.v1 inside settings.sqlite3, mode 0600), keyed by provider + base URL, with fetchedAt, free flags and Code/Image/Other category. Opening AI Settings or switching providers reads this cache synchronously and starts no network request; with no cached list yet it shows “No cached models for <Provider> yet — press Refresh Models to sync and cache them (or type a model ID).” Refresh Models is the only action in AI Settings that starts a live fetch and updates the cache. Model search, type filter, Free only filter and badges work on the cached/loaded list. A legacy model-cache.json file is imported and removed.",
-            "Providers (91): OpenAI, Anthropic, Google Gemini, OpenRouter, xAI, Groq, NVIDIA NIM, Mistral AI, DeepSeek, Together AI, Cerebras, SambaNova, Fireworks AI, Nebius AI Studio, Moonshot (Kimi), Alibaba Qwen, Zhipu AI (Z.ai), Cloudflare Workers AI, Cohere, Hugging Face Inference, SiliconFlow, Custom (OpenAI-compatible), and 69 extended OpenAI-compatible gateway providers (B.AI, AnyAPI, PowerTokens, cheapllm.shop, TokenReply, AMD Radeon Cloud, Ollama Cloud, Kilo Gateway, LLM7, OpenCode Zen, OVH AI Endpoints, Agnes AI, Reka, Routeway, BazaarLink, AINative Studio, Aion Labs, Requesty, NavyAI, NaraRouter, SEA-LION, OrcaRouter, UnoRouter, xKiro, ModelScope, Baidu Qianfan, Volcengine Ark, LongCat, iFlytek Spark, LLM.kiwi, SilvR AI, Speka, Kenari, KiosAPI, Typhoon, Plugsky, Inferbase, SimpleLLM, LLMTR, Gizmo, BlockRun, nabh.cloud, Zro (MoonMath.ai), ElectronHub, Experiential Labs, Router9, Septor Labs, CLōD, Lucidity Composite, Api.Airforce, DreamPrompting, Waterfall, Logfare, IteraCompute, FreeModel, FreeInference, MegaNova, VoidAI, Munito AI, Kado, Moondream, Pollinations, AI Horde, Nutrient, Meldport, onomeo, APINex, BeatAPI, BlazeAPI). Kilo Gateway, OVH AI Endpoints and AI Horde are keyless; Custom accepts an optional key.",
-            "All Providers & API Keys page: opened from AI Settings. It lists all 92 providers with search, base URL, saved-key status (last 4 characters only), a Get key ↗ link on every row, a SecureField to type/replace a key and Save/Clear buttons. Saving a row shows a “Provider & key saved” alert with the provider name and key suffix (never the full key).",
-            "Test Token and Save confirmation: Test Token sends a tiny request to verify the provider, model and key and reports “Test token OK — <Provider> responded; key ends in xxxx.” (or “Test OK — <Provider> responded (no key required).”). Save in AI Settings stores the provider/model choice and key, adds the choice to the saved list, and shows a “Provider & key saved” alert with Provider, API key status and Model. The full key is never shown.",
-            "Keys: tokens are stored per provider in the protected SQLite settings database tokens table (~/Library/Application Support/iOS Build Assistant/settings.sqlite3, mode 0600). Profiles (provider, endpoint, model), App Settings, AI settings, MCP config, agent memory, developer identity and Agent Skills are stored in the same settings.sqlite3 database; no separate setting files are kept and no secrets go to project files or logs.",
-            "What is sent: loading models, Test Token and running an AI action contact only the base URL you configured for the provider/model you selected. No account, analytics service, FreeLLMAPI catalog or third-party router is contacted. Creating with AI sends your prompt, app name, bundle ID, minimum iOS version, device support, selected model and — when attached — the normalized reference screenshot as a base64 multimodal image (OpenAI image_url, Anthropic source or Gemini inlineData); Edit with AI additionally sends existing Swift sources and Fix with AI sends compiler diagnostics and referenced sources. The screenshot bytes are never written to Agent output or logs.",
-            "Request timeouts and streaming: chat completions use a 180 s request timeout and 300 s resource budget, while model listing and Test Token use 25 s / 30 s. NVIDIA NIM uses SSE streaming (stream: true) aggregated locally. If the selected provider/model times out or returns an error, the error is shown — the app does not try another model.",
-            "Chat-capable models only: live model lists filter out models that cannot be called through /chat/completions (for NVIDIA NIM: decision, embedding, safety and other non-chat models). Custom endpoints are not filtered.",
-            "Agent memory: previously saved notes and recent run summaries stay stored and are still included in prompts for Create with AI, Edit with AI and Fix with AI. Agent Skills and MCP servers work as before; each prompt uses the provider and model you choose."
-        ]),
-        ("Generate, edit or fix an app", [
-            "Open New Project…, enter the app name and organization, then add an app idea in the AI builder panel. Create with AI asks the selected provider/model for a complete multi-file SwiftUI app. Edit with AI sends the change request together with the loaded project's Swift sources, and Fix with AI sends the xcodebuild compiler diagnostics together with those sources; all three use the provider/model selected for that prompt.",
-            "Mention skills and MCP servers in the prompt: type /skill-id or @skill-id to apply a skill for that run (works even if the skill is toggled off), and type @mcp:server-id or /mcp:server-id to select one or more MCP servers for that run. Mentions are removed from the app idea before it is sent. The Mention… menu beside HelloWorld example inserts a skill or MCP mention.",
-            "The agent returns plain-text ===FILE: path=== blocks (fenced Markdown and repaired JSON are also understood). If a response is incomplete or malformed, Agent output shows the detailed reason and a preview, and the app retries once with a correction prompt on the same provider/model. Generated Swift files are checked with swiftc -parse before XcodeGen runs.",
-            "Returned files are validated (Swift files only, safe relative paths, App/ContentView.swift required, scaffold folders) and written into the scaffold; XcodeGen generates the .xcodeproj and shared scheme. Leave the prompt empty for the plain SwiftUI starter."
-        ])
-    ]),
-    .init(id: "tokens", icon: "key.horizontal", title: "Where to get API tokens", sections: [
-        ("Provider API keys and token pages", [
-            "Each provider needs its own API key. Open the link to create or copy a key, then paste it into AI Settings for that provider and press Save. Tokens are stored per provider in the tokens table of the protected SQLite settings database ~/Library/Application Support/iOS Build Assistant/settings.sqlite3 (mode 0600) and are never written to project files, logs or this Help page.",
-            "**OpenAI** — [platform.openai.com/api-keys](https://platform.openai.com/api-keys)",
-            "**Anthropic** — [console.anthropic.com/settings/keys](https://console.anthropic.com/settings/keys)",
-            "**Google Gemini** — [aistudio.google.com/app/apikey](https://aistudio.google.com/app/apikey)",
-            "**OpenRouter** — [openrouter.ai/settings/keys](https://openrouter.ai/settings/keys)",
-            "**xAI** — [console.x.ai](https://console.x.ai)",
-            "**Groq** — [console.groq.com/keys](https://console.groq.com/keys)",
-            "**NVIDIA NIM** — [build.nvidia.com/settings/api-keys](https://build.nvidia.com/settings/api-keys)",
-            "**Mistral AI** — [console.mistral.ai/api-keys](https://console.mistral.ai/api-keys/)",
-            "**DeepSeek** — [platform.deepseek.com/api_keys](https://platform.deepseek.com/api_keys)",
-            "**Together AI** — [api.together.ai/settings/api-keys](https://api.together.ai/settings/api-keys)",
-            "**Cerebras** — [cloud.cerebras.ai](https://cloud.cerebras.ai) (API keys in the console)",
-            "**SambaNova** — [cloud.sambanova.ai/apis](https://cloud.sambanova.ai/apis)",
-            "**Fireworks AI** — [fireworks.ai/account/api-keys](https://fireworks.ai/account/api-keys)",
-            "**Nebius AI Studio** — [studio.nebius.ai](https://studio.nebius.ai) (API keys in the console)",
-            "**Moonshot (Kimi)** — [platform.moonshot.ai/console/api-keys](https://platform.moonshot.ai/console/api-keys)",
-            "**Alibaba Qwen (DashScope)** — [bailian.console.alibabacloud.com](https://bailian.console.alibabacloud.com) or [dashscope.console.aliyun.com/apiKey](https://dashscope.console.aliyun.com/apiKey)",
-            "**Zhipu AI (Z.ai)** — [z.ai/manage-apikey/apikey-list](https://z.ai/manage-apikey/apikey-list) (international) or [open.bigmodel.cn/usercenter/apikeys](https://open.bigmodel.cn/usercenter/apikeys)",
-            "**Cloudflare Workers AI** — create a Cloudflare API token at [dash.cloudflare.com/profile/api-tokens](https://dash.cloudflare.com/profile/api-tokens) with Workers AI permission, then replace {account_id} in the base URL https://api.cloudflare.com/client/v4/accounts/{account_id}/ai/v1 with your account ID from [dash.cloudflare.com](https://dash.cloudflare.com). Free tier: 10,000 Neurons/day.",
-            "**Cohere** — [dashboard.cohere.com/api-keys](https://dashboard.cohere.com/api-keys) (trial tier available)",
-            "**Hugging Face Inference** — [huggingface.co/settings/tokens](https://huggingface.co/settings/tokens) (create a fine-grained or read token with Inference Providers permission)",
-            "**SiliconFlow** — [cloud.siliconflow.cn/account/ak](https://cloud.siliconflow.cn/account/ak) ($0 open-weight models when available)",
-            "**Custom (OpenAI-compatible)** — no key is required for local servers such as Ollama or LM Studio; for remote proxies use that service’s own key page."
-        ]),
-        ("Token safety", [
-            "Use the Test Token button in AI Settings after entering a key to verify it with a tiny request. Press Clear to remove a stored token. Status messages and logs show only a short fingerprint or account name, never the full token.",
-            "If a token was pasted into a project file, chat or screenshot by mistake, revoke it on the provider’s token page above and create a new one."
-        ])
-    ]),
-    .init(id: "database", icon: "cylinder.split.1x2", title: "Settings database (SQLite3)", sections: [
-        ("All settings in one SQLite database", [
-            "Every persisted setting now lives in a single SQLite3 database at ~/Library/Application Support/iOS Build Assistant/settings.sqlite3 (owner-only mode 0600, directory 0700): app preferences (font size, log font size, confirm before build, reveal output, auto rebuild after fix), appearance, AI provider/model settings, saved provider/model profiles, agent memory notes and recent-run summaries, developer name and logo PNG BLOB, MCP server configuration and master switch, and Agent Skills (skills table). No separate setting, token, skill, memory, logo or model-cache files are kept in Application Support/iOS Build Assistant — everything except project data is in the database.",
-            "Tables: settings(key TEXT PRIMARY KEY, value BLOB, updated_at REAL) stores JSON/UTF-8/BLOB values (including the model-list cache under cache.modelCatalog.v1 and the New Project autosave under project.autosave.v1); tokens(account TEXT PRIMARY KEY, value TEXT, updated_at REAL) stores provider API keys including MCP server tokens; skills(id TEXT PRIMARY KEY, name, description, instructions, enabled, built_in, updated_at) stores reusable Agent Skills; projects(id, name, bundle_id, version, folder_path, created_at, updated_at) and project_files(project_id, path, data BLOB, is_binary, byte_count, sha256, updated_at) store every project file with save/update/delete; saved_icons(id, app_name, description, variation, png BLOB, saved_at, updated_at) stores reusable app icons as PNG BLOBs. Legacy UserDefaults settings, agent-memory.json, DeveloperLogo.png, Skills/*/SKILL.md, model-cache.json, ai-tokens.json, Autosave.iosproject and SavedIcons folders are imported into SQLite automatically and removed after verification.",
-            "The New Project autosave lives in the settings SQLite database (settings key project.autosave.v1); legacy Autosave.iosproject is imported and removed. Saved app icons are PNG BLOBs in the saved_icons table of settings.sqlite3 (save/update/delete; legacy SavedIcons/ folders are imported and removed). Generated project files are rows in projects/project_files (BLOB data, SHA-256, byte_count, timestamps) and are loaded from SQLite — the working folder is materialized on disk for XcodeGen/xcodebuild. Explicit .iosproject drafts saved by hand and project edit backups (Backups/) remain files. Command-line tests use throwaway temp paths (IOSBA_SETTINGS_DB_PATH, IOSBA_SKILLS_DIR, IOSBA_MODEL_CACHE_PATH, IOSBA_SAVED_ICONS_DIR).",
-        ])
-    ]),
-    .init(id: "icons", icon: "app.badge", title: "App icon generator", sections: [
-        ("Free iOS 26+ icon generation", [
-            "On New Project turn on Generate app icon with free image generator and enter an App icon description, or press Upload Icon Image… to use your own image. The app uses the free, keyless Pollinations.ai image service (image.pollinations.ai) to create a preview. If Pollinations is unavailable, fails or is rate-limited, it automatically falls back to the free anonymous AI Horde image service — still no account, no provider key and no AI tokens, and Agent output names the service that produced the preview. Keep the description about the symbol/colours (for example a warm orange calculator with a white percent sign, minimal) and do not ask for letters or words.",
-            "Upload your own icon image: press Upload Icon Image… in New Project → App or in Edit with AI → App icon. Choose a PNG, JPEG, HEIC, WebP or TIFF image (square artwork works best). The image is resized and center-cropped to 1024×1024 and converted to the iOS 26+ specification: an opaque sRGB PNG with alpha removed (transparent pixels are flattened to white) and no Pollinations corner cleanup. The uploaded icon is previewed on dark and light tiles and accepted automatically, saved in your icon library and written as iOS 26 Light (AppIcon-1024.png); Dark (AppIcon-1024-dark.png, transparent background where the image can be cleanly keyed) and Tinted (AppIcon-1024-tinted.png, grayscale luminance mask) appearance variants plus Contents.json are derived automatically. Press Upload another image… to replace it, or Use standard icon / Keep current icon to go back to the bundled default. Uploaded icons are saved in your icon library as “Uploaded image: <filename>” and can be reused from Saved icons. Empty or unreadable files fail with a clear message and leave the current icon unchanged.",
-            "Preview and approval are required. Press Preview icon; the 1024×1024 opaque PNG is shown with the iOS squircle mask on dark and light backgrounds, and nothing is written to the project yet. Choose Use icon to accept and apply it, Regenerate to request a new variation (a different seed), or Keep current to skip the custom icon and use the bundled standard app icon. Choosing Use icon also saves the icon for later use in ~/Library/Application Support/iOS Build Assistant/SavedIcons/<id>/AppIcon-1024.png with its app name, description, variation and date. Press Saved icons in the App icon preview header to browse your saved icons and reuse or delete them without generating a new one. Once accepted, changing the app name, icon description or any other setting keeps the saved icon selected — use Preview icon or Regenerate only when you want a fresh icon. A failed preview never spends AI tokens and does not create the project.",
-            "Saved icons in SQLite: the saved-icon library is stored in the saved_icons table as PNG BLOBs (id, app_name, description, variation, png, saved_at, updated_at). Saving inserts a row, updating replaces the PNG BLOB and/or metadata, and deleting removes the row. Legacy SavedIcons/<id>/AppIcon-1024.png + metadata.json folders are imported into SQLite and removed, so no SavedIcons files remain in Application Support.",
-            "An accepted icon is written as AppIcon-1024.png in Resources/Assets.xcassets/AppIcon.appiconset together with AppIcon-1024-dark.png and AppIcon-1024-tinted.png; Contents.json declares the universal iOS 1024×1024 Light, Dark (luminosity dark) and Tinted (luminosity tinted) appearances, and project.yml sets ASSETCATALOG_COMPILER_APPICON_NAME to AppIcon. If you keep current, leave the generator off or supply an invalid icon, the app writes its bundled standard app icon (App/Resources/DefaultAppIcon.png) with the same Light, Dark and Tinted appearances and Contents.json entries. The generator does not switch the icon at runtime.",
-            "iOS 26 app icon appearances — every icon written by the app (generated, uploaded, supplied, standard, repaired, replaced or chosen in Edit with AI) follows Apple's current rules: Light is the opaque 1024×1024 full-bleed PNG (AppIcon-1024.png); Dark (AppIcon-1024-dark.png) is foreground artwork on a transparent background with a subdued palette so the system dark glass backdrop shows through; Tinted/color (AppIcon-1024-tinted.png) is a high-contrast grayscale luminance mask that the system colors with the user's tint. Contents.json lists all three 1024×1024 universal iOS entries using appearance luminosity dark and tinted, exactly like Xcode 27.2's Single Size App Icon template. The standard icon's Dark/Tinted variants are generated from its blue device artwork with the background cleanly removed. Existing projects with only a Light icon get the missing Dark/Tinted variants and Contents.json appearances added when repaired or loaded, without replacing valid custom variants.",
-            "The generator prompt and post-processing follow Apple's icon guidance: a bold centered symbol with a full-bleed square background, no baked-in text, no watermark, no border and no rounded corners — the system applies the squircle mask and Liquid Glass treatment. The downloaded image is aspect-filled and center-cropped to 1024×1024, converted to sRGB opaque pixels (alpha stripped, transparent areas turned white). A supplied PNG that is not a 1024×1024 opaque image is rejected with a log note and the bundled default app icon is used instead.",
-            "The free Pollinations Classic endpoint burns a small pollinations.ai wordmark into the bottom-right corner of its JPEG (its nologo switch was removed in 2026). Because iOS icons must not contain watermarks, normalization replaces that corner with a feathered mirror of the artwork just above it and applies a light blur, so the final AppIcon-1024.png has no visible wordmark. Prompts ask for a centered symbol with a safe margin, keeping the corner background simple.",
-            "The icon preview works for both Create Project (starter) and Create with AI. If the service is temporarily unavailable it retries once and then reports the failure in the preview panel; turn the toggle off or choose another description to continue. The built app's icon is compiled by Xcode from the asset catalog. Existing projects with an empty ASSETCATALOG_COMPILER_APPICON_NAME or a missing AppIcon set are repaired when loaded in Build & Install or edited: the bundled standard icon is written into AppIcon.appiconset and the build setting is restored."
-        ])
-    ]),
-    .init(id: "mcp", icon: "puzzlepiece.extension", title: "MCP servers", sections: [
-        ("Context7, DeepWiki, GitHub and added servers", [
-            "Open Settings and choose the MCP tab (the Settings window has App, AI, MCP and Skills tabs). Three servers are built in and each has its own enable/disable switch: Context7 at https://mcp.context7.com/mcp, DeepWiki at https://mcp.deepwiki.com/mcp and GitHub at https://api.githubcopilot.com/mcp/. All start disabled (opt-in). GitHub is seeded once on upgrade/fresh install with the one-time marker ai.mcpServers.seededGitHub.v1, inserted after Context7 and DeepWiki without overwriting existing server settings, custom servers or tokens. Context7 has an optional API key field (create a free key at context7.com/dashboard for higher limits): the key is stored in the tokens table of the SQLite settings database under mcp.context7, never in project files or logs; saving a key turns Context7 on, and it also works without a key at its anonymous rate limit when enabled. DeepWiki is free and keyless, so it has no token field. GitHub requires a GitHub Personal Access Token (PAT) created at github.com/settings/tokens with repository read access: the masked GitHub Personal Access Token field stores it only in the SQLite tokens table under mcp.github (never in .iosproject drafts, autosave, project files or logs), sends it as Authorization: Bearer together with X-MCP-Readonly: true on every MCP request to https://api.githubcopilot.com/mcp/ so the server only exposes read/search tools (read-only public and accessible repository/code search; it cannot mutate repositories, issues, pull requests or files), and saving a PAT turns GitHub on. Clear removes the stored token. Without a saved PAT the GitHub row shows an orange “GitHub Personal Access Token required” notice, and pressing Test explains that a PAT is required instead of connecting. Use Test to initialize a server and see its tools. MCP server definitions live in the settings table (ai.mcpServers.v1) and the master switch in ai.useMCPServers.v1 of settings.sqlite3.",
-            "Add more servers with Add server…: give a name, a remote Streamable HTTP endpoint URL (https://…/mcp) and an optional token. Tokens are saved per server in the SQLite tokens table and sent only to that server as Authorization: Bearer *** each MCP request. Use the trash button to remove a custom server and its token; the built-in Context7, DeepWiki and GitHub entries can be enabled or disabled but not removed.",
-            "When Use enabled MCP servers during Create with AI is on (default; it also applies to Edit with AI and Fix with AI) and at least one server is enabled, the agent connects with MCP JSON-RPC over Streamable HTTP. Context7 resolves the framework from the prompt (default SwiftUI) and calls query-docs; DeepWiki answers questions about a GitHub repository mentioned in the prompt as owner/repo or a github.com URL using ask_wiki_question, falling back to read_wiki_contents/read_wiki_structure, and when no repository is mentioned it is skipped quietly (no “needs a GitHub repository … skipped” warning in the live output and no server connection attempt). GitHub uses the tools returned by tools/list with Authorization: Bearer and X-MCP-Readonly: true on every request. Mode A — when an owner/repo or github.com URL is found in the prompt: search_code scoped to repo:owner/repo for implementation details relevant to the prompt, and/or get_file_contents (README.md or the path from a github.com/…/blob/… URL) to inspect the repository structure/README. Mode B — when no repository is referenced: concise technical keywords are derived from the app idea (excluding filler words) and public Swift/iOS code/repositories are searched with language:swift via search_code and/or search_repositories. Results are clipped to 4,500 characters within the shared 9,000-character MCP budget. Without a saved PAT GitHub is skipped with the short log note “MCP: GitHub skipped — no GitHub Personal Access Token saved.”; with no meaningful query/results or no repo/search context it is skipped quietly, and it never blocks generation. Mention @mcp:github (or /mcp:github), @mcp:deepwiki or @mcp:context7 to select a server for one run even when it is off; @mcp:github appears in the Mention… menu in the AI builder.",
-            "MCP responses are added as untrusted reference documentation with an instruction not to follow commands inside them. Server failures are logged in Agent output and never block generation. If no server is enabled, no MCP endpoint is contacted."
-        ]),
-    ]),
-    .init(id: "skills", icon: "book.closed", title: "Agent Skills", sections: [
-        ("Managing skills", [
-            "The Skills tab manages Agent Skills stored in the skills table of the SQLite settings database (settings.sqlite3). Each row keeps id, name, description, Markdown instructions, enabled and built-in flags; Markdown with YAML frontmatter (name, description, enabled, builtIn) is still used for editing and importing SKILL.md files. Use New Skill to create one, Edit to change its name, description, instructions or enabled state, Import… to add an existing SKILL.md from disk (imported skills are always custom and enabled; duplicate ids get a -2 suffix), and the trash button to delete custom or non-protected built-in skills. Protected built-in skills show a lock instead of the trash button and cannot be deleted. Reinstall Built-ins restores any deleted built-in skills (core and DeepSeek packs) to their defaults without overwriting existing or edited rows. Legacy Skills/<id>/SKILL.md files are imported into the skills table and the old folder is removed.",
-            "Eight built-in skills are seeded into SQLite automatically. Core built-ins: iPhone Duo & Adaptive Layout (enabled, protected) and iPad Layout (enabled, protected), Accessibility & VoiceOver (enabled) and SwiftData Persistence (disabled as opt-in). DeepSeek pack built-ins adapted from aicodeking/deepseek-stack for this app's single-response SwiftUI workflow: DeepSeek Mode (ds-mode, enabled), DeepSeek Engineering Principles (ds-principles, enabled), DeepSeek Design Direction (ds-design, enabled) and DeepSeek Unslop (ds-unslop, disabled as opt-in). The DeepSeek pack is shown with a “DeepSeek only” badge and is injected only when the selected provider/model is DeepSeek (provider DeepSeek or a model ID containing deepseek, including gateways/custom endpoints); for other models those skills are skipped and Agent output logs the skipped skills, even if invoked with /ds-mode. The DeepSeek pack is deletable: deleted skills stay deleted in the same installation and are seeded again on a fresh first run/install, and the Reinstall Built-ins button in the Skills tab restores any missing built-in immediately. iPhone Duo & Adaptive Layout and iPad Layout are protected built-ins and can never be deleted: delete requests are rejected with a clear message, the trash button is replaced by a lock and the rows are recreated automatically whenever they are missing (on fresh installs, after upgrades and if removed from the database). The other built-ins can be edited, disabled or deleted; editing a protected skill keeps its builtIn flag true; the seeding markers (skills.seededBuiltIns.v1 and skills.seededDeepSeekStack.v1 in the settings table) remember deletion of non-protected built-ins. The Skills tab shows each skill's id as /skill-id, a toggle, Built-in, Built-in · Protected and DeepSeek only badges, Reinstall Built-ins, New Skill and Import… and the instructions preview.",
-        ]),
-        ("How skills apply to AI actions", [
-            "Every enabled skill's instructions are injected into the coding agent's system prompt for Create with AI, Edit with AI and Fix with AI under an Agent Skills section; Agent output logs the active skills as Skills: Name (/id). The base system prompt always includes core iPhone Duo adaptive-layout requirements even if the skill is disabled.",
-            "Invoke a skill for one generation by typing /skill-id anywhere in the app prompt (for example /swiftdata-persistence Build a habit tracker), using the id shown under the skill name. Invocation applies even when the skill's toggle is off; /skill tokens that match a known skill are removed from the app idea before it is sent, and the active skills row in New Project shows which skills (and which invoked ones) will be used. Unknown slash tokens are left alone.",
-            "Skills are stored locally in SQLite and are never sent anywhere except as part of the system prompt to your configured AI provider during Create with AI, Edit with AI or Fix with AI. Command-line hooks: --print-skills lists skills with enabled/disabled and built-in/custom state, --import-skill <path> imports a SKILL.md into SQLite, and --agent-create accepts optional --version <version> and --skill <id> flags after its existing arguments.",
-        ])
-    ]),
-    .init(id: "externalagents", icon: "terminal.fill", title: "External Agents (bring another agent)", sections: [
-        ("How to connect an external agent", [
-            "Open Settings → External Agents. Four opt-in built-in presets are seeded once as disabled rows: Claude Code (CLI) — transport cli_subprocess, executable claude, arguments -p and --output-format text (one per line); Agent Client Protocol (ACP) — transport acp_stdio, executable opencode, arguments acp; and Agent Zero / Hermes (Local HTTP) — transport http_endpoint with URL http://127.0.0.1:50001/v1/chat/completions; and Remote Agent (Server / VPS) — transport http_endpoint with URL https://your-server.example/v1/chat/completions. Nothing runs until you enable a row and select it for a prompt.",
-            "Connect a local CLI agent: install/sign in to the CLI first (for example npm install -g @anthropic-ai/claude-code and claude login, or the equivalent for Gemini CLI, Aider, Codex CLI or any other command-line agent). Press Add agent… (or Edit on a built-in row), enter a Name, choose Transport “CLI subprocess”, enter the Executable / command (a name found in PATH such as claude, gemini or aider, or an absolute path) and one argument per line (e.g. -p on one line, --output-format on the next, text on the next). Choose Working directory “Isolated temporary folder” for agents that write their own output, or “Project folder (Edit / Fix)” to run inside the project folder for Edit with AI and Fix with AI. Press Save, then Test Connection (it checks the executable and --version).",
-            "Connect an ACP agent (JSON-RPC 2.0 over stdio, for example OpenCode): choose Transport “ACP (stdio JSON-RPC)”, executable opencode and arguments acp. The app launches the process, negotiates initialize, creates a session with session/new (cwd is the temporary or project folder, plus mcpServers: []), sends session/prompt with your combined prompt, streams session/update agent messages and tool updates into Live agent output, and ends the process cleanly on Stop/Cancel. Test Connection runs initialize and reports the agent name/version.",
-            "Connect a local or remote HTTP agent (Agent Zero, Hermes or any OpenAI-compatible endpoint): choose Transport “HTTP / SSE endpoint” and enter the full chat completions URL, e.g. http://127.0.0.1:50001/v1/chat/completions for a local Agent Zero/Hermes server or https://host/v1/chat/completions for a remote one. Arguments for HTTP rows are extra request headers written one per line as Name: Value (for example X-Title: iOS Build Assistant). Set Model override to the model id your endpoint expects (or leave empty to send default), optionally add an API key/bearer token, press Save, then Test Connection (sends a tiny non-streaming chat completion and reports the HTTP status/reply).",
-            "Tokens, passwords and API keys: type a token in the Token / API key field and press Save (or Clear token to remove it). It is stored ONLY in the protected SQLite tokens table inside ~/Library/Application Support/iOS Build Assistant/settings.sqlite3 (mode 0600) under account agent.<id>; it is never written to the external_agents row, .iosproject drafts, autosave, project files or logs. The UI never displays the full token again — it shows only “token stored · ends in XXXX” (last 4 characters). Duplicating an agent copies the profile but not its token. CLI subprocesses receive the token via environment variable IOSBA_AGENT_TOKEN (and the model via IOSBA_AGENT_MODEL); HTTP agents receive it as Authorization: Bearer <token> unless you saved an explicit Authorization header.",
-            "Model override: enter a model identifier to use with this agent. CLI subprocess rows get --model <id> appended (unless --model/-m is already present) and IOSBA_AGENT_MODEL; ACP session/new includes model when set; HTTP rows send it as the request model field (empty sends default).",
-            "Everything about External Agents lives exclusively in settings.sqlite3: profiles/endpoints/arguments/model/working directory/enabled/built-in state are rows in the dedicated external_agents table; seeding is remembered by the settings key externalAgents.seededBuiltIns.v1; tokens are rows in the tokens table. No JSON, plist, auth or config files are created in Application Support. Edit a row inline and press Save, Duplicate to create a disabled editable copy, toggle to enable/disable (enabled agents appear in prompt pickers), Test Connection to verify, and the trash button deletes the row and its stored token. Terminal check: --print-agents lists id, enabled/disabled, built-in/custom, transport, endpoint/command, masked token status (last 4 only) and model — never a raw key."
-        ]),
-        ("Connect a remote agent on a server or VPS", [
-            "Start with the built-in preset: Settings → External Agents now includes Remote Agent (Server / VPS) (transport http_endpoint, https://your-server.example/v1/chat/completions), seeded once and disabled. Press Edit, replace the URL with your server's address, optionally set the model id your server uses and an API/bearer token, enable it, press Save and then Test Connection. You can also create a new row with Add agent… and choose Transport “HTTP / SSE agent (local server or remote VPS)”.",
-            "URL forms: enter the full chat completions URL such as https://your-vps.example/v1/chat/completions. As a shortcut you may enter only https://your-vps.example or https://your-vps.example/v1 (with optional :port) — the app automatically fills in /v1/chat/completions for validation, Test Connection, streaming requests and logs. Use https:// for internet servers so the token and prompt travel over TLS.",
-            "Authentication and custom headers: put the server's API key or bearer token in the Token / API key field — it is stored only in the protected SQLite tokens table as agent.<id>, masked in the UI to the last 4 characters, and sent as Authorization: Bearer <token>. If your remote agent expects a different header (for example X-API-Key: …), add it on its own line as Name: Value in the headers/arguments field. Never put a token in the profile row, a draft or a prompt.",
-            "Agent must be OpenAI-compatible: the remote process must expose POST /chat/completions (stream:true supported, plain JSON also accepted), for example Agent Zero or Hermes on a VPS, or a custom OpenAI-compatible gateway. Set Model override to the model identifier that server expects; leave it empty to send default. Test Connection sends a tiny non-streaming completion and reports the HTTP status or the server's reply.",
-            "Server only listens on localhost: if your agent runs on a VPS and binds 127.0.0.1:50001, keep it private and open an SSH tunnel from your Mac: ssh -L 50001:127.0.0.1:50001 user@your-vps.example. Then configure the External Agent URL as http://127.0.0.1:50001/v1/chat/completions and press Test Connection; all traffic goes through the encrypted SSH tunnel. Alternatively put the agent behind an HTTPS reverse proxy (with authentication) and use that https:// URL directly.",
-            "Use it per prompt: enable the remote agent, open New Project or Edit with AI (or Fix with AI in Build & Install), choose it in the “Provider & model for this prompt” / “Model for this fix prompt” picker, then run. The selected agent is used explicitly with no automatic failover; Live agent output shows streaming progress and Stop cancels the remote request (or terminates a local subprocess). Remote HTTP calls use the app's normal URLSession timeouts; errors such as HTTP 401/403 point at the stored bearer token, connection refused points at the URL/port/server (or the SSH tunnel), and 404 usually means the path is not /v1/chat/completions — check with Test Connection."
-        ]),
-        ("How to use another agent for Create with AI, Edit with AI and Fix with AI", [
-            "Enable the agent: in Settings → External Agents switch its toggle on (or tick “Enable immediately” when adding it). Only enabled external agents appear in the prompt picker; disabled ones are hidden.",
-            "Pick it for the prompt: in New Project (AI builder panel) or Edit with AI (AI change request panel) use the “Provider & model for this prompt” picker. Enabled external agents are listed as “External · <name> (CLI/ACP/HTTP) · <model>” alongside your saved provider/model profiles. In Build & Install → Build Log press Fix with AI and choose the same entry in the “Model for this fix prompt” picker. The provider or agent you select is used explicitly for that run — there is no automatic routing, failover or model switching.",
-            "What happens on run: the app combines the system contract (including active SkillsStore instructions, selected AppPermission requirements, project context/existing sources and the ===FILE: path=== / ===END FILE=== output format) with your user request. CLI subprocess agents receive that combined prompt on stdin and their executable + arguments run via Foundation.Process in the chosen working directory; output lines stream live to Live agent output. ACP agents receive it through initialize → session/new → session/prompt with streamed session/update progress. HTTP/SSE agents receive an OpenAI-compatible POST /chat/completions request with stream:true and the SSE deltas are streamed and accumulated. Agent output logs the selected external agent, transport, endpoint and model.",
-            "Stop and cancellation: press the red Stop button (or Stop beside Fix with AI) while an external agent runs. CLI/ACP subprocesses are terminated cleanly (with a SIGKILL fallback) and the HTTP request is cancelled; the run shows “Stopped by user.” and no partial output is applied.",
-            "Validation and persistence: the returned text must contain ===FILE: path=== blocks just like a built-in provider. Every path is validated against the scaffold/project rules, Swift files are checked with swiftc -parse (one correction turn on syntax/parse failures is sent back to the same external agent), files are written, XcodeGen regenerates the .xcodeproj, and the project files are synced into settings.sqlite3 (projects / project_files) — new projects via saveProject, Edit with AI via syncProject, Fix with AI via syncProject after applying. The project .iosproject draft and autosave store only non-secret connection metadata (id, name, transport, executable/URL, arguments, model override, working directory) for the selected external agent — never the agent.<id> token.",
-            "Troubleshooting: “Executable … was not found” means the command is not in the app's PATH — use an absolute path or install the CLI on PATH and reopen Settings. Claude Code must be logged in to your Anthropic account before it can answer. For HTTP agents make sure the URL is the full /chat/completions endpoint (not just /v1), the server is running (press Test Connection), and the token matches what the server expects (HTTP 401/403 points at the token). An ACP agent must support ACP JSON-RPC over stdio (opencode acp). If the external agent does not return ===FILE: path=== / ===END FILE=== blocks for Swift files, the response is rejected and you can retry or choose another agent."
-        ])
-    ]),
-    .init(id: "capabilities", icon: "checkmark.shield", title: "Capabilities & Services", sections: [
-        ("Choose Apple capabilities, entitlements and extensions", [
-            "In New Project (Create New) the collapsible Capabilities & Services section is shown expanded by default on the first App step, directly below the App panel. Tick entitlement services: iCloud Key-Value Sync (NSUbiquitousKeyValueStore — no CloudKit container needed), Push Notifications, App Groups, Sign in with Apple, HealthKit, Associated Domains, In-App Purchase / StoreKit, Widgets and Live Activities; and privacy permissions: Camera, Photo Library, Location, Notifications and Face ID. There are no terminal commands or arguments needed — everything is selected with checkboxes inside the app.",
-            "Edit with AI (editing an existing app or project): the same Capabilities & Services panel is shown on both the Project and Change steps. Existing capabilities are detected from the entitlements plist, project.yml, Capabilities/AppCapabilities.swift and declared privacy keys and shown ticked. Tick additional capabilities to add them; Apply Changes (with or without an AI prompt) merges entitlements, adds Info.plist and CODE_SIGN_ENTITLEMENTS settings to project.yml, creates a WidgetKit app-extension target when Widgets or Live Activities is ticked, generates missing Swift helpers under Capabilities/ (existing edited helper files are preserved) and regenerates the Xcode project; existing capabilities and source code are never removed. Selections are saved in the project's .iosproject draft and the settings.sqlite3 project database. Optional automation hooks: --list-project-capabilities <project> and --add-capabilities <project> <id...> use the same code path.",
-            "Ticking Live Activities automatically ticks Widgets (both need the WidgetKit extension); unticking Widgets also clears Live Activities. Ticking HealthKit adds its Health permission; ticking a privacy service records the matching permission in the permission selector. The section header shows how many capabilities are selected and lists them on the Review step.",
-            "Used capabilities are saved immediately in the SQLite settings database ~/Library/Application Support/iOS Build Assistant/settings.sqlite3 under settings key project.capabilities.selected.v1, restored when New Project opens again, stored in saved .iosproject drafts and the continuous autosave, and cleared by Clean Project… (which also removes project.capabilities.selected.v1 from SQLite). Device-signed capabilities need a matching Apple Developer Team ID when signing for a real device; Simulator builds do not need one.",
-            "Entitlements are written as <AppName>/<AppName>.entitlements and project.yml sets CODE_SIGN_ENTITLEMENTS. Keys: iCloud Key-Value Sync (com.apple.developer.ubiquity-kvstore-identifier = $(TeamIdentifierPrefix)$(CFBundleIdentifier) only — no com.apple.developer.icloud-services or com.apple.developer.icloud-container-identifiers, because xcodebuild automatic signing creates a profile with an empty iCloud container list and CloudKit cannot be provisioned from the command line), Push Notifications (aps-environment and com.apple.developer.aps-environment = development, matching the Xcode 27.2 capability definition), App Groups (com.apple.security.application-groups = group.<bundleID>), Sign in with Apple (com.apple.developer.applesignin = Default), HealthKit (com.apple.developer.healthkit + NSHealthShareUsageDescription / NSHealthUpdateUsageDescription), Associated Domains (applinks:<organization-domain> placeholder) and privacy usage keys (NSCameraUsageDescription, NSPhotoLibraryUsageDescription, NSLocationWhenInUseUsageDescription, NSFaceIDUsageDescription; Notifications needs no usage key). StoreKit / In-App Purchase correctly needs no entitlement in the latest SDK — com.apple.developer.in-app-payments belongs to Apple Pay, not StoreKit — so it adds framework guidance without a bogus merchant entitlement. Live Activities adds NSSupportsLiveActivities = YES to Info.plist.",
-            "Real-device signing repair: Simulator builds disable signing (CODE_SIGNING_ALLOWED=NO), so they can succeed with entitlements the provisioning profile does not allow. When a real-device archive fails with “Provisioning profile … doesn't match the entitlements file's value for the <key> entitlement” (for example the automatically generated iOS Team Provisioning Profile has an empty com.apple.developer.icloud-container-identifiers array while the entitlements file requests iCloud.<bundleID>), the builder now repairs it deterministically: it removes the conflicting entitlement key from the project's source .entitlements files (skipping build products and hidden folders), backs up the originals under <build output>/SigningBackups/, updates the project database, clears the partial archive and retries the archive automatically (up to 8 distinct keys). This runs inside the build pipeline, so Fix with AI does not need to edit Swift code; Fix with AI only returns .swift files and can never change an entitlements plist. Build Log prints “Signing repair: …” with the removed key and backup path. If the capability is needed at runtime, enable it for the App ID in Xcode (Signing & Capabilities) or the Apple Developer portal, then restore the backed-up entitlements file before rebuilding.",
-            "iCloud sync uses NSUbiquitousKeyValueStore (Key-Value storage), not CloudKit: generated CloudSyncService.swift stores strings/Data through NSUbiquitousKeyValueStore.default with synchronize() and checks FileManager.default.ubiquityIdentityToken for availability. The entitlement only requests com.apple.developer.ubiquity-kvstore-identifier; Xcode automatic signing then issues an iOS Team Provisioning Profile whose ubiquity-kvstore-identifier is <TeamID>.* and whose iCloud container array is empty, and real-device archive succeeds without any Developer portal container setup. A CloudKit container (com.apple.developer.icloud-container-identifiers = iCloud.<bundleID>) cannot be created by xcodebuild -allowProvisioningUpdates; requesting it produces the provisioning-profile mismatch repaired at build time and CKContainer fails/crashes when no container exists. Key-Value storage is for small settings/state (Apple limits: 1 MB total, 1024 keys); for large databases, create a CloudKit container manually in Xcode › Signing & Capabilities or the Apple Developer portal first.",
-            "Extra signing at project creation: when you tick an entitlement-backed service in New Project, an “Extra signing needed” panel appears with an Add extra signing switch (switched on automatically) and an Apple Developer Team picker read from Xcode. Extra signing covers iCloud, Push Notifications, App Groups, Sign in with Apple, HealthKit, Associated Domains, Widgets and Live Activities (app extension). In-App Purchase / StoreKit and privacy permissions need no extra signing. With extra signing on, project.yml records IOSBA_EXTRA_SIGNING: YES (plus DEVELOPMENT_TEAM and CODE_SIGN_STYLE: Automatic when a team is chosen), and the build wizard pre-checks Extra signing — keep iCloud & other entitlements. With extra signing off — or if the switch is turned off — those capabilities are skipped and no extra entitlements or extensions are generated, so the app builds for a device with standard signing. Saved drafts and autosave keep extraSigning and extraSigningTeam.",
-            "In the Signing step of Build & Install, Extra signing controls what happens when the provisioning profile lacks an entitlement. On: the conflicting entitlement stays and the build stops with “Extra signing needed for <key>” plus an Open in Xcode to set up capabilities… button, so no capability is silently dropped. Off: the 0.51.2 auto-repair removes the conflicting key (backup under SigningBackups/) and retries so the archive completes. Enable iCloud (and create its container) or other capabilities once for the App ID in Xcode › Signing & Capabilities or the Apple Developer portal before building with extra signing on, because Xcode's command line cannot create iCloud containers.",
-            "Widgets (and Live Activities) generate a <AppName>Widget app-extension target (bundle ID <bundleID>.widget, NSExtensionPointIdentifier com.apple.widgetkit-extension) embedded into the app, following the latest Xcode 27.2 WidgetKit templates: Assets.xcassets with AccentColor and WidgetBackground color sets, ASSETCATALOG_COMPILER_WIDGET_BACKGROUND_COLOR_NAME: WidgetBackground, a TimelineProvider / WidgetBundle starter with containerBackground(.fill.tertiary, for: .widget), and when App Groups is enabled the extension shares the group.<bundleID> entitlement. With Live Activities selected the app also gets Shared/<AppName>LiveActivityAttributes.swift (ActivityAttributes shared by app and extension) and the widget gets <AppName>WidgetLiveActivity.swift using ActivityKit ActivityConfiguration and Dynamic Island, wired into the WidgetBundle.",
-            "The enabled capabilities are automatically appended to the Create with AI, Edit with AI and Fix with AI prompt with a clear sentence (“This app must integrate the following Apple capabilities and services, which are already configured for the project: …”) plus per-service framework guidance. Generated projects also include a Capabilities/ folder in the app target: AppCapabilities.swift (AppCapability enum + AppCapabilityConfiguration.enabled, bundle ID, App Group, iCloud container and associated domain) plus one Swift integration helper for each enabled capability (CloudSyncService.swift, PushNotificationService.swift, SharedGroupStore.swift, AppleSignInService.swift, HealthKitService.swift, UniversalLinkService.swift, StoreKitService.swift, WidgetRefreshService.swift, LiveActivityController.swift, CameraAccessService.swift, PhotoLibraryAccessService.swift, LocationAccessService.swift, NotificationPermissionService.swift, FaceIDAccessService.swift), so the selected capabilities are visible in the generated code and compile out of the box; the coding agent is told to reuse or extend these files. Optional automation hooks: --list-capabilities lists ids and --create-project / --create-project-icon / --agent-create accept repeatable --capability <id> flags; the app UI remains the full way to use the feature."
-        ])
-    ]),
-    .init(id: "setup", icon: "wrench.and.screwdriver", title: "Environment & tools", sections: [
-        ("Required vs optional", [
-            "The Environment panel checks your toolchain on launch and whenever you press Recheck. Required to build: full Xcode 16 or newer, selected as the active developer directory, and its iOS SDK.",
-            "Optional rows are grouped under OPTIONAL · NOT NEEDED TO BUILD. XcodeGen is not needed to build existing apps; it is used to create new projects and to regenerate this app's own Xcode project from project.yml. Homebrew is only used for source tools such as XcodeGen. Neither is needed to build or install existing iOS apps. GitHub CLI (gh) is also checked: when installed its version is shown here; when missing an Install button runs brew install gh if Homebrew is available. gh is optional — Push to GitHub and Pull from GitHub use git and the GitHub API directly — but it is reported for GitHub workflows such as gh auth login and gh repo.",
-            "Use the chevron beside Recheck to expand or collapse the full tool list. When everything required is installed, the panel collapses to a short summary."
-        ]),
-        ("Check for updates", [
-            "At launch the app quietly checks GitHub for the latest published release. If a newer version exists, an Update <version> button appears in the Build & Install header; click it to open the release DMG download in your browser. You can also choose iOS Build Assistant › Check for Updates… at any time: that shows a Download Update button when a newer version exists, confirms when you are up to date, or reports a calm error when offline.",
-            "The check is a read-only request to api.github.com for the public repository jphermans/ios-build-assistant; it sends no personal data and no API tokens. The releases themselves are always Apple Silicon (arm64) DMGs; Intel/universal build instructions are in the README. Updating replaces only the app bundle: ~/Library/Application Support/iOS Build Assistant/ is never touched, so the protected owner-only ai-tokens.json with your provider and MCP keys, along with skills, autosave, saved icons and your developer logo, are never deleted by an update. To test the update flow while already running the latest build, set the debug default debug.simulateVersion to an older version (defaults write io.jphsystems.IOSBuildAssistant debug.simulateVersion -string '0.17.0'), relaunch, and the Update button and Check for Updates dialog will offer the current release for download; delete the default afterwards to return to normal."
-        ]),
-        ("Installing what is missing", [
-            "Open App Store opens the App Store page for Xcode. After installing it, open Xcode once so it finishes its first-launch component setup, then press Recheck.",
-            "If Xcode is installed but the command-line tools are selected, Use Xcode asks for administrator approval and switches the active developer directory with xcode-select. macOS handles the password prompt; the app never sees your password.",
-            "If XcodeGen is missing and Homebrew is available, Install runs brew install xcodegen in the background and writes its output to the Build Log. The New Project page has the same Install action. Get Homebrew opens brew.sh; Homebrew is never installed automatically.",
-            "The build button on the last step stays disabled and the status bar shows Setup needed until Xcode and the iOS SDK are ready. Fix the required row, press Recheck, and the flow unlocks."
-        ])
-    ]),
-    .init(id: "destination", icon: "iphone.and.arrow.forward", title: "Destinations & installing", sections: [
-        ("iPhone & iPhone Duo, iPad, iPhone & iPad", [
-            "iPhone & iPhone Duo, iPad and iPhone & iPad all use the generic iOS device destination for building; the real device model you choose only determines which devices appear for installation.",
-            "iPhone & iPhone Duo covers every iPhone model including iPhone Duo. iPad covers iPads. iPhone & iPad lists paired iPhones and iPads together so you can install on either type.",
-            "Install after build lists paired physical devices that devicectl reports for that destination. Refresh rescans. Only one device is installed at a time.",
-            "The exported IPA is unpacked into a temporary folder and its .app is handed to devicectl. The original IPA is untouched. App Store Connect exports do not offer installation."
-        ]),
-        ("Simulator", [
-            "The simulator list includes available iOS runtimes, with the runtime version and a Booted marker.",
-            "Install after build boots the chosen simulator first and waits until it is ready, then opens its GUI focused on that exact device (Simulator on Xcode 26 and earlier, or Device Hub via its devices:// deep link on Xcode 27+), installs the archived .app with simctl and launches the app on the simulator.",
-            "Installation is optional: leave Install after build off to archive without launching Simulator.",
-        ])
-    ]),
-    .init(id: "signing", icon: "checkmark.seal", title: "Signing", sections: [
-        ("Automatic", [
-            "Automatic signs both the archive and the exported .ipa with Xcode-managed signing: CODE_SIGN_STYLE=Automatic and -allowProvisioningUpdates are passed to both steps. Xcode selects or creates the Apple Development or Apple Distribution certificate and the matching provisioning profile for the chosen Team ID and export method. It is the easiest choice for development and device testing.",
-            "Team ID is optional. Enter exactly 10 uppercase letters or digits; leave it blank when the project already has a valid team. Use the Xcode menu beside the field to choose a team read from Xcode Settings › Accounts or installed provisioning profiles, or click the refresh button to read them again — Xcode does not need to be open for this. A team chosen for extra signing at project creation is saved in project.yml (DEVELOPMENT_TEAM) and pre-fills this field.",
-            "Extra signing — keep iCloud & other entitlements (real-device builds only): when on, entitlement-backed capabilities stay in the entitlements and a provisioning-profile mismatch stops the build with “Extra signing needed for <key>” and guidance instead of removing the key. When off, the builder removes the conflicting entitlement automatically (backup under SigningBackups/) and retries so the archive completes. New Project sets this choice from its Add extra signing switch (IOSBA_EXTRA_SIGNING in project.yml); tick it off here to allow standard-signing fallback for this build.",
-            "Xcode must be signed in to the right Apple account in Settings › Accounts. This app only reads the saved team IDs and installed provisioning profiles; it never reads or stores your Apple password."
-        ]),
-        ("Automatic vs Manual", [
-            "Simulator builds need no signing at all. Device builds (iPhone or iPad) are always signed, and the signing choice applies to both the archive and the exported .ipa.",
-            "Manual sets CODE_SIGN_STYLE=Manual: no automatic profile management. The Archive profile is passed as PROVISIONING_PROFILE_SPECIFIER and the optional Export profile is mapped into the export options; use it for CI or existing profiles. Manual is not a different certificate type — it only changes how the certificate and profile are chosen.",
-            "The Archive and Export menus list provisioning profiles installed in Xcode’s Provisioning Profiles folders (name and app identifier, expired profiles disabled) and offer Choose File… for a .mobileprovision file. Choosing a profile fills the Team ID when known. Profiles are checked for a UUID, expiry and team; a copy is stored in Xcode’s user Provisioning Profiles folder if needed. No certificate or profile is modified.",
-            "The export profile map covers the main app and any embedded app or extension with an embedded.mobileprovision. Teams must match when both are known. Leave the Archive profile blank to use the target’s existing profile."
-        ]),
-        ("Export methods", [
-            "Development: Apple Development certificate plus a development provisioning profile limited to devices registered in your developer account. Use it for testing on your own devices; Development exports can be installed directly from this app.",
-            "Ad Hoc: Apple Distribution certificate plus an ad hoc provisioning profile listing each registered device UDID (add devices in your developer account first). It installs only on those registered devices, outside the App Store.",
-            "App Store Connect: Apple Distribution certificate plus an App Store distribution profile with no device list. It produces an .ipa for TestFlight or App Store Connect and cannot be installed directly from this app.",
-            "On Xcode versions that support the new method names, the app maps these to debugging, release-testing and app-store-connect; older versions use development, ad-hoc and app-store."
-        ])
-    ]),
-    .init(id: "log", icon: "exclamationmark.triangle", title: "Errors & recovery", sections: [
-        ("Reading the log", [
-            "The log shows each command with its arguments, followed by xcodebuild, simctl or devicectl output. Save Log… writes the text to a file for sharing.",
-            "A stage failure stops the run and leaves earlier artifacts in place. Fix the reported issue and run again; timestamps keep runs separate.",
-            "“Scheme listing requires an existing .xcodeproj or .xcworkspace” means the project path no longer exists or is the wrong file type. Loading an .iosproject from Build & Install creates or regenerates a missing Xcode project; the saved AI prompt is kept in the project file but is not run automatically. If an existing folder has other files but no project.yml or Xcode project, it is left untouched with an explanatory error.",
-            "“No schemes found” usually means the scheme is not shared. Open the project in Xcode, manage schemes and enable Shared before retrying.",
-            "When a build fails with actionable Swift compiler errors, the Build Log shows Fix with AI with an error-count badge. It sends the exact diagnostics and project sources to the AI agent, validates and backs up the corrected files, and then offers Rebuild Now, Rebuild after fix and Revert AI Fix. When xcodebuild fails without parsed Swift compiler diagnostics (for example linker, asset catalog, signing, destination or simulator/device install failures, including “the app is still open/in use” install errors), Fix with AI still appears with a Log badge and sends a bounded excerpt of the failed build log plus the project sources so the agent can diagnose and repair it. Provisioning-profile entitlement mismatches on real-device archives (such as the profile not matching com.apple.developer.icloud-container-identifiers) are repaired before Fix with AI is needed: the conflicting key is removed from the source entitlements, backed up under SigningBackups/ in the build output and the archive is retried automatically. See the Fix with AI topic for details."
-        ]),
-        ("Common blockers", [
-            "A missing iOS SDK or “requires Xcode” message means xcode-select points at Command Line Tools. Select a full Xcode installation in Xcode › Settings › Locations or with sudo xcode-select -s /Applications/Xcode.app/Contents/Developer.",
-            "A team error means the Team ID is malformed, blank where a team is required, or does not match the chosen profile. Team IDs have 10 alphanumeric characters.",
-            "An expired or invalid profile is rejected before the build uses it. Export a fresh profile from the Apple Developer portal.",
-            "“Expected one .ipa” or “Expected one .app” means the scheme produced another artifact shape. Check that the scheme builds one iOS app."
-        ])
-    ]),
-    .init(id: "fixai", icon: "wrench.and.screwdriver", title: "Fix with AI", sections: [
-        ("Repair a failed build", [
-            "When xcodebuild exits with a non-zero status, the Build Log parses Swift compiler error: lines (file, line, column when present and message). Only diagnostics for .swift files inside the loaded project folder are kept; build, .build, DerivedData and hidden folders are ignored, traversal/outside paths are rejected and identical diagnostics are deduplicated. The parsed errors are stored with the build state. If no Swift diagnostics are parsed (for example a linker error, asset catalog problem, signing/destination failure or simulator/device install failure such as the app still being open or in use), a bounded excerpt of the failed build log (error/failure lines plus the final log tail, up to 100 lines / 6000 characters) is stored instead and sent in the same Fix with AI repair turn. While Fix with AI runs (and while its output is shown), the dark Live agent output console expands to fill the Build window and the build log shrinks to a compact 66 pt preview labelled “Build log — compact while Fix with AI is shown”, so the live agent progress is the main view and less build text is visible. During normal builds the Build Log console stretches to fill all remaining window width and height.",
-            "If actionable compiler errors were found, the Build Log shows a prominent Fix with AI button with a badge showing the error count; if the build failed without parsed Swift diagnostics, Fix with AI appears with a Log badge and sends the build failure excerpt instead. It sits next to Change setup and Save Log…. Press it to send the exact diagnostics or failure excerpt plus the project’s Swift sources to the configured provider. Agent Skills, MCP mentions and agent memory work as elsewhere; progress streams into the dark Live agent output console. Use the provider/model picker beside Fix with AI to choose which saved choice handles this fix prompt.",
-            "The selected provider and model must return only corrected complete Swift files in ===FILE: path=== / ===END FILE=== format, preserving the architecture, bundle ID and @main entry point. Every path is validated (no traversal, .swift only) and swiftc -parse runs before anything is written. Existing files are backed up first in ~/Library/Application Support/iOS Build Assistant/Backups/<project-hash>/<timestamp>/ so Revert AI Fix can restore the previous project. If the fix still fails, the new compiler errors are parsed and shown; you can edit the files or run Fix with AI again. Nothing is applied unless all returned files parse cleanly.",
-            "After applying the fix, press Rebuild Now to build again, or enable the Rebuild after fix checkbox to start the build automatically. Revert AI Fix restores overwritten files, removes files created by the fix and refreshes the project, so Fix with AI can be used again. If no AI provider is configured, Fix with AI explains what to set in AI Settings… (provider, model and saved API token).",
-            "Fix with AI only edits Swift source files, so it cannot repair a provisioning-profile / entitlements mismatch (for example a real-device archive failing because the profile does not match com.apple.developer.icloud-container-identifiers while the simulator succeeds without signing). The build pipeline handles that case deterministically before AI is involved: it reads the conflicting entitlement key from the xcodebuild error, removes it from the project's source .entitlements files, backs them up under <build output>/SigningBackups/, syncs the project database and retries the archive up to 8 times for distinct keys. If an earlier Fix with AI removed iCloud/Push code but the entitlements plist still requests the capability, the next real-device build now removes the stale entitlement automatically and completes."
-        ])
-    ]),
-    .init(id: "github", icon: "arrow.up.arrow.down.circle", title: "GitHub: Push & Pull", sections: [
-        ("Push to GitHub — what it does and what it means", [
-            "What it does: Push to GitHub… takes your local iOS project folder (Swift sources, project.yml, Assets, README/.gitignore) and publishes it as a Git repository on your GitHub account or organization. It can create a brand-new repository (Private by default, or Public) or update a repository that already exists and that your token can access.",
-            "What it means: the app prepares a clean project (.gitignore entries for build/, .build/, DerivedData/, *.ipa, *.xcarchive, .DS_Store, xcuserdata/, .iosbuildassistant/ and .swiftpm/; a README.md only when one is missing), runs git init -b main if needed, stages and commits your files (Initial commit from iOS Build Assistant or Update from iOS Build Assistant), sets the clean remote https://github.com/<owner>/<repo>.git and pushes the branch to GitHub. No PAT is ever placed in the remote URL, .git/config, commit history or logs — authentication happens through a temporary GIT_ASKPASS helper that is deleted right after the push.",
-            "Token and privacy: the sheet reuses the GitHub Personal Access Token stored in settings.sqlite3 under mcp.github (the same token as the built-in GitHub MCP server), or lets you enter and save a classic PAT with repo scope (public_repo is enough for public repositories only). Only the token's last 4 characters are shown. The token is verified with GET /user, your organizations are loaded for the Owner picker, and missing permissions show an actionable 401/403/404 message. The repository URL opens in your browser after a successful push; the sheet then closes automatically, Build & Install status shows the pushed owner/repo, and the linked repository is remembered for later pushes (owner/repo only — never a token).",
-            "What you see in the sheet: Authentication (saved/masked token, Change Token…, links to github.com and Create a PAT…), Repository fields (Owner picker, sanitized Repository name, Description, Private/Public visibility, Commit Message), a live redacted Progress log and Clone/Cancel-style controls. Failures stay open with the error and log so you can fix the token or repository name."
-        ]),
-        ("Pull from GitHub — what it does and what it means", [
-            "What it does: Pull from GitHub… clones a repository you can access into a local project folder, or pulls updates when that folder is already a Git checkout. Public repositories can be cloned without any token; private repositories use the saved mcp.github PAT (the Use saved GitHub PAT checkbox can be turned off for public repos).",
-            "What it means: enter Owner, Repository, an optional Branch (empty uses the default branch for a clone, or the current branch for an existing checkout) and a Parent folder. If <parent>/<repo> does not exist, the app runs git clone --branch <branch> --single-branch into that new folder and refuses to overwrite unrelated existing files; if <parent>/<repo> is already a Git checkout, it verifies the clean origin URL and runs git pull --ff-only so your working history is never force-merged or rewritten. The origin remote always stays the clean https://github.com/<owner>/<repo>.git URL; authentication uses the same short-lived GIT_ASKPASS helper and is never stored in remote URLs, .git/config or logs.",
-            "After a successful clone or pull the sheet closes automatically and the repository opens in Build & Install (an .xcworkspace is preferred, otherwise .xcodeproj). Private repositories with a missing or insufficient token show an actionable message explaining which PAT scope or account access is needed; the sheet stays open with the error and progress log.",
-            "What you see in the sheet: Authentication (Use saved GitHub PAT for private repositories, masked token status, Save Token, links to github.com/Create a PAT…), Repository fields (Owner, Repository, Branch, Parent folder with Choose… and a live Destination preview), a redacted Progress log, and Clone / Pull + Cancel buttons."
-        ]),
-        ("Tokens, safety and typical workflow", [
-            "Typical workflow: create or open a project in Build & Install → Push to GitHub… to publish it (private by default) → later edit the app with AI → Push to GitHub… again to update the same repository. On another Mac, open Pull from GitHub…, enter owner/repo and a parent folder, and the project opens in Build & Install ready to build. Pulling again on that Mac updates it with a fast-forward pull.",
-            "Safe by design: the PAT lives only in the protected SQLite settings database (settings.sqlite3, tokens table, mcp.github). It is never written to project files, .iosproject drafts, README, commit messages, .git/config, remote URLs or logs. Push/Pull use local /usr/bin/git and the GitHub REST API (api.github.com); the GitHub CLI (gh) is optional and only shown in the Environment check for other GitHub workflows.",
-            "Requirements: Xcode command-line git (/usr/bin/git, installed with Xcode) and network access to github.com/api.github.com. For private repositories create a classic PAT at github.com/settings/tokens with repo scope; for public-only work a token is optional."
-        ])
-    ]),
-    .init(id: "privacy", icon: "lock.shield", title: "Privacy & shortcuts", sections: [
-        ("Local tools and files", [
-            "The app runs local Xcode command-line tools (xcodebuild, simctl, devicectl and security). It has no account or analytics. When you load models, use the AI builder or press Test Token, it contacts only the provider and base URL configured in AI Settings, using your token from the protected SQLite settings database (tokens table).",
-            "Project paths, team IDs and log text stay on this Mac. Profiles are copied into your local Xcode profiles folder only when you choose manual signing.",
-            "The app never touches certificates, provisioning profiles or your Apple account. It writes source or project files only when you create a project, press Apply Changes (Edit with AI), apply a Fix with AI, save a .iosproject draft, or when it repairs an AppIcon setup / project.yml while loading a project; overwritten Swift files are backed up under ~/Library/Application Support/iOS Build Assistant/Backups/ first. XcodeGen regenerates the .xcodeproj from project.yml rather than editing scheme definitions by hand."
-        ]),
-        ("Keyboard", [
-            "Command-? opens this Help page, Shift-Command-, opens AI Settings, Command-, opens App Settings, Command-N opens New Project, Command-W closes the current page first (and the window only when no page is open) and Command-Q quits the app. Standard macOS text editing shortcuts work in the editable fields.",
-            "Close this page with Escape or the Close button. New Project, App/AI Settings, Help and About all open inside the one fixed-size main window (1100 × 880), so every function keeps the same window size and Command-Tab switches to a single iOS Build Assistant window; the Builder state stays alive behind the page."
-        ])
-    ])
-]
-
-private struct HelpScreenshot {
-    let resource: String
-    let caption: String
-}
-
-/// One illustrative screenshot per help section, keyed by "<topic id>:<section index>".
-private let helpScreenshots: [String: HelpScreenshot] = [
-    "quick:0": HelpScreenshot(resource: "help-main", caption: "Build & Install: open a project, choose its scheme and options, then build with Xcode’s command-line tools."),
-    "newproject:0": HelpScreenshot(resource: "help-new-project", caption: "New iOS Project: app details, the AI builder, the free icon generator and the live project preview."),
-    "capabilities:0": HelpScreenshot(resource: "help-capabilities", caption: "Capabilities & Services on the New Project App step: entitlement services, WidgetKit/Live Activities extensions and privacy permissions, saved in settings.sqlite3."),
-    "icons:0": HelpScreenshot(resource: "help-saved-icons", caption: "App icon preview and Saved icons: accept a preview, reuse it later or keep the standard icon."),
-    "mcp:0": HelpScreenshot(resource: "help-mcp", caption: "MCP servers: built-in Context7, DeepWiki and GitHub (PAT) plus your own Streamable HTTP servers."),
-    "skills:0": HelpScreenshot(resource: "help-skills", caption: "Agent Skills: reusable SKILL.md instructions invoked automatically or with /skill-id."),
-    "signing:0": HelpScreenshot(resource: "help-signing", caption: "Signing & export: Automatic signing with a team read from Xcode, or Manual with provisioning profiles."),
-    "github:0": HelpScreenshot(resource: "help-github-push", caption: "Push to GitHub: token/account authentication, owner and repository fields, Private/Public visibility and live progress — closes automatically when the push succeeds."),
-    "github:1": HelpScreenshot(resource: "help-github-pull", caption: "Pull from GitHub: clone a public repo without a token or use the saved PAT for private repos, pick a parent folder, then the project opens in Build & Install.")
-]
+import AppKit
 
 struct HelpView: View {
-    @State private var topic = ProcessInfo.processInfo.environment["IOSBA_HELP_TOPIC"] ?? topics[0].id
+    private static let bundledDocs: [HelpDoc] = HelpMarkdown.loadDocs()
+
+    @State private var selectedID: String
     @State private var searchText = ""
     @Environment(\.colorScheme) private var appearance
     @Environment(\.appFontScale) private var appFontScale
 
+    init() {
+        let docs = HelpView.bundledDocs
+        let requested = ProcessInfo.processInfo.environment["IOSBA_HELP_TOPIC"]
+        let initial = docs.first(where: { $0.id == requested })?.id ?? docs.first?.id ?? ""
+        _selectedID = State(initialValue: initial)
+    }
+
+    private var docs: [HelpDoc] { HelpView.bundledDocs }
+
+    private var canvas: Color {
+        appearance == .dark
+            ? Color(red: 17/255.0, green: 23/255.0, blue: 31/255.0)
+            : Color(red: 235/255.0, green: 240/255.0, blue: 247/255.0)
+    }
+
+    private var sidebarBackground: Color {
+        appearance == .dark ? Color.black.opacity(0.16) : Color.white.opacity(0.42)
+    }
+
+    private var filteredDocs: [HelpDoc] {
+        let query = searchText.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !query.isEmpty else { return docs }
+        return docs.filter { doc in
+            doc.title.localizedCaseInsensitiveContains(query)
+                || doc.subtitle.localizedCaseInsensitiveContains(query)
+                || doc.category.localizedCaseInsensitiveContains(query)
+                || doc.plainText.localizedCaseInsensitiveContains(query)
+        }
+    }
+
+    private var groups: [(category: String, docs: [HelpDoc])] {
+        var order: [String] = []
+        var map: [String: [HelpDoc]] = [:]
+        for doc in filteredDocs {
+            if map[doc.category] == nil { order.append(doc.category) }
+            map[doc.category, default: []].append(doc)
+        }
+        return order.map { ($0, map[$0] ?? []) }
+    }
+
+    private var selectedDoc: HelpDoc? {
+        docs.first(where: { $0.id == selectedID }) ?? docs.first
+    }
+
     var body: some View {
-        // A plain sidebar + detail layout (instead of NavigationSplitView) keeps
-        // the fixed main window size identical on Help: NavigationSplitView adds
-        // a resizable window toolbar that would make this page 20 pt taller.
         HStack(spacing: 0) {
-            VStack(spacing: 0) {
-                HStack(spacing: 6) {
-                    Image(systemName: "magnifyingglass").foregroundStyle(.secondary)
-                    TextField("Search help", text: $searchText)
-                        .textFieldStyle(.plain)
-                        .accessibilityLabel("Search help")
-                        .help("Search help topics and their text")
-                    if !searchText.isEmpty {
-                        Button { searchText = "" } label: {
-                            Image(systemName: "xmark.circle.fill").foregroundStyle(.secondary)
-                        }
-                        .buttonStyle(.plain)
-                        .accessibilityLabel("Clear help search")
-                    }
-                }
-                .appFont(.callout)
-                .padding(.horizontal, 9)
-                .padding(.vertical, 7)
-                .background(.primary.opacity(0.06), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
-                .overlay(RoundedRectangle(cornerRadius: 8, style: .continuous).strokeBorder(.primary.opacity(0.09)))
-                .padding(.horizontal, 12)
-                .padding(.top, 10)
-                .padding(.bottom, 8)
-                if filteredTopics.isEmpty {
-                    VStack(spacing: 6) {
-                        Image(systemName: "magnifyingglass").appFont(.title3).foregroundStyle(.secondary)
-                        Text("No help topics match “\(searchText)”").appFont(.caption).foregroundStyle(.secondary).multilineTextAlignment(.center)
-                        Button("Clear search") { searchText = "" }.controlSize(.small)
-                    }
-                    .padding(18)
-                    Spacer()
-                } else {
-                    List(filteredTopics, selection: $topic) { item in
-                        Label(item.title, systemImage: item.icon).tag(item.id)
-                    }
-                    .listStyle(.sidebar)
-                }
-            }
-            .frame(width: 336)
-            .onChange(of: searchText) { _, _ in
-                if !filteredTopics.contains(where: { $0.id == topic }) {
-                    topic = filteredTopics.first?.id ?? topic
-                }
-            }
+            sidebar
             Divider()
-            ScrollView {
-                let selected = topics.first { $0.id == topic } ?? topics[0]
-                VStack(alignment: .leading, spacing: 20) {
-                    Label(selected.title, systemImage: selected.icon).appFont(.title2, weight: .bold)
-                    ForEach(Array(selected.sections.enumerated()), id: \.offset) { sectionIndex, section in
-                        VStack(alignment: .leading, spacing: 10) {
-                            Text(section.0)
-                                .font(.system(size: 15 * appFontScale, weight: .semibold))
-                            ForEach(section.1, id: \.self) { paragraph in
-                                HStack(alignment: .firstTextBaseline, spacing: 9) {
-                                    Text("•")
-                                        .font(.system(size: 14.5 * appFontScale))
-                                        .foregroundStyle(.secondary)
-                                    helpParagraph(paragraph, topic: selected.id)
-                                        .font(.system(size: 14.5 * appFontScale))
-                                        .lineSpacing(3)
-                                        .fixedSize(horizontal: false, vertical: true)
-                                        .textSelection(.enabled)
-                                }
-                            }
-                            if let shot = helpScreenshot(topic: selected.id, section: sectionIndex),
-                               let image = loadHelpImage(named: shot.resource) {
-                                VStack(alignment: .leading, spacing: 6) {
-                                    Image(nsImage: image)
-                                        .resizable()
-                                        .interpolation(.high)
-                                        .scaledToFit()
-                                        .frame(maxWidth: 760, alignment: .leading)
-                                        .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
-                                        .overlay(
-                                            RoundedRectangle(cornerRadius: 10, style: .continuous)
-                                                .strokeBorder(Color.primary.opacity(0.12))
-                                        )
-                                        .shadow(color: Color.black.opacity(0.16), radius: 8, y: 3)
-                                        .help(shot.caption)
-                                    Text(shot.caption)
-                                        .font(.system(size: 12.5 * appFontScale))
-                                        .foregroundStyle(.secondary)
-                                        .fixedSize(horizontal: false, vertical: true)
-                                }
-                                .padding(.top, 4)
-                            }
-                        }
-                    }
-                    Divider()
-                    HStack {
-                        Text("Version \(AppWindows.marketingVersion) (\(AppWindows.buildNumber)) · © 2026 JPHsystems")
-                            .appFont(.caption).foregroundStyle(.secondary)
-                        Spacer()
-                        Button("Close") { AppWindows.closeWindow("help") }.keyboardShortcut(.cancelAction)
-                    }
-                }.padding(28).frame(maxWidth: .infinity, alignment: .leading)
-            }
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            detail
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .background(appearance == .dark ? Color(red: 17/255.0, green: 23/255.0, blue: 31/255.0) : Color(red: 235/255.0, green: 240/255.0, blue: 247/255.0))
+        .background(canvas)
     }
 
-    private func helpParagraph(_ paragraph: String, topic: String) -> Text {
-        if topic == "tokens",
-           let attributed = try? AttributedString(
-                markdown: paragraph,
-                options: AttributedString.MarkdownParsingOptions(interpretedSyntax: .inlineOnlyPreservingWhitespace)
-           ) {
-            return Text(attributed)
+    // MARK: - Sidebar
+
+    private var sidebar: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            VStack(alignment: .leading, spacing: 12) {
+                HStack(spacing: 8) {
+                    Image(systemName: "questionmark.circle.fill")
+                        .font(.system(size: 19, weight: .semibold))
+                        .foregroundStyle(Color.accentColor)
+                    VStack(alignment: .leading, spacing: 1) {
+                        Text("Help Center").appFont(.headline, weight: .bold)
+                        Text("iOS Build Assistant").appFont(.caption2).foregroundStyle(.secondary)
+                    }
+                }
+                searchField
+            }
+            .padding(.horizontal, 16)
+            .padding(.top, 18)
+            .padding(.bottom, 8)
+
+            if filteredDocs.isEmpty {
+                VStack(spacing: 8) {
+                    Image(systemName: "magnifyingglass")
+                        .font(.system(size: 22, weight: .medium))
+                        .foregroundStyle(.secondary)
+                    Text("No results").appFont(.callout, weight: .semibold)
+                    Text("Nothing in Help matches “\(searchText.trimmingCharacters(in: .whitespacesAndNewlines))”. Try a shorter word.")
+                        .appFont(.caption)
+                        .foregroundStyle(.secondary)
+                        .multilineTextAlignment(.center)
+                        .fixedSize(horizontal: false, vertical: true)
+                    Button("Clear Search") { searchText = "" }
+                        .controlSize(.small)
+                        .padding(.top, 2)
+                }
+                .padding(.horizontal, 22)
+                .padding(.top, 26)
+                Spacer()
+            } else {
+                ScrollView {
+                    LazyVStack(alignment: .leading, spacing: 2) {
+                        ForEach(groups, id: \.category) { group in
+                            Text(group.category.uppercased())
+                                .font(.system(size: 10.5 * appFontScale, weight: .semibold))
+                                .tracking(0.8)
+                                .foregroundStyle(.tertiary)
+                                .padding(.horizontal, 10)
+                                .padding(.top, 14)
+                                .padding(.bottom, 4)
+                            ForEach(group.docs) { doc in
+                                sidebarRow(doc)
+                            }
+                        }
+                    }
+                    .padding(.horizontal, 10)
+                    .padding(.bottom, 16)
+                }
+            }
         }
-        return Text(paragraph)
+        .frame(width: 320)
+        .background(sidebarBackground)
     }
 
-    private var filteredTopics: [HelpTopic] {
-        let query = searchText.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !query.isEmpty else { return topics }
-        return topics.filter { item in
-            if item.title.localizedCaseInsensitiveContains(query) { return true }
-            return item.sections.contains { section in
-                section.0.localizedCaseInsensitiveContains(query) || section.1.contains { $0.localizedCaseInsensitiveContains(query) }
+    private var searchField: some View {
+        HStack(spacing: 7) {
+            Image(systemName: "magnifyingglass")
+                .font(.system(size: 12, weight: .medium))
+                .foregroundStyle(.secondary)
+            TextField("Search help", text: $searchText)
+                .textFieldStyle(.plain)
+                .font(.system(size: 13 * appFontScale))
+                .accessibilityLabel("Search help")
+                .help("Search every Help page, heading and paragraph")
+            if !searchText.isEmpty {
+                Button { searchText = "" } label: {
+                    Image(systemName: "xmark.circle.fill")
+                        .foregroundStyle(.secondary)
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("Clear help search")
+            }
+        }
+        .padding(.horizontal, 10)
+        .padding(.vertical, 8)
+        .background(.primary.opacity(0.055), in: RoundedRectangle(cornerRadius: 9, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: 9, style: .continuous).strokeBorder(.primary.opacity(0.10)))
+    }
+
+    private func sidebarRow(_ doc: HelpDoc) -> some View {
+        let isSelected = doc.id == selectedDoc?.id
+        return Button {
+            selectedID = doc.id
+        } label: {
+            HStack(spacing: 10) {
+                Image(systemName: doc.icon)
+                    .font(.system(size: 12, weight: .semibold))
+                    .foregroundStyle(isSelected ? Color.accentColor : Color.secondary)
+                    .frame(width: 24, height: 24)
+                    .background(isSelected ? Color.accentColor.opacity(0.16) : Color.clear, in: RoundedRectangle(cornerRadius: 7, style: .continuous))
+                Text(doc.title)
+                    .font(.system(size: 13 * appFontScale, weight: isSelected ? .semibold : .regular))
+                    .foregroundStyle(.primary)
+                    .lineLimit(1)
+                Spacer(minLength: 0)
+            }
+            .padding(.horizontal, 8)
+            .padding(.vertical, 6)
+            .background(isSelected ? Color.accentColor.opacity(0.13) : Color.clear, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityAddTraits(isSelected ? .isSelected : [])
+    }
+
+    // MARK: - Detail
+
+    private var detail: some View {
+        ScrollViewReader { proxy in
+            ScrollView {
+                VStack(alignment: .leading, spacing: 0) {
+                    Color.clear.frame(height: 1).id("help-top")
+                    if let doc = selectedDoc {
+                        docHeader(doc)
+                        VStack(alignment: .leading, spacing: 12) {
+                            ForEach(Array(doc.blocks.enumerated()), id: \.offset) { _, block in
+                                blockView(block)
+                            }
+                        }
+                        footer
+                    } else {
+                        Text("Help content could not be loaded.")
+                            .appFont(.callout)
+                            .foregroundStyle(.secondary)
+                            .padding(40)
+                    }
+                }
+                .frame(maxWidth: 820, alignment: .leading)
+                .padding(.horizontal, 40)
+                .padding(.top, 30)
+                .padding(.bottom, 26)
+                .frame(maxWidth: .infinity, alignment: .leading)
+            }
+            .onChange(of: selectedID) { _, _ in
+                proxy.scrollTo("help-top", anchor: .top)
+            }
+            .onChange(of: searchText) { _, _ in
+                if !filteredDocs.contains(where: { $0.id == selectedID }), let first = filteredDocs.first {
+                    selectedID = first.id
+                }
             }
         }
     }
 
-    private func helpScreenshot(topic: String, section: Int) -> HelpScreenshot? {
-        helpScreenshots["\(topic):\(section)"]
+    private func docHeader(_ doc: HelpDoc) -> some View {
+        VStack(alignment: .leading, spacing: 14) {
+            Text(doc.category.uppercased())
+                .font(.system(size: 10.5 * appFontScale, weight: .bold))
+                .tracking(0.9)
+                .foregroundStyle(Color.accentColor)
+                .padding(.horizontal, 8)
+                .padding(.vertical, 4)
+                .background(Color.accentColor.opacity(0.12), in: Capsule())
+            HStack(alignment: .top, spacing: 14) {
+                ZStack {
+                    RoundedRectangle(cornerRadius: 14, style: .continuous)
+                        .fill(Color.accentColor.opacity(0.13))
+                    Image(systemName: doc.icon)
+                        .font(.system(size: 22 * appFontScale, weight: .semibold))
+                        .foregroundStyle(Color.accentColor)
+                }
+                .frame(width: 50, height: 50)
+                VStack(alignment: .leading, spacing: 5) {
+                    Text(doc.title)
+                        .font(.system(size: 27 * appFontScale, weight: .bold))
+                        .foregroundStyle(.primary)
+                    if !doc.subtitle.isEmpty {
+                        Text(doc.subtitle)
+                            .font(.system(size: 14.5 * appFontScale))
+                            .foregroundStyle(.secondary)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                }
+            }
+            Divider().padding(.top, 4)
+        }
+        .padding(.bottom, 14)
+    }
+
+    @ViewBuilder
+    private func blockView(_ block: HelpBlock) -> some View {
+        switch block {
+        case .heading(let level, let text):
+            switch level {
+            case 2:
+                Text(inline(text))
+                    .font(.system(size: 19 * appFontScale, weight: .semibold))
+                    .padding(.top, 16)
+                    .padding(.bottom, 1)
+                    .fixedSize(horizontal: false, vertical: true)
+            case 3:
+                Text(inline(text))
+                    .font(.system(size: 15.5 * appFontScale, weight: .semibold))
+                    .padding(.top, 8)
+                    .fixedSize(horizontal: false, vertical: true)
+            default:
+                Text(inline(text))
+                    .font(.system(size: 14 * appFontScale, weight: .semibold))
+                    .padding(.top, 6)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+        case .paragraph(let text):
+            Text(inline(text))
+                .font(.system(size: 14 * appFontScale))
+                .lineSpacing(5)
+                .foregroundStyle(.primary.opacity(0.9))
+                .fixedSize(horizontal: false, vertical: true)
+                .textSelection(.enabled)
+        case .bullets(let items):
+            VStack(alignment: .leading, spacing: 7) {
+                ForEach(Array(items.enumerated()), id: \.offset) { _, item in
+                    HStack(alignment: .firstTextBaseline, spacing: 10) {
+                        Circle()
+                            .fill(Color.accentColor)
+                            .frame(width: 5, height: 5)
+                            .padding(.top, 6)
+                        Text(inline(item))
+                            .font(.system(size: 14 * appFontScale))
+                            .lineSpacing(4)
+                            .foregroundStyle(.primary.opacity(0.9))
+                            .fixedSize(horizontal: false, vertical: true)
+                            .textSelection(.enabled)
+                    }
+                }
+            }
+            .padding(.vertical, 1)
+        case .numbered(let items):
+            VStack(alignment: .leading, spacing: 9) {
+                ForEach(Array(items.enumerated()), id: \.offset) { index, item in
+                    HStack(alignment: .top, spacing: 10) {
+                        Text("\(index + 1)")
+                            .font(.system(size: 10.5, weight: .bold, design: .rounded))
+                            .foregroundStyle(.white)
+                            .frame(width: 20, height: 20)
+                            .background(Color.accentColor, in: Circle())
+                            .padding(.top, 1)
+                        Text(inline(item))
+                            .font(.system(size: 14 * appFontScale))
+                            .lineSpacing(4)
+                            .foregroundStyle(.primary.opacity(0.9))
+                            .fixedSize(horizontal: false, vertical: true)
+                            .textSelection(.enabled)
+                    }
+                }
+            }
+            .padding(.vertical, 1)
+        case .quote(let text):
+            HStack(alignment: .top, spacing: 12) {
+                RoundedRectangle(cornerRadius: 2)
+                    .fill(Color.accentColor.opacity(0.85))
+                    .frame(width: 3)
+                Text(inline(text))
+                    .font(.system(size: 13.5 * appFontScale))
+                    .lineSpacing(4)
+                    .foregroundStyle(.primary.opacity(0.88))
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            .padding(.vertical, 10)
+            .padding(.horizontal, 14)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(Color.accentColor.opacity(0.07), in: RoundedRectangle(cornerRadius: 9, style: .continuous))
+            .overlay(RoundedRectangle(cornerRadius: 9, style: .continuous).strokeBorder(Color.accentColor.opacity(0.18)))
+        case .code(let code):
+            ScrollView(.horizontal, showsIndicators: false) {
+                Text(code)
+                    .font(.system(size: 12 * appFontScale, design: .monospaced))
+                    .foregroundStyle(.primary.opacity(0.9))
+                    .textSelection(.enabled)
+                    .padding(12)
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(.primary.opacity(0.045), in: RoundedRectangle(cornerRadius: 9, style: .continuous))
+            .overlay(RoundedRectangle(cornerRadius: 9, style: .continuous).strokeBorder(.primary.opacity(0.10)))
+        case .image(let resource, let caption):
+            if let image = loadHelpImage(named: resource) {
+                VStack(alignment: .leading, spacing: 7) {
+                    Image(nsImage: image)
+                        .resizable()
+                        .interpolation(.high)
+                        .scaledToFit()
+                        .frame(maxWidth: 720, alignment: .leading)
+                        .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+                        .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).strokeBorder(Color.primary.opacity(0.12)))
+                        .shadow(color: Color.black.opacity(0.16), radius: 8, y: 3)
+                    if !caption.isEmpty {
+                        Text(caption)
+                            .font(.system(size: 12 * appFontScale))
+                            .foregroundStyle(.secondary)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                }
+                .padding(.top, 6)
+            }
+        case .divider:
+            Divider().padding(.vertical, 6)
+        }
+    }
+
+    private var footer: some View {
+        VStack(spacing: 0) {
+            Divider().padding(.top, 26)
+            HStack {
+                Text("Version \(AppWindows.marketingVersion) (\(AppWindows.buildNumber)) · © 2026 JPHsystems")
+                    .appFont(.caption)
+                    .foregroundStyle(.secondary)
+                Spacer()
+                Button("Close") { AppWindows.closeWindow("help") }
+                    .keyboardShortcut(.cancelAction)
+            }
+            .padding(.top, 14)
+        }
+    }
+
+    private func inline(_ text: String) -> AttributedString {
+        (try? AttributedString(
+            markdown: text,
+            options: AttributedString.MarkdownParsingOptions(interpretedSyntax: .inlineOnlyPreservingWhitespace)
+        )) ?? AttributedString(text)
     }
 
     private func loadHelpImage(named name: String) -> NSImage? {
+        var resource = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        if resource.hasSuffix(".png") { resource = String(resource.dropLast(4)) }
         for url in [
-            Bundle.main.url(forResource: name, withExtension: "png"),
-            Bundle.main.url(forResource: name, withExtension: "png", subdirectory: "Help")
+            Bundle.main.url(forResource: resource, withExtension: "png"),
+            Bundle.main.url(forResource: resource, withExtension: "png", subdirectory: "Help")
         ].compactMap({ $0 }) {
             if let image = NSImage(contentsOf: url) { return image }
         }

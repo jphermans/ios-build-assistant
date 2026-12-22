@@ -1,0 +1,37 @@
+---
+id: git-diff
+title: Local Git history & Code Diff
+subtitle: Automatic local commits after AI work, and a readable diff of every change.
+icon: arrow.triangle.branch
+category: Ship & share
+order: 9
+---
+
+## Local history, without asking
+
+Every project the app creates is initialized as a local Git repository with an initial commit once the files and Xcode project have been generated. AI-generated projects use the commit message `Create with AI`; plain starters use `Create Project`.
+
+When you apply a verified Edit with AI change, the app commits the result locally as `Edit with AI: <prompt summary>`. Fix with AI commits as `Fix with AI`. Icon-only edits and capability changes get their own descriptive `Edit with AI: …` messages too. If nothing actually changed, no empty commit is created.
+
+This is a safety net, not a publishing step: the app configures a local `user.name` and `user.email` only when Git has no identity, and never adds a remote or credentials. Your commits stay on this Mac until you choose to push.
+
+## For projects without Git yet
+
+Older projects, imported folders and projects created elsewhere might not be repositories. When Build & Install loads a folder without a `.git` directory, an **Initialize Git Repository** button appears in the loaded project actions. The same button shows in the Edit with AI project panel.
+
+Pressing it ensures the standard `.gitignore` entries, runs `git init -b main`, sets a local identity fallback if needed, and commits the current files as `Initial commit from iOS Build Assistant`. From then on edits and fixes are committed automatically.
+
+## Viewing a diff
+
+After a successful Edit with AI or Fix with AI, press **View Diff** in the success banner. The Code Diff sheet has two panes:
+
+- On the left, every changed Swift file, with a NEW badge for files that didn't exist before and `+added` / `−removed` line counts.
+- On the right, a line-by-line diff with old and new line numbers. Green lines were added, red lines were removed, and gray lines give three lines of context around each change. Large gaps collapse to a `⋯` marker.
+
+The diff is computed locally between the file on disk before writing and the replacement. It isn't stored in the project draft or sent anywhere. Handy for a quick review before pressing **Rebuild Now**, or before reverting a change you don't like.
+
+## Working with backups
+
+Git history and the app's backups solve different problems. Backups let you press **Revert Last AI Edit** or **Revert AI Fix** to undo exactly one applied change, even if you have made other commits since. Git history gives you a durable timeline of the project as it changed over time, and is what Push to GitHub uses.
+
+The backup folder lives under `~/Library/Application Support/iOS Build Assistant/Backups/`, outside the project, so backups never end up in a commit. The generated `.gitignore` excludes `.iosbuildassistant/` and `.iosbuildassistant-backups/` for the same reason.

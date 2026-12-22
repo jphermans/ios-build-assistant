@@ -1691,6 +1691,50 @@ func runTests() async {
         check(!gitConfig.contains("remote") && !gitConfig.contains("http"), "local automatic Git history never adds a remote or credentials to .git/config")
     }
 
+    // Markdown Help loader (front matter, headings, lists, callouts, code, images).
+    do {
+        let sample = """
+        ---
+        id: sample
+        title: Sample Page
+        subtitle: A short subtitle
+        icon: hammer
+        category: Getting started
+        order: 3
+        ---
+
+        ## First heading
+
+        A paragraph with **bold** text and `inline code`.
+
+        - one item
+        - two items
+
+        1. first step
+        2. second step
+
+        > A note worth reading.
+
+        ```
+        echo hello
+        ```
+
+        ![A caption](help-main)
+        """
+        let doc = HelpMarkdown.parse(text: sample)
+        check(doc.id == "sample" && doc.title == "Sample Page" && doc.subtitle == "A short subtitle" && doc.category == "Getting started" && doc.order == 3, "markdown help parses front matter metadata")
+        let headings = doc.blocks.compactMap { block -> String? in if case .heading(2, let t) = block { return t }; return nil }
+        check(headings == ["First heading"], "markdown help parses headings")
+        check(doc.blocks.contains { if case .paragraph(let t) = $0 { return t.contains("**bold**") }; return false }, "markdown help parses paragraphs with inline markdown preserved")
+        check(doc.blocks.contains { if case .bullets(let items) = $0 { return items == ["one item", "two items"] }; return false }, "markdown help parses bullet lists")
+        check(doc.blocks.contains { if case .numbered(let items) = $0 { return items == ["first step", "second step"] }; return false }, "markdown help parses numbered lists")
+        check(doc.blocks.contains { if case .quote(let t) = $0 { return t == "A note worth reading." }; return false }, "markdown help parses callout quotes")
+        check(doc.blocks.contains { if case .code(let t) = $0 { return t == "echo hello" }; return false }, "markdown help parses fenced code blocks")
+        check(doc.blocks.contains { if case .image(let resource, let caption) = $0 { return resource == "help-main" && caption == "A caption" }; return false }, "markdown help parses image captions and resources")
+        let fallback = HelpMarkdown.parse(text: "# Plain title\n\nJust text.", fallbackID: "fallback")
+        check(fallback.title == "Plain title" && fallback.id == "fallback", "markdown help falls back to first heading and filename")
+    }
+
     // MARK: cleanup
     AIProfileStore.reset()
     ModelCatalogCache.resetAll()
