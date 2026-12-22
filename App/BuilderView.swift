@@ -63,6 +63,8 @@ import AppKit
     @State private var fixExternalAgents: [ExternalAgent] = []
     @State private var fixExternalAgentID: String?
     @State private var autoRebuildAfterFix = SettingsDatabase.bool(forKey: "build.autoRebuildAfterFix", default: false)
+    @State private var publishTarget: GitHubPublishTarget?
+    @State private var showingPullSheet = false
 
     private enum WizardStep: Int, CaseIterable, Hashable {
         case project = 0, settings, signing, review
@@ -135,9 +137,15 @@ import AppKit
                 Button { AppWindows.showNewProject() } label: { Label("New Project…", systemImage: "plus") }
                     .buttonStyle(.bordered)
                     .help("Create a new SwiftUI iOS project")
+                Button { showingPullSheet = true } label: { Label("Pull from GitHub…", systemImage: "arrow.down.to.line.circle") }
+                    .help("Clone a public repository or pull updates for a public/private repository you can access, then open it in Build & Install")
+                    .disabled(busy || materializingProjectFile)
                 if let project {
                     Button { AppWindows.showAdaptProject(url: project) } label: { Label("Edit with AI…", systemImage: "pencil.and.sparkles") }
                         .help("Refine or extend this project with natural-language prompts — incremental Swift edits, no Xcode and no starting over")
+                        .disabled(busy || materializingProjectFile)
+                    Button { openPublishSheet(for: project) } label: { Label("Push to GitHub…", systemImage: "arrow.up.to.line.circle") }
+                        .help("Publish this project folder to a new or existing GitHub repository using your stored GitHub Personal Access Token (never stored in git remotes or logs)")
                         .disabled(busy || materializingProjectFile)
                 }
                 Button { AppWindows.showSettings(tab: .app) } label: { Label("App Settings…", systemImage: "gearshape") }
@@ -212,6 +220,17 @@ import AppKit
                     }.frame(maxHeight: 260)
                     Button("Cancel") { chooseProject = false }.keyboardShortcut(.cancelAction)
                 }.padding(22).frame(width: 440)
+            }
+            .sheet(item: $publishTarget) { target in
+                GitHubPublishSheet(target: target) { repo in
+                    status = "Pushed to GitHub: \(repo.fullName)"
+                }
+            }
+            .sheet(isPresented: $showingPullSheet) {
+                GitHubPullSheet { url in
+                    showingPullSheet = false
+                    openProjectURL(url)
+                }
             }
             .sheet(isPresented: $showingProjectPicker) {
                 ProjectPickerSheet(
@@ -964,6 +983,24 @@ import AppKit
         }
     }
 
+    private func openPublishSheet(for projectURL: URL) {
+        let folder: URL
+        let ext = projectURL.pathExtension.lowercased()
+        if ext == "xcodeproj" || ext == "xcworkspace" || ext == ProjectDraft.fileExtension {
+            folder = projectURL.deletingLastPathComponent()
+        } else {
+            folder = projectURL
+        }
+        let info = GitHubPublisher.projectInfo(in: folder)
+        let description = GitHubPublisher.suggestedDescription(in: folder)
+        publishTarget = GitHubPublishTarget(
+            folder: folder,
+            appName: info.appName,
+            initialDescription: description.isEmpty ? nil : description,
+            linkedRepo: GitHubPublisher.linkedRepository(forFolder: folder)
+        )
+    }
+
     private func goBack() {
         guard wizardIndex > 0 else { return }
         withAnimation(.easeInOut(duration: 0.16)) {
@@ -999,6 +1036,11 @@ import AppKit
                             }
                             .controlSize(.small)
                             .help("Open this app in Edit with AI to add features or change its icon without starting over")
+                            Button { openPublishSheet(for: project) } label: {
+                                Label("Push to GitHub…", systemImage: "arrow.up.to.line.circle")
+                            }
+                            .controlSize(.small)
+                            .help("Publish this project to GitHub from the completion banner")
                         }
                         Button("Show Output") { NSWorkspace.shared.open(folder) }
                             .controlSize(.small)
@@ -1040,6 +1082,12 @@ import AppKit
                     .controlSize(.small)
                     .disabled(materializingProjectFile || busy)
                     .help("Edit this project with AI — add features like a Leaderboard, fix or change code, or replace the app icon without recreating the app. Files are backed up first.")
+                    Button { openPublishSheet(for: project) } label: {
+                        Label("Push to GitHub…", systemImage: "arrow.up.to.line.circle")
+                    }
+                    .controlSize(.small)
+                    .disabled(materializingProjectFile || busy)
+                    .help("Publish this project folder to a new or existing GitHub repository (token stays in settings.sqlite3)")
                     if revertibleBackup != nil {
                         Button { revertLastAIEdit() } label: {
                             Label("Revert Last AI Edit", systemImage: "arrow.uturn.backward.circle")

@@ -67,6 +67,16 @@ That is macOS quarantine, not a corrupted app. After dragging **iOS Build Assist
 
 ---
 
+## 🆕 Version 0.57.0 — Push to GitHub (new or existing repository)
+
+- **GitHubPublisher (`App/GitHubPublisher.swift`):** dedicated `URLSession` GitHub REST API client (`https://api.github.com`) + local `/usr/bin/git` workflow. Reuses/saves the existing `mcp.github` PAT in the SQLite `tokens` table; verifies the token via `GET /user` and loads owned organizations via `GET /user/orgs` for the owner picker. Creates repositories with `POST /user/repos` or `POST /orgs/{org}/repos` (name, description, `private`, `auto_init: false`) and maps 401 (invalid token), 403/404 on create/push (actionable repo/public_repo scope error) and 422 name-already-exists. When the repository already exists and the token can access it, the push updates that existing repository.
+- **Clean project preparation:** ensures `.gitignore` contains `build/`, `.build/`, `DerivedData/`, `*.ipa`, `*.xcarchive`, `.DS_Store`, `xcuserdata/`, `.iosbuildassistant/`, `.iosbuildassistant-backups/` and `.swiftpm/` (preserving custom entries), and generates `README.md` with app name, summary, bundle ID, minimum iOS, devices, capabilities and SPM dependencies only when missing/empty. `ProjectCreator`'s generated `.gitignore` now includes the same Xcode/build exclusions.
+- **Safe Git push:** `git init -b main` when needed, local user.name/user.email fallback only when unset, `git add -A`, `Initial commit from iOS Build Assistant` / `Update from iOS Build Assistant` commit, and a clean `https://github.com/<owner>/<repo>.git` origin — the PAT is never embedded in remote URLs or `.git/config`. Authentication uses a temporary `GIT_ASKPASS` helper (private temp dir, removed immediately) with the token passed transiently via the git process environment; never written to the helper, remotes, config, project files, drafts or logs. Progress is streamed and token text is redacted.
+- **UI (`App/GitHubPublishSheet.swift`):** sheet shows connected username + masked token status, links to github.com and github.com/settings/tokens, owner picker (personal/org), repository name (sanitized prefill), description, Private/Public toggle, commit message, live progress log, Cancel, Open on GitHub button and auto-opens the repository URL on success. **Push to GitHub…** buttons are wired into Build & Install (header, loaded project actions, completion banner), Create completion (opens in Build & Install) and the Edit with AI success banner. Linked `owner/repo` is persisted in `.iosproject` draft metadata and SQLite (`github.linkedRepos.v1`) so later pushes default to updating the same repository.
+- **Tests:** quota tests cover repo-name sanitization, `.gitignore` merge/generation, README generation and non-overwrite, private/public payload and `/user/repos` vs `/orgs/{org}/repos` URLs, 401/403/404/422 error mapping, redaction, `mcp.github` token reuse/masking, real local git preparation asserting `.git/config` and `remote.origin.url` never contain the PAT or auth headers, initial/update/no-change commits, `.iosproject` linked repo persistence without secrets, and mocked API identity/orgs/create requests with Bearer auth.
+- **Pull from GitHub:** `GitHubPullSheet` (Build & Install header → Pull from GitHub…) clones public repositories without a token or clones/pulls public/private accessible repositories with the saved `mcp.github` PAT. Existing checkouts get `git pull --ff-only`; missing destinations get `git clone --branch … --single-branch` into `<parent>/<repo>` (refuses to overwrite unrelated files). Remote stays the clean HTTPS GitHub URL and authentication uses the same temporary GIT_ASKPASS helper. After success Open Project loads the repository in Build & Install. Verified with a public clone + second pull of octocat/Hello-World (clean remote, fast-forward update).',
+- **Docs:** Help includes detailed Push to GitHub and Pull from GitHub documentation; README/screenshots/banner updated for 0.57.0 (94).
+
 ## 🆕 Version 0.56.0 — Swift Package Manager (SPM) dependencies in project.yml and AI prompts
 
 - **Curated SPM packages + custom entries:** `App/SwiftPackages.swift` adds `SwiftPackageDependency` (`name`, `url`, `fromVersion`, `productName`) with curated presets (swift-markdown/Markdown 0.4.0, Lottie 4.5.0, Kingfisher 7.10.0, Alamofire 5.9.0, KeychainAccess 4.2.2, SQLite.swift/SQLite 0.15.3) and validation requiring HTTPS github.com repository URLs, semantic versions (MAJOR.MINOR.PATCH) and valid Swift product names. Selections persist in SQLite (`project.spmPackages.v1`) and in `.iosproject` drafts/autosave (`ProjectDraft.packages`).
@@ -572,7 +582,7 @@ The demo app uses five SwiftUI files — `App/ContentView.swift`, `Models/Greeti
 ### 📖 Built-in Help & About
 
 <p align="center">
-  <img src="docs/screenshots/help.png" alt="Built-in Help page showing the Capabilities & Services topic with extra signing and real-device signing repair notes and Version 0.56.0 (93) footer" width="620">
+  <img src="docs/screenshots/help.png" alt="Built-in Help page showing the Capabilities & Services topic with extra signing and real-device signing repair notes and Version 0.57.0 (94) footer" width="620">
   <br>
   <sub>Help → iOS Build Assistant Help (⌘?) opens in the same window and covers new projects, the tool check, destinations, signing, export methods and troubleshooting.</sub>
 </p>
@@ -769,7 +779,7 @@ The built app is at `.build/Build/Products/Release/iOS Build Assistant.app`. You
 The script regenerates the project, builds an Apple Silicon (arm64) Release app (`ARCHS=arm64`, verified arm64-only with `lipo`), verifies the ad-hoc signature, stages the app with an Applications symlink and volume icon, and creates and verifies:
 
 ```text
-dist/iOS-Build-Assistant-0.56.0.dmg
+dist/iOS-Build-Assistant-0.57.0.dmg
 ```
 
 ### Build an Intel (x86_64) or universal version

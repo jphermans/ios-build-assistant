@@ -60,6 +60,10 @@ func mockRequestBody(_ request: URLRequest) -> Data {
     return data
 }
 
+final class GitHubMockCapture: @unchecked Sendable {
+    var requests: [(method: String, url: String, auth: String?, body: [String: Any]?)] = []
+}
+
 final class OutputLog: @unchecked Sendable {
     var lines: [String] = []
 }
@@ -1493,6 +1497,163 @@ func runTests() async {
         check(SwiftPackageSelectionStore.load() == [markdown, kingfisher], "selected SPM packages persist in the settings SQLite database")
         SwiftPackageSelectionStore.save([])
         check(SwiftPackageSelectionStore.load().isEmpty, "clearing selected SPM packages removes the settings row")
+    }
+
+    // Push to GitHub (GitHubPublisher): sanitization, ignore/README, linked repo
+    // persistence, payloads/error mapping, API auth and clean git remotes.
+    do {
+        let pub = GitHubPublisher()
+        let markdown = SwiftPackageDependency.curated.first { $0.name == "Markdown" }!
+        check(pub.apiBaseURL == "https://api.github.com" && GitHubPublisher.tokenAccount == "mcp.github", "GitHub publisher uses the GitHub REST API and the existing mcp.github token account")
+
+        // Repo name sanitization.
+        check(GitHubPublisher.sanitizedRepoName("My Cool App!") == "my-cool-app", "repo name sanitization lowercases and hyphenates spaces/punctuation")
+        check(GitHubPublisher.sanitizedRepoName("  --Hello__World..  ") == "hello__world", "repo name sanitization trims illegal edges and collapses hyphens")
+        check(GitHubPublisher.sanitizedRepoName("!!!") == "ios-app", "repo name sanitization falls back to ios-app for punctuation-only names")
+        check(GitHubPublisher.sanitizedRepoName(String(repeating: "A", count: 120)).count == 100, "repo name sanitization caps names at 100 characters")
+        check(GitHubPublisher.isSafePathComponent("owner") && GitHubPublisher.isSafePathComponent("my-repo.js") && !GitHubPublisher.isSafePathComponent("../evil"), "GitHub owner/repo path components are validated")
+
+        // .gitignore generation.
+        let mergedIgnore = GitHubPublisher.mergedGitignore(existing: "Pods/\nbuild/\n")
+        check(mergedIgnore.contains("Pods/") && mergedIgnore.contains("build/"), ".gitignore merge keeps existing custom entries")
+        for required in ["build/", ".build/", "DerivedData/", "*.ipa", "*.xcarchive", ".DS_Store", "xcuserdata/", ".iosbuildassistant/"] {
+            check(mergedIgnore.contains(required), ".gitignore includes required Xcode/build artifact entry \(required)")
+        }
+        check(mergedIgnore.components(separatedBy: "\n").filter { $0 == "build/" }.count == 1, ".gitignore merge does not duplicate required entries")
+        check(GitHubPublisher.mergedGitignore(existing: nil).contains(".iosbuildassistant/"), ".gitignore is generated from scratch when missing")
+
+        // README generation.
+        let info = GitHubProjectInfo(appName: "Demo App", bundleID: "com.example.DemoApp", minimum: "18.0", capabilities: ["iCloud", "Camera"], packages: [markdown], summary: "A friendly demo app.", organization: "com.example", devices: .phone)
+        let readme = GitHubPublisher.generateREADME(info: info)
+        check(readme.contains("# Demo App") && readme.contains("A friendly demo app."), "README generation includes the app name and summary")
+        check(readme.contains("`com.example.DemoApp`") && readme.contains("18.0") && readme.contains("iPhone"), "README generation includes bundle ID, minimum iOS and devices")
+        check(readme.contains("iCloud, Camera"), "README generation includes capabilities")
+        check(readme.contains("**Markdown**") && readme.contains("product `Markdown`") && readme.contains("0.4.0") && readme.contains("swift-markdown"), "README generation includes SPM dependency summary")
+        let readmeEmpty = GitHubProjectInfo(appName: "Plain", bundleID: "com.example.Plain", minimum: "18.0", capabilities: [], packages: [], summary: "", organization: "com.example", devices: .universal)
+        let plainREADME = GitHubPublisher.generateREADME(info: readmeEmpty)
+        check(plainREADME.contains("Capabilities\n\nNone") && plainREADME.contains("Swift Package Manager dependencies\n\nNone"), "README generation prints None when no capabilities or packages are configured")
+
+        // Request payload construction and endpoints.
+        let privatePayload = GitHubRepoRequest(name: "my-app", description: "Private app", isPrivate: true, owner: nil).payload()
+        let publicPayload = GitHubRepoRequest(name: "my-app", description: "", isPrivate: false, owner: nil).payload()
+        check((privatePayload["private"] as? Bool) == true && (publicPayload["private"] as? Bool) == false, "repo creation payload sets public/private visibility correctly")
+        check((privatePayload["name"] as? String) == "my-app" && (privatePayload["description"] as? String) == "Private app" && (privatePayload["auto_init"] as? Bool) == false, "repo creation payload includes name, description and auto_init=false")
+        check(GitHubPublisher.repositoryCreationURL(owner: nil, login: "alice").absoluteString == "https://api.github.com/user/repos", "personal repository creation POSTs to /user/repos")
+        check(GitHubPublisher.repositoryCreationURL(owner: "alice", login: "alice").absoluteString == "https://api.github.com/user/repos", "owner equal to the authenticated login uses /user/repos")
+        check(GitHubPublisher.repositoryCreationURL(owner: "acme-org", login: "alice").absoluteString == "https://api.github.com/orgs/acme-org/repos", "organization repository creation POSTs to /orgs/{org}/repos")
+
+        // Error mapping.
+        let unauthorized = GitHubPublisher.mapAPIError(status: 401, data: Data(#"{"message":"Bad credentials"}"#.utf8))
+        check(unauthorized == .invalidToken && unauthorized.errorDescription?.contains("HTTP 401") == true, "HTTP 401 maps to an actionable invalid-token error")
+        let forbidden = GitHubPublisher.mapAPIError(status: 403, data: Data(#"{"message":"Resource not accessible by personal access token"}"#.utf8))
+        check(forbidden == .missingScope("this request") && forbidden.errorDescription?.contains("repo scope") == true && forbidden.errorDescription?.contains("public_repo") == true && forbidden.errorDescription?.contains("github.com/settings/tokens") == true, "HTTP 403 maps to an actionable repo/public_repo scope error")
+        let notFoundCreate = GitHubPublisher.mapAPIError(status: 404, data: Data(#"{"message":"Not Found"}"#.utf8), operation: "creating a repository")
+        check(notFoundCreate == .missingScope("creating a repository"), "HTTP 404 on repository creation maps to the actionable scope error")
+        let existsData = Data(#"{"message":"Repository creation failed.","errors":[{"resource":"Repository","code":"custom","field":"name","message":"name already exists on this account"}]}"#.utf8)
+        let exists = GitHubPublisher.mapAPIError(status: 422, data: existsData)
+        if case .repositoryExists = exists {
+            check(exists.errorDescription?.contains("already exists") == true, "HTTP 422 name-already-exists maps to repositoryExists")
+        } else {
+            check(false, "HTTP 422 name-already-exists should map to repositoryExists")
+        }
+        let invalid422 = GitHubPublisher.mapAPIError(status: 422, data: Data(#"{"message":"Validation Failed"}"#.utf8))
+        if case .validation(let reason) = invalid422 { check(reason.contains("Validation Failed"), "other HTTP 422 errors map to validation") } else { check(false, "other HTTP 422 errors should map to validation") }
+        check(GitHubPublisher.redact("Authorization: Bearer synthetic-ghp-push-token-9876 failed with synthetic-ghp-push-token-9876", token: "synthetic-ghp-push-token-9876").contains("***") && !GitHubPublisher.redact("token synthetic-ghp-push-token-9876", token: "synthetic-ghp-push-token-9876").contains("9876"), "GitHub log redaction removes raw tokens")
+
+        // Token storage reuses SQLite tokens table under mcp.github.
+        let pushToken = "synthetic-ghp-push-token-9876"
+        check(GitHubPublisher.saveToken(pushToken) && GitHubPublisher.storedToken() == pushToken, "GitHubPublisher reuses/saves the mcp.github token in SQLite")
+        check(GitHubPublisher.maskedStoredToken() == "••••9876", "GitHubPublisher masks the stored token to the last 4 characters")
+        check(SettingsDatabase.token(account: "mcp.github") == pushToken && (SettingsDatabase.string(forKey: "github.linkedRepos.v1") ?? "").contains(pushToken) == false, "GitHub token lives in the tokens table, never the linked repo settings")
+        check(GitHubPublisher.isCleanRemoteURL("https://github.com/alice/demo.git", owner: "alice", repo: "demo") && !GitHubPublisher.isCleanRemoteURL("https://\(pushToken)@github.com/alice/demo.git", owner: "alice", repo: "demo"), "clean remote URL check rejects credentialed GitHub URLs")
+
+        // Local git preparation: .gitignore/README, initial and update commits, clean origin URL.
+        let repoRoot = fm.temporaryDirectory.appendingPathComponent("iosba-github-publish-\(UUID().uuidString)", isDirectory: true)
+        try? fm.createDirectory(at: repoRoot, withIntermediateDirectories: true)
+        defer { try? fm.removeItem(at: repoRoot) }
+        try? "name: Demo\noptions:\n  deploymentTarget:\n    iOS: \"18.0\"\ntargets:\n  Demo:\n    type: application\n    platform: iOS\n    settings:\n      base:\n        PRODUCT_BUNDLE_IDENTIFIER: com.example.Demo\n".write(to: repoRoot.appendingPathComponent("project.yml"), atomically: true, encoding: .utf8)
+        try? "import SwiftUI\n".write(to: repoRoot.appendingPathComponent("Demo.swift"), atomically: true, encoding: .utf8)
+        let projectInfo = GitHubPublisher.projectInfo(in: repoRoot)
+        check(projectInfo.appName == "Demo" && projectInfo.bundleID == "com.example.Demo" && projectInfo.minimum == "18.0", "project info is read from project.yml for README/description")
+        let wroteIgnore = (try? GitHubPublisher.ensureGitignore(in: repoRoot)) ?? false
+        let wroteReadme = (try? GitHubPublisher.ensureReadme(in: repoRoot, info: projectInfo)) ?? false
+        check(wroteIgnore, "ensureGitignore writes .gitignore when missing")
+        check(wroteReadme, "ensureReadme writes README.md when missing")
+        let existingReadme = "# Custom README\n"
+        try? existingReadme.write(to: repoRoot.appendingPathComponent("README.md"), atomically: true, encoding: .utf8)
+        let rewroteReadme = try? GitHubPublisher.ensureReadme(in: repoRoot, info: projectInfo)
+        check(rewroteReadme == false, "ensureReadme never overwrites an existing README.md")
+        if let prep = try? GitHubPublisher.prepareLocalRepository(folder: repoRoot, owner: "alice", repo: "demo", commitMessage: "Initial commit from iOS Build Assistant") {
+            check(prep.committed && prep.commitMessage == "Initial commit from iOS Build Assistant" && prep.branch == "main", "initial git preparation commits on main with the initial commit message")
+            check(prep.remoteURL == "https://github.com/alice/demo.git", "git origin uses the clean HTTPS GitHub URL")
+        } else {
+            check(false, "initial git preparation should succeed")
+        }
+        let configText = (try? String(contentsOf: repoRoot.appendingPathComponent(".git/config"), encoding: .utf8)) ?? ""
+        check(configText.contains("url = https://github.com/alice/demo.git"), ".git/config stores the clean origin URL")
+        check(!configText.contains(pushToken) && !configText.contains("x-access-token") && !configText.contains("Authorization"), ".git/config never contains the PAT, askpass token or auth headers")
+        let headMessage = (try? GitHubPublisher.runGitSync(["log", "-1", "--pretty=%s"], in: repoRoot))?.output.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        check(headMessage == "Initial commit from iOS Build Assistant", "initial commit uses Initial commit from iOS Build Assistant")
+        try? "import SwiftUI\n// updated\n".write(to: repoRoot.appendingPathComponent("Demo.swift"), atomically: true, encoding: .utf8)
+        if let updatePrep = try? GitHubPublisher.prepareLocalRepository(folder: repoRoot, owner: "alice", repo: "demo", commitMessage: "") {
+            check(updatePrep.committed && updatePrep.commitMessage == "Update from iOS Build Assistant", "subsequent change without a custom message uses Update from iOS Build Assistant")
+        } else {
+            check(false, "update git preparation should succeed")
+        }
+        if let noChangePrep = try? GitHubPublisher.prepareLocalRepository(folder: repoRoot, owner: "alice", repo: "demo", commitMessage: "") {
+            check(noChangePrep.committed == false, "repeated push preparation with no changes does not create an empty commit")
+        } else {
+            check(false, "no-change git preparation should succeed")
+        }
+        let originAfter = (try? GitHubPublisher.runGitSync(["config", "--local", "--get", "remote.origin.url"], in: repoRoot))?.output.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        check(originAfter == "https://github.com/alice/demo.git" && !originAfter.contains(pushToken) && !originAfter.contains("@"), "local remote.origin.url contains no PAT or credentials after preparation")
+
+        // Linked repository persisted in .iosproject draft and settings SQLite.
+        try? GitHubPublisher.recordLinkedRepository(folder: repoRoot, owner: "alice", repo: "demo")
+        let linked = GitHubPublisher.linkedRepository(forFolder: repoRoot)
+        check(linked?.fullName == "alice/demo", "linked owner/repo is persisted and read back for subsequent pushes")
+        let draftURL = repoRoot.appendingPathComponent(ProjectDraft.fileName(for: "Demo"))
+        if let data = try? Data(contentsOf: draftURL), let draft = try? ProjectDraft.decode(data) {
+            check(draft.githubRepository == "alice/demo", "linked repository is stored in the .iosproject draft metadata")
+            let json = String(data: data, encoding: .utf8) ?? ""
+            check(!json.contains(pushToken) && !json.contains("Authorization") && !json.contains("x-access-token"), ".iosproject draft never stores the PAT or git credentials")
+        } else {
+            check(false, "recordLinkedRepository creates/updates the .iosproject draft")
+        }
+
+        // GitHub API requests: Authorization header, identity/orgs endpoints, create payload.
+        let capture = GitHubMockCapture()
+        MockURLProtocol.handler = { request in
+            let bodyData = mockRequestBody(request)
+            let body = (try? JSONSerialization.jsonObject(with: bodyData)) as? [String: Any]
+            capture.requests.append((request.httpMethod ?? "", request.url?.absoluteString ?? "", request.value(forHTTPHeaderField: "Authorization"), body))
+            let url = request.url?.absoluteString ?? ""
+            var object: [String: Any] = [:]
+            if url.hasSuffix("/user") { object = ["login": "alice", "name": "Alice"] }
+            else if url.contains("/user/orgs") { object = [:] }
+            else if url.hasSuffix("/user/repos") { object = ["name": "my-app", "html_url": "https://github.com/alice/my-app", "clone_url": "https://github.com/alice/my-app.git", "private": true, "owner": ["login": "alice"]] }
+            let status = url.contains("/user/orgs") ? 200 : (url.hasSuffix("/user/repos") ? 201 : 200)
+            let data: Data
+            if url.contains("/user/orgs") { data = try! JSONSerialization.data(withJSONObject: [["login": "acme-org"]]) }
+            else { data = try! JSONSerialization.data(withJSONObject: object) }
+            return (HTTPURLResponse(url: request.url!, statusCode: status, httpVersion: nil, headerFields: ["Content-Type": "application/json"])!, data)
+        }
+        let mockPublisher = GitHubPublisher(session: mockSession())
+        do {
+            let fetchedIdentity = try await mockPublisher.fetchIdentity(token: pushToken)
+            let createdRepo = try await mockPublisher.createRepository(request: GitHubRepoRequest(name: "My App!", description: "Nice app", isPrivate: true, owner: nil), token: pushToken, login: "alice")
+            MockURLProtocol.handler = nil
+            check(fetchedIdentity.login == "alice" && fetchedIdentity.organizations == ["acme-org"] && fetchedIdentity.accounts.map(\.login) == ["alice", "acme-org"], "GitHub identity fetch returns the login and owned organizations for the owner picker")
+            check(capture.requests.allSatisfy { $0.auth == "Bearer \(pushToken)" }, "all GitHub API requests send Authorization: Bearer <PAT>")
+            check(capture.requests.first?.url == "https://api.github.com/user" && capture.requests.contains { $0.url.contains("https://api.github.com/user/orgs") }, "identity/org requests use api.github.com/user and /user/orgs")
+            let createRequest = capture.requests.first { $0.url == "https://api.github.com/user/repos" }
+            check(createRequest?.method == "POST" && (createRequest?.body?["name"] as? String) == "my-app" && (createRequest?.body?["description"] as? String) == "Nice app" && (createRequest?.body?["private"] as? Bool) == true && (createRequest?.body?["auto_init"] as? Bool) == false, "createRepository POSTs the sanitized private payload to /user/repos")
+            check(createdRepo.owner == "alice" && createdRepo.name == "my-app" && createdRepo.htmlURL == "https://github.com/alice/my-app" && createdRepo.created && createdRepo.isPrivate, "repository creation response is decoded with owner, name, URL and visibility")
+        } catch {
+            MockURLProtocol.handler = nil
+            check(false, "GitHub API mock test failed: \(error.localizedDescription)")
+        }
+        GitHubPublisher.clearToken()
     }
 
     // MARK: cleanup

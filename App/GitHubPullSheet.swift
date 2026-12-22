@@ -1,0 +1,311 @@
+import SwiftUI
+import AppKit
+
+@MainActor
+struct GitHubPullSheet: View {
+    @Environment(\.colorScheme) private var appearance
+    @Environment(\.dismiss) private var dismiss
+    var onOpen: (URL) -> Void = { _ in }
+
+    @State private var hasStoredToken: Bool
+    @State private var maskedToken: String?
+    @State private var useToken: Bool
+    @State private var tokenInput = ""
+    @State private var owner = ""
+    @State private var repo = ""
+    @State private var branch = ""
+    @State private var parentPath = "~/Developer"
+    @State private var busy = false
+    @State private var progress: [String] = []
+    @State private var errorMessage: String?
+    @State private var pulledFolder: URL?
+    @State private var pullTask: Task<Void, Never>?
+
+    init(onOpen: @escaping (URL) -> Void = { _ in }) {
+        self.onOpen = onOpen
+        let stored = GitHubPublisher.storedToken() != nil
+        _hasStoredToken = State(initialValue: stored)
+        _maskedToken = State(initialValue: GitHubPublisher.maskedStoredToken())
+        _useToken = State(initialValue: stored)
+    }
+
+    private var canvas: Color {
+        appearance == .dark ? Color(red: 17/255.0, green: 23/255.0, blue: 31/255.0) : Color(red: 235/255.0, green: 240.0/255.0, blue: 247.0/255.0)
+    }
+
+    private var resolvedFolder: URL {
+        let parent = URL(fileURLWithPath: (parentPath as NSString).expandingTildeInPath, isDirectory: true)
+        return parent.appendingPathComponent(repo.trimmingCharacters(in: .whitespacesAndNewlines), isDirectory: true)
+    }
+
+    private var canPull: Bool {
+        !busy && GitHubPublisher.isSafePathComponent(owner.trimmingCharacters(in: .whitespacesAndNewlines)) && GitHubPublisher.isSafePathComponent(repo.trimmingCharacters(in: .whitespacesAndNewlines))
+    }
+
+    var body: some View {
+        VStack(spacing: 0) {
+            HStack(spacing: 12) {
+                Image(systemName: "arrow.down.to.line.circle.fill")
+                    .font(.system(size: 28))
+                    .foregroundStyle(Color.accentColor)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("Pull from GitHub").appFont(.title3, weight: .bold)
+                    Text("Clone a public repository or pull updates for a public/private repository you can access")
+                        .appFont(.caption)
+                        .foregroundStyle(.secondary)
+                        .lineLimit(2)
+                }
+                Spacer()
+                Button("Close") { closeSheet() }
+                    .controlSize(.small)
+                    .disabled(busy)
+            }
+            .padding(.horizontal, 18)
+            .padding(.vertical, 14)
+            Divider()
+            ScrollView {
+                VStack(alignment: .leading, spacing: 14) {
+                    tokenCard
+                    formCard
+                    if !progress.isEmpty { progressCard }
+                    if let errorMessage {
+                        Label(errorMessage, systemImage: "exclamationmark.triangle.fill")
+                            .appFont(.caption, weight: .semibold)
+                            .foregroundStyle(.orange)
+                            .fixedSize(horizontal: false, vertical: true)
+                            .textSelection(.enabled)
+                    }
+                    if let pulledFolder { successCard(folder: pulledFolder) }
+                }
+                .padding(18)
+            }
+            Divider()
+            HStack(spacing: 10) {
+                if busy { ProgressView().controlSize(.small) }
+                Text(statusLine).appFont(.caption).foregroundStyle(.secondary).lineLimit(1).truncationMode(.middle)
+                Spacer()
+                Button(busy ? "Cancel Pull" : "Cancel") { cancelOrClose() }
+                    .keyboardShortcut(.cancelAction)
+                Button("Clone / Pull") { startPull() }
+                    .buttonStyle(.borderedProminent)
+                    .disabled(!canPull)
+                    .help("Clone into the parent folder/<repo>, or pull --ff-only when that folder is already a Git checkout. Remote URLs never contain the PAT.")
+            }
+            .padding(.horizontal, 18)
+            .padding(.vertical, 12)
+        }
+        .frame(width: 760, height: 690)
+        .background(canvas)
+        .onDisappear { pullTask?.cancel() }
+    }
+
+    private var tokenCard: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Label("Authentication", systemImage: "key.fill").appFont(.headline)
+            Toggle("Use saved GitHub Personal Access Token for private repositories", isOn: $useToken)
+                .toggleStyle(.checkbox)
+                .controlSize(.small)
+                .disabled(busy)
+            Text(hasStoredToken ? "Token stored in settings.sqlite3 under mcp.github\(maskedToken.map { " · \($0)" } ?? ""). Public repositories can be pulled without a token; private repositories need a classic PAT with repo scope." : "No saved token. Public repositories can be cloned without a token; for a private repository create a classic PAT with repo scope and save it below (stored only in the SQLite tokens table under mcp.github).")
+                .appFont(.caption2)
+                .foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+            HStack(spacing: 8) {
+                SecureField(hasStoredToken ? "Replace GitHub Personal Access Token (optional)" : "GitHub Personal Access Token (private repos)", text: $tokenInput)
+                    .textFieldStyle(.roundedBorder)
+                    .controlSize(.small)
+                    .accessibilityLabel("GitHub Personal Access Token")
+                Button("Save Token") { saveToken() }
+                    .controlSize(.small)
+                    .disabled(tokenInput.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || busy)
+                Button("Open github.com") { openURL("https://github.com") }
+                    .controlSize(.small)
+                Button("Create a PAT…") { openURL("https://github.com/settings/tokens") }
+                    .controlSize(.small)
+            }
+        }
+        .padding(14)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(.primary.opacity(0.035), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).strokeBorder(.primary.opacity(0.09)))
+    }
+
+    private var formCard: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Label("Repository", systemImage: "shippingbox").appFont(.headline)
+            HStack(spacing: 10) {
+                VStack(alignment: .leading, spacing: 4) {
+                    Text("Owner / organization").appFont(.caption2).foregroundStyle(.secondary)
+                    TextField("owner", text: $owner)
+                        .textFieldStyle(.roundedBorder)
+                        .controlSize(.small)
+                        .accessibilityLabel("Repository owner")
+                }
+                VStack(alignment: .leading, spacing: 4) {
+                    Text("Repository").appFont(.caption2).foregroundStyle(.secondary)
+                    TextField("repo", text: $repo)
+                        .textFieldStyle(.roundedBorder)
+                        .controlSize(.small)
+                        .accessibilityLabel("Repository name")
+                }
+                VStack(alignment: .leading, spacing: 4) {
+                    Text("Branch (optional)").appFont(.caption2).foregroundStyle(.secondary)
+                    TextField("main", text: $branch)
+                        .textFieldStyle(.roundedBorder)
+                        .controlSize(.small)
+                        .accessibilityLabel("Branch")
+                }
+                .frame(width: 140)
+            }
+            VStack(alignment: .leading, spacing: 4) {
+                Text("Parent folder — cloned to <parent>/<repo>; if that folder is already a Git checkout it is pulled instead").appFont(.caption2).foregroundStyle(.secondary)
+                HStack(spacing: 8) {
+                    TextField("~/Developer", text: $parentPath)
+                        .textFieldStyle(.roundedBorder)
+                        .controlSize(.small)
+                        .accessibilityLabel("Parent folder")
+                    Button("Choose…") { chooseParentFolder() }
+                        .controlSize(.small)
+                }
+                if !repo.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                    Text("Destination: \(resolvedFolder.path)").appFont(.caption2).foregroundStyle(.secondary).lineLimit(1).truncationMode(.middle)
+                }
+            }
+        }
+        .padding(14)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(.primary.opacity(0.035), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).strokeBorder(.primary.opacity(0.09)))
+    }
+
+    private var progressCard: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Label("Progress", systemImage: "terminal").appFont(.caption, weight: .semibold).foregroundStyle(.secondary)
+            ScrollView {
+                VStack(alignment: .leading, spacing: 3) {
+                    ForEach(Array(progress.enumerated()), id: \.offset) { _, line in
+                        Text(line).font(.system(size: 11, design: .monospaced)).frame(maxWidth: .infinity, alignment: .leading).textSelection(.enabled)
+                    }
+                }
+            }
+            .frame(maxHeight: 140)
+        }
+        .padding(12)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(.primary.opacity(0.05), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).strokeBorder(.primary.opacity(0.09)))
+    }
+
+    private func successCard(folder: URL) -> some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Label("Repository ready", systemImage: "checkmark.seal.fill").appFont(.callout, weight: .semibold).foregroundStyle(.green)
+            Text(folder.path).font(.system(size: 11, design: .monospaced)).foregroundStyle(.secondary).textSelection(.enabled)
+            HStack(spacing: 8) {
+                Button {
+                    let url = GitHubPublisher.openableProjectURL(in: folder) ?? folder
+                    dismiss()
+                    onOpen(url)
+                } label: {
+                    Label("Open Project", systemImage: "hammer")
+                }
+                .buttonStyle(.borderedProminent)
+                .controlSize(.small)
+                Button("Done") { closeSheet() }.controlSize(.small)
+            }
+        }
+        .padding(12)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(Color.green.opacity(0.08), in: RoundedRectangle(cornerRadius: 11, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: 11, style: .continuous).strokeBorder(Color.green.opacity(0.25)))
+    }
+
+    private var statusLine: String {
+        if busy { return "Cloning / pulling \(owner)/\(repo)…" }
+        if pulledFolder != nil { return "Repository is ready." }
+        return "Enter owner and repository, then Clone / Pull."
+    }
+
+    private func saveToken() {
+        let token = tokenInput.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !token.isEmpty else { return }
+        guard GitHubPublisher.saveToken(token) else {
+            errorMessage = "Could not store the GitHub token in settings.sqlite3."
+            return
+        }
+        hasStoredToken = true
+        maskedToken = GitHubPublisher.maskedStoredToken()
+        useToken = true
+        tokenInput = ""
+        errorMessage = nil
+        progress = ["GitHub token saved in settings.sqlite3 (mcp.github)."]
+    }
+
+    private func startPull() {
+        if !tokenInput.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { saveToken() }
+        let ownerValue = owner.trimmingCharacters(in: .whitespacesAndNewlines)
+        let repoValue = repo.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard GitHubPublisher.isSafePathComponent(ownerValue), GitHubPublisher.isSafePathComponent(repoValue) else {
+            errorMessage = "Enter a valid GitHub owner and repository name (letters, numbers, dots, underscores or hyphens)."
+            return
+        }
+        let token: String? = useToken ? GitHubPublisher.storedToken() : nil
+        if useToken && token == nil {
+            errorMessage = "No saved GitHub token. Save one above for a private repository, or turn off Use saved GitHub token for a public repository."
+            return
+        }
+        let folder = resolvedFolder
+        busy = true
+        errorMessage = nil
+        pulledFolder = nil
+        progress = []
+        let branchValue = branch.trimmingCharacters(in: .whitespacesAndNewlines)
+        pullTask = Task {
+            do {
+                let publisher = GitHubPublisher()
+                let result = try await publisher.pullRepository(folder: folder, owner: ownerValue, repo: repoValue, branch: branchValue, token: token) { line in
+                    Task { @MainActor in progress.append(line) }
+                }
+                pulledFolder = result.folder
+                progress.append(result.cloned ? "Clone complete: \(result.folder.lastPathComponent) (branch \(result.branch))." : "Pull complete: \(result.folder.lastPathComponent) is up to date (branch \(result.branch)).")
+            } catch is CancellationError {
+                progress.append("Pull cancelled.")
+            } catch {
+                let safe = GitHubPublisher.redact(error.localizedDescription, token: token)
+                errorMessage = safe
+                progress.append("Stopped: \(safe)")
+            }
+            busy = false
+            pullTask = nil
+        }
+    }
+
+    private func chooseParentFolder() {
+        let panel = NSOpenPanel()
+        panel.title = "Choose Parent Folder"
+        panel.canChooseDirectories = true
+        panel.canChooseFiles = false
+        panel.allowsMultipleSelection = false
+        panel.directoryURL = URL(fileURLWithPath: (parentPath as NSString).expandingTildeInPath, isDirectory: true)
+        if panel.runModal() == .OK, let url = panel.url {
+            parentPath = url.path
+        }
+    }
+
+    private func cancelOrClose() {
+        if busy {
+            pullTask?.cancel()
+            progress.append("Cancelling…")
+        } else {
+            closeSheet()
+        }
+    }
+
+    private func closeSheet() {
+        pullTask?.cancel()
+        dismiss()
+    }
+
+    private func openURL(_ string: String) {
+        if let url = URL(string: string) { NSWorkspace.shared.open(url) }
+    }
+}

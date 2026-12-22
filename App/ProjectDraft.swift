@@ -156,6 +156,9 @@ struct ProjectDraft: Codable, Equatable {
     /// Swift Package Manager dependencies selected in New Project or requested
     /// by the AI agent. Written into project.yml when the project is created.
     var packages: [SwiftPackageDependency]?
+    /// Linked GitHub repository (`owner/repo`) recorded after Push to GitHub so
+    /// subsequent pushes default to updating the same repository. Never holds a token.
+    var githubRepository: String?
 
     init(
         name: String,
@@ -192,7 +195,8 @@ struct ProjectDraft: Codable, Equatable {
         referenceImageMediaType: String? = nil,
         referenceImageName: String? = nil,
         adaptations: [AdaptationSnapshot]? = nil,
-        packages: [SwiftPackageDependency]? = nil
+        packages: [SwiftPackageDependency]? = nil,
+        githubRepository: String? = nil
     ) {
         self.schemaVersion = Self.currentSchemaVersion
         self.name = name
@@ -230,6 +234,7 @@ struct ProjectDraft: Codable, Equatable {
         self.referenceImageName = referenceImageName
         self.adaptations = adaptations
         self.packages = packages
+        self.githubRepository = githubRepository
     }
 
     private enum CodingKeys: String, CodingKey {
@@ -269,6 +274,7 @@ struct ProjectDraft: Codable, Equatable {
         case referenceImageName
         case adaptations
         case packages
+        case githubRepository
     }
 
     func encode(to encoder: Encoder) throws {
@@ -309,6 +315,7 @@ struct ProjectDraft: Codable, Equatable {
         try container.encodeIfPresent(referenceImageName, forKey: .referenceImageName)
         try container.encodeIfPresent(adaptations, forKey: .adaptations)
         try container.encodeIfPresent(packages, forKey: .packages)
+        try container.encodeIfPresent(githubRepository, forKey: .githubRepository)
     }
 
     func encoded() throws -> Data {
@@ -502,5 +509,6 @@ extension ProjectDraft {
         referenceImageName = try container.decodeIfPresent(String.self, forKey: .referenceImageName)
         adaptations = try container.decodeIfPresent([AdaptationSnapshot].self, forKey: .adaptations)
         packages = try container.decodeIfPresent([SwiftPackageDependency].self, forKey: .packages)
+        githubRepository = try container.decodeIfPresent(String.self, forKey: .githubRepository)
     }
 }

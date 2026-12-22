@@ -101,6 +101,8 @@ extension Notification.Name {
     @State private var developerIdentityHasLogo = false
     @State private var createStep: CreateStep = .app
     @State private var adaptStep: AdaptStep = .project
+    @State private var githubRepository: String?
+    @State private var publishTarget: GitHubPublishTarget?
 
     private enum CreateStep: Int, CaseIterable { case app, ai, target, review }
     private enum AdaptStep: Int, CaseIterable { case project, change, icon, apply }
@@ -421,6 +423,12 @@ extension Notification.Name {
             }
             .sheet(isPresented: $showingSavedIcons) {
                 savedIconsSheet
+            }
+            .sheet(item: $publishTarget) { target in
+                GitHubPublishSheet(target: target) { repo in
+                    githubRepository = repo.fullName
+                    appendAgentOutput("Pushed to GitHub: \(repo.fullName) — \(repo.htmlURL)")
+                }
             }
     }
 
@@ -2132,10 +2140,19 @@ extension Notification.Name {
                                 .foregroundStyle(.secondary)
                                 .fixedSize(horizontal: false, vertical: true)
                         }
-                        Button("Open in Build & Install") { openAdaptedInBuilder(adapted) }
+                        HStack(spacing: 8) {
+                            Button("Open in Build & Install") { openAdaptedInBuilder(adapted) }
+                                .controlSize(.small)
+                                .fixedSize(horizontal: true, vertical: false)
+                                .disabled(adapted.xcodeProject == nil)
+                                .help("Close this page and load the adapted project in Build & Install so you can build it")
+                            Button { openPublishSheet(for: adapted) } label: {
+                                Label("Push to GitHub…", systemImage: "arrow.up.to.line.circle")
+                            }
                             .controlSize(.small)
-                            .disabled(adapted.xcodeProject == nil)
-                            .help("Close this page and load the adapted project in Build & Install so you can build it")
+                            .fixedSize(horizontal: true, vertical: false)
+                            .help("Publish this adapted project folder to a new or existing GitHub repository")
+                        }
                     }
                     .padding(12)
                     .frame(maxWidth: .infinity, alignment: .leading)
@@ -3512,7 +3529,8 @@ extension Notification.Name {
             referenceImageMediaType: referenceImage?.mediaType,
             referenceImageName: referenceImage?.originalName,
             adaptations: adaptations.isEmpty ? nil : adaptations,
-            packages: selectedPackages.isEmpty ? nil : selectedPackages
+            packages: selectedPackages.isEmpty ? nil : selectedPackages,
+            githubRepository: githubRepository
         )
     }
 
@@ -3575,6 +3593,7 @@ extension Notification.Name {
         }
         selectedPackages = SwiftPackageDependency.merged(draft.packages ?? [])
         SwiftPackageSelectionStore.save(selectedPackages)
+        githubRepository = draft.githubRepository
         let loadedCapabilities = normalizedCapabilities(Set((draft.capabilities ?? []).compactMap { AppleCapability(rawValue: $0) }))
         if let flag = draft.extraSigning {
             extraSigningEnabled = flag
@@ -3806,6 +3825,7 @@ extension Notification.Name {
         draft.selectedPermissions = selectedPermissions.isEmpty ? nil : selectedPermissions.map(\.rawValue).sorted()
         draft.capabilities = selectedCapabilities.isEmpty ? nil : selectedCapabilities.map(\.rawValue).sorted()
         draft.packages = selectedPackages.isEmpty ? nil : selectedPackages
+        if let githubRepository { draft.githubRepository = githubRepository }
         draft.externalAgent = selectedExternalAgent.map { ProjectDraft.ExternalAgentSnapshot(agent: $0) }
         return draft
     }
@@ -3936,6 +3956,7 @@ extension Notification.Name {
                 if !selectedPackages.isEmpty {
                     appendAgentOutput("Existing SPM packages detected: \(selectedPackages.map(\.packageLabel).joined(separator: "; ")).")
                 }
+                githubRepository = GitHubPublisher.linkedRepository(forFolder: loaded.folder)?.fullName ?? baseDraft.githubRepository
                 if !declaredCapabilities.isEmpty {
                     appendAgentOutput("Existing capabilities detected: \(AppleCapability.expanded(selected: declaredCapabilities).map(\.displayName).joined(separator: ", ")). Tick additional capabilities below to add them when applying changes.")
                 }
@@ -4311,6 +4332,18 @@ extension Notification.Name {
                 appendAgentOutput("Revert failed: \(error.localizedDescription)")
             }
         }
+    }
+
+    private func openPublishSheet(for project: AdaptableProject) {
+        let folder = project.folder
+        let description = GitHubPublisher.suggestedDescription(in: folder)
+        githubRepository = GitHubPublisher.linkedRepository(forFolder: folder)?.fullName ?? githubRepository
+        publishTarget = GitHubPublishTarget(
+            folder: folder,
+            appName: project.name,
+            initialDescription: description.isEmpty ? nil : description,
+            linkedRepo: GitHubPublisher.linkedRepository(forFolder: folder)
+        )
     }
 
     private func openAdaptedInBuilder(_ project: AdaptableProject) {

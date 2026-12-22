@@ -1333,9 +1333,15 @@ struct ProjectCreator {
     private let gitignore = """
     .DS_Store
     build/
+    .build/
     DerivedData/
+    *.ipa
+    *.xcarchive
     xcuserdata/
     *.xcuserstate
+    .iosbuildassistant/
+    .iosbuildassistant-backups/
+    .swiftpm/
     """
 
     private let assetsContents = """
