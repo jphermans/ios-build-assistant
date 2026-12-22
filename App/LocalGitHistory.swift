@@ -81,3 +81,89 @@ enum LocalGitHistory {
         return "Edit with AI: \(truncated)"
     }
 }
+
+/// Summarises whether the local repository has work that has not reached
+/// GitHub yet. Used to mark the Push to GitHub button with a
+/// "New commit ready" badge.
+struct GitPushStatus: Equatable {
+    var hasRepository: Bool = false
+    var hasRemote: Bool = false
+    var hasHead: Bool = false
+    var changedFiles: Int = 0
+    var unpushedCommits: Int = 0
+
+    static let empty = GitPushStatus()
+
+    var needsPush: Bool {
+        guard hasRepository else { return false }
+        if changedFiles > 0 || unpushedCommits > 0 { return true }
+        return hasHead && !hasRemote
+    }
+
+    var badgeText: String? {
+        needsPush ? "New commit ready" : nil
+    }
+
+    var tooltip: String {
+        guard hasRepository else { return "Not a Git repository yet — Push can initialize one and publish." }
+        if !needsPush { return "Everything is pushed — no new local commits or changes." }
+        var parts: [String] = []
+        if unpushedCommits > 0 {
+            parts.append("\(unpushedCommits) local commit\(unpushedCommits == 1 ? "" : "s") not pushed")
+        }
+        if changedFiles > 0 {
+            parts.append("\(changedFiles) file\(changedFiles == 1 ? "" : "s") changed since the last commit")
+        }
+        if !hasRemote, hasHead {
+            parts.append("no GitHub remote configured yet")
+        } else if !hasRemote, !hasHead {
+            parts.append("repository has no commits yet")
+        }
+        return "New commit ready — " + parts.joined(separator: "; ") + ". Push to GitHub to publish the latest code."
+    }
+}
+
+extension LocalGitHistory {
+    static func currentBranch(in folder: URL) -> String? {
+        guard let result = try? git(["rev-parse", "--abbrev-ref", "HEAD"], in: folder), result.status == 0 else { return nil }
+        let name = result.output.trimmingCharacters(in: .whitespacesAndNewlines)
+        return name.isEmpty || name == "HEAD" ? nil : name
+    }
+
+    /// Reads working-tree changes, local commits ahead of the remote branch and
+    /// remote configuration without contacting GitHub or changing anything.
+    static func pushStatus(for folder: URL) -> GitPushStatus {
+        guard gitAvailable, hasGitRepository(folder) else { return .empty }
+        var status = GitPushStatus(hasRepository: true)
+        if let porcelain = try? git(["status", "--porcelain"], in: folder), porcelain.status == 0 {
+            status.changedFiles = porcelain.output.split(whereSeparator: \.isNewline)
+                .filter { !$0.trimmingCharacters(in: .whitespaces).isEmpty }.count
+        }
+        if let remote = try? git(["remote", "get-url", "origin"], in: folder), remote.status == 0 {
+            status.hasRemote = !remote.output.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        }
+        let head = try? git(["rev-parse", "--verify", "--quiet", "HEAD"], in: folder)
+        guard let head, head.status == 0 else { return status }
+        status.hasHead = true
+        let commitCount = Int((try? git(["rev-list", "--count", "HEAD"], in: folder))?.output.trimmingCharacters(in: .whitespacesAndNewlines) ?? "") ?? 0
+        guard status.hasRemote else {
+            status.unpushedCommits = max(0, commitCount)
+            return status
+        }
+        let branch = currentBranch(in: folder) ?? "main"
+        var remoteRef = "refs/remotes/origin/\(branch)"
+        if let upstream = try? git(["rev-parse", "--abbrev-ref", "--symbolic-full-name", "@{u}"], in: folder),
+           upstream.status == 0, !upstream.output.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            remoteRef = upstream.output.trimmingCharacters(in: .whitespacesAndNewlines)
+        }
+        if let exists = try? git(["rev-parse", "--verify", "--quiet", remoteRef], in: folder), exists.status == 0 {
+            if let ahead = try? git(["rev-list", "--count", "\(remoteRef)..HEAD"], in: folder), ahead.status == 0 {
+                status.unpushedCommits = max(0, Int(ahead.output.trimmingCharacters(in: .whitespacesAndNewlines)) ?? 0)
+            }
+        } else {
+            // A remote exists but this branch has never been pushed there.
+            status.unpushedCommits = max(1, commitCount)
+        }
+        return status
+    }
+}

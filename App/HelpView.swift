@@ -205,6 +205,7 @@ struct HelpView: View {
                 .padding(.bottom, 26)
                 .frame(maxWidth: .infinity, alignment: .leading)
             }
+            .defaultScrollAnchor(ProcessInfo.processInfo.environment["IOSBA_HELP_SCROLL_BOTTOM"] == "1" ? .bottom : .top)
             .onChange(of: selectedID) { _, _ in
                 proxy.scrollTo("help-top", anchor: .top)
             }

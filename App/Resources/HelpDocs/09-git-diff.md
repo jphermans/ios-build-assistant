@@ -32,6 +32,29 @@ After a successful Edit with AI or Fix with AI, press **View Diff** in the succe
 
 The diff is computed locally between the file on disk before writing and the replacement. It isn't stored in the project draft or sent anywhere. Handy for a quick review before pressing **Rebuild Now**, or before reverting a change you don't like.
 
+## Checking a specific file for diff
+
+For a change made with Edit with AI or Fix with AI:
+
+1. Apply the change, then press **View Diff** in the success banner (or in the Fix with AI applied banner).
+2. Pick the file you care about in the left-hand list. Each entry shows a NEW badge for a new file and its `+added` / `−removed` counts.
+3. Read the right-hand pane. Red lines are what was removed, green lines are what was added, and the two number columns show the old and new line numbers. Gray lines are three lines of matching context on either side of a change; a `⋯` row means unchanged lines were skipped between two changes.
+
+The diff compares the file as it was before the write with the AI's replacement, so it shows exactly what changed in that edit — not the history of older edits.
+
+For changes made by hand outside the app, open Terminal in the project folder and use Git directly:
+
+```
+git status --short
+git diff -- App/ContentView.swift
+git diff --stat
+git show --stat HEAD
+```
+
+`git diff -- path` shows working-tree changes against the last commit. `git show HEAD -- path` shows what the latest commit changed in that file. Because Edit with AI and Fix with AI create local commits automatically, `git show HEAD --stat` is a quick way to review what the app changed last.
+
+![Checking a file diff: choose a file on the left, read the colored rows and line numbers on the right.](help-code-diff)
+
 ## Working with backups
 
 Git history and the app's backups solve different problems. Backups let you press **Revert Last AI Edit** or **Revert AI Fix** to undo exactly one applied change, even if you have made other commits since. Git history gives you a durable timeline of the project as it changed over time, and is what Push to GitHub uses.

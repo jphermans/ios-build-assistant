@@ -67,6 +67,13 @@ That is macOS quarantine, not a corrupted app. After dragging **iOS Build Assist
 
 ---
 
+## 🆕 Version 0.61.0 — Push button “New commit ready” badge + diff help
+
+- **Push badge (`GitPushStatus`, `LocalGitHistory.pushStatus`):** when a loaded project is a local Git repository, the **Push to GitHub…** button in the Build & Install header, loaded project actions and completion banner shows an orange **New commit ready** badge whenever there is local work GitHub doesn't have: unpushed commits (including automatic Edit with AI / Fix with AI commits), uncommitted working-tree changes, or a local repo with no GitHub remote yet. Tooltip explains the exact state (`1 local commit not pushed`, `2 files changed since the last commit`); badge clears after a successful push. Status refreshes automatically every 4 seconds, when the app becomes active, after AI edits/fixes, Initialize Git and Push.
+- **Header fit fix:** with a loaded project the categorized two-row header keeps full button text and the badge (`fixedSize` button column; truncation resolved).
+- **Help documentation:** GitHub page explains how the badge works and when it appears (with new screenshot `help-push-badge.png`); Git/Diff page adds a step-by-step “Checking a specific file for diff” section (View Diff workflow + `git diff` / `git show` commands) with the Code Diff image. README/banner/about/help screenshots updated for 0.61.0 (100).
+- **Tests:** quota tests cover local repo status (no remote, dirty working tree, clean push with tracking branch, new unpushed commit after push) and badge/tooltip text.
+
 ## 🆕 Version 0.60.1 — Help screenshots refreshed against the current app + more images
 
 - **Every Help screenshot audited and refreshed** against the current app: Build & Install (current header with Pull from GitHub, Import Folder…), New Project, Capabilities & Services, Saved app icons sheet, MCP settings (now including built-in GitHub), Skills, AI Settings (current provider/model chooser — the outdated free-tier router and paid-tier screenshots were removed), Signing & export, GitHub Push and Pull sheets.
@@ -616,7 +623,7 @@ The demo app uses five SwiftUI files — `App/ContentView.swift`, `Models/Greeti
 ### 📖 Built-in Help & About
 
 <p align="center">
-  <img src="docs/screenshots/help.png" alt="Built-in Help page showing the Capabilities & Services topic with extra signing and real-device signing repair notes and Version 0.60.1 (99) footer" width="620">
+  <img src="docs/screenshots/help.png" alt="Built-in Help page showing the Capabilities & Services topic with extra signing and real-device signing repair notes and Version 0.61.0 (100) footer" width="620">
   <br>
   <sub>Help → iOS Build Assistant Help (⌘?) opens in the same window and covers new projects, the tool check, destinations, signing, export methods and troubleshooting.</sub>
 </p>
@@ -813,7 +820,7 @@ The built app is at `.build/Build/Products/Release/iOS Build Assistant.app`. You
 The script regenerates the project, builds an Apple Silicon (arm64) Release app (`ARCHS=arm64`, verified arm64-only with `lipo`), verifies the ad-hoc signature, stages the app with an Applications symlink and volume icon, and creates and verifies:
 
 ```text
-dist/iOS-Build-Assistant-0.60.1.dmg
+dist/iOS-Build-Assistant-0.61.0.dmg
 ```
 
 ### Build an Intel (x86_64) or universal version

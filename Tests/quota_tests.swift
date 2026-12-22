@@ -1691,6 +1691,44 @@ func runTests() async {
         check(!gitConfig.contains("remote") && !gitConfig.contains("http"), "local automatic Git history never adds a remote or credentials to .git/config")
     }
 
+    // Push readiness badge (LocalGitHistory.pushStatus).
+    do {
+        let root = fm.temporaryDirectory.appendingPathComponent("iosba-push-status-\(UUID().uuidString)", isDirectory: true)
+        try? fm.createDirectory(at: root, withIntermediateDirectories: true)
+        defer { try? fm.removeItem(at: root) }
+        try? "let a = 1\n".write(to: root.appendingPathComponent("App.swift"), atomically: true, encoding: .utf8)
+        _ = LocalGitHistory.initializeAndCommit(folder: root, message: "Create with AI")
+        var status = LocalGitHistory.pushStatus(for: root)
+        check(status.hasRepository && status.hasHead && !status.hasRemote && status.needsPush, "local repo without a remote is marked as ready to push")
+        check(status.badgeText == "New commit ready", "push badge text is New commit ready")
+        check(status.tooltip.contains("not pushed") && status.tooltip.contains("no GitHub remote"), "push tooltip explains unpushed commits and missing remote")
+        check(status.unpushedCommits == 1 && status.changedFiles == 0, "fresh local commit counts as one unpushed commit")
+
+        // Add a local bare remote and push so the branch has an upstream.
+        let bare = fm.temporaryDirectory.appendingPathComponent("iosba-push-bare-\(UUID().uuidString).git", isDirectory: true)
+        _ = try? LocalGitHistory.git(["init", "--bare", bare.path], in: root)
+        defer { try? fm.removeItem(at: bare) }
+        _ = try? LocalGitHistory.git(["remote", "add", "origin", bare.path], in: root)
+        let pushed = try? LocalGitHistory.git(["push", "-u", "origin", "main"], in: root)
+        check(pushed?.status == 0, "test repo pushes to local bare remote")
+        status = LocalGitHistory.pushStatus(for: root)
+        check(status.hasRemote && !status.needsPush && status.badgeText == nil && status.unpushedCommits == 0, "clean repo matching its remote has no push badge")
+
+        try? "let a = 2\n".write(to: root.appendingPathComponent("App.swift"), atomically: true, encoding: .utf8)
+        status = LocalGitHistory.pushStatus(for: root)
+        check(status.needsPush && status.changedFiles == 1 && status.badgeText == "New commit ready", "uncommitted file edit marks push as ready")
+        _ = LocalGitHistory.initializeAndCommit(folder: root, message: "Edit with AI: change value")
+        status = LocalGitHistory.pushStatus(for: root)
+        check(status.needsPush && status.unpushedCommits == 1 && status.changedFiles == 0, "new local commit after a push shows one unpushed commit")
+        check(status.tooltip.contains("1 local commit not pushed"), "tooltip reports the unpushed commit count")
+
+        let nonRepo = fm.temporaryDirectory.appendingPathComponent("iosba-nonrepo-\(UUID().uuidString)", isDirectory: true)
+        try? fm.createDirectory(at: nonRepo, withIntermediateDirectories: true)
+        defer { try? fm.removeItem(at: nonRepo) }
+        let empty = LocalGitHistory.pushStatus(for: nonRepo)
+        check(!empty.hasRepository && !empty.needsPush && empty.badgeText == nil, "folder without Git is not marked ready to push")
+    }
+
     // Markdown Help loader (front matter, headings, lists, callouts, code, images).
     do {
         let sample = """

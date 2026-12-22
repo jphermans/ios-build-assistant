@@ -75,6 +75,7 @@ import AppKit
     @State private var demoDiffPayload: DemoDiffPayload?
     @State private var localGitAvailable = false
     @State private var initializingGit = false
+    @State private var gitPushStatus: GitPushStatus = .empty
 
     private enum WizardStep: Int, CaseIterable, Hashable {
         case project = 0, settings, signing, review
@@ -150,8 +151,9 @@ import AppKit
             Button { AppWindows.showAdaptProject(url: project) } label: { Label("Edit with AI…", systemImage: "pencil.and.sparkles") }
                 .help("Refine or extend this project with natural-language prompts — incremental Swift edits, no Xcode and no starting over")
                 .disabled(busy || materializingProjectFile)
-            Button { openPublishSheet(for: project) } label: { Label("Push to GitHub…", systemImage: "arrow.up.to.line.circle") }
-                .help("Publish this project folder to a new or existing GitHub repository using your stored GitHub Personal Access Token (never stored in git remotes or logs)")
+            Button { openPublishSheet(for: project) } label: { pushButtonLabel() }
+                .fixedSize(horizontal: true, vertical: false)
+                .help(pushButtonHelp)
                 .disabled(busy || materializingProjectFile)
         }
     }
@@ -185,6 +187,7 @@ import AppKit
                         HStack(spacing: 8) { projectHeaderButtons }
                         HStack(spacing: 8) { utilityHeaderButtons }
                     }
+                    .fixedSize(horizontal: true, vertical: false)
                 } else {
                     HStack(spacing: 8) {
                         projectHeaderButtons
@@ -313,6 +316,12 @@ import AppKit
             .onChange(of: project) { _, _ in
                 refreshBackupState()
                 refreshLocalGitState()
+            }
+            .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
+                if project != nil { refreshLocalGitState() }
+            }
+            .onReceive(Timer.publish(every: 4, on: .main, in: .common).autoconnect()) { _ in
+                if project != nil && !busy { refreshLocalGitState() }
             }
             .alert("Start the build?", isPresented: $confirm) {
                 Button("Cancel", role: .cancel) {}
@@ -976,6 +985,7 @@ import AppKit
                 if let backup = result.backupFolder { appendFixOutput("Revert backup: \(backup.path)") }
                 fixAppliedSummary = result.summary
                 fixDiffs = result.diffs
+                refreshLocalGitState()
                 status = "AI fix applied — \(result.summary)" + (result.version != result.previousVersion ? " · version \(result.version)" : "") + ". Ready to rebuild."
                 refreshBackupState()
                 if autoRebuildAfterFix {
@@ -1121,8 +1131,37 @@ import AppKit
     }
 
     private func refreshLocalGitState() {
-        guard let project else { localGitAvailable = false; return }
-        localGitAvailable = LocalGitHistory.hasGitRepository(projectFolderURL(project))
+        guard let project else {
+            localGitAvailable = false
+            gitPushStatus = .empty
+            return
+        }
+        let folder = projectFolderURL(project)
+        localGitAvailable = LocalGitHistory.hasGitRepository(folder)
+        gitPushStatus = LocalGitHistory.pushStatus(for: folder)
+    }
+
+    private var pushButtonHelp: String {
+        let base = "Publish this project folder to a new or existing GitHub repository using your stored GitHub Personal Access Token (never stored in git remotes or logs)."
+        guard gitPushStatus.hasRepository else { return base + " Push can initialize Git for you." }
+        if gitPushStatus.needsPush { return gitPushStatus.tooltip + " " + base }
+        return base + " " + gitPushStatus.tooltip
+    }
+
+    private func pushButtonLabel(badgeFontSize: CGFloat = 9.5) -> some View {
+        HStack(spacing: 6) {
+            Image(systemName: "arrow.up.to.line.circle")
+            Text("Push to GitHub…")
+            if let badge = gitPushStatus.badgeText {
+                Text(badge)
+                    .font(.system(size: badgeFontSize, weight: .bold))
+                    .foregroundStyle(.white)
+                    .padding(.horizontal, 6)
+                    .padding(.vertical, 2)
+                    .background(Color.orange, in: Capsule())
+                    .fixedSize()
+            }
+        }
     }
 
     private func initializeLocalGitRepository() {
@@ -1201,10 +1240,10 @@ import AppKit
                             .controlSize(.small)
                             .help("Open this app in Edit with AI to add features or change its icon without starting over")
                             Button { openPublishSheet(for: project) } label: {
-                                Label("Push to GitHub…", systemImage: "arrow.up.to.line.circle")
+                                pushButtonLabel(badgeFontSize: 9)
                             }
                             .controlSize(.small)
-                            .help("Publish this project to GitHub from the completion banner")
+                            .help(pushButtonHelp)
                         }
                         Button("Show Output") { NSWorkspace.shared.open(folder) }
                             .controlSize(.small)
@@ -1247,11 +1286,12 @@ import AppKit
                     .disabled(materializingProjectFile || busy)
                     .help("Edit this project with AI — add features like a Leaderboard, fix or change code, or replace the app icon without recreating the app. Files are backed up first.")
                     Button { openPublishSheet(for: project) } label: {
-                        Label("Push to GitHub…", systemImage: "arrow.up.to.line.circle")
+                        pushButtonLabel(badgeFontSize: 9)
                     }
                     .controlSize(.small)
+                    .fixedSize(horizontal: true, vertical: false)
                     .disabled(materializingProjectFile || busy)
-                    .help("Publish this project folder to a new or existing GitHub repository (token stays in settings.sqlite3)")
+                    .help(pushButtonHelp)
                     if !localGitAvailable && !initializingGit {
                         Button { initializeLocalGitRepository() } label: {
                             Label("Initialize Git Repository", systemImage: "arrow.triangle.branch")

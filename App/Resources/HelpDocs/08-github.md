@@ -29,6 +29,20 @@ After a push, your project is a normal Git repository with a normal GitHub remot
 
 ![Push to GitHub: authenticate, choose the owner, name and visibility, and follow the redacted progress log. The sheet closes automatically on success.](help-github-push)
 
+## Knowing when there is something new to push
+
+When the project is a local Git repository — created here, initialized with **Initialize Git Repository**, or pulled from GitHub — the **Push to GitHub…** button (in the header, loaded project actions and completion banner) gets a small orange **New commit ready** badge whenever there is local work that GitHub does not have yet:
+
+- a commit made by **Edit with AI** or **Fix with AI** that hasn't been pushed,
+- edits or new files made outside the app that haven't been committed yet,
+- or a local repository that has commits but no GitHub remote configured yet.
+
+Hover the button and the tooltip tells you exactly what is waiting — for example “1 local commit not pushed” or “2 files changed since the last commit”. After a successful push the badge disappears. If everything is already on GitHub and the working tree is clean, the button is plain. The app refreshes this automatically every few seconds and when the app becomes active, so you can edit a file in Xcode or another editor and see that a push is due without reopening the project.
+
+If you edited files outside the app, you don't need to run `git add` or `git commit` yourself: **Push to GitHub…** stages and commits the current project files with the update message before pushing.
+
+![Push to GitHub with the orange New commit ready badge on the header button and loaded project actions.](help-push-badge)
+
 ## Pull from GitHub
 
 **Pull from GitHub…** in the Build & Install header does the reverse. Enter the owner, repository, an optional branch and a parent folder:
