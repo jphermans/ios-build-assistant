@@ -115,4 +115,10 @@ guard staleSiteVersions.isEmpty else {
 }
 print("✓ docs/index.html shows v\(version) fallback across \(siteVersions.count) version labels")
 
+let assistantImage = root.appendingPathComponent("docs/assistant.jpg")
+guard FileManager.default.fileExists(atPath: assistantImage.path) else {
+    fail("Missing docs/assistant.jpg — copy the About page assistant artwork for the website")
+}
+print("✓ docs/assistant.jpg assistant artwork is present")
+
 print("All README version checks passed.")

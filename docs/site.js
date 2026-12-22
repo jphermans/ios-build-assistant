@@ -375,6 +375,35 @@
     updateHeroScroll();
   }
 
+  /* ---------- Scroll-scrubbed Xcode → iOS Build Assistant transform ---------- */
+  const transformSection = $('#transform');
+  if (transformSection) {
+    const ease = (t) => t * t * (3 - 2 * t);
+    let transformTicking = false;
+    const updateTransform = () => {
+      transformTicking = false;
+      const rect = transformSection.getBoundingClientRect();
+      const scrollable = Math.max(1, transformSection.offsetHeight - window.innerHeight);
+      const raw = reduceMotion ? 1 : clamp(-rect.top / scrollable, 0, 1);
+      const smooth = ease(raw);
+      const xcodeOut = ease(clamp(smooth / 0.48, 0, 1));
+      const iosIn = ease(clamp((smooth - 0.16) / 0.5, 0, 1));
+      const assistantIn = ease(clamp((smooth - 0.54) / 0.3, 0, 1));
+      transformSection.style.setProperty('--p', raw.toFixed(4));
+      transformSection.style.setProperty('--xcode-out', xcodeOut.toFixed(4));
+      transformSection.style.setProperty('--ios-in', iosIn.toFixed(4));
+      transformSection.style.setProperty('--assistant-in', assistantIn.toFixed(4));
+    };
+    const requestTransformUpdate = () => {
+      if (transformTicking) return;
+      transformTicking = true;
+      requestAnimationFrame(updateTransform);
+    };
+    updateTransform();
+    window.addEventListener('scroll', requestTransformUpdate, { passive: true });
+    window.addEventListener('resize', requestTransformUpdate, { passive: true });
+  }
+
   /* ---------- Feature card cursor glow ---------- */
   if (!reduceMotion && window.matchMedia('(pointer: fine)').matches) {
     $$('.feature-card').forEach((card) => {

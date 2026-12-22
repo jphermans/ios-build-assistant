@@ -17,6 +17,7 @@
   <meta name="twitter:image" content="https://jphermans.github.io/ios-build-assistant/banner.png">
   <link rel="icon" type="image/svg+xml" href="favicon.svg">
   <link rel="stylesheet" href="site.css">
+  <link rel="stylesheet" href="scroll-transform.css">
 </head>
 <body>
   <a class="skip-link" href="#main">Skip to content</a>
@@ -53,6 +54,7 @@
       <div class="nav-links" id="nav-links">
         <a href="#features">Features</a>
         <a href="#benefits">Why better</a>
+        <a href="#assistant">Assistant</a>
         <a href="#updates">What’s new</a>
         <a href="#screenshots">Screenshots</a>
         <a href="#how">How it works</a>
@@ -165,6 +167,102 @@
         <span class="mouse"><i></i></span>
         <span>Explore</span>
       </a>
+    </section>
+
+    <section class="transform-section" id="transform" aria-label="Scroll animation: Xcode transforms into iOS Build Assistant">
+      <div class="transform-sticky">
+        <div class="transform-head reveal">
+          <span class="kicker">Scroll to transform</span>
+          <h2>From Xcode to <span class="grad-text">one calm window.</span></h2>
+          <p>Keep scrolling — the heavy IDE panels fold away and become iOS Build Assistant.</p>
+        </div>
+
+        <div class="transform-stage">
+          <div class="transform-glow" aria-hidden="true"></div>
+
+          <div class="xcode-scene" aria-hidden="true">
+            <div class="xcode-window">
+              <div class="xcode-titlebar">
+                <div class="traffic"><i class="t-red"></i><i class="t-amber"></i><i class="t-green"></i></div>
+                <div class="xcode-scheme">
+                  <svg viewBox="0 0 24 24"><path d="M12 3l8 4.5v9L12 21l-8-4.5v-9L12 3Z" fill="none" stroke="currentColor" stroke-width="1.8"/></svg>
+                  MyApp <span>›</span> iPhone 16 Pro
+                </div>
+                <div class="xcode-tools"><span class="xcode-run">▶</span><span class="xcode-stop">■</span></div>
+                <div class="xcode-built"><span></span> Build Succeeded</div>
+              </div>
+              <div class="xcode-body">
+                <aside class="xcode-nav">
+                  <div class="xcode-pane-title">Navigator</div>
+                  <div class="xcode-row root"><svg viewBox="0 0 24 24"><path d="M4 7h16v12H4zM4 7l3-3h5l2 3" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"/></svg> MyApp</div>
+                  <div class="xcode-row"><span class="x-disclosure">▾</span> App</div>
+                  <div class="xcode-row active"><span class="x-file">Swift</span> ContentView.swift</div>
+                  <div class="xcode-row"><span class="x-file">Swift</span> MyAppApp.swift</div>
+                  <div class="xcode-row"><span class="x-disclosure">▾</span> Models</div>
+                  <div class="xcode-row"><span class="x-file">Swift</span> Project.swift</div>
+                  <div class="xcode-row"><span class="x-disclosure">▾</span> Services</div>
+                  <div class="xcode-row"><span class="x-file">Swift</span> Store.swift</div>
+                  <div class="xcode-row"><span class="x-file asset">A</span> Assets.xcassets</div>
+                  <div class="xcode-row"><span class="x-file conf">YML</span> project.yml</div>
+                </aside>
+                <div class="xcode-editor">
+                  <div class="xcode-tab"><span class="x-file">Swift</span> ContentView.swift <i>●</i></div>
+                  <div class="xcode-code">
+                    <div class="code-row"><span class="ln">1</span><code><span class="kw">import</span> SwiftUI</code></div>
+                    <div class="code-row"><span class="ln">2</span><code></code></div>
+                    <div class="code-row"><span class="ln">3</span><code><span class="kw">struct</span> <span class="type">ContentView</span>: <span class="type">View</span> {</code></div>
+                    <div class="code-row"><span class="ln">4</span><code>    <span class="attr">@State</span> <span class="kw">private var</span> selectedTab = <span class="num">0</span></code></div>
+                    <div class="code-row"><span class="ln">5</span><code>    <span class="kw">var</span> body: <span class="kw">some</span> <span class="type">View</span> {</code></div>
+                    <div class="code-row"><span class="ln">6</span><code>        <span class="type">TabView</span>(selection: $selectedTab) {</code></div>
+                    <div class="code-row"><span class="ln">7</span><code>            <span class="type">HomeView</span>()</code></div>
+                    <div class="code-row"><span class="ln">8</span><code>                .<span class="mod">tabItem</span> { <span class="type">Label</span>(<span class="str">"Home"</span>, systemImage: <span class="str">"house.fill"</span>) }</code></div>
+                    <div class="code-row"><span class="ln">9</span><code>                .<span class="mod">tag</span>(<span class="num">0</span>)</code></div>
+                    <div class="code-row"><span class="ln">10</span><code>            <span class="type">ProjectsView</span>()</code></div>
+                    <div class="code-row"><span class="ln">11</span><code>                .<span class="mod">tabItem</span> { <span class="type">Label</span>(<span class="str">"Projects"</span>, systemImage: <span class="str">"folder.fill"</span>) }</code></div>
+                    <div class="code-row"><span class="ln">12</span><code>                .<span class="mod">tag</span>(<span class="num">1</span>)</code></div>
+                    <div class="code-row"><span class="ln">13</span><code>        }</code></div>
+                    <div class="code-row"><span class="ln">14</span><code>    }</code></div>
+                    <div class="code-row"><span class="ln">15</span><code>}</code></div>
+                  </div>
+                </div>
+                <aside class="xcode-preview">
+                  <div class="xcode-pane-title">Preview <span>iPhone 16 Pro</span></div>
+                  <div class="xcode-phone">
+                    <div class="xcode-island"></div>
+                    <div class="xcode-phone-content">
+                      <small>9:41</small>
+                      <b>Good Morning</b>
+                      <i></i><i></i><i></i>
+                    </div>
+                  </div>
+                </aside>
+              </div>
+              <div class="xcode-status"><span>MyApp</span><span>Build Succeeded · 12.4 s</span></div>
+            </div>
+          </div>
+
+          <div class="iosba-scene">
+            <div class="iosba-window">
+              <div class="window-screen">
+                <img src="screenshots/main.png" width="2440" height="1824" alt="iOS Build Assistant app window" loading="lazy">
+              </div>
+            </div>
+          </div>
+
+          <figure class="assistant-scene" aria-label="iOS Build Assistant robot assistant artwork">
+            <img src="assistant.jpg" width="1536" height="1024" alt="JPHsystems robot assistant at a desk with a monitor showing SwiftUI code and an iPhone preview" loading="lazy">
+            <figcaption><span class="pulse-dot tiny" aria-hidden="true"></span> Your build assistant</figcaption>
+          </figure>
+        </div>
+
+        <div class="transform-status">
+          <div class="transform-labels">
+            <span class="label-xcode">Xcode · many windows and panels</span>
+            <span class="label-iosba">iOS Build Assistant · one calm window</span>
+          </div>
+          <div class="transform-progress" aria-hidden="true"><span></span></div>
+        </div>
+      </div>
     </section>
 
     <section class="stats-strip" aria-label="At a glance">
@@ -416,6 +514,36 @@
           <div class="supported-chips">
             <span>iPhone</span><span>iPad</span><span>iPhone Duo</span><span>Simulator</span><span>GitHub push &amp; pull</span><span>App Store Connect</span><span>Apple capabilities</span><span>Swift Testing</span><span>MCP HTTP &amp; stdio</span><span>Six themes</span>
           </div>
+        </div>
+      </div>
+    </section>
+
+    <section class="section assistant-section" id="assistant">
+      <div class="container">
+        <div class="assistant-grid">
+          <div class="assistant-copy reveal">
+            <span class="kicker">Meet your assistant</span>
+            <h2>Your build assistant, <span class="grad-text">right on your Mac.</span></h2>
+            <p>The companion from the app’s About page — always ready to plan, write, fix and ship SwiftUI apps while keeping Xcode’s heavy workspace out of your way.</p>
+            <ul class="assistant-points">
+              <li>Plans, then writes multi-file SwiftUI apps with iPhone Duo adaptive layout</li>
+              <li>Edits existing apps and fixes build errors from real compiler diagnostics</li>
+              <li>Shows every step in a live agent console and backs up edits before changing them</li>
+              <li>Runs local context tools only while needed — then stops them immediately</li>
+            </ul>
+            <div class="assistant-actions">
+              <a class="btn btn-primary shine" data-download href="https://github.com/jphermans/ios-build-assistant/releases/latest" target="_blank" rel="noopener">
+                <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3v12m0 0 5-5m-5 5-5-5M5 20h14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>
+                Download for macOS
+              </a>
+              <a class="btn btn-ghost" href="#how">See how it works</a>
+            </div>
+          </div>
+          <figure class="assistant-art reveal" style="--delay: 120ms">
+            <div class="assistant-art-glow" aria-hidden="true"></div>
+            <img src="assistant.jpg" width="1536" height="1024" alt="Robot build assistant sitting at a desk beside a monitor showing SwiftUI code and an iPhone preview — the artwork from the app’s About page" loading="lazy">
+            <figcaption><span class="pulse-dot tiny" aria-hidden="true"></span> From the iOS Build Assistant About page</figcaption>
+          </figure>
         </div>
       </div>
     </section>
@@ -891,6 +1019,7 @@ IOS_BUILD_ASSISTANT_NOTARY_PROFILE="AC_PASSWORD" \
         <h4>Explore</h4>
         <a href="#features">Features</a>
         <a href="#benefits">Why better</a>
+        <a href="#assistant">Assistant</a>
         <a href="#updates">What’s new</a>
         <a href="#screenshots">Screenshots</a>
         <a href="#how">How to use</a>
