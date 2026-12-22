@@ -432,6 +432,7 @@ struct GitHubPublishSheet: View {
                 publishedURL = result.repository.htmlURL
                 onPublished(result.repository)
                 openURL(result.repository.htmlURL)
+                closeSheet()
                 // Keep the editable name/commit defaults aligned with the published repo.
                 repoName = result.repository.name
                 selectedOwner = result.repository.owner.isEmpty ? owner : result.repository.owner

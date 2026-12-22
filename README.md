@@ -67,6 +67,12 @@ That is macOS quarantine, not a corrupted app. After dragging **iOS Build Assist
 
 ---
 
+## 🆕 Version 0.58.1 — auto-close Push/Pull sheets + grouped two-row Build & Install header
+
+- **Auto-close on success:** GitHubPublishSheet dismisses itself after a successful push (after opening the repository URL and updating Build & Install status); GitHubPullSheet dismisses itself after a successful clone/pull and opens the project in Build & Install. Errors still stay in the sheet with progress.
+- **Two-row categorized header:** when Build & Install has more than five header buttons, they wrap into two rows grouped by category: project actions (New Project…, Pull from GitHub…, Edit with AI…, Push to GitHub…) and app/help actions (App Settings…, AI Settings…, Help, Update).
+- **GitHub CLI environment check:** SetupChecker now checks `gh --version` and reports **GitHub CLI (gh)** in the Environment panel as an optional tool (shown with version when installed, or optional-missing with an Install button running `brew install gh` when Homebrew is available). Help → Environment documents it; Push/Pull still work without gh.
+
 ## 🆕 Version 0.58.0 — automatic local Git history + Code Diff viewer for AI edits
 
 - **Automatic local Git history (`App/LocalGitHistory.swift`):** `ProjectCreator` runs `git init -b main`, configures local user.name/user.email only when git has no identity, stages all files and creates the initial commit (`Create with AI` for AI-generated projects, `Create Project` for the plain starter) after verified writes/XcodeGen. `ProjectAdapter.apply` commits verified edits (`Edit with AI: <prompt summary>`, `Fix with AI` for fixes) and initializes existing projects when missing; no empty commits; no remote or credentials ever added.
@@ -589,7 +595,7 @@ The demo app uses five SwiftUI files — `App/ContentView.swift`, `Models/Greeti
 ### 📖 Built-in Help & About
 
 <p align="center">
-  <img src="docs/screenshots/help.png" alt="Built-in Help page showing the Capabilities & Services topic with extra signing and real-device signing repair notes and Version 0.58.0 (95) footer" width="620">
+  <img src="docs/screenshots/help.png" alt="Built-in Help page showing the Capabilities & Services topic with extra signing and real-device signing repair notes and Version 0.58.1 (96) footer" width="620">
   <br>
   <sub>Help → iOS Build Assistant Help (⌘?) opens in the same window and covers new projects, the tool check, destinations, signing, export methods and troubleshooting.</sub>
 </p>
@@ -786,7 +792,7 @@ The built app is at `.build/Build/Products/Release/iOS Build Assistant.app`. You
 The script regenerates the project, builds an Apple Silicon (arm64) Release app (`ARCHS=arm64`, verified arm64-only with `lipo`), verifies the ad-hoc signature, stages the app with an Applications symlink and volume icon, and creates and verifies:
 
 ```text
-dist/iOS-Build-Assistant-0.58.0.dmg
+dist/iOS-Build-Assistant-0.58.1.dmg
 ```
 
 ### Build an Intel (x86_64) or universal version

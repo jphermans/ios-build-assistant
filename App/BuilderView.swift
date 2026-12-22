@@ -129,6 +129,42 @@ import AppKit
         appearance == .dark ? Color(red: 17/255.0, green: 23/255.0, blue: 31/255.0) : Color(red: 235/255.0, green: 240/255.0, blue: 247/255.0)
     }
 
+    private var headerButtonCount: Int {
+        5 + (project == nil ? 0 : 2) + (availableUpdate == nil ? 0 : 1)
+    }
+
+    @ViewBuilder private var projectHeaderButtons: some View {
+        Button { AppWindows.showNewProject() } label: { Label("New Project…", systemImage: "plus") }
+            .buttonStyle(.bordered)
+            .help("Create a new SwiftUI iOS project")
+        Button { showingPullSheet = true } label: { Label("Pull from GitHub…", systemImage: "arrow.down.to.line.circle") }
+            .help("Clone a public repository or pull updates for a public/private repository you can access, then open it in Build & Install")
+            .disabled(busy || materializingProjectFile)
+        if let project {
+            Button { AppWindows.showAdaptProject(url: project) } label: { Label("Edit with AI…", systemImage: "pencil.and.sparkles") }
+                .help("Refine or extend this project with natural-language prompts — incremental Swift edits, no Xcode and no starting over")
+                .disabled(busy || materializingProjectFile)
+            Button { openPublishSheet(for: project) } label: { Label("Push to GitHub…", systemImage: "arrow.up.to.line.circle") }
+                .help("Publish this project folder to a new or existing GitHub repository using your stored GitHub Personal Access Token (never stored in git remotes or logs)")
+                .disabled(busy || materializingProjectFile)
+        }
+    }
+
+    @ViewBuilder private var utilityHeaderButtons: some View {
+        Button { AppWindows.showSettings(tab: .app) } label: { Label("App Settings…", systemImage: "gearshape") }
+            .help("Appearance and application settings")
+        Button { AppWindows.showSettings(tab: .ai) } label: { Label("AI Settings…", systemImage: "sparkles") }
+            .help("AI providers, models, API keys and saved per-prompt choices")
+        Button { AppWindows.showHelp() } label: { Label("Help", systemImage: "questionmark.circle") }
+        if let availableUpdate {
+            Button { UpdateChecker.open(availableUpdate) } label: {
+                Label("Update \(availableUpdate.version)", systemImage: "arrow.down.circle.fill")
+            }
+            .buttonStyle(.borderedProminent)
+            .help("A newer version (\(availableUpdate.version)) is available on GitHub. Click to download it — you have \(UpdateChecker.effectiveCurrentVersion)\(UpdateChecker.simulatedVersion != nil ? " (simulated for testing)" : ""). Updating keeps your protected token file and settings untouched.")
+        }
+    }
+
     var body: some View {
         VStack(spacing: 0) {
             HStack(spacing: 14) {
@@ -137,32 +173,17 @@ import AppKit
                     Text("Build & Install").appFont(.title2, weight: .bold)
                     Text("Archive an iOS or iPadOS project without opening Xcode.").foregroundStyle(.secondary)
                 }
-                Spacer()
-                Button { AppWindows.showNewProject() } label: { Label("New Project…", systemImage: "plus") }
-                    .buttonStyle(.bordered)
-                    .help("Create a new SwiftUI iOS project")
-                Button { showingPullSheet = true } label: { Label("Pull from GitHub…", systemImage: "arrow.down.to.line.circle") }
-                    .help("Clone a public repository or pull updates for a public/private repository you can access, then open it in Build & Install")
-                    .disabled(busy || materializingProjectFile)
-                if let project {
-                    Button { AppWindows.showAdaptProject(url: project) } label: { Label("Edit with AI…", systemImage: "pencil.and.sparkles") }
-                        .help("Refine or extend this project with natural-language prompts — incremental Swift edits, no Xcode and no starting over")
-                        .disabled(busy || materializingProjectFile)
-                    Button { openPublishSheet(for: project) } label: { Label("Push to GitHub…", systemImage: "arrow.up.to.line.circle") }
-                        .help("Publish this project folder to a new or existing GitHub repository using your stored GitHub Personal Access Token (never stored in git remotes or logs)")
-                        .disabled(busy || materializingProjectFile)
-                }
-                Button { AppWindows.showSettings(tab: .app) } label: { Label("App Settings…", systemImage: "gearshape") }
-                    .help("Appearance and application settings")
-                Button { AppWindows.showSettings(tab: .ai) } label: { Label("AI Settings…", systemImage: "sparkles") }
-                    .help("AI providers, models, API keys and saved per-prompt choices")
-                Button { AppWindows.showHelp() } label: { Label("Help", systemImage: "questionmark.circle") }
-                if let availableUpdate {
-                    Button { UpdateChecker.open(availableUpdate) } label: {
-                        Label("Update \(availableUpdate.version)", systemImage: "arrow.down.circle.fill")
+                Spacer(minLength: 8)
+                if headerButtonCount > 5 {
+                    VStack(alignment: .trailing, spacing: 6) {
+                        HStack(spacing: 8) { projectHeaderButtons }
+                        HStack(spacing: 8) { utilityHeaderButtons }
                     }
-                    .buttonStyle(.borderedProminent)
-                    .help("A newer version (\(availableUpdate.version)) is available on GitHub. Click to download it — you have \(UpdateChecker.effectiveCurrentVersion)\(UpdateChecker.simulatedVersion != nil ? " (simulated for testing)" : ""). Updating keeps your protected token file and settings untouched.")
+                } else {
+                    HStack(spacing: 8) {
+                        projectHeaderButtons
+                        utilityHeaderButtons
+                    }
                 }
             }.padding(.horizontal, 22).padding(.vertical, 16)
             Divider()
@@ -1409,6 +1430,8 @@ import AppKit
             switchXcode(path)
         case .installXcodeGen(let brewPath):
             installXcodeGen(brewPath)
+        case .installGitHubCLI(let brewPath):
+            installGitHubCLI(brewPath)
         }
     }
 
@@ -1438,6 +1461,17 @@ import AppKit
                 checkSetup()
             } else {
                 setupError = "XcodeGen install failed: " + lastLine(result.output)
+            }
+        }
+    }
+
+    private func installGitHubCLI(_ brewPath: String) {
+        runSetupTask(label: "Installing GitHub CLI with Homebrew…", executable: brewPath, arguments: ["install", "gh"]) { result in
+            log += "\n$ brew install gh\n" + result.output + "\n"
+            if result.succeeded {
+                checkSetup()
+            } else {
+                setupError = "GitHub CLI install failed: " + lastLine(result.output)
             }
         }
     }

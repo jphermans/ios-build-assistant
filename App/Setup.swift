@@ -20,6 +20,7 @@ struct SetupItem: Identifiable {
         case selectXcode(String)
         case openXcode(String)
         case installXcodeGen(String)
+        case installGitHubCLI(String)
         case openHomebrew
 
         var buttonTitle: String {
@@ -28,6 +29,7 @@ struct SetupItem: Identifiable {
             case .selectXcode: return "Use Xcode"
             case .openXcode: return "Open Xcode"
             case .installXcodeGen: return "Install"
+            case .installGitHubCLI: return "Install"
             case .openHomebrew: return "Get Homebrew"
             }
         }
@@ -135,16 +137,39 @@ enum SetupChecker {
             xcodegenDetail = "Not installed · optional for builds; needed to create new projects. Install Homebrew first if you want it."
         }
 
+        let ghVersion = gitHubCLIVersion()
+        var ghDetail: String
+        var ghAction: SetupItem.Action?
+        if let version = ghVersion {
+            ghDetail = "\(version) · optional; GitHub CLI is installed for GitHub workflows (gh auth login, gh repo). Push to GitHub and Pull from GitHub use git + the GitHub API directly."
+        } else if brewReady, let brewPath {
+            ghDetail = "Not installed · optional; needed only for GitHub CLI workflows. Install with Homebrew (brew install gh). Push to GitHub and Pull from GitHub work without it."
+            ghAction = .installGitHubCLI(brewPath)
+        } else {
+            ghDetail = "Not installed · optional; needed only for GitHub CLI workflows. Install Homebrew or gh from cli.github.com when you want to use gh commands."
+        }
+
         return SetupReport(items: [
             SetupItem(id: "xcode", title: "Xcode", required: true, status: xcodeReady ? .ready : .missing, detail: xcodeDetail, action: xcodeAction),
             SetupItem(id: "ios-sdk", title: "iOS SDK", required: true, status: sdkReady ? .ready : .missing, detail: sdkDetail, action: sdkAction),
             SetupItem(id: "xcodegen", title: "XcodeGen", required: false, status: xcodegenVersion != nil ? .ready : .optionalMissing, detail: xcodegenDetail, action: xcodegenAction),
             SetupItem(id: "homebrew", title: "Homebrew", required: false, status: brewReady ? .ready : .optionalMissing, detail: brewDetail, action: brewAction),
+            SetupItem(id: "gh-cli", title: "GitHub CLI (gh)", required: false, status: ghVersion != nil ? .ready : .optionalMissing, detail: ghDetail, action: ghAction),
         ])
     }
 
     static func homebrewExecutable() -> String? {
         ["/opt/homebrew/bin/brew", "/usr/local/bin/brew"].first { FileManager.default.isExecutableFile(atPath: $0) }
+    }
+
+    /// GitHub CLI (`gh`) is optional for the app's GitHub Push/Pull features
+    /// (which use git + REST API) but checked and reported in the Environment panel.
+    static func gitHubCLIVersion() -> String? {
+        let result = runCommand("/usr/bin/env", ["gh", "--version"])
+        guard result.succeeded else { return nil }
+        let line = firstLine(result.output)
+        let version = line.replacingOccurrences(of: "gh version ", with: "")
+        return version.isEmpty ? nil : version
     }
 
     static func xcodegenVersion() -> String? {

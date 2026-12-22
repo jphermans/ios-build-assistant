@@ -267,6 +267,9 @@ struct GitHubPullSheet: View {
                 }
                 pulledFolder = result.folder
                 progress.append(result.cloned ? "Clone complete: \(result.folder.lastPathComponent) (branch \(result.branch))." : "Pull complete: \(result.folder.lastPathComponent) is up to date (branch \(result.branch)).")
+                let openTarget = GitHubPublisher.openableProjectURL(in: result.folder) ?? result.folder
+                dismiss()
+                onOpen(openTarget)
             } catch is CancellationError {
                 progress.append("Pull cancelled.")
             } catch {
