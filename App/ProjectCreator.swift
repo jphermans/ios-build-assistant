@@ -76,7 +76,7 @@ struct CreatedProject {
 struct ProjectCreator {
     var log: (String) -> Void = { _ in }
 
-    func create(_ request: NewProjectRequest, generatedFiles: [AgentFile]? = nil, appIconPNG: Data? = nil, allowExistingFolder: Bool = false, permissions: [AppPermission] = [], capabilities: [AppleCapability] = [], packages: [SwiftPackageDependency] = []) throws -> CreatedProject {
+    func create(_ request: NewProjectRequest, generatedFiles: [AgentFile]? = nil, appIconPNG: Data? = nil, allowExistingFolder: Bool = false, permissions: [AppPermission] = [], capabilities: [AppleCapability] = [], packages: [SwiftPackageDependency] = [], developerIdentity: DeveloperIdentity? = nil) throws -> CreatedProject {
         let fm = FileManager.default
         if let issue = request.validationError(fileManager: fm, allowExistingFolder: allowExistingFolder) { throw BuildError(issue) }
         let folderExisted = fm.fileExists(atPath: request.folder.path)
@@ -153,7 +153,7 @@ struct ProjectCreator {
             }
             try write(gitignore, to: folder.appendingPathComponent(".gitignore"))
             try write(starterApp(request), to: codeFolder.appendingPathComponent("\(request.name)App.swift"))
-            try write(contentView(request), to: codeFolder.appendingPathComponent("ContentView.swift"))
+            try write(contentView(request, developerIdentity: developerIdentity), to: codeFolder.appendingPathComponent("ContentView.swift"))
             try write(assetsContents, to: assets.appendingPathComponent("Contents.json"))
             try write(accentContents, to: accent.appendingPathComponent("Contents.json"))
             if let usableIcon {
@@ -200,6 +200,9 @@ struct ProjectCreator {
                     try write(file.contents, to: target)
                 }
                 log("AI-generated files: \(generatedFiles.map(\.path).joined(separator: ", "))\n")
+            }
+            if let developerIdentity, developerIdentity.isAvailable {
+                try writeDeveloperIdentity(developerIdentity, appFolder: appFolder, assets: assets)
             }
             // Capability integration starter code lives in the app target so the
             // selected services are visible in the generated Swift code (not only
@@ -1421,12 +1424,152 @@ struct ProjectCreator {
         + "\n"
     }
 
-    private func contentView(_ request: NewProjectRequest) -> String {
+    private func swiftStringLiteral(_ value: String) -> String {
+        value
+            .replacingOccurrences(of: "\\", with: "\\\\")
+            .replacingOccurrences(of: "\"", with: "\\\"")
+            .replacingOccurrences(of: "\n", with: "\\n")
+            .replacingOccurrences(of: "\r", with: "\\r")
+    }
+
+    /// Writes the saved developer identity into every created app: an About
+    /// view with the exact developer name (canonical "JPHsystems") plus the
+    /// bundled DeveloperLogo imageset when a logo is saved.
+    private func writeDeveloperIdentity(_ identity: DeveloperIdentity, appFolder: URL, assets: URL) throws {
+        let fm = FileManager.default
+        var wroteLogo = false
+        if identity.hasLogo, let logo = identity.logoPNG,
+           logo.count > 8, Array(logo.prefix(4)) == [0x89, 0x50, 0x4E, 0x47] {
+            let imageSet = assets.appendingPathComponent("\(DeveloperIdentity.logoAssetName).imageset", isDirectory: true)
+            try fm.createDirectory(at: imageSet, withIntermediateDirectories: true)
+            try logo.write(to: imageSet.appendingPathComponent("\(DeveloperIdentity.logoAssetName).png"), options: .atomic)
+            try write(developerLogoContents, to: imageSet.appendingPathComponent("Contents.json"))
+            wroteLogo = true
+        }
+        let components = appFolder.appendingPathComponent("Components", isDirectory: true)
+        try fm.createDirectory(at: components, withIntermediateDirectories: true)
+        try write(developerAboutView(identity), to: components.appendingPathComponent("DeveloperAboutView.swift"))
+        let nameLabel = identity.hasName ? "\"\(identity.name)\"" : "no name"
+        log("Developer identity: included \(identity.hasName ? nameLabel : "logo only") in Components/DeveloperAboutView.swift\(wroteLogo ? " and bundled DeveloperLogo.imageset" : "").\n")
+    }
+
+    private func developerAboutView(_ identity: DeveloperIdentity) -> String {
+        let nameLiteral = identity.hasName ? "\"\(swiftStringLiteral(identity.name))\"" : "nil"
+        return """
+        import SwiftUI
+
+        /// Developer credit bundled automatically with this app by iOS Build Assistant.
+        struct DeveloperAboutView: View {
+            private let developerName: String? = \(nameLiteral)
+            private let hasDeveloperLogo = \(identity.hasLogo ? "true" : "false")
+
+            private var appName: String {
+                (Bundle.main.object(forInfoDictionaryKey: "CFBundleDisplayName") as? String)
+                    ?? (Bundle.main.object(forInfoDictionaryKey: "CFBundleName") as? String)
+                    ?? "This App"
+            }
+
+            private var version: String {
+                let short = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "1.0"
+                let build = Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? "1"
+                return "\\(short) (\\(build))"
+            }
+
+            var body: some View {
+                VStack(spacing: 14) {
+                    if hasDeveloperLogo {
+                        Image("DeveloperLogo")
+                            .resizable()
+                            .scaledToFit()
+                            .frame(maxWidth: 96, maxHeight: 96)
+                            .clipShape(RoundedRectangle(cornerRadius: 20, style: .continuous))
+                            .accessibilityLabel("Developer logo")
+                    } else {
+                        Image(systemName: "person.crop.circle.fill")
+                            .font(.system(size: 58))
+                            .foregroundStyle(.secondary)
+                            .accessibilityHidden(true)
+                    }
+                    if let developerName {
+                        Text(developerName)
+                            .font(.title3.weight(.semibold))
+                            .multilineTextAlignment(.center)
+                    }
+                    Text(appName)
+                        .font(.headline)
+                        .multilineTextAlignment(.center)
+                    Text("Version \\(version)")
+                        .font(.footnote)
+                        .foregroundStyle(.secondary)
+                }
+                .padding(24)
+                .frame(maxWidth: 420)
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .multilineTextAlignment(.center)
+            }
+        }
         """
+        + "\n"
+    }
+
+    private let developerLogoContents = """
+    {
+      "images" : [
+        {
+          "filename" : "DeveloperLogo.png",
+          "idiom" : "universal",
+          "scale" : "1x"
+        },
+        {
+          "idiom" : "universal",
+          "scale" : "2x"
+        },
+        {
+          "idiom" : "universal",
+          "scale" : "3x"
+        }
+      ],
+      "info" : {
+        "author" : "xcode",
+        "version" : 1
+      }
+    }
+
+    """
+
+    private func contentView(_ request: NewProjectRequest, developerIdentity: DeveloperIdentity? = nil) -> String {
+        let hasIdentity = developerIdentity?.isAvailable == true
+        let stateLine = hasIdentity ? "\n            @State private var showDeveloperAbout = false" : ""
+        let aboutButton = hasIdentity ? """
+
+                        Button {
+                            showDeveloperAbout = true
+                        } label: {
+                            Label("About \(request.name)", systemImage: "info.circle")
+                        }
+                        .buttonStyle(.bordered)
+                        .controlSize(.small)
+                        .accessibilityLabel("About \(request.name)")
+        """ : ""
+        let aboutSheet = hasIdentity ? """
+
+                    .sheet(isPresented: $showDeveloperAbout) {
+                        NavigationStack {
+                            DeveloperAboutView()
+                                .padding()
+                                .toolbar {
+                                    ToolbarItem(placement: .confirmationAction) {
+                                        Button("Done") { showDeveloperAbout = false }
+                                    }
+                                }
+                        }
+                    }
+        """ : ""
+        return """
         import SwiftUI
 
         struct ContentView: View {
-            @Environment(\\.horizontalSizeClass) private var horizontalSizeClass
+            @Environment(\\.horizontalSizeClass) private var horizontalSizeClass\(stateLine)
 
             var body: some View {
                 VStack(spacing: 14) {
@@ -1437,12 +1580,12 @@ struct ProjectCreator {
                         .font(.title.bold())
                         .multilineTextAlignment(.center)
                     Text("Built with SwiftUI")
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(.secondary)\(aboutButton)
                 }
                 .padding(24)
                 .frame(maxWidth: horizontalSizeClass == .regular ? 620 : 520)
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
-                .multilineTextAlignment(.center)
+                .multilineTextAlignment(.center)\(aboutSheet)
             }
         }
 

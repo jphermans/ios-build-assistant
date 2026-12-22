@@ -186,7 +186,7 @@ enum SettingsTab: String, CaseIterable, Identifiable {
                 .background(Color.accentColor.opacity(0.12), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
             VStack(alignment: .leading, spacing: 3) {
                 Text("Make the app feel like yours").appFont(.callout, weight: .semibold)
-                Text("Appearance and preferences save immediately. Your name and logo are only used when you tick “Use developer identity in an About screen” in New Project or Edit with AI. Text, font sizes and reset options live under the collapsed drawer below.")
+                Text("Appearance and preferences save immediately. Your name and logo are included automatically in every new app’s About screen (DeveloperAboutView + DeveloperLogo). Text, font sizes and reset options live under the collapsed drawer below.")
                     .appFont(.caption)
                     .foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)

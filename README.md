@@ -67,6 +67,14 @@ That is macOS quarantine, not a corrupted app. After dragging **iOS Build Assist
 
 ---
 
+## 🆕 Version 0.72.0 — developer identity always bundled (exact JPHsystems name + saved logo)
+
+- **Developer identity is included automatically in every created app:** removed the opt-in checkbox flow. New Project now always passes the saved **Developer name** and **logo** from App Settings into the AI prompt and the generated project.
+- **Correct credentials, no space:** `DeveloperIdentityStore.canonicalName` normalizes the known spelling typo `JPH systems` / `JPH Systems` to the exact brand **JPHsystems** on load, save, draft restore and project creation; arbitrary other names are preserved exactly.
+- **Actual logo bundled:** `ProjectCreator` writes the saved logo PNG as `Resources/Assets.xcassets/DeveloperLogo.imageset` (with `Contents.json`) and generates `Components/DeveloperAboutView.swift` showing the exact developer name and `Image("DeveloperLogo")`. OAuth-independent of what the model writes: this file is always created (and overwritten deterministically if returned by AI).
+- **AI and starter integration:** the creation system prompt requires an About screen presenting `DeveloperAboutView()` and forbids changing the spelling or using another developer; plain SwiftUI starters get an **About** button/sheet showing the same view.
+- **CLI/test support:** `--developer-name` and `--developer-logo <png>` options for create hooks; `Tests/new_project.py` verifies `JPH systems` canonicalizes to `JPHsystems`, the saved logo bytes are bundled unchanged, `DeveloperAboutView`/starter About sheet are generated and the generated app builds. Help/README copy updated; version 0.72.0 (111).
+
 ## 🆕 Version 0.71.0 — live log tail-follow and no empty commit for unchanged Edit with AI
 
 - **Auto-scroll live logs line by line:** while a build is running, the Build Log follows the newest output automatically even if you scrolled elsewhere, keeping the latest lines at the end of the window. The New Project / Edit with AI live agent panel and the Fix with AI console also scroll to the newest line as each event arrives (including after the 240-line ring buffer trims old lines and when enlarged/normalized).
@@ -696,7 +704,7 @@ The demo app uses five SwiftUI files — `App/ContentView.swift`, `Models/Greeti
 ### 📖 Built-in Help & About
 
 <p align="center">
-  <img src="docs/screenshots/help.png" alt="Built-in Help page showing the Capabilities & Services topic with extra signing and real-device signing repair notes and Version 0.71.0 (110) footer" width="620">
+  <img src="docs/screenshots/help.png" alt="Built-in Help page showing the Capabilities & Services topic with extra signing and real-device signing repair notes and Version 0.72.0 (111) footer" width="620">
   <br>
   <sub>Help → iOS Build Assistant Help (⌘?) opens in the same window and covers new projects, the tool check, destinations, signing, export methods and troubleshooting.</sub>
 </p>
@@ -893,7 +901,7 @@ The built app is at `.build/Build/Products/Release/iOS Build Assistant.app`. You
 The script regenerates the project, builds an Apple Silicon (arm64) Release app (`ARCHS=arm64`, verified arm64-only with `lipo`), verifies the ad-hoc signature, stages the app with an Applications symlink and volume icon, and creates and verifies:
 
 ```text
-dist/iOS-Build-Assistant-0.71.0.dmg
+dist/iOS-Build-Assistant-0.72.0.dmg
 ```
 
 ### Build an Intel (x86_64) or universal version

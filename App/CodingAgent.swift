@@ -158,6 +158,8 @@ enum CodingAgent {
         selectedPermissions: [AppPermission] = [],
         selectedCapabilities: [AppleCapability] = [],
         selectedPackages: [SwiftPackageDependency] = [],
+        developerIdentityName: String = "",
+        developerIdentityHasLogo: Bool = false,
         referenceImage: ReferenceImageAttachment? = nil,
         externalAgent: ExternalAgent? = nil,
         onOutput: (@MainActor (String) -> Void)? = nil
@@ -184,6 +186,7 @@ enum CodingAgent {
                 : "Describe the change you want in a few words (or add a description after any /skill-name or @mcp:server-id).")
         }
         let appName = adaptContext?.appName ?? request.name
+        let developerIdentityName = developerIdentityName.trimmingCharacters(in: .whitespacesAndNewlines)
         let selectedCapabilityList = AppleCapability.effective(selected: Set(selectedCapabilities), permissions: selectedPermissionList)
         let selectedPackageList = SwiftPackageDependency.merged(selectedPackages)
         let effectivePromptWithPermissions = effectivePrompt
@@ -219,6 +222,9 @@ enum CodingAgent {
         }
         if !selectedPackageList.isEmpty {
             await onOutput?("Selected SPM packages added to the prompt: \(selectedPackageList.map(\.packageLabel).joined(separator: "; "))")
+        }
+        if adaptContext == nil, !developerIdentityName.isEmpty || developerIdentityHasLogo {
+            await onOutput?("Developer identity included in every created app: \(developerIdentityName.isEmpty ? "logo only" : "\"\(developerIdentityName)\"") \(developerIdentityHasLogo ? "· bundled DeveloperLogo asset" : "· no logo asset").")
         }
         if !activeSkills.isEmpty {
             await onOutput?("Skills: \(activeSkills.map { "\($0.name) (/\($0.id))" }.joined(separator: ", "))")
@@ -289,7 +295,7 @@ enum CodingAgent {
                 userMessage = AgentMessage(role: .user, content: "Existing app source files (relative to the app source root):\n\(adaptSourceText)\n\nChange request for the existing \(adaptContext.appName) app:\n\(effectivePromptWithPermissions)")
             }
         } else {
-            var system = systemPrompt(for: request, mcpContext: mcpContext, skills: activeSkills, memoryNotes: memoryNotes, projectMemory: projectMemory, userPrompt: effectivePrompt, selectedPermissions: selectedPermissions, selectedCapabilities: selectedCapabilities)
+            var system = systemPrompt(for: request, mcpContext: mcpContext, skills: activeSkills, memoryNotes: memoryNotes, projectMemory: projectMemory, userPrompt: effectivePrompt, selectedPermissions: selectedPermissions, selectedCapabilities: selectedCapabilities, developerIdentityName: developerIdentityName, developerIdentityHasLogo: developerIdentityHasLogo)
             system += SwiftPackageDependency.promptSection(selected: selectedPackageList)
             if !referenceSection.isEmpty { system += referenceSection }
             systemMessage = AgentMessage(role: .system, content: system)
@@ -1224,7 +1230,25 @@ enum CodingAgent {
         """
     }
 
-    private static func systemPrompt(for request: NewProjectRequest, mcpContext: String = "", skills: [AgentSkill] = [], memoryNotes: String = "", projectMemory: [AgentMemoryEntry] = [], userPrompt: String = "", selectedPermissions: [AppPermission] = [], selectedCapabilities: [AppleCapability] = []) -> String {
+    /// Required developer credit for every created app. Uses the exact saved
+    /// name (canonical "JPHsystems") and the bundled DeveloperLogo asset.
+    private static func developerIdentitySection(name: String, hasLogo: Bool) -> String {
+        let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty || hasLogo else { return "" }
+        var lines = ["", "", "DEVELOPER IDENTITY — REQUIRED FOR THIS APP:"]
+        if !trimmed.isEmpty {
+            lines.append("- Developer/studio name: \"\(trimmed)\". Use this exact spelling and capitalization in the About screen, credits, footers and accessibility labels. Do not insert spaces between words or change capitalization.")
+        }
+        if hasLogo {
+            lines.append("- A ready-made developer credit view already exists at `Components/DeveloperAboutView.swift` (struct `DeveloperAboutView`) and an image asset named `DeveloperLogo` is bundled in Resources/Assets.xcassets. Do NOT return or overwrite `Components/DeveloperAboutView.swift`. Make an About screen reachable (for example from Settings, a toolbar item or an About button) that presents `DeveloperAboutView()`, or show the exact developer name with `Image(\"DeveloperLogo\")` and the exact logo.")
+        } else {
+            lines.append("- A ready-made developer credit view already exists at `Components/DeveloperAboutView.swift` (struct `DeveloperAboutView`); do NOT return or overwrite it. Make an About screen reachable and present `DeveloperAboutView()` or credit the exact developer name above.")
+        }
+        lines.append("- Never credit a different developer, invent another spelling, or omit the About/credits entry.")
+        return lines.joined(separator: "\n")
+    }
+
+    private static func systemPrompt(for request: NewProjectRequest, mcpContext: String = "", skills: [AgentSkill] = [], memoryNotes: String = "", projectMemory: [AgentMemoryEntry] = [], userPrompt: String = "", selectedPermissions: [AppPermission] = [], selectedCapabilities: [AppleCapability] = [], developerIdentityName: String = "", developerIdentityHasLogo: Bool = false) -> String {
         let base = """
         You are an expert SwiftUI engineer building a complete, modern iOS 18 app. Return only source files for the app; the app shell and Xcode project are supplied separately.
 
@@ -1280,6 +1304,7 @@ enum CodingAgent {
         - Make the UI polished and genuinely useful: clear hierarchy, generous spacing, system colours/materials, rounded cards, accessible labels and sensible state.
         """
         var combined = base
+        combined += developerIdentitySection(name: developerIdentityName, hasLogo: developerIdentityHasLogo)
         let permissions = AppPermission.allCases.filter { selectedPermissions.contains($0) || AppPermission.detect(in: userPrompt).contains($0) }
         if let permissionSection = AppPermission.agentSection(for: permissions, appName: request.name) {
             combined += permissionSection

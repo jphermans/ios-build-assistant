@@ -23,7 +23,13 @@ The four steps are **1. App → 2. AI → 3. Target → 4. Review**. Simple choi
 - **Minimum iOS** and **Initial version** — deployment target and `MARKETING_VERSION`. Version presets are 0.1.0, 0.5.0 and 1.0.0. Both have plain-language explanations on the Target step.
 - **Destination** — the parent folder for the new app; the Target step shows the exact folder that will be created and marks whether it already exists. The app refuses to overwrite an existing folder.
 
-When a Developer name or logo is saved in App Settings, you can tick **Use developer identity in an About screen**. The builder adds an About screen with your name and logo to the prompt; unticked, it adds nothing.
+When a Developer name or logo is saved in App Settings, it is included automatically in every new app — there is no checkbox to remember. Every created project gets:
+- `Components/DeveloperAboutView.swift` — a ready-made SwiftUI About view with the exact developer name (canonical **JPHsystems**, never “JPH systems”) and a placeholder or the saved logo.
+- `Resources/Assets.xcassets/DeveloperLogo.imageset` — your saved logo PNG when one is set in App Settings.
+- a prompt instruction telling the AI to show `DeveloperAboutView()` from a reachable About screen, keeping the exact name and logo.
+- for a plain SwiftUI starter (no AI prompt), an **About** button and sheet that presents `DeveloperAboutView()`.
+
+Change the name or logo in **App Settings › App**; every later app uses the new values.
 
 ## The AI builder
 

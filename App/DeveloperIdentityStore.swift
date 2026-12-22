@@ -25,8 +25,19 @@ enum DeveloperLogoError: LocalizedError {
 }
 
 struct DeveloperIdentity: Equatable {
+    static let logoAssetName = "DeveloperLogo"
+
     var name: String
     var logoPNG: Data?
+
+    init(name: String, logoPNG: Data? = nil) {
+        self.name = DeveloperIdentityStore.canonicalName(name)
+        self.logoPNG = logoPNG
+    }
+
+    var hasName: Bool { !name.isEmpty }
+    var hasLogo: Bool { logoPNG?.isEmpty == false }
+    var isAvailable: Bool { hasName || hasLogo }
 }
 
 /// Persists the developer / studio name and logo chosen in App Settings.
@@ -46,6 +57,22 @@ struct DeveloperIdentityStore {
     static let maxLogoDimension: CGFloat = 1024
     static let maxInputBytes = 12 * 1024 * 1024
     static let aboutScreenInstruction = "Create an About screen with this identity and logo."
+
+    /// Canonicalizes the known brand spelling without touching arbitrary names:
+    /// "JPH systems" / "JPH Systems" always becomes the correct "JPHsystems".
+    static func canonicalName(_ name: String) -> String {
+        let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return "" }
+        if trimmed.range(of: #"^JPH[ \t]+systems$"#, options: [.regularExpression, .caseInsensitive]) != nil {
+            return "JPHsystems"
+        }
+        return trimmed
+    }
+
+    /// Current saved identity (name and normalized logo PNG BLOB).
+    func identity() -> DeveloperIdentity {
+        DeveloperIdentity(name: loadName(), logoPNG: loadLogoPNG())
+    }
 
     let rootDirectory: URL
     let defaults: UserDefaults
@@ -70,7 +97,12 @@ struct DeveloperIdentityStore {
     }
 
     func loadName() -> String {
-        SettingsDatabase.string(forKey: Self.nameKey) ?? ""
+        let raw = SettingsDatabase.string(forKey: Self.nameKey) ?? ""
+        let canonical = Self.canonicalName(raw)
+        if canonical != raw {
+            SettingsDatabase.set(canonical, forKey: Self.nameKey)
+        }
+        return canonical
     }
 
     func loadLogoPNG() -> Data? {
@@ -100,7 +132,7 @@ struct DeveloperIdentityStore {
         }
     }
     func saveName(_ name: String) {
-        SettingsDatabase.set(name, forKey: Self.nameKey)
+        SettingsDatabase.set(Self.canonicalName(name), forKey: Self.nameKey)
         NotificationCenter.default.post(name: .developerIdentityChanged, object: nil)
     }
 
@@ -112,7 +144,7 @@ struct DeveloperIdentityStore {
     func restoreFromDraft(name: String?, logoPNG: Data?) -> Bool {
         var changed = false
         if let name {
-            let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
+            let trimmed = Self.canonicalName(name)
             if !trimmed.isEmpty, trimmed != loadName() {
                 saveName(trimmed)
                 changed = true

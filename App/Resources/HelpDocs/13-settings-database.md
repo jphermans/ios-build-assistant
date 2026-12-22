@@ -41,7 +41,7 @@ If you want to remove a key, open AI Settings (or MCP settings for MCP tokens) a
 
 ![App Settings Theme panel with Midnight, Ocean, Forest, Sunrise, Lavender and Graphite theme cards, each showing its dark/light swatches and accent colour.](help-themes)
 
-Under App Settings you can also store a **Developer name** and **logo**. When set, New Project offers an About-screen checkbox that adds a simple About screen with your name and logo to the prompt.
+Under App Settings you can also store a **Developer name** and **logo**. Every newly created app automatically includes `Components/DeveloperAboutView.swift` and — when a logo is saved — a `DeveloperLogo.imageset` in its asset catalog, credits the exact saved name (canonical **JPHsystems**) and presents the About view from the prompt or starter screen. There is no checkbox: the identity is kept for every created app.
 
 ![App Settings: appearance, developer identity, build behaviour and reset options.](help-app-settings)
 

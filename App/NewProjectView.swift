@@ -194,23 +194,42 @@ extension Notification.Name {
     private var developerIdentityAvailable: Bool {
         !developerIdentityName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || developerIdentityHasLogo
     }
-    private var aboutIdentityInstruction: String? {
-        guard useDeveloperIdentityInAbout, developerIdentityAvailable, !adaptMode else { return nil }
-        return DeveloperIdentityStore.aboutScreenInstruction
+    private var developerIdentity: DeveloperIdentity {
+        DeveloperIdentity(name: developerIdentityName, logoPNG: DeveloperIdentityStore().loadLogoPNG())
     }
-    /// App idea plus the attached reference image fallback and the automatic
-    /// About-screen instruction when checked.
-    private var generationPrompt: String {
+    /// Every created app keeps the saved developer identity: exact canonical
+    /// name ("JPHsystems") and the saved logo asset when available.
+    private var aboutIdentityInstruction: String? {
+        guard developerIdentityAvailable, !adaptMode else { return nil }
+        let name = DeveloperIdentityStore.canonicalName(developerIdentityName)
+        var parts: [String] = []
+        parts.append("Include an About screen with a developer credit that uses exactly \"\(name)\" — do not add spaces or change capitalization.")
+        if developerIdentityHasLogo {
+            parts.append("Use the bundled developer logo image named \"DeveloperLogo\" in that About screen (or present the bundled DeveloperAboutView, which already displays the exact name and logo).")
+        } else {
+            parts.append("Present the bundled DeveloperAboutView in that About screen (it already shows the exact developer name).")
+        }
+        parts.append("Do not credit any other developer and do not omit the About screen.")
+        return parts.joined(separator: " ")
+    }
+    /// The app idea / reference fallback without the developer identity text.
+    private var generationBasePrompt: String {
         var base = trimmedPrompt
         if let referenceImage, base.isEmpty {
             base = ReferenceImageAttachment.fallbackPrompt
         }
+        return base
+    }
+    /// App idea plus the attached reference image fallback and the automatic
+    /// About-screen instruction for every created app.
+    private var generationPrompt: String {
+        var base = generationBasePrompt
         if let about = aboutIdentityInstruction {
             base = base.isEmpty ? about : base + "\n\n" + about
         }
         return base
     }
-    private var usingAI: Bool { !trimmedPrompt.isEmpty || aboutIdentityInstruction != nil || referenceImage != nil }
+    private var usingAI: Bool { !trimmedPrompt.isEmpty || referenceImage != nil }
     private var selectedExternalAgent: ExternalAgent? {
         guard let id = selectedExternalAgentID else { return nil }
         return externalAgents.first(where: { $0.id == id && $0.enabled })
@@ -797,28 +816,7 @@ extension Notification.Name {
                 .onAppear { if !organizationLooksValid { identityDetailsExpanded = true } }
 
                 if developerIdentityAvailable && !adaptMode {
-                    Divider().opacity(0.6).padding(.vertical, 1)
-                    Toggle("Use developer identity in an About screen", isOn: $useDeveloperIdentityInAbout)
-                        .toggleStyle(.switch)
-                        .controlSize(.small)
-                        .disabled(busy)
-                        .help("When checked, the AI prompt automatically includes: \(DeveloperIdentityStore.aboutScreenInstruction) Use your Developer name and logo from App Settings.")
-                    if useDeveloperIdentityInAbout {
-                        HStack(alignment: .top, spacing: 7) {
-                            Image(systemName: "person.crop.circle.badge.checkmark")
-                                .appFont(.caption)
-                                .foregroundStyle(Color.accentColor)
-                            Text("Adds to the prompt: “\(DeveloperIdentityStore.aboutScreenInstruction)” " + (developerIdentityName.isEmpty ? "Using your saved developer logo." : "Using \(developerIdentityName)" + (developerIdentityHasLogo ? " and your saved logo." : ".")))
-                                .appFont(.caption)
-                                .foregroundStyle(.secondary)
-                                .fixedSize(horizontal: false, vertical: true)
-                        }
-                    } else {
-                        Text("Developer identity available\(developerIdentityName.isEmpty ? "" : ": \(developerIdentityName)"). Turn on to add an About screen with this identity and logo to the AI prompt.")
-                            .appFont(.caption)
-                            .foregroundStyle(.secondary)
-                            .fixedSize(horizontal: false, vertical: true)
-                    }
+                    developerIdentityCallout
                 }
 
                 Divider().opacity(0.6).padding(.vertical, 1)
@@ -3753,6 +3751,7 @@ extension Notification.Name {
         iconPreviewError = nil
         iconGenerating = false
         useDeveloperIdentityInAbout = false
+        refreshDeveloperIdentity()
         referenceAnalysisContext = nil
         referenceAnalysisSummary = nil
         referenceInspectionError = nil
@@ -3985,6 +3984,34 @@ extension Notification.Name {
         appendAgentOutput("App icon: kept current (no custom icon) — the bundled default app icon will be used (AppIcon-1024.png).")
     }
 
+    private var developerIdentityCallout: some View {
+        let displayName = developerIdentityName.isEmpty ? "your studio" : "\"\(developerIdentityName)\""
+        let logoNote = developerIdentityHasLogo ? " and shows your saved DeveloperLogo image" : ""
+        let nameText = "Every new app credits \(displayName) exactly\(logoNote) in its About screen."
+        let hintText = developerIdentityHasLogo ? " Change these in App Settings › App." : " Add a logo in App Settings to include it too. Change these in App Settings › App."
+        return VStack(alignment: .leading, spacing: 9) {
+            Divider().opacity(0.6).padding(.vertical, 1)
+            HStack(alignment: .top, spacing: 7) {
+                Image(systemName: "person.crop.circle.badge.checkmark")
+                    .appFont(.caption)
+                    .foregroundStyle(Color.accentColor)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("Developer identity included automatically")
+                        .appFont(.caption, weight: .semibold)
+                    Text(nameText + hintText)
+                        .appFont(.caption)
+                        .foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+            }
+            .padding(9)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(Color.accentColor.opacity(0.07), in: RoundedRectangle(cornerRadius: 9, style: .continuous))
+            .overlay(RoundedRectangle(cornerRadius: 9, style: .continuous).strokeBorder(Color.accentColor.opacity(0.18)))
+            .help("The saved Developer name (canonical JPHsystems) and logo from App Settings are bundled into every created app's About screen automatically.")
+        }
+    }
+
     private var projectFileType: UTType {
         UTType(filenameExtension: ProjectDraft.fileExtension) ?? .json
     }
@@ -3993,7 +4020,7 @@ extension Notification.Name {
         let store = DeveloperIdentityStore()
         developerIdentityName = store.loadName()
         developerIdentityHasLogo = store.loadLogoPNG() != nil
-        if !developerIdentityAvailable { useDeveloperIdentityInAbout = false }
+        useDeveloperIdentityInAbout = developerIdentityAvailable
     }
 
     private var currentDraft: ProjectDraft {
@@ -4907,10 +4934,12 @@ extension Notification.Name {
         let iconPNG = approvedIconPNG
         let active = activeSkills
         let idea = generationPrompt
+        let baseIdea = generationBasePrompt
+        let identity = developerIdentity
         let permissions = effectivePermissions
         let capabilities = Array(selectedCapabilities)
         let initialPackages = selectedPackages
-        if idea.isEmpty {
+        if baseIdea.isEmpty {
             busy = true
             activity = iconPNG != nil ? "Creating project with the accepted app icon…" : "Creating project…"
             focusedField = nil
@@ -4925,7 +4954,7 @@ extension Notification.Name {
                     }
                     let created = try await Task.detached(priority: .userInitiated) {
                         try ProjectCreator(log: { message in Task { @MainActor in appendAgentOutput(message) } })
-                            .create(request, appIconPNG: iconPNG, permissions: permissions, capabilities: capabilities, packages: initialPackages)
+                            .create(request, appIconPNG: iconPNG, permissions: permissions, capabilities: capabilities, packages: initialPackages, developerIdentity: identity)
                     }.value
                     if let synced = try? ProjectFileStore.saveProject(folder: created.folder, name: request.name, bundleID: request.bundleID, version: request.version) {
                         appendAgentOutput("Saved \(synced.project.fileCount) project files to settings.sqlite3 (project \(synced.project.id), \(synced.inserted) new, \(synced.unchanged) unchanged).")
@@ -4985,6 +5014,8 @@ extension Notification.Name {
                     selectedPermissions: permissions,
                     selectedCapabilities: capabilities,
                     selectedPackages: selectedPackages,
+                    developerIdentityName: identity.name,
+                    developerIdentityHasLogo: identity.hasLogo,
                     referenceImage: referenceImage,
                     externalAgent: selectedAgent,
                     onOutput: { line in
@@ -4997,7 +5028,7 @@ extension Notification.Name {
                 appendAgentOutput("Writing \(files.count) Swift files into the scaffold folders…")
                 activity = "Writing \(files.count) Swift files and generating \(previewName).xcodeproj…"
                 let created = try await Task.detached(priority: .userInitiated) {
-                    try ProjectCreator().create(request, generatedFiles: files, appIconPNG: iconPNG, permissions: permissions, capabilities: capabilities, packages: packages)
+                    try ProjectCreator().create(request, generatedFiles: files, appIconPNG: iconPNG, permissions: permissions, capabilities: capabilities, packages: packages, developerIdentity: identity)
                 }.value
                 if let synced = try? ProjectFileStore.saveProject(folder: created.folder, name: request.name, bundleID: request.bundleID, version: request.version) {
                     appendAgentOutput("Saved \(synced.project.fileCount) project files to settings.sqlite3 (project \(synced.project.id), \(synced.inserted) new, \(synced.unchanged) unchanged).")

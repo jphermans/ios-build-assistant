@@ -277,6 +277,37 @@ with tempfile.TemporaryDirectory(prefix='ios-builder-newproject-') as tmp:
     assert noop_status == '', 'unchanged Edit with AI must leave the working tree clean: ' + noop_status
     print('Unchanged Edit with AI: no file writes, no version bump and no Git commit verified.')
 
+    # Developer identity: every created app gets the exact canonical name and saved logo.
+    identity_root = tmp / 'identity'
+    identity_root.mkdir()
+    identity_logo = identity_root / 'devlogo.png'
+    write_test_png(identity_logo, 96, 96)
+    identity_create = subprocess.run(
+        [str(exe), '--create-project', 'IdentityApp', 'com.example', '18.0', str(identity_root), 'iPhone',
+         '--developer-name', 'JPH systems', '--developer-logo', str(identity_logo)],
+        check=True, capture_output=True, text=True,
+    )
+    assert 'Developer identity: included "JPHsystems"' in identity_create.stdout, identity_create.stdout + identity_create.stderr
+    identity_app = identity_root / 'IdentityApp' / 'IdentityApp'
+    identity_about = (identity_app / 'Components' / 'DeveloperAboutView.swift').read_text()
+    assert 'private let developerName: String? = "JPHsystems"' in identity_about, identity_about
+    assert 'JPH systems' not in identity_about and 'JPH Systems' not in identity_about, identity_about
+    assert 'private let hasDeveloperLogo = true' in identity_about, identity_about
+    assert 'Image("DeveloperLogo")' in identity_about, identity_about
+    logo_set = identity_app / 'Resources' / 'Assets.xcassets' / 'DeveloperLogo.imageset'
+    assert (logo_set / 'Contents.json').is_file() and (logo_set / 'DeveloperLogo.png').is_file(), list(logo_set.iterdir())
+    assert (logo_set / 'DeveloperLogo.png').read_bytes() == identity_logo.read_bytes(), 'saved logo bytes must be bundled unchanged'
+    identity_content = (identity_app / 'App' / 'ContentView.swift').read_text()
+    assert 'DeveloperAboutView()' in identity_content and 'showDeveloperAbout' in identity_content, identity_content
+    identity_build = subprocess.run(
+        ['xcodebuild', '-project', str(identity_root / 'IdentityApp' / 'IdentityApp.xcodeproj'), '-scheme', 'IdentityApp',
+         '-configuration', 'Debug', '-destination', 'generic/platform=iOS Simulator', '-derivedDataPath', str(identity_root / 'build'),
+         'ARCHS=arm64', 'ONLY_ACTIVE_ARCH=YES', 'CODE_SIGNING_ALLOWED=NO', 'build'],
+        capture_output=True, text=True,
+    )
+    assert identity_build.returncode == 0 and '** BUILD SUCCEEDED **' in identity_build.stdout + identity_build.stderr, identity_build.stdout + identity_build.stderr
+    print('Developer identity: canonical JPHsystems name, bundled DeveloperLogo asset, DeveloperAboutView and starter About sheet verified and built.')
+
     # Swift Package Manager dependencies (issue 26): curated/custom packages are
     # written to project.yml (packages: + target dependencies:) before XcodeGen
     # and XcodeGen links the package product into the app target.

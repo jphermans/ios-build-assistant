@@ -222,7 +222,8 @@ import SwiftUI
             guard let options = parseCreateOptions(rest, allowSkills: false) else { exit(64) }
             let request = NewProjectRequest(name: args[2], organization: args[3], minimum: args[4], version: options.version, devices: devices, destination: URL(fileURLWithPath: args[5], isDirectory: true), extraSigning: options.capabilities.contains(where: \.requiresExtraSigning))
             do {
-                let created = try ProjectCreator(log: { print($0, terminator: "") }).create(request, capabilities: options.capabilities, packages: options.packages)
+                let identity = try options.developerIdentity()
+                let created = try ProjectCreator(log: { print($0, terminator: "") }).create(request, capabilities: options.capabilities, packages: options.packages, developerIdentity: identity)
                 print("Created: \(created.project.path)")
                 print("Folder: \(created.folder.path)")
                 exit(0)
@@ -257,7 +258,8 @@ import SwiftUI
             guard let options = parseCreateOptions(Array(args[8...]), allowSkills: false) else { exit(64) }
             let request = NewProjectRequest(name: args[2], organization: args[3], minimum: args[4], version: options.version, devices: devices, destination: URL(fileURLWithPath: args[5], isDirectory: true), extraSigning: options.capabilities.contains(where: \.requiresExtraSigning))
             do {
-                let created = try ProjectCreator(log: { print($0, terminator: "") }).create(request, appIconPNG: iconData, capabilities: options.capabilities, packages: options.packages)
+                let identity = try options.developerIdentity()
+                let created = try ProjectCreator(log: { print($0, terminator: "") }).create(request, appIconPNG: iconData, capabilities: options.capabilities, packages: options.packages, developerIdentity: identity)
                 print("Created: \(created.project.path)")
                 print("Folder: \(created.folder.path)")
                 exit(0)
@@ -316,13 +318,15 @@ import SwiftUI
                 var seen = Set<String>()
                 activeSkills = combined.filter { seen.insert($0.id).inserted }
             }
+            let identity: DeveloperIdentity?
+            do { identity = try options.developerIdentity() } catch { print(error.localizedDescription); exit(1) }
             let settings = AISettingsStore.load()
             let key = AISettingsStore.apiKey(for: settings)
             Task { @MainActor in
                 do {
-                    let result = try await CodingAgent.generate(request: request, prompt: idea, settings: settings, token: key, skills: activeSkills, memoryNotes: AgentMemoryStore.notes, projectMemory: AgentMemoryStore().load(), selectedCapabilities: options.capabilities, selectedPackages: options.packages, referenceImage: referenceImage, onOutput: { line in print(line) })
+                    let result = try await CodingAgent.generate(request: request, prompt: idea, settings: settings, token: key, skills: activeSkills, memoryNotes: AgentMemoryStore.notes, projectMemory: AgentMemoryStore().load(), selectedCapabilities: options.capabilities, selectedPackages: options.packages, developerIdentityName: identity?.name ?? "", developerIdentityHasLogo: identity?.hasLogo ?? false, referenceImage: referenceImage, onOutput: { line in print(line) })
                     let allPackages = SwiftPackageDependency.merged(options.packages + result.packages)
-                    let created = try ProjectCreator(log: { print($0, terminator: "") }).create(request, generatedFiles: result.files, capabilities: options.capabilities, packages: allPackages)
+                    let created = try ProjectCreator(log: { print($0, terminator: "") }).create(request, generatedFiles: result.files, capabilities: options.capabilities, packages: allPackages, developerIdentity: identity)
                     AgentMemoryStore().add(appName: request.name, prompt: idea, files: result.files, provider: settings.provider.rawValue, model: settings.trimmedModel)
                     print("Created: \(created.project.path)")
                     print("Folder: \(created.folder.path)")
@@ -395,6 +399,22 @@ import SwiftUI
         let capabilities: [AppleCapability]
         let packages: [SwiftPackageDependency]
         let referenceImagePath: String?
+        let developerName: String?
+        let developerLogoPath: String?
+
+        func developerIdentity() throws -> DeveloperIdentity? {
+            if let path = developerLogoPath {
+                let url = URL(fileURLWithPath: path)
+                guard let data = try? Data(contentsOf: url) else {
+                    throw BuildError("Could not read the developer logo image at \(path).")
+                }
+                let identity = DeveloperIdentity(name: developerName ?? "", logoPNG: data)
+                return identity.isAvailable ? identity : nil
+            }
+            guard let name = developerName else { return nil }
+            let identity = DeveloperIdentity(name: name)
+            return identity.isAvailable ? identity : nil
+        }
     }
 
     /// Optional flags appended after the positional arguments of a create hook:
@@ -407,6 +427,8 @@ import SwiftUI
         var capabilities: [AppleCapability] = []
         var packages: [SwiftPackageDependency] = []
         var referenceImagePath: String?
+        var developerName: String?
+        var developerLogoPath: String?
         var index = 0
         while index < tokens.count {
             let token = tokens[index]
@@ -488,12 +510,32 @@ import SwiftUI
                 }
                 referenceImagePath = value
                 index += 1
+            } else if token == "--developer-name" {
+                guard index + 1 < tokens.count, !tokens[index + 1].isEmpty else {
+                    print("--developer-name needs a name such as JPHsystems.")
+                    return nil
+                }
+                developerName = tokens[index + 1]
+                index += 2
+            } else if token.hasPrefix("--developer-name=") {
+                developerName = String(token.dropFirst("--developer-name=".count))
+                index += 1
+            } else if token == "--developer-logo" {
+                guard index + 1 < tokens.count, !tokens[index + 1].isEmpty else {
+                    print("--developer-logo needs a path to a PNG image.")
+                    return nil
+                }
+                developerLogoPath = tokens[index + 1]
+                index += 2
+            } else if token.hasPrefix("--developer-logo=") {
+                developerLogoPath = String(token.dropFirst("--developer-logo=".count))
+                index += 1
             } else {
                 print("Unknown option: \(token). Supported options: --version <version>, --capability <id>, --package <url|version|product>\(allowSkills ? ", --skill <id>, --reference-image <path>" : "").")
                 return nil
             }
         }
-        return CreateOptions(version: version, skillIDs: skillIDs, capabilities: capabilities, packages: packages, referenceImagePath: referenceImagePath)
+        return CreateOptions(version: version, skillIDs: skillIDs, capabilities: capabilities, packages: packages, referenceImagePath: referenceImagePath, developerName: developerName, developerLogoPath: developerLogoPath)
     }
 }
 
