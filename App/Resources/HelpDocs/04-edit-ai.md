@@ -17,6 +17,8 @@ The right hand side shows the app icon, bundle ID, minimum iOS, version, device 
 
 ## Writing the request
 
+You don't have to type the change request either: **Load Prompt…** above the field reads a `.txt` or `.md` file. Plain text is used as-is; Markdown is stripped to plain instructions before the edit run starts, with a notice under the editor. The same file picker works for both New Project and Edit with AI.
+
 Describe the change the way you would explain it to a colleague:
 
 > Add a leaderboard screen with local high scores and a reset button.

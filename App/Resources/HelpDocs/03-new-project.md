@@ -26,6 +26,17 @@ When a Developer name or logo is saved in App Settings, you can tick **Use devel
 
 Write what you want in the app idea field. If you attach a screenshot, you can leave the prompt empty and the app will ask for a faithful SwiftUI recreation of the image.
 
+### Loading a prompt from a file
+
+Instead of typing, press **Load Prompt…** and choose a `.txt` or Markdown (`.md`, `.markdown`) file. Its text replaces the prompt field, is autosaved and saved in drafts like typed text.
+
+- **`.txt` files** are used as-is (trimmed of leading and trailing whitespace).
+- **Markdown files** have their formatting stripped before the prompt is used: YAML front matter, headings (`#`), bold/italic markers, inline code backticks, link syntax (the URL is kept in parentheses), blockquotes (`>`), table pipes and separator rows, task-list checkboxes and horizontal rules are removed. Wording, list items, numbered steps and code inside fenced blocks are preserved; underscores in identifiers like `snake_case_name` are left alone.
+- The editor shows the cleaned text and a note such as **Loaded idea.md — Markdown formatting removed.**, so what you see is exactly what the coding agent receives.
+- Unsupported file types and empty files show a clear error without changing your prompt. Allowed types are `.txt`, `.md` and `.markdown`.
+
+![Load Prompt: a Markdown file loaded into the app idea field with its formatting stripped and the notice shown below the editor.](help-load-prompt)
+
 Things you can attach to a run:
 
 - **Skills and MCP servers** — type `/skill-id` or `@skill-id`, and `@mcp:server-id` in the prompt, or use the **Mention…** menu. Mentions are removed from the app idea before it is sent.

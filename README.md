@@ -67,6 +67,13 @@ That is macOS quarantine, not a corrupted app. After dragging **iOS Build Assist
 
 ---
 
+## 🆕 Version 0.63.0 — Load a prompt from a .txt or .md file (Markdown stripped before use)
+
+- **Load Prompt… button** in the New Project AI builder and Edit with AI change-request panel opens a file picker for `.txt`, `.md` and `.markdown` files and replaces the editor text with the loaded prompt. Layout keeps all buttons fully visible; a notice shows which file was loaded.
+- **Markdown stripping (`PromptFileLoader.stripMarkdown`):** `.txt` content is trimmed only. `.md`/`.markdown` has YAML front matter, headings, bold/italic markers, inline backticks, link syntax (URL kept in parentheses), blockquotes, table pipes/separator rows, task-list checkboxes and horizontal rules removed while keeping wording, lists, numbered steps and fenced-code content; underscore identifiers like `snake_case_name` survive. The cleaned text is shown in the editor and is what the app sends to the coding agent; empty files and unsupported extensions show clear errors.
+- **Help updated:** New Project and Edit with AI pages document the feature with a new `help-load-prompt.png` screenshot. README/banner/about/help screenshots updated for 0.63.0 (102).
+- **Tests:** added `PromptFileLoader` coverage for `.txt` trimming, `.md` formatting removal (headings, emphasis, inline code, links, quotes, tables, checkboxes, front matter, fences, code preservation, underscores), `.markdown` extension, unsupported file types and empty files.
+
 ## 🆕 Version 0.62.0 — protected built-in Agent Skill: Swift & SwiftUI Architecture
 
 - **New protected built-in skill `swift-swiftui-standards` — Swift & SwiftUI Architecture:** description and full Markdown instructions bundled in `SkillsStore.builtIns` (enabled = true, builtIn = true, protected = true). It joins iPhone Duo & Adaptive Layout and iPad Layout as the third protected built-in.
@@ -631,7 +638,7 @@ The demo app uses five SwiftUI files — `App/ContentView.swift`, `Models/Greeti
 ### 📖 Built-in Help & About
 
 <p align="center">
-  <img src="docs/screenshots/help.png" alt="Built-in Help page showing the Capabilities & Services topic with extra signing and real-device signing repair notes and Version 0.62.0 (101) footer" width="620">
+  <img src="docs/screenshots/help.png" alt="Built-in Help page showing the Capabilities & Services topic with extra signing and real-device signing repair notes and Version 0.63.0 (102) footer" width="620">
   <br>
   <sub>Help → iOS Build Assistant Help (⌘?) opens in the same window and covers new projects, the tool check, destinations, signing, export methods and troubleshooting.</sub>
 </p>
@@ -828,7 +835,7 @@ The built app is at `.build/Build/Products/Release/iOS Build Assistant.app`. You
 The script regenerates the project, builds an Apple Silicon (arm64) Release app (`ARCHS=arm64`, verified arm64-only with `lipo`), verifies the ad-hoc signature, stages the app with an Applications symlink and volume icon, and creates and verifies:
 
 ```text
-dist/iOS-Build-Assistant-0.62.0.dmg
+dist/iOS-Build-Assistant-0.63.0.dmg
 ```
 
 ### Build an Intel (x86_64) or universal version

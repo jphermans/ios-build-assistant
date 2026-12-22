@@ -24,6 +24,8 @@ extension Notification.Name {
     @State private var xcodegenBusy = false
     @State private var brewPath: String?
     @State private var prompt = ""
+    @State private var promptFileError: String?
+    @State private var promptFileNotice: String?
     @State private var keepPromptAfterApply = SettingsDatabase.bool(forKey: "adapt.keepPromptAfterApply", default: false)
     @State private var aiSettings = AISettingsStore.load()
     @State private var aiKey = ""
@@ -788,9 +790,26 @@ extension Notification.Name {
     private var aiPanel: some View {
         panel(adaptMode ? "AI change request" : "AI builder", icon: adaptMode ? "wand.and.stars" : "sparkles") {
             VStack(alignment: .leading, spacing: 9) {
-                HStack(spacing: 8) {
-                    Text(adaptMode ? "What should change?" : "Low-token demo").appFont(.caption).foregroundStyle(.secondary)
-                    Spacer(minLength: 4)
+                VStack(alignment: .leading, spacing: 6) {
+                    HStack(spacing: 8) {
+                        Text(adaptMode ? "What should change?" : "Low-token demo").appFont(.caption).foregroundStyle(.secondary)
+                        Spacer(minLength: 4)
+                        if !adaptMode {
+                            Button { loadHelloWorldExample() } label: {
+                                Label("HelloWorld example", systemImage: "wand.and.stars")
+                            }
+                            .controlSize(.small)
+                            .disabled(busy)
+                            .help("Fill the HelloWorld example app name, AI prompt, app icon description and icon generator setting — a small standard demo that works well with low-cost models")
+                        }
+                    }
+                    HStack(spacing: 8) {
+                        Button { choosePromptFile() } label: {
+                            Label("Load Prompt…", systemImage: "doc.text")
+                        }
+                        .controlSize(.small)
+                        .disabled(busy)
+                        .help("Load a prompt from a .txt or Markdown (.md) file instead of typing it. Markdown formatting is removed before the prompt is used.")
                     Menu {
                         Section("Skills for this run") {
                             if allSkills.isEmpty {
@@ -825,13 +844,7 @@ extension Notification.Name {
                     .controlSize(.small)
                     .disabled(busy)
                     .help("Insert a skill mention (/skill-id or @skill-id) or an MCP server mention (@mcp:server-id) into your prompt")
-                    if !adaptMode {
-                        Button { loadHelloWorldExample() } label: {
-                            Label("HelloWorld example", systemImage: "wand.and.stars")
-                        }
-                        .controlSize(.small)
-                        .disabled(busy)
-                        .help("Fill the HelloWorld example app name, AI prompt, app icon description and icon generator setting — a small standard demo that works well with low-cost models")
+                        Spacer(minLength: 4)
                     }
                 }
                 ZStack(alignment: .topLeading) {
@@ -858,6 +871,20 @@ extension Notification.Name {
                 .frame(height: 148)
                 .background(.primary.opacity(0.04), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
                 .overlay(RoundedRectangle(cornerRadius: 8, style: .continuous).strokeBorder(.primary.opacity(0.10)))
+
+                if let promptFileError {
+                    Label(promptFileError, systemImage: "exclamationmark.triangle.fill")
+                        .appFont(.caption)
+                        .foregroundStyle(.orange)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .accessibilityLabel("Prompt file error: \(promptFileError)")
+                } else if let promptFileNotice {
+                    Label(promptFileNotice, systemImage: "doc.text.fill")
+                        .appFont(.caption)
+                        .foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .accessibilityLabel(promptFileNotice)
+                }
 
                 if adaptMode {
                     Toggle("Keep prompt after Apply Changes — allow the agent to run again without changing anything", isOn: Binding(get: { keepPromptAfterApply }, set: { value in
@@ -1065,6 +1092,41 @@ extension Notification.Name {
             handleReferenceProviders(providers)
         }
         .help("Reference image for Vision-to-SwiftUI: attach, drag & drop or paste a screenshot so the AI can analyze its layout, palette, typography and components and generate a similar SwiftUI app. It can be combined with Inspect Reference App binary analysis.")
+    }
+
+    private func choosePromptFile() {
+        let panel = NSOpenPanel()
+        panel.title = adaptMode ? "Load Change Prompt" : "Load App Prompt"
+        panel.message = "Choose a .txt or Markdown (.md) prompt file. Markdown formatting is removed before the prompt is used."
+        panel.prompt = "Load Prompt"
+        var types: [UTType] = [.plainText]
+        for ext in ["md", "markdown"] {
+            if let type = UTType(filenameExtension: ext), !types.contains(type) {
+                types.append(type)
+            }
+        }
+        panel.allowedContentTypes = types
+        panel.allowsMultipleSelection = false
+        panel.canChooseDirectories = false
+        panel.canChooseFiles = true
+        if panel.runModal() == .OK, let url = panel.url {
+            loadPromptFile(from: url)
+        }
+    }
+
+    private func loadPromptFile(from url: URL) {
+        do {
+            let loaded = try PromptFileLoader.load(from: url)
+            prompt = loaded.text
+            promptFileError = nil
+            promptFileNotice = loaded.wasMarkdown
+                ? "Loaded \(loaded.fileName) — Markdown formatting removed."
+                : "Loaded \(loaded.fileName)."
+            focusedField = .prompt
+        } catch {
+            promptFileError = error.localizedDescription
+            promptFileNotice = nil
+        }
     }
 
     private func chooseReferenceImage() {
@@ -3255,6 +3317,8 @@ extension Notification.Name {
         extraSigningTeam = ""
         AppleCapabilitySelectionStore.clear()
         prompt = ""
+        promptFileError = nil
+        promptFileNotice = nil
         iconDescription = ""
         generateIcon = false
         clearIconPreview()

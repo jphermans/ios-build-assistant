@@ -1753,6 +1753,74 @@ func runTests() async {
         check(!empty.hasRepository && !empty.needsPush && empty.badgeText == nil, "folder without Git is not marked ready to push")
     }
 
+    // Prompt files (.txt / .md) with Markdown stripping before use.
+    do {
+        let dir = fm.temporaryDirectory.appendingPathComponent("iosba-prompt-files-\(UUID().uuidString)", isDirectory: true)
+        try? fm.createDirectory(at: dir, withIntermediateDirectories: true)
+        defer { try? fm.removeItem(at: dir) }
+
+        let txtURL = dir.appendingPathComponent("idea.txt")
+        try? "  Build a **plain** txt app with #literal markers.\n".write(to: txtURL, atomically: true, encoding: .utf8)
+        let loadedTxt = try? PromptFileLoader.load(from: txtURL)
+        check(loadedTxt?.wasMarkdown == false && loadedTxt?.fileName == "idea.txt", "loading a .txt prompt reports plain text and the file name")
+        check(loadedTxt?.text == "Build a **plain** txt app with #literal markers.", ".txt prompt content is trimmed but not Markdown-stripped")
+
+        let markdown = """
+        ---
+        title: Ignored front matter
+        ---
+        # Build a **Notes** App
+
+        > A *simple* note app with `@Observable` state and [SwiftUI](https://developer.apple.com/swiftui).
+
+        - [ ] Add notes
+        - Keep snake_case_name intact
+
+        | Feature | Priority |
+        | --- | ---: |
+        | Search | High |
+
+        ```swift
+        let total_count = 1 // **keep** code
+        ```
+        """
+        let mdURL = dir.appendingPathComponent("idea.md")
+        try? markdown.write(to: mdURL, atomically: true, encoding: .utf8)
+        let loadedMd = try? PromptFileLoader.load(from: mdURL)
+        check(loadedMd?.wasMarkdown == true && loadedMd?.fileName == "idea.md", "loading a .md prompt reports Markdown and the file name")
+        let clean = loadedMd?.text ?? ""
+        check(clean.contains("Build a Notes App") && !clean.contains("# Build") && !clean.contains("**Notes**"), "Markdown headings, bold markers and emphasis are stripped from .md prompts")
+        check(clean.contains("A simple note app with @Observable state and SwiftUI (https://developer.apple.com/swiftui).") && !clean.contains("`") && !clean.contains("> A simple"), "inline code, blockquotes, links and emphasis are converted to plain prompt text")
+        check(clean.contains("- Add notes") && !clean.contains("- [ ]"), "task-list checkboxes are removed while keeping the list item")
+        check(clean.contains("Keep snake_case_name intact"), "underscore identifiers are not damaged by Markdown stripping")
+        check(clean.contains("Feature  Priority") && clean.contains("Search  High") && !clean.contains("|"), "Markdown table rows become plain text and separator rows are removed")
+        check(clean.contains("let total_count = 1 // **keep** code") && !clean.contains("```"), "fenced code content is preserved while fence markers are removed")
+        check(!clean.contains("title: Ignored front matter") && !clean.contains("---"), "YAML front matter and horizontal rules are removed from .md prompts")
+        check(!clean.contains("\n\n\n"), "Markdown stripping collapses excess blank lines")
+
+        let markdownLongURL = dir.appendingPathComponent("other.markdown")
+        try? "# Title\n\nBody".write(to: markdownLongURL, atomically: true, encoding: .utf8)
+        check((try? PromptFileLoader.load(from: markdownLongURL))?.text == "Title\n\nBody", ".markdown files are supported and stripped too")
+
+        let unsupportedURL = dir.appendingPathComponent("prompt.rtf")
+        try? "Hello".write(to: unsupportedURL, atomically: true, encoding: .utf8)
+        do {
+            _ = try PromptFileLoader.load(from: unsupportedURL)
+            check(false, "unsupported prompt file extensions should be rejected")
+        } catch {
+            check(error.localizedDescription.contains(".txt or .md") && error.localizedDescription.contains(".rtf"), "unsupported prompt file error names the allowed .txt/.md types")
+        }
+
+        let emptyURL = dir.appendingPathComponent("empty.md")
+        try? "---\ntitle: Only front matter\n---\n---\n".write(to: emptyURL, atomically: true, encoding: .utf8)
+        do {
+            _ = try PromptFileLoader.load(from: emptyURL)
+            check(false, "a Markdown file that strips down to nothing should be rejected")
+        } catch {
+            check(error.localizedDescription.contains("empty"), "an empty prompt file is rejected with a clear empty-file error")
+        }
+    }
+
     // Markdown Help loader (front matter, headings, lists, callouts, code, images).
     do {
         let sample = """
