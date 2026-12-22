@@ -675,6 +675,7 @@ struct IOSBuildAssistant: App {
                         .keyboardShortcut(",", modifiers: .command)
                     Button("AI Settings…") { AppWindows.showSettings(tab: .ai) }
                         .keyboardShortcut(",", modifiers: [.command, .shift])
+                    Button("Terminal Settings…") { AppWindows.showSettings(tab: .terminal) }
                     Button("Publish Settings…") { AppWindows.showSettings(tab: .publish) }
                 }
                 CommandGroup(replacing: .help) {

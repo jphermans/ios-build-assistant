@@ -207,6 +207,7 @@ import UniformTypeIdentifiers
         Menu {
             Button { AppWindows.showSettings(tab: .app) } label: { Label("App Settings…", systemImage: "gearshape") }
             Button { AppWindows.showSettings(tab: .ai) } label: { Label("AI Settings…", systemImage: "sparkles") }
+            Button { AppWindows.showSettings(tab: .terminal) } label: { Label("Terminal Settings…", systemImage: "terminal") }
             Button { AppWindows.showSettings(tab: .publish) } label: { Label("Publish Settings…", systemImage: "paperplane") }
             Divider()
             Button { AppWindows.showHelp() } label: { Label("Help", systemImage: "questionmark.circle") }
