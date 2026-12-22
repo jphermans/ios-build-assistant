@@ -69,6 +69,13 @@ That is macOS quarantine, not a corrupted app. After dragging **iOS Build Assist
 
 ## 🆕 What's New
 
+### 🆕 Version 0.75.0 — Clearly distinct colour themes and readable white-on-colour text
+
+- **Themes are now visibly different:** each of the six themes has its own clearly tinted dark canvas, light canvas and saturated accent instead of nearly identical near-black canvases and muted accents. Midnight stays the default deep slate (`#11171F` dark, `#EBF0F7` light) with an azure accent; Ocean is deep ocean blue with a rich aqua accent; Forest is deep pine green with an emerald accent; Sunrise is warm espresso with a vivid orange accent; Lavender is deep aubergine with a violet accent; Graphite is neutral graphite with a crimson accent.
+- **High-contrast accent fills:** every accent now keeps at least **4.8:1 contrast with white button labels** and at least **3:1 as foreground text/icons on its dark canvas**, so switching theme never leaves white text hard to read on a coloured background. The Push to GitHub status badge also uses deep orange behind white text instead of bright system orange.
+- **Larger theme previews:** App Settings › Theme cards now show a larger dark/light split swatch plus a full-width accent bar (58×38 pt) instead of a 9 pt dot, so the palette difference is obvious before applying it.
+- **Tests & Help:** `Tests/quota_tests.swift` verifies every theme pair differs in dark canvas, light canvas and accent, and that all three colours are unique across the six themes. Help → Settings Database describes the new palettes and contrast guarantee; Theme screenshots refreshed. Version 0.75.0 (116).
+
 ### 🆕 Version 0.74.1 — Physical Devices filter scroll fix
 
 - **Physical Devices list no longer appears blank after scrolling All:** the simulator/device list now resets its scroll offset to the top whenever the filter changes. Previously, scrolling **All** down to the paired physical-device rows and then tapping **Physical Devices** kept the old deep scroll offset in the shorter filtered list, leaving it visually empty even though the devices were present. The matching rows now appear immediately at the top.
@@ -82,12 +89,6 @@ That is macOS quarantine, not a corrupted app. After dragging **iOS Build Assist
 - **One-click Edit with AI from Screenshot…:** added next to **Screenshot** in the Build Log header/bottom bar and in the **Build complete — your app is ready** card for Simulator builds. It captures a fresh PNG with `SimulatorQuickActions.captureScreenshotFile(udid:outputDirectory:)` (existing `--display=primary` fallback), opens Edit with AI for the loaded project, lands on the **Change** step with the screenshot loaded as the Reference screenshot and focuses **AI change request**; if the Simulator was shut down it reuses the last captured screenshot in the build folder.
 - **Remove paired devices that are no longer available:** the **Paired Physical Devices** rows in Devices & Simulators now have **Remove…** with a confirmation. It runs `xcrun devicectl manage unpair --device <udid>` to forget the pairing record from this Mac's CoreDevice list without erasing the device; reconnect and trust to pair again. Stale/unavailable entries no longer have to stay in device pickers. Help explains the command and what to do if CoreDevice reports automatic pairing.
 - **Service layer, tests & Help:** `ReferenceImageAttachment.resolvedPrompt` / `attachedMessages` + adapt prompt section are shared by the UI and `CodingAgent` (including NEED_FILES retries preserving the image). `Tests/quota_tests.swift` verifies Edit with AI normalization, default prompt fallback, adapt system/user instructions, OpenAI/Anthropic/Gemini multimodal payloads and `devicectl manage unpair` argument construction. Help → Edit with AI and Build & Install document the screenshot workflow; Devices & Simulators documents stale-device removal; Help images refreshed. Version 0.74.0 (114).
-
-### 🆕 Version 0.73.1 — Booted filter refreshes simulator list automatically
-
-- **Booted list fixed:** switching between **All**, **Booted** and **Physical Devices** now re-reads the simulator and paired-device lists before filtering, and returning to iOS Build Assistant from Simulator or Device Hub refreshes them automatically. A simulator booted or stopped outside the Devices & Simulators window now appears immediately under **Booted** without pressing **Refresh** first.
-- **Clearer empty state:** while a filter refresh is in flight the list shows a Looking for simulators and paired devices… spinner instead of a premature empty message.
-- **Help/version:** Devices & Simulators Help notes the automatic refresh behavior. Version 0.73.1 (113); banner/About/Help refreshed.
 
 
 
@@ -265,7 +266,7 @@ The demo app uses five SwiftUI files — `App/ContentView.swift`, `Models/Greeti
 ### 📖 Built-in Help & About
 
 <p align="center">
-  <img src="docs/screenshots/help.png" alt="Built-in Help page showing the Capabilities & Services topic with extra signing and real-device signing repair notes and Version 0.74.1 (115) footer" width="620">
+  <img src="docs/screenshots/help.png" alt="Built-in Help page showing the Capabilities & Services topic with extra signing and real-device signing repair notes and Version 0.75.0 (116) footer" width="620">
   <br>
   <sub>Help → iOS Build Assistant Help (⌘?) opens in the same window and covers new projects, the tool check, destinations, signing, export methods and troubleshooting.</sub>
 </p>
@@ -462,7 +463,7 @@ The built app is at `.build/Build/Products/Release/iOS Build Assistant.app`. You
 The script regenerates the project, builds an Apple Silicon (arm64) Release app (`ARCHS=arm64`, verified arm64-only with `lipo`), verifies the ad-hoc signature, stages the app with an Applications symlink and volume icon, and creates and verifies:
 
 ```text
-dist/iOS-Build-Assistant-0.74.1.dmg
+dist/iOS-Build-Assistant-0.75.0.dmg
 ```
 
 ### Build an Intel (x86_64) or universal version

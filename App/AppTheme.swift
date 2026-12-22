@@ -18,12 +18,12 @@ enum AppTheme: String, CaseIterable, Identifiable, Codable {
 
     var subtitle: String {
         switch self {
-        case .midnight: return "Deep slate with a calm blue accent"
-        case .ocean: return "Cool navy-teal with an aqua accent"
-        case .forest: return "Deep green slate with a sage accent"
-        case .sunrise: return "Warm charcoal with a terracotta accent"
-        case .lavender: return "Soft indigo slate with a violet accent"
-        case .graphite: return "Neutral graphite with a steel accent"
+        case .midnight: return "Deep slate with a vivid azure accent"
+        case .ocean: return "Deep ocean blue with a rich aqua accent"
+        case .forest: return "Deep pine green with a vivid emerald accent"
+        case .sunrise: return "Warm espresso with a vivid orange accent"
+        case .lavender: return "Deep aubergine with a vivid violet accent"
+        case .graphite: return "Neutral graphite with a crimson accent"
         }
     }
 
@@ -38,36 +38,39 @@ enum AppTheme: String, CaseIterable, Identifiable, Codable {
         }
     }
 
+    /// Accent fills. Every accent keeps at least 4.8:1 contrast with white
+    /// button labels (and >= 3:1 as foreground on its dark canvas), so a theme
+    /// change never leaves white text on a hard-to-read coloured background.
     var accentColor: Color {
         switch self {
-        case .midnight: return Color(red: 78 / 255.0, green: 156 / 255.0, blue: 245 / 255.0)
-        case .ocean: return Color(red: 63 / 255.0, green: 167 / 255.0, blue: 163 / 255.0)
-        case .forest: return Color(red: 95 / 255.0, green: 167 / 255.0, blue: 119 / 255.0)
-        case .sunrise: return Color(red: 224 / 255.0, green: 138 / 255.0, blue: 91 / 255.0)
-        case .lavender: return Color(red: 155 / 255.0, green: 140 / 255.0, blue: 232 / 255.0)
-        case .graphite: return Color(red: 142 / 255.0, green: 154 / 255.0, blue: 168 / 255.0)
+        case .midnight: return Color(red: 37 / 255.0, green: 99 / 255.0, blue: 235 / 255.0)
+        case .ocean: return Color(red: 14 / 255.0, green: 116 / 255.0, blue: 144 / 255.0)
+        case .forest: return Color(red: 21 / 255.0, green: 128 / 255.0, blue: 61 / 255.0)
+        case .sunrise: return Color(red: 194 / 255.0, green: 65 / 255.0, blue: 12 / 255.0)
+        case .lavender: return Color(red: 124 / 255.0, green: 58 / 255.0, blue: 237 / 255.0)
+        case .graphite: return Color(red: 220 / 255.0, green: 38 / 255.0, blue: 38 / 255.0)
         }
     }
 
     var darkCanvas: Color {
         switch self {
         case .midnight: return Color(red: 17 / 255.0, green: 23 / 255.0, blue: 31 / 255.0)
-        case .ocean: return Color(red: 15 / 255.0, green: 27 / 255.0, blue: 34 / 255.0)
-        case .forest: return Color(red: 19 / 255.0, green: 28 / 255.0, blue: 23 / 255.0)
-        case .sunrise: return Color(red: 29 / 255.0, green: 23 / 255.0, blue: 22 / 255.0)
-        case .lavender: return Color(red: 23 / 255.0, green: 22 / 255.0, blue: 34 / 255.0)
-        case .graphite: return Color(red: 21 / 255.0, green: 24 / 255.0, blue: 27 / 255.0)
+        case .ocean: return Color(red: 7 / 255.0, green: 26 / 255.0, blue: 36 / 255.0)
+        case .forest: return Color(red: 15 / 255.0, green: 38 / 255.0, blue: 25 / 255.0)
+        case .sunrise: return Color(red: 43 / 255.0, green: 24 / 255.0, blue: 16 / 255.0)
+        case .lavender: return Color(red: 23 / 255.0, green: 15 / 255.0, blue: 42 / 255.0)
+        case .graphite: return Color(red: 36 / 255.0, green: 39 / 255.0, blue: 44 / 255.0)
         }
     }
 
     var lightCanvas: Color {
         switch self {
         case .midnight: return Color(red: 235 / 255.0, green: 240 / 255.0, blue: 247 / 255.0)
-        case .ocean: return Color(red: 230 / 255.0, green: 241 / 255.0, blue: 242 / 255.0)
-        case .forest: return Color(red: 233 / 255.0, green: 241 / 255.0, blue: 234 / 255.0)
-        case .sunrise: return Color(red: 245 / 255.0, green: 236 / 255.0, blue: 229 / 255.0)
-        case .lavender: return Color(red: 239 / 255.0, green: 236 / 255.0, blue: 248 / 255.0)
-        case .graphite: return Color(red: 236 / 255.0, green: 238 / 255.0, blue: 240 / 255.0)
+        case .ocean: return Color(red: 214 / 255.0, green: 235 / 255.0, blue: 240 / 255.0)
+        case .forest: return Color(red: 220 / 255.0, green: 239 / 255.0, blue: 225 / 255.0)
+        case .sunrise: return Color(red: 248 / 255.0, green: 228 / 255.0, blue: 210 / 255.0)
+        case .lavender: return Color(red: 236 / 255.0, green: 224 / 255.0, blue: 250 / 255.0)
+        case .graphite: return Color(red: 228 / 255.0, green: 229 / 255.0, blue: 231 / 255.0)
         }
     }
 

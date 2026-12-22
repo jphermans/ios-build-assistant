@@ -4,6 +4,12 @@ Complete release history for **iOS Build Assistant**. The latest releases are hi
 
 ---
 
+## 🆕 Version 0.73.1 — Booted filter refreshes simulator list automatically
+
+- **Booted list fixed:** switching between **All**, **Booted** and **Physical Devices** now re-reads the simulator and paired-device lists before filtering, and returning to iOS Build Assistant from Simulator or Device Hub refreshes them automatically. A simulator booted or stopped outside the Devices & Simulators window now appears immediately under **Booted** without pressing **Refresh** first.
+- **Clearer empty state:** while a filter refresh is in flight the list shows a Looking for simulators and paired devices… spinner instead of a premature empty message.
+- **Help/version:** Devices & Simulators Help notes the automatic refresh behavior. Version 0.73.1 (113); banner/About/Help refreshed.
+
 ## 🆕 Version 0.73.0 — Devices & Simulators manager with one-click simulator cleanup and live console logs
 
 - **New Devices & Simulators overlay:** open it from **Devices & Simulators…** in the Environment bar or from the **Devices & Simulators** card on the Start Here hub. It opens inside the existing single window with **Start** and **Close** (Esc / ⌘W) controls.

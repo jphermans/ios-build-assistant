@@ -597,7 +597,7 @@ enum SettingsTab: String, CaseIterable, Identifiable {
                     .appFont(.caption)
                     .foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
-                LazyVGrid(columns: [GridItem(.adaptive(minimum: 185), spacing: 9)], alignment: .leading, spacing: 9) {
+                LazyVGrid(columns: [GridItem(.adaptive(minimum: 210), spacing: 9)], alignment: .leading, spacing: 9) {
                     ForEach(AppTheme.allCases) { theme in
                         let selected = themeModel.theme == theme
                         Button {
@@ -605,20 +605,18 @@ enum SettingsTab: String, CaseIterable, Identifiable {
                             status = SettingsStatus(message: "Theme set to \(theme.title) and saved.", isError: false)
                         } label: {
                             HStack(spacing: 9) {
-                                ZStack(alignment: .bottomTrailing) {
+                                ZStack(alignment: .bottom) {
                                     HStack(spacing: 0) {
                                         Rectangle().fill(theme.darkCanvas)
                                         Rectangle().fill(theme.lightCanvas)
                                     }
-                                    Circle()
+                                    Rectangle()
                                         .fill(theme.accentColor)
-                                        .frame(width: 9, height: 9)
-                                        .overlay(Circle().strokeBorder(.white.opacity(0.8), lineWidth: 1))
-                                        .padding(4)
+                                        .frame(height: 9)
                                 }
-                                .frame(width: 38, height: 32)
+                                .frame(width: 58, height: 38)
                                 .clipShape(RoundedRectangle(cornerRadius: 7, style: .continuous))
-                                .overlay(RoundedRectangle(cornerRadius: 7, style: .continuous).strokeBorder(.primary.opacity(0.15)))
+                                .overlay(RoundedRectangle(cornerRadius: 7, style: .continuous).strokeBorder(.primary.opacity(0.18)))
                                 VStack(alignment: .leading, spacing: 1) {
                                     Text(theme.title).appFont(.callout, weight: .semibold)
                                     Text(theme.subtitle)

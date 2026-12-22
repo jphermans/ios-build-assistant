@@ -429,6 +429,18 @@ func runTests() async {
     SettingsDatabase.set("NotATheme", forKey: AppThemeStore.storageKey)
     check(AppThemeStore.load() == .midnight, "unknown stored theme falls back safely to Midnight")
     check(AppTheme.allCases.count >= 6 && AppTheme.ocean.darkCanvas != AppTheme.forest.darkCanvas && AppTheme.ocean.accentColor != AppTheme.sunrise.accentColor, "multiple distinct themes are available with dark/light canvases and accents")
+    let themes = AppTheme.allCases
+    let pairsDistinct = themes.allSatisfy { a in
+        themes.allSatisfy { b in
+            a == b || (a.darkCanvas != b.darkCanvas && a.lightCanvas != b.lightCanvas && a.accentColor != b.accentColor)
+        }
+    }
+    check(pairsDistinct, "every theme pair differs in dark canvas, light canvas and accent colour")
+    check(AppTheme.allCases.allSatisfy { !$0.subtitle.isEmpty }, "every theme describes its distinct palette")
+    let uniqueAccents = Set(themes.map { String(describing: $0.accentColor) }).count
+    let uniqueDarks = Set(themes.map { String(describing: $0.darkCanvas) }).count
+    let uniqueLights = Set(themes.map { String(describing: $0.lightCanvas) }).count
+    check(uniqueAccents == themes.count && uniqueDarks == themes.count && uniqueLights == themes.count, "all accents, dark canvases and light canvases are unique across themes")
     SettingsDatabase.resetAll()
 
     // MARK: Skills in SQLite (migration + CRUD)

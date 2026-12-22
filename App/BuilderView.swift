@@ -1747,7 +1747,7 @@ import UniformTypeIdentifiers
                     .foregroundStyle(.white)
                     .padding(.horizontal, 6)
                     .padding(.vertical, 2)
-                    .background(Color.orange, in: Capsule())
+                    .background(Color(red: 180 / 255.0, green: 83 / 255.0, blue: 9 / 255.0), in: Capsule())
                     .fixedSize()
             }
         }
