@@ -28,6 +28,8 @@ The top card lists iOS/iPadOS Simulators and paired physical iPhones/iPads. Use 
 - **Booted** — only simulators that are currently running.
 - **Physical Devices** — only paired iPhones/iPads.
 
+Changing the filter re-reads the device list, and returning to iOS Build Assistant from Simulator or Device Hub refreshes it too. If you boot or stop a simulator outside this window, select **Booted** (or come back to the app) and it appears there without pressing **Refresh** first.
+
 **Refresh** reads both lists again (`xcrun simctl list devices available` and `xcrun devicectl list devices`). A green dot and **Booted** mean the simulator is running; a grey dot and **Shutdown** mean it is stopped. Click a simulator's name to select it — the Installed Apps and Live Log Stream cards always work on the selected simulator.
 
 ### Boot

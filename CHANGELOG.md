@@ -4,6 +4,13 @@ Complete release history for **iOS Build Assistant**. The latest releases are hi
 
 ---
 
+## 🆕 Version 0.71.0 — live log tail-follow and no empty commit for unchanged Edit with AI
+
+- **Auto-scroll live logs line by line:** while a build is running, the Build Log follows the newest output automatically even if you scrolled elsewhere, keeping the latest lines at the end of the window. The New Project / Edit with AI live agent panel and the Fix with AI console also scroll to the newest line as each event arrives (including after the 240-line ring buffer trims old lines and when enlarged/normalized).
+- **No empty commits from Edit with AI:** `ProjectAdapter.apply` now skips files whose content is byte-for-byte identical, suppresses the task-sized version bump when no files, icon, permissions, capabilities or packages actually changed, avoids creating a backup/XcodeGen pass for a no-op, and raises a clear “No changes were made” message. No local Git commit is created when nothing changed.
+- **Regression coverage:** `Tests/new_project.py` adds `--apply-edit-same` verification on a git-initialized project: unchanged Edit with AI returns a no-change error, leaves `HEAD` unchanged, keeps `MARKETING_VERSION`, and leaves `git status --porcelain` empty. Existing `LocalGitHistory` no-change commit tests remain green.
+- **Help & version:** Help → Build & Install, Edit with AI, Fix with AI and Local Git history document auto-follow and the no-change rule. Version 0.71.0 (110); banner/About/Help refreshed.
+
 ## 🆕 Version 0.70.0 — richer live agent log with click-to-enlarge and click-to-normalize
 
 - **More information in the live agent window:** both the New Project / Edit with AI live output panel and the Fix with AI Build Log console now show a status pill (LIVE / DONE / ISSUES / STOPPED), provider · model (and app name for Fix) context, elapsed time while running or total duration after finishing, event count, live current-activity row, and error/warning badges. Warning lines are highlighted separately from errors and successes.

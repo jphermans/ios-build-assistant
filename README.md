@@ -69,6 +69,12 @@ That is macOS quarantine, not a corrupted app. After dragging **iOS Build Assist
 
 ## 🆕 What's New
 
+### 🆕 Version 0.73.1 — Booted filter refreshes simulator list automatically
+
+- **Booted list fixed:** switching between **All**, **Booted** and **Physical Devices** now re-reads the simulator and paired-device lists before filtering, and returning to iOS Build Assistant from Simulator or Device Hub refreshes them automatically. A simulator booted or stopped outside the Devices & Simulators window now appears immediately under **Booted** without pressing **Refresh** first.
+- **Clearer empty state:** while a filter refresh is in flight the list shows a Looking for simulators and paired devices… spinner instead of a premature empty message.
+- **Help/version:** Devices & Simulators Help notes the automatic refresh behavior. Version 0.73.1 (113); banner/About/Help refreshed.
+
 ### 🆕 Version 0.73.0 — Devices & Simulators manager with one-click simulator cleanup and live console logs
 
 - **New Devices & Simulators overlay:** open it from **Devices & Simulators…** in the Environment bar or from the **Devices & Simulators** card on the Start Here hub. It opens inside the existing single window with **Start** and **Close** (Esc / ⌘W) controls.
@@ -86,12 +92,6 @@ That is macOS quarantine, not a corrupted app. After dragging **iOS Build Assist
 - **AI and starter integration:** the creation system prompt requires an About screen presenting `DeveloperAboutView()` and forbids changing the spelling or using another developer; plain SwiftUI starters get an **About** button/sheet showing the same view.
 - **CLI/test support:** `--developer-name` and `--developer-logo <png>` options for create hooks; `Tests/new_project.py` verifies `JPH systems` canonicalizes to `JPHsystems`, the saved logo bytes are bundled unchanged, `DeveloperAboutView`/starter About sheet are generated and the generated app builds. Help/README copy updated; version 0.72.0 (111).
 
-### 🆕 Version 0.71.0 — live log tail-follow and no empty commit for unchanged Edit with AI
-
-- **Auto-scroll live logs line by line:** while a build is running, the Build Log follows the newest output automatically even if you scrolled elsewhere, keeping the latest lines at the end of the window. The New Project / Edit with AI live agent panel and the Fix with AI console also scroll to the newest line as each event arrives (including after the 240-line ring buffer trims old lines and when enlarged/normalized).
-- **No empty commits from Edit with AI:** `ProjectAdapter.apply` now skips files whose content is byte-for-byte identical, suppresses the task-sized version bump when no files, icon, permissions, capabilities or packages actually changed, avoids creating a backup/XcodeGen pass for a no-op, and raises a clear “No changes were made” message. No local Git commit is created when nothing changed.
-- **Regression coverage:** `Tests/new_project.py` adds `--apply-edit-same` verification on a git-initialized project: unchanged Edit with AI returns a no-change error, leaves `HEAD` unchanged, keeps `MARKETING_VERSION`, and leaves `git status --porcelain` empty. Existing `LocalGitHistory` no-change commit tests remain green.
-- **Help & version:** Help → Build & Install, Edit with AI, Fix with AI and Local Git history document auto-follow and the no-change rule. Version 0.71.0 (110); banner/About/Help refreshed.
 
 
 [Full release history in CHANGELOG.md](CHANGELOG.md)
@@ -268,7 +268,7 @@ The demo app uses five SwiftUI files — `App/ContentView.swift`, `Models/Greeti
 ### 📖 Built-in Help & About
 
 <p align="center">
-  <img src="docs/screenshots/help.png" alt="Built-in Help page showing the Capabilities & Services topic with extra signing and real-device signing repair notes and Version 0.73.0 (112) footer" width="620">
+  <img src="docs/screenshots/help.png" alt="Built-in Help page showing the Capabilities & Services topic with extra signing and real-device signing repair notes and Version 0.73.1 (113) footer" width="620">
   <br>
   <sub>Help → iOS Build Assistant Help (⌘?) opens in the same window and covers new projects, the tool check, destinations, signing, export methods and troubleshooting.</sub>
 </p>
@@ -465,7 +465,7 @@ The built app is at `.build/Build/Products/Release/iOS Build Assistant.app`. You
 The script regenerates the project, builds an Apple Silicon (arm64) Release app (`ARCHS=arm64`, verified arm64-only with `lipo`), verifies the ad-hoc signature, stages the app with an Applications symlink and volume icon, and creates and verifies:
 
 ```text
-dist/iOS-Build-Assistant-0.73.0.dmg
+dist/iOS-Build-Assistant-0.73.1.dmg
 ```
 
 ### Build an Intel (x86_64) or universal version

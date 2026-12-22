@@ -123,6 +123,19 @@ struct DevicesSimulatorsView: View {
         .onDisappear {
             stopLogStream()
         }
+        .onChange(of: filter) { _, _ in
+            // Re-read the device list when switching filters so a simulator that
+            // was booted or stopped in Simulator / Device Hub shows up in Booted
+            // (or disappears from it) without pressing Refresh first.
+            guard !isDemo, !loading, !refreshing, busyAction == nil else { return }
+            Task { await reloadDevices() }
+        }
+        .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
+            // Returning from Simulator or Device Hub should reflect devices that
+            // were booted or stopped outside this window.
+            guard !isDemo, !loading, !refreshing, busyAction == nil, !logStreaming else { return }
+            Task { await reloadDevices() }
+        }
         .alert(item: $confirmation) { item in
             switch item {
             case .erase(let sim):
@@ -226,7 +239,7 @@ struct DevicesSimulatorsView: View {
             Divider().opacity(0.5)
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: 6) {
-                    if loading {
+                    if loading || (refreshing && displayedSimulators.isEmpty && displayedPhysicalDevices.isEmpty) {
                         HStack(spacing: 7) {
                             ProgressView().controlSize(.small)
                             Text("Looking for simulators and paired devices…").appFont(.caption).foregroundStyle(.secondary)
@@ -245,7 +258,7 @@ struct DevicesSimulatorsView: View {
                             physicalDeviceRow(device)
                         }
                     }
-                    if !loading && displayedSimulators.isEmpty && displayedPhysicalDevices.isEmpty {
+                    if !loading && !refreshing && displayedSimulators.isEmpty && displayedPhysicalDevices.isEmpty {
                         emptyDevicesMessage
                     }
                 }
