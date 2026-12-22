@@ -15,6 +15,7 @@ import SwiftUI
     @State private var statusMessage: String?
     @State private var statusIsError = false
     @State private var addingAgent = false
+    @State private var showAgentsHelp = false
 
     @State private var newName = ""
     @State private var newTransport: ExternalAgentTransport = .cliSubprocess
@@ -29,6 +30,7 @@ import SwiftUI
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 14) {
+                externalAgentsGuide
                 agentsPanel
                 addPanel
                 usagePanel
@@ -45,13 +47,59 @@ import SwiftUI
         agents = ExternalAgentStore.all()
     }
 
-    private var agentsPanel: some View {
-        panel("External agents", icon: "terminal.fill") {
-            VStack(alignment: .leading, spacing: 11) {
+    private var externalAgentsGuide: some View {
+        VStack(alignment: .leading, spacing: 9) {
+            HStack(alignment: .top, spacing: 10) {
+                Image(systemName: "terminal.fill")
+                    .foregroundStyle(Color.accentColor)
+                    .font(.system(size: 16 * appFontScale, weight: .semibold))
+                    .frame(width: 28, height: 28)
+                    .background(Color.accentColor.opacity(0.12), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+                VStack(alignment: .leading, spacing: 3) {
+                    Text("Bring your own agent — optional")
+                        .appFont(.callout, weight: .semibold)
+                    Text("Use a local CLI/ACP agent or a server you already run instead of an API provider. Enabled agents appear in the per-prompt “Provider & model” picker in Create with AI, Edit with AI and Fix with AI. Built-in API providers work without this.")
+                        .appFont(.caption)
+                        .foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                Spacer(minLength: 4)
+            }
+            HStack(spacing: 8) {
+                agentPill(icon: "checkmark.circle", text: "\(agents.filter(\.enabled).count) of \(agents.count) enabled")
+                agentPill(icon: "lock.shield", text: "Tokens masked and stored in SQLite")
+                Spacer(minLength: 0)
+            }
+            DisclosureGroup(isExpanded: $showAgentsHelp) {
                 Text("Connect local CLI/ACP agents (Claude Code, OpenCode, Gemini CLI, Aider…), local HTTP agents (Agent Zero, Hermes) or remote agents on a server or VPS (OpenAI-compatible HTTPS endpoint with optional bearer token and custom headers). Enabled agents appear in the “Provider & model for this prompt” picker in Create with AI, Edit with AI and Fix with AI; the exact selected provider or agent is used with no automatic failover. Profiles are stored only in the external_agents table of settings.sqlite3; API/bearer tokens are stored only in the tokens table as agent.<id> and shown masked (last 4 characters).")
                     .appFont(.caption)
                     .foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
+                    .padding(.top, 5)
+            } label: {
+                Label("How external agents work", systemImage: "questionmark.circle")
+                    .appFont(.caption, weight: .semibold)
+                    .foregroundStyle(.secondary)
+            }
+        }
+        .padding(12)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(Color.accentColor.opacity(0.06), in: RoundedRectangle(cornerRadius: 11, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: 11, style: .continuous).strokeBorder(Color.accentColor.opacity(0.18)))
+    }
+
+    private func agentPill(icon: String, text: String) -> some View {
+        Label(text, systemImage: icon)
+            .appFont(.caption2, weight: .semibold)
+            .foregroundStyle(.secondary)
+            .padding(.horizontal, 8)
+            .padding(.vertical, 4)
+            .background(.primary.opacity(0.05), in: Capsule())
+    }
+
+    private var agentsPanel: some View {
+        panel("External agents", icon: "terminal.fill") {
+            VStack(alignment: .leading, spacing: 11) {
                 if agents.isEmpty {
                     Text("No external agents saved. Press Add agent… to create one.")
                         .appFont(.caption).foregroundStyle(.secondary)

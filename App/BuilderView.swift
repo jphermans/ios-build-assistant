@@ -1,5 +1,6 @@
 import SwiftUI
 import AppKit
+import UniformTypeIdentifiers
 
 @MainActor struct BuilderView: View {
     private struct DemoDiffPayload: Identifiable {
@@ -76,6 +77,8 @@ import AppKit
     @State private var localGitAvailable = false
     @State private var initializingGit = false
     @State private var gitPushStatus: GitPushStatus = .empty
+    @State private var recentProjects: [StoredProject] = []
+    @State private var recentlyCreatedProject: URL?
 
     private enum WizardStep: Int, CaseIterable, Hashable {
         case project = 0, settings, signing, review
@@ -137,7 +140,7 @@ import AppKit
     }
 
     private var headerButtonCount: Int {
-        5 + (project == nil ? 0 : 2) + (availableUpdate == nil ? 0 : 1)
+        project == nil ? 3 : 5
     }
 
     @ViewBuilder private var projectHeaderButtons: some View {
@@ -159,18 +162,22 @@ import AppKit
     }
 
     @ViewBuilder private var utilityHeaderButtons: some View {
-        Button { AppWindows.showSettings(tab: .app) } label: { Label("App Settings…", systemImage: "gearshape") }
-            .help("Appearance and application settings")
-        Button { AppWindows.showSettings(tab: .ai) } label: { Label("AI Settings…", systemImage: "sparkles") }
-            .help("AI providers, models, API keys and saved per-prompt choices")
-        Button { AppWindows.showHelp() } label: { Label("Help", systemImage: "questionmark.circle") }
-        if let availableUpdate {
-            Button { UpdateChecker.open(availableUpdate) } label: {
-                Label("Update \(availableUpdate.version)", systemImage: "arrow.down.circle.fill")
+        Menu {
+            Button { AppWindows.showSettings(tab: .app) } label: { Label("App Settings…", systemImage: "gearshape") }
+            Button { AppWindows.showSettings(tab: .ai) } label: { Label("AI Settings…", systemImage: "sparkles") }
+            Divider()
+            Button { AppWindows.showHelp() } label: { Label("Help", systemImage: "questionmark.circle") }
+            if let availableUpdate {
+                Divider()
+                Button { UpdateChecker.open(availableUpdate) } label: {
+                    Label("Update to \(availableUpdate.version)", systemImage: "arrow.down.circle.fill")
+                }
             }
-            .buttonStyle(.borderedProminent)
-            .help("A newer version (\(availableUpdate.version)) is available on GitHub. Click to download it — you have \(UpdateChecker.effectiveCurrentVersion)\(UpdateChecker.simulatedVersion != nil ? " (simulated for testing)" : ""). Updating keeps your protected token file and settings untouched.")
+        } label: {
+            Label(availableUpdate == nil ? "Settings & Help" : "Settings & Help · Update available", systemImage: "gearshape")
         }
+        .fixedSize(horizontal: true, vertical: false)
+        .help("App Settings, AI Settings, Help and available updates. Your protected tokens and choices stay untouched.")
     }
 
     var body: some View {
@@ -179,10 +186,10 @@ import AppKit
                 Image(nsImage: NSApp.applicationIconImage).resizable().frame(width: 50, height: 50).accessibilityHidden(true)
                 VStack(alignment: .leading, spacing: 3) {
                     Text("Build & Install").appFont(.title2, weight: .bold)
-                    Text("Archive an iOS or iPadOS project without opening Xcode.").foregroundStyle(.secondary)
+                    Text("Turn an idea into a running iPhone or iPad app — without opening Xcode.").foregroundStyle(.secondary)
                 }
                 Spacer(minLength: 8)
-                if headerButtonCount > 5 {
+                if headerButtonCount > 4 {
                     VStack(alignment: .trailing, spacing: 6) {
                         HStack(spacing: 8) { projectHeaderButtons }
                         HStack(spacing: 8) { utilityHeaderButtons }
@@ -217,6 +224,7 @@ import AppKit
                 checkForUpdates()
                 refreshBackupState()
                 refreshLocalGitState()
+                refreshRecentProjects()
                 if let demoPath = ProcessInfo.processInfo.environment["IOSBA_OPEN_PROJECT"], !demoPath.isEmpty {
                     try? await Task.sleep(nanoseconds: 400_000_000)
                     openProjectURL(URL(fileURLWithPath: demoPath))
@@ -306,7 +314,10 @@ import AppKit
             .onChange(of: install) { if install { loadDevices() } }
             .onChange(of: export) { if !allowsInstall { install = false } }
             .onReceive(NotificationCenter.default.publisher(for: .openCreatedProject)) { notification in
-                if let url = notification.object as? URL { openProjectURL(url) }
+                if let url = notification.object as? URL {
+                    recentlyCreatedProject = url
+                    openProjectURL(url)
+                }
             }
             .onReceive(NotificationCenter.default.publisher(for: .aiEditApplied)) { _ in
                 refreshBackupState()
@@ -316,6 +327,7 @@ import AppKit
             .onChange(of: project) { _, _ in
                 refreshBackupState()
                 refreshLocalGitState()
+                refreshRecentProjects()
             }
             .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
                 if project != nil { refreshLocalGitState() }
@@ -432,9 +444,16 @@ import AppKit
         GeometryReader { geometry in
             ScrollView {
                 VStack(spacing: 14) {
-                    setupPanel
-                    wizardProgress
-                    wizardCard
+                    if project != nil { setupPanel }
+                    if project == nil {
+                        startHub
+                    } else {
+                        wizardProgress
+                        if let recent = recentlyCreatedProject, recent == project, result == nil, wizardStep != .review {
+                            nextStepCard
+                        }
+                        wizardCard
+                    }
                 }
                 .frame(maxWidth: 1000)
                 .frame(maxWidth: .infinity)
@@ -444,6 +463,256 @@ import AppKit
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
+    }
+
+    // MARK: - Start Here (3-path hub)
+
+    private var startHub: some View {
+        VStack(alignment: .leading, spacing: 16) {
+            VStack(alignment: .leading, spacing: 4) {
+                Text("START HERE")
+                    .appFont(.caption2, weight: .semibold)
+                    .foregroundStyle(Color.accentColor)
+                Text("What would you like to do?")
+                    .appFont(.title2, weight: .bold)
+                Text("Start with an idea and let AI build the app, continue a project, or pull one from GitHub. Everything stays in this one window.")
+                    .appFont(.callout)
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+
+            Button { AppWindows.showNewProject() } label: {
+                HStack(alignment: .top, spacing: 12) {
+                    Image(systemName: "sparkles")
+                        .font(.system(size: 20 * appFontScale, weight: .semibold))
+                        .frame(width: 34, height: 34)
+                        .background(Color.white.opacity(0.18), in: RoundedRectangle(cornerRadius: 9, style: .continuous))
+                    VStack(alignment: .leading, spacing: 3) {
+                        HStack(spacing: 6) {
+                            Text("Create a New iOS App with AI")
+                                .appFont(.headline, weight: .bold)
+                            Text("RECOMMENDED")
+                                .font(.system(size: 9 * appFontScale, weight: .heavy))
+                                .padding(.horizontal, 6)
+                                .padding(.vertical, 2)
+                                .background(Color.white.opacity(0.20), in: Capsule())
+                        }
+                        Text("Describe your app idea and let AI build a complete SwiftUI project.")
+                            .appFont(.callout)
+                            .opacity(0.92)
+                            .fixedSize(horizontal: false, vertical: true)
+                        Text("You can also start from a plain SwiftUI starter with no AI prompt.")
+                            .appFont(.caption)
+                            .opacity(0.78)
+                    }
+                    Spacer(minLength: 8)
+                    Image(systemName: "arrow.right.circle.fill")
+                        .font(.system(size: 18 * appFontScale, weight: .semibold))
+                        .padding(.top, 6)
+                }
+                .padding(15)
+                .frame(maxWidth: .infinity, alignment: .leading)
+            }
+            .buttonStyle(.borderedProminent)
+            .controlSize(.large)
+            .fixedSize(horizontal: false, vertical: true)
+            .help("Open the New Project wizard in Create mode. Enter an app name and prompt; the selected AI provider writes the SwiftUI files and Xcode project.")
+            .accessibilityLabel("Create a New iOS App with AI. Describe your app idea and let AI build a complete SwiftUI project.")
+
+            HStack(alignment: .top, spacing: 12) {
+                startHubSecondaryCard(
+                    icon: "folder",
+                    title: "Open an Existing Project",
+                    detail: "Resume a project from your SQLite library, or open an .xcodeproj / folder from disk.",
+                    primaryTitle: "Open Project Library…",
+                    primaryHelp: "Show projects saved in settings.sqlite3 and import a folder or Xcode project from disk.",
+                    action: {
+                        refreshRecentProjects()
+                        showingProjectPicker = true
+                    },
+                    extraActions: {
+                        AnyView(
+                            HStack(spacing: 6) {
+                                Button("Open File…") { openFilePanelForBuilder() }
+                                    .controlSize(.small)
+                                    .help("Open an .iosproject, .xcodeproj or .xcworkspace from disk")
+                                Button("Import Folder…") { importProjectFromDisk() }
+                                    .controlSize(.small)
+                                    .help("Copy an existing project folder or Xcode project into the SQLite library and open it")
+                            }
+                        )
+                    }
+                )
+                startHubSecondaryCard(
+                    icon: "arrow.down.to.line.circle",
+                    title: "Pull from GitHub",
+                    detail: "Clone a public repository, or pull updates for a private repository you can access.",
+                    primaryTitle: "Pull from GitHub…",
+                    primaryHelp: "Clone or pull a repository with your saved GitHub token (or without a token for public repos).",
+                    action: { showingPullSheet = true },
+                    extraActions: { AnyView(EmptyView()) }
+                )
+            }
+
+            VStack(alignment: .leading, spacing: 7) {
+                HStack(spacing: 6) {
+                    Text("RECENT PROJECTS")
+                        .appFont(.caption2, weight: .semibold)
+                        .foregroundStyle(.tertiary)
+                    Spacer(minLength: 4)
+                    if !recentProjects.isEmpty {
+                        Text("Click to resume")
+                            .appFont(.caption2)
+                            .foregroundStyle(.secondary)
+                    }
+                }
+                if recentProjects.isEmpty {
+                    Text("No projects yet. Apps you create, import or pull will appear here for one-click resume.")
+                        .appFont(.caption)
+                        .foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                } else {
+                    ForEach(recentProjects) { stored in
+                        Button { openStoredProject(id: stored.id) } label: {
+                            HStack(spacing: 10) {
+                                Image(systemName: "clock.arrow.circlepath")
+                                    .foregroundStyle(Color.accentColor)
+                                VStack(alignment: .leading, spacing: 1) {
+                                    Text(stored.name).appFont(.callout, weight: .semibold)
+                                    Text("\(stored.bundleID) · Updated \(stored.updatedLabel)")
+                                        .appFont(.caption)
+                                        .foregroundStyle(.secondary)
+                                        .lineLimit(1)
+                                }
+                                Spacer(minLength: 6)
+                                Text("Resume")
+                                    .appFont(.caption, weight: .semibold)
+                                    .foregroundStyle(Color.accentColor)
+                            }
+                            .padding(.horizontal, 11)
+                            .padding(.vertical, 8)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .background(.primary.opacity(0.035), in: RoundedRectangle(cornerRadius: 9, style: .continuous))
+                            .overlay(RoundedRectangle(cornerRadius: 9, style: .continuous).strokeBorder(.primary.opacity(0.07)))
+                        }
+                        .buttonStyle(.plain)
+                        .disabled(busy || materializingProjectFile)
+                        .help("Load \(stored.name) from settings.sqlite3 and open it in Build & Install")
+                    }
+                }
+            }
+            .padding(12)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(.primary.opacity(0.025), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+            .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).strokeBorder(.primary.opacity(0.07)))
+
+            HStack(alignment: .top, spacing: 6) {
+                Image(systemName: "lightbulb")
+                    .appFont(.caption)
+                    .foregroundStyle(.secondary)
+                Text("New here? Create an app with AI, then in Build & Install leave Destination on Simulator — no Apple Developer account or signing is needed to test on your Mac.")
+                    .appFont(.caption)
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+        }
+        .padding(20)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(.primary.opacity(0.045), in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: 16, style: .continuous).strokeBorder(.primary.opacity(0.09)))
+    }
+
+    private func startHubSecondaryCard<Extra: View>(icon: String, title: String, detail: String, primaryTitle: String, primaryHelp: String, action: @escaping () -> Void, @ViewBuilder extraActions: () -> Extra) -> some View {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack(spacing: 8) {
+                Image(systemName: icon)
+                    .font(.system(size: 15 * appFontScale, weight: .semibold))
+                    .foregroundStyle(Color.accentColor)
+                    .frame(width: 28, height: 28)
+                    .background(Color.accentColor.opacity(0.12), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+                Text(title).appFont(.headline, weight: .semibold)
+            }
+            Text(detail)
+                .appFont(.caption)
+                .foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+            Button(primaryTitle, action: action)
+                .controlSize(.regular)
+                .disabled(busy || materializingProjectFile)
+                .help(primaryHelp)
+            extraActions()
+        }
+        .padding(13)
+        .frame(maxWidth: .infinity, alignment: .topLeading)
+        .background(.primary.opacity(0.03), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).strokeBorder(.primary.opacity(0.08)))
+    }
+
+    private var nextStepCard: some View {
+        VStack(alignment: .leading, spacing: 9) {
+            Label("Your project is ready — what's next?", systemImage: "checkmark.seal.fill")
+                .appFont(.headline, weight: .semibold)
+                .foregroundStyle(.green)
+            Text("1. Build and run it. Choose Simulator to test on this Mac without an Apple Developer account, or a real iPhone/iPad. 2. Change the app later with Edit with AI. 3. Share it on GitHub when you are happy.")
+                .appFont(.caption)
+                .foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+            HStack(spacing: 8) {
+                Button {
+                    withAnimation(.easeInOut(duration: 0.16)) {
+                        if let next = wizardSteps.firstIndex(where: { $0 == wizardStep }).map({ $0 + 1 }), next < wizardSteps.count {
+                            wizardStep = wizardSteps[next]
+                        } else {
+                            wizardStep = .review
+                        }
+                    }
+                } label: {
+                    Label("1. Build & Run on Simulator / iPhone", systemImage: "play.fill")
+                }
+                .buttonStyle(.borderedProminent)
+                .controlSize(.small)
+                .disabled(busy)
+                .help("Continue through Build & Install to build and run this new app")
+                if let project {
+                    Button { AppWindows.showAdaptProject(url: project) } label: {
+                        Label("Edit with AI…", systemImage: "pencil.and.sparkles")
+                    }
+                    .controlSize(.small)
+                    .disabled(busy || materializingProjectFile)
+                    .help("Refine or extend the new app with a prompt")
+                    Button { openPublishSheet(for: project) } label: {
+                        Label("Push to GitHub…", systemImage: "arrow.up.to.line.circle")
+                    }
+                    .controlSize(.small)
+                    .disabled(busy || materializingProjectFile)
+                    .help("Publish the new app to a new or existing GitHub repository")
+                }
+            }
+        }
+        .padding(13)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(Color.green.opacity(0.08), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).strokeBorder(Color.green.opacity(0.25)))
+    }
+
+    private func refreshRecentProjects() {
+        recentProjects = Array(ProjectFileStore.projects().sorted { $0.updatedAt > $1.updatedAt }.prefix(3))
+    }
+
+    private func openFilePanelForBuilder() {
+        let panel = NSOpenPanel()
+        panel.title = "Open Project"
+        panel.message = "Choose an .iosproject, .xcodeproj or .xcworkspace to open in Build & Install"
+        panel.prompt = "Open"
+        panel.allowsMultipleSelection = false
+        panel.canChooseDirectories = false
+        panel.canChooseFiles = true
+        panel.treatsFilePackagesAsDirectories = false
+        let draftType = UTType(filenameExtension: ProjectDraft.fileExtension) ?? .data
+        let projectType = UTType(filenameExtension: "xcodeproj") ?? .data
+        let workspaceType = UTType(filenameExtension: "xcworkspace") ?? .data
+        panel.allowedContentTypes = [draftType, projectType, workspaceType]
+        if panel.runModal() == .OK, let url = panel.url { openProjectURL(url) }
     }
 
     private var wizardProgress: some View {
@@ -464,10 +733,17 @@ import AppKit
                                 .foregroundStyle(current ? Color.accentColor : Color.secondary)
                         }
                     }
-                    Text(wizardProgressLabel(step))
-                        .appFont(.caption, weight: current ? .semibold : .regular)
-                        .foregroundStyle(current ? Color.primary : Color.secondary)
-                        .lineLimit(1)
+                    VStack(alignment: .leading, spacing: 0) {
+                        Text(wizardProgressLabel(step))
+                            .appFont(.caption, weight: current ? .semibold : .regular)
+                            .foregroundStyle(current ? Color.primary : Color.secondary)
+                            .lineLimit(1)
+                        Text(wizardProgressHint(step))
+                            .font(.system(size: 9.5 * appFontScale))
+                            .foregroundStyle(.secondary)
+                            .lineLimit(1)
+                            .minimumScaleFactor(0.8)
+                    }
                 }
                 if index < wizardSteps.count - 1 {
                     Rectangle()
@@ -487,7 +763,25 @@ import AppKit
         case .project: return "Project"
         case .settings: return "Build"
         case .signing: return "Signing"
-        case .review: return "Review"
+        case .review: return "Output & Install"
+        }
+    }
+
+    private func wizardProgressHint(_ step: WizardStep) -> String {
+        switch step {
+        case .project: return "Open or create"
+        case .settings: return "Simulator or device"
+        case .signing: return "Only for devices"
+        case .review: return "Where & build"
+        }
+    }
+
+    private func stepHelper(_ step: WizardStep) -> String {
+        switch step {
+        case .project: return "Pick the app you want to build — create a new one, resume from your library, or open an existing Xcode project."
+        case .settings: return "Choose Simulator to test immediately on this Mac without an Apple Developer account, or iPhone/iPad to install on a real device. Simulator builds skip signing."
+        case .signing: return "Signing is only needed for real devices. Pick your Apple team or profiles; Simulator builds never ask for this."
+        case .review: return "Choose where the build is saved and whether to install it automatically, then press Build. Nothing is uploaded anywhere."
         }
     }
 
@@ -504,6 +798,16 @@ import AppKit
                         .appFont(.callout)
                         .foregroundStyle(.secondary)
                         .fixedSize(horizontal: false, vertical: true)
+                    HStack(alignment: .top, spacing: 5) {
+                        Image(systemName: "lightbulb")
+                            .font(.system(size: 10 * appFontScale, weight: .semibold))
+                            .foregroundStyle(Color.accentColor)
+                            .padding(.top, 1)
+                        Text(stepHelper(wizardStep))
+                            .appFont(.caption)
+                            .foregroundStyle(.secondary)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
                 }
                 Spacer(minLength: 8)
                 Image(systemName: stepIcon(wizardStep))
@@ -716,6 +1020,60 @@ import AppKit
                     .help("Go back to the last setup step to change choices and build again")
                 }
                 Button("Save Log…") { saveLog() }.disabled(log.isEmpty)
+            }
+            if let outputFolder = result, !failure, !busy {
+                VStack(alignment: .leading, spacing: 8) {
+                    HStack(spacing: 8) {
+                        Image(systemName: "checkmark.seal.fill").foregroundStyle(.green)
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text("Build complete — your app is ready")
+                                .appFont(.headline, weight: .semibold)
+                            Text(status)
+                                .appFont(.caption)
+                                .foregroundStyle(.secondary)
+                                .fixedSize(horizontal: false, vertical: true)
+                        }
+                        Spacer(minLength: 8)
+                    }
+                    Text("What next? Change the app with AI, share the update on GitHub, open the output in Finder, or read the full log below.")
+                        .appFont(.caption)
+                        .foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                    HStack(spacing: 8) {
+                        if let project {
+                            Button { AppWindows.showAdaptProject(url: project) } label: {
+                                Label("Test Changes with Edit with AI…", systemImage: "pencil.and.sparkles")
+                            }
+                            .buttonStyle(.borderedProminent)
+                            .controlSize(.small)
+                            .disabled(materializingProjectFile)
+                            .help("Open this app in Edit with AI to change features or the icon, then build again")
+                            Button { openPublishSheet(for: project) } label: {
+                                pushButtonLabel(badgeFontSize: 9)
+                            }
+                            .controlSize(.small)
+                            .fixedSize(horizontal: true, vertical: false)
+                            .disabled(materializingProjectFile)
+                            .help(pushButtonHelp)
+                        }
+                        Button { NSWorkspace.shared.open(outputFolder) } label: {
+                            Label("Reveal App / IPA in Finder", systemImage: "folder")
+                        }
+                        .controlSize(.small)
+                        .fixedSize(horizontal: true, vertical: false)
+                        .help("Open the timestamped output folder containing the app, archive or IPA in Finder")
+                        Button { withAnimation(.easeInOut(duration: 0.16)) { showingWizard = false } } label: {
+                            Label("View Build Log", systemImage: "terminal")
+                        }
+                        .controlSize(.small)
+                        .fixedSize(horizontal: true, vertical: false)
+                        .help("Keep the build log open for this build")
+                    }
+                }
+                .padding(12)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .background(Color.green.opacity(0.08), in: RoundedRectangle(cornerRadius: 11, style: .continuous))
+                .overlay(RoundedRectangle(cornerRadius: 11, style: .continuous).strokeBorder(Color.green.opacity(0.25)))
             }
             if let summary = fixAppliedSummary, !busy {
                 HStack(spacing: 10) {
@@ -1341,7 +1699,12 @@ import AppKit
                         .menuStyle(.borderlessButton).fixedSize().accessibilityLabel("Common configurations")
                 }
             }
-            row("Minimum iOS") { TextField("18.0", text: $minimum).accessibilityLabel("Minimum iOS version") }
+            Text("Use Release for a finished app; Debug only when you need extra compiler diagnostics.")
+                .appFont(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+            Divider().opacity(0.4)
+            Text("DESTINATION — WHERE WILL THE APP RUN?")
+                .appFont(.caption2, weight: .semibold)
+                .foregroundStyle(.tertiary)
             Picker("Destination", selection: $target) {
                 Text("iPhone & iPhone Duo").tag(Destination.phone)
                 Text("iPad").tag(Destination.pad)
@@ -1350,6 +1713,47 @@ import AppKit
             }
             .pickerStyle(.segmented)
             .help("iPhone & iPhone Duo builds for all iPhones including iPhone Duo; iPhone & iPad uses the generic iOS destination and lists paired iPhones and iPads for installation; Simulator builds for the Simulator SDK and skips signing.")
+            destinationExplanation
+            Divider().opacity(0.4)
+            row("Minimum iOS") { TextField("18.0", text: $minimum).accessibilityLabel("Minimum iOS version") }
+            Text("The oldest iOS version the app runs on. Keep 18.0 unless you need to support older iPhones or iPads.")
+                .appFont(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+        }
+    }
+
+    @ViewBuilder private var destinationExplanation: some View {
+        if target == .simulator {
+            HStack(alignment: .top, spacing: 7) {
+                Image(systemName: "checkmark.seal.fill").foregroundStyle(.green).appFont(.caption)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("Simulator — no signing or Apple Developer account needed")
+                        .appFont(.caption, weight: .semibold)
+                    Text("Runs on this Mac so you can test the app right away. The Signing step is skipped automatically.")
+                        .appFont(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                }
+            }
+            .padding(9)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(Color.green.opacity(0.08), in: RoundedRectangle(cornerRadius: 9, style: .continuous))
+            .overlay(RoundedRectangle(cornerRadius: 9, style: .continuous).strokeBorder(Color.green.opacity(0.24)))
+            .help("Simulator builds for the Simulator SDK, skip code signing entirely and need no Apple Developer account.")
+        } else {
+            HStack(alignment: .top, spacing: 7) {
+                Image(systemName: "info.circle").foregroundStyle(Color.accentColor).appFont(.caption)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("\(target.rawValue) — installs on a real device")
+                        .appFont(.caption, weight: .semibold)
+                    Text("You will pick your Apple team or profiles in the next step. Choose Simulator instead to test immediately on this Mac without an Apple Developer account.")
+                        .appFont(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                    Button("Switch to Simulator") { target = .simulator }
+                        .controlSize(.small)
+                        .help("Build for the Simulator SDK — no signing or Apple Developer account needed")
+                }
+            }
+            .padding(9)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(Color.accentColor.opacity(0.07), in: RoundedRectangle(cornerRadius: 9, style: .continuous))
+            .overlay(RoundedRectangle(cornerRadius: 9, style: .continuous).strokeBorder(Color.accentColor.opacity(0.20)))
         }
     }
 
@@ -1360,6 +1764,33 @@ import AppKit
                 Text("Manual").tag(Signing.manual)
             }
             .pickerStyle(.segmented)
+            if team.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                HStack(alignment: .top, spacing: 7) {
+                    Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(.orange).appFont(.caption)
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("Choose an Apple team to sign on a real device")
+                            .appFont(.caption, weight: .semibold)
+                        Text(xcodeTeams.isEmpty ? "No Xcode team was found yet. Open Xcode › Settings › Accounts and sign in, then reload. You can also type a Team ID below." : "Pick the team that owns this app's bundle ID. Simulator builds do not need a team.")
+                            .appFont(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                    }
+                    Spacer(minLength: 4)
+                    Button("Choose Xcode Team…") {
+                        if let chosen = xcodeTeams.first(where: { $0.isLastSelected }) ?? xcodeTeams.first {
+                            team = chosen.id
+                        } else {
+                            loadXcodeSigning()
+                        }
+                    }
+                    .controlSize(.small)
+                    .fixedSize(horizontal: true, vertical: false)
+                    .disabled(loadingXcodeSigning)
+                    .help(xcodeTeams.isEmpty ? "Reload teams from Xcode settings. If none appear, sign in under Xcode › Settings › Accounts." : "Use the Xcode default or last-selected team for signing")
+                }
+                .padding(9)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .background(Color.orange.opacity(0.07), in: RoundedRectangle(cornerRadius: 9, style: .continuous))
+                .overlay(RoundedRectangle(cornerRadius: 9, style: .continuous).strokeBorder(Color.orange.opacity(0.22)))
+            }
             row("Team ID") {
                 HStack(spacing: 6) {
                     TextField("Use project team if blank", text: $team).accessibilityLabel("Team ID")
@@ -1821,6 +2252,7 @@ import AppKit
     /// Resolves a project URL/folder to its database row (importing once when
     /// it is a newly created or external project) and loads it from SQLite.
     private func openProjectURL(_ url: URL) {
+        if recentlyCreatedProject != url { recentlyCreatedProject = nil }
         let ext = url.pathExtension.lowercased()
         let folder: URL
         if ext == "xcodeproj" || ext == "xcworkspace" {
@@ -1858,6 +2290,7 @@ import AppKit
                         return
                     }
                     status = "Loaded \(details.project.name) from database — reading schemes…"
+                    refreshRecentProjects()
                     loadSchemes(xcode)
                 case .failure(let error):
                     setError(error.localizedDescription)

@@ -68,7 +68,8 @@ extension Notification.Name {
     @State private var showingAdaptPicker = false
     @State private var selectedPermissions: Set<AppPermission> = []
     @State private var selectedCapabilities: Set<AppleCapability> = []
-    @State private var capabilitiesExpanded = true
+    @State private var capabilitiesExpanded = false
+    @State private var identityDetailsExpanded = false
     @State private var selectedPackages: [SwiftPackageDependency] = []
     @State private var packagesExpanded = false
     @State private var customPackageURL = ""
@@ -392,6 +393,13 @@ extension Notification.Name {
     }
 
     private var previewBundleID: String { "\(previewOrganization).\(previewName)" }
+    private var organizationLooksValid: Bool {
+        let trimmed = organization.trimmingCharacters(in: .whitespacesAndNewlines)
+        return !trimmed.isEmpty && trimmed.contains(".") && !trimmed.contains(" ") &&
+            trimmed.range(of: #"^[A-Za-z0-9.-]+$"#, options: .regularExpression) != nil
+    }
+    private var activeSkillCount: Int { allSkills.filter(\.enabled).count }
+    private var enabledMCPServerCount: Int { MCPStore.load().filter(\.enabled).count }
     private var previewFolder: URL { destination.appendingPathComponent(previewName, isDirectory: true) }
     private var folderExists: Bool {
         !name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && FileManager.default.fileExists(atPath: previewFolder.path)
@@ -454,12 +462,9 @@ extension Notification.Name {
                             switch adaptStep {
                             case .project:
                                 adaptProjectPanel
-                                capabilitiesPanel
-                                spmPackagesPanel
                             case .change:
                                 aiPanel
-                                capabilitiesPanel
-                                spmPackagesPanel
+                                advancedOptionsSection
                             case .icon: adaptIconPanel
                             case .apply: adaptReviewPanel
                             }
@@ -467,9 +472,9 @@ extension Notification.Name {
                             switch createStep {
                             case .app:
                                 projectPanel
-                                capabilitiesPanel
-                                spmPackagesPanel
-                            case .ai: aiPanel
+                            case .ai:
+                                aiPanel
+                                advancedOptionsSection
                             case .target:
                                 targetPanel
                                 locationPanel
@@ -657,6 +662,73 @@ extension Notification.Name {
         .padding(.vertical, 16)
     }
 
+    private func starterChip(_ title: String, icon: String, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Label(title, systemImage: icon)
+                .fixedSize(horizontal: true, vertical: false)
+        }
+        .controlSize(.small)
+        .fixedSize(horizontal: true, vertical: false)
+        .help("Fill the prompt with the \(title) starter idea — you can edit it before creating")
+    }
+
+    private func applyStarterPrompt(_ starterPrompt: String, icon: String) {
+        prompt = starterPrompt
+        if iconDescription.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            iconDescription = icon
+        }
+        promptFileError = nil
+        promptFileNotice = nil
+        focusedField = .prompt
+    }
+
+    private var advancedOptionsSection: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Text("ADVANCED OPTIONS — OPTIONAL")
+                .appFont(.caption2, weight: .semibold)
+                .foregroundStyle(.tertiary)
+            Text("Everything works with the defaults. Open a drawer only when you need it.")
+                .appFont(.caption)
+                .foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+            LazyVGrid(columns: [GridItem(.flexible(), spacing: 6), GridItem(.flexible(), spacing: 6)], alignment: .leading, spacing: 6) {
+                advancedSummaryPill(icon: "book.closed", title: "Skills", value: "\(activeSkillCount) active")
+                advancedSummaryPill(icon: "network", title: "MCP Servers", value: "\(enabledMCPServerCount) enabled")
+                advancedSummaryPill(icon: "square.stack.3d.up", title: "Capabilities", value: "\(effectiveCapabilities.count) selected")
+                advancedSummaryPill(icon: "shippingbox", title: "Swift Packages", value: "\(selectedPackages.count) selected")
+            }
+            capabilitiesPanel
+            spmPackagesPanel
+        }
+        .padding(12)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(.primary.opacity(0.028), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).strokeBorder(.primary.opacity(0.07)))
+    }
+
+    private func advancedSummaryPill(icon: String, title: String, value: String) -> some View {
+        HStack(spacing: 5) {
+            Image(systemName: icon)
+                .font(.system(size: 10 * appFontScale, weight: .semibold))
+                .foregroundStyle(Color.accentColor)
+            Text(title)
+                .appFont(.caption2, weight: .semibold)
+                .foregroundStyle(.secondary)
+                .lineLimit(1)
+                .minimumScaleFactor(0.8)
+            Spacer(minLength: 2)
+            Text(value)
+                .appFont(.caption2)
+                .foregroundStyle(.primary.opacity(0.75))
+                .lineLimit(1)
+                .minimumScaleFactor(0.75)
+        }
+        .padding(.horizontal, 8)
+        .padding(.vertical, 5)
+        .background(.primary.opacity(0.035), in: RoundedRectangle(cornerRadius: 7, style: .continuous))
+        .help("\(title): \(value). Open the matching drawer below to change it.")
+    }
+
     private var projectPanel: some View {
         panel("App", icon: "app.dashed") {
             VStack(alignment: .leading, spacing: 11) {
@@ -669,13 +741,6 @@ extension Notification.Name {
                 Text("Letters and numbers, starting with a letter.")
                     .appFont(.caption)
                     .foregroundStyle(.secondary)
-
-                fieldLabel("Organization identifier")
-                TextField("com.example", text: $organization)
-                    .textFieldStyle(.roundedBorder)
-                    .accessibilityLabel("Organization identifier")
-                    .focused($focusedField, equals: .organization)
-                    .help("Reverse-DNS organization identifier (e.g. com.example). Combined with the app name it becomes the bundle ID.")
 
                 HStack(spacing: 6) {
                     Image(systemName: "number")
@@ -693,7 +758,29 @@ extension Notification.Name {
                 .padding(.horizontal, 9)
                 .padding(.vertical, 6)
                 .background(.primary.opacity(0.04), in: RoundedRectangle(cornerRadius: 7, style: .continuous))
-                .help("Bundle ID used by Xcode and Signing: organization identifier + app name.")
+                .help("Bundle ID used by Xcode and Signing: organization identifier + app name. It is generated automatically from the organization identifier.")
+
+                DisclosureGroup(isExpanded: $identityDetailsExpanded) {
+                    VStack(alignment: .leading, spacing: 6) {
+                        fieldLabel("Organization identifier")
+                        TextField("com.example", text: $organization)
+                            .textFieldStyle(.roundedBorder)
+                            .accessibilityLabel("Organization identifier")
+                            .focused($focusedField, equals: .organization)
+                            .help("Reverse-DNS organization identifier (e.g. com.example). Combined with the app name it becomes the bundle ID.")
+                        Text("Use your own reverse-DNS prefix, for example com.yourname. The Bundle ID above updates as you type.")
+                            .appFont(.caption)
+                            .foregroundStyle(.secondary)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                    .padding(.top, 6)
+                } label: {
+                    Label("Bundle ID & Identifier details", systemImage: "number.circle")
+                        .appFont(.caption, weight: .semibold)
+                        .foregroundStyle(.secondary)
+                }
+                .help("Change the organization identifier used to build the Bundle ID. The default com.example works for Simulator testing.")
+                .onAppear { if !organizationLooksValid { identityDetailsExpanded = true } }
 
                 if developerIdentityAvailable && !adaptMode {
                     Divider().opacity(0.6).padding(.vertical, 1)
@@ -886,6 +973,31 @@ extension Notification.Name {
                         .accessibilityLabel(promptFileNotice)
                 }
 
+                if !adaptMode {
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text("Quick start — click an idea, then edit the prompt:")
+                            .appFont(.caption2)
+                            .foregroundStyle(.secondary)
+                        HStack(spacing: 5) {
+                            starterChip("HelloWorld", icon: "wand.and.stars") { loadHelloWorldExample() }
+                            starterChip("Habit Tracker", icon: "checklist") {
+                                applyStarterPrompt(
+                                    "A friendly habit tracker with daily check-ins, streaks, weekly progress, reminders and a calm modern SwiftUI design. Include realistic sample habits, an add-habit sheet and clear empty states.",
+                                    icon: "A clean rounded app icon with a bright checkmark and a subtle calendar grid, soft mint gradient, no text"
+                                )
+                            }
+                            starterChip("Photo Journal", icon: "photo.on.rectangle") {
+                                applyStarterPrompt(
+                                    "A photo journal app that saves memories as photo cards with captions, dates, places, mood tags and search, using a warm modern SwiftUI design. Include realistic sample entries and a detail view.",
+                                    icon: "A warm textured camera lens with a small journal bookmark, soft sunset gradient, no text"
+                                )
+                            }
+                            Spacer(minLength: 0)
+                        }
+                    }
+                    .disabled(busy)
+                }
+
                 if adaptMode {
                     Toggle("Keep prompt after Apply Changes — allow the agent to run again without changing anything", isOn: Binding(get: { keepPromptAfterApply }, set: { value in
                         keepPromptAfterApply = value
@@ -910,9 +1022,36 @@ extension Notification.Name {
                         Text(aiDetail).appFont(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
                     }
                     Spacer(minLength: 4)
-                    Button("AI Settings…") { AppWindows.showSettings(tab: .ai) }
+                    Button(usingAI && !aiReady ? "Set up AI Key…" : "AI Settings…") { AppWindows.showSettings(tab: .ai) }
                         .controlSize(.small)
                         .help("Manage AI providers, models, API keys and saved provider/model choices")
+                }
+
+                if usingAI && !aiReady && selectedExternalAgent == nil {
+                    HStack(alignment: .top, spacing: 8) {
+                        Image(systemName: "key.fill")
+                            .foregroundStyle(.orange)
+                            .font(.system(size: 12 * appFontScale, weight: .semibold))
+                            .padding(.top, 1)
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text("Add an AI key to run Create with AI")
+                                .appFont(.caption, weight: .semibold)
+                            Text(aiDetail)
+                                .appFont(.caption)
+                                .foregroundStyle(.secondary)
+                                .fixedSize(horizontal: false, vertical: true)
+                        }
+                        Spacer(minLength: 4)
+                        Button("Set up AI Key…") { AppWindows.showSettings(tab: .ai) }
+                            .buttonStyle(.borderedProminent)
+                            .controlSize(.small)
+                            .fixedSize(horizontal: true, vertical: false)
+                            .help("Open AI Settings to choose a provider, model and API key. Tokens are stored only in the protected SQLite database.")
+                    }
+                    .padding(10)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .background(Color.orange.opacity(0.08), in: RoundedRectangle(cornerRadius: 9, style: .continuous))
+                    .overlay(RoundedRectangle(cornerRadius: 9, style: .continuous).strokeBorder(Color.orange.opacity(0.24)))
                 }
 
                 Divider().opacity(0.6).padding(.vertical, 1)
@@ -1370,6 +1509,14 @@ extension Notification.Name {
     }
 
 
+    private var deviceSupportExplanation: String {
+        switch devices {
+        case .phone: return "Runs on every iPhone, including the foldable iPhone Duo screen — one adaptive layout."
+        case .pad: return "Designed for iPad, including Split View and Stage Manager windows."
+        default: return "One universal app that looks native on both iPhone (including iPhone Duo) and iPad."
+        }
+    }
+
     private var targetPanel: some View {
         panel("Target", icon: "iphone.and.ipad") {
             VStack(alignment: .leading, spacing: 11) {
@@ -1382,6 +1529,10 @@ extension Notification.Name {
                 .pickerStyle(.segmented)
                 .labelsHidden()
                 .help("Device families the generated app supports: iPhone, iPad or both (universal). Sets TARGETED_DEVICE_FAMILY in the project.")
+                Text(deviceSupportExplanation)
+                    .appFont(.caption)
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
 
                 HStack(alignment: .bottom, spacing: 12) {
                     VStack(alignment: .leading, spacing: 5) {
@@ -1393,9 +1544,10 @@ extension Notification.Name {
                             .focused($focusedField, equals: .minimum)
                             .help("Lowest iOS version the app supports — passed to Xcode as IPHONEOS_DEPLOYMENT_TARGET (default 18.0).")
                     }
-                    Text("Deployment target for the generated app.")
+                    Text("The oldest iOS version the app runs on. Keep 18.0 unless you need older devices — a lower number works on more iPhones and iPads.")
                         .appFont(.caption)
                         .foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
                         .padding(.bottom, 5)
                     Spacer(minLength: 0)
                 }
@@ -1420,9 +1572,10 @@ extension Notification.Name {
                     .controlSize(.small)
                     .padding(.bottom, 5)
                     .help("Quick version presets — 0.1.0, 0.5.0 or 1.0.0")
-                    Text("MARKETING_VERSION; build stays 1.")
+                    Text("The app version number people see. The build number starts at 1 and bumps automatically when you build.")
                         .appFont(.caption)
                         .foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
                         .padding(.bottom, 5)
                     Spacer(minLength: 0)
                 }
@@ -1432,6 +1585,10 @@ extension Notification.Name {
 
     private var spmPackagesPanel: some View {
         panel("Swift Packages (SPM)", icon: "shippingbox") {
+            Text(selectedPackages.isEmpty ? "0 packages selected — add third-party Swift libraries only if you need them. SPM = Swift Package Manager." : "\(selectedPackages.count) package\(selectedPackages.count == 1 ? "" : "s") selected — added to project.yml and compiled into the app.")
+                .appFont(.caption)
+                .foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
             DisclosureGroup(isExpanded: $packagesExpanded) {
                 VStack(alignment: .leading, spacing: 9) {
                     Text("Add Swift Package Manager dependencies to project.yml (packages: and the app target dependencies:) before XcodeGen runs. Curated presets cover common Swift/iOS libraries; the AI agent can also request validated packages with ===PACKAGE: <https-github-url> | <version> | <product>=== declarations, logged in Agent output.")
@@ -1584,7 +1741,7 @@ extension Notification.Name {
     }
 
     private var capabilitiesPanel: some View {
-        panel("Capabilities & Services", icon: "square.stack.3d.up") {
+        panel("Capabilities & Permissions", icon: "square.stack.3d.up") {
             DisclosureGroup(isExpanded: $capabilitiesExpanded) {
                 capabilitiesDetailContent
             } label: {
@@ -1598,11 +1755,11 @@ extension Notification.Name {
         HStack(spacing: 8) {
             Image(systemName: "square.stack.3d.up")
                 .foregroundStyle(.secondary)
-            Text("Choose capabilities & services")
+            Text("Capabilities, services & privacy permissions")
                 .appFont(.caption, weight: .semibold)
                 .foregroundStyle(.secondary)
             Spacer(minLength: 6)
-            Text(effectiveCapabilities.isEmpty ? "None selected" : "\(effectiveCapabilities.count) selected")
+            Text(effectiveCapabilities.isEmpty ? "0 selected" : "\(effectiveCapabilities.count) selected")
                 .appFont(.caption2)
                 .foregroundStyle(.secondary)
         }
@@ -1811,8 +1968,12 @@ extension Notification.Name {
     }
 
     private var locationPanel: some View {
-        panel("Location", icon: "folder") {
+        panel("Save Location", icon: "folder") {
             VStack(alignment: .leading, spacing: 9) {
+                Text("Where should the new app folder live? Pick a parent folder; the app name is added automatically.")
+                    .appFont(.caption)
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
                 HStack(spacing: 8) {
                     Image(systemName: "folder.fill")
                         .foregroundStyle(.secondary)
@@ -1830,16 +1991,31 @@ extension Notification.Name {
                 .padding(.vertical, 8)
                 .background(.primary.opacity(0.04), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
 
-                HStack(spacing: 6) {
-                    Text("Project folder").appFont(.caption).foregroundStyle(.secondary)
-                    Spacer(minLength: 8)
+                VStack(alignment: .leading, spacing: 4) {
+                    HStack(spacing: 6) {
+                        Text("Folder that will be created").appFont(.caption).foregroundStyle(.secondary)
+                        Spacer(minLength: 8)
+                        Text(folderExists ? "Already exists" : "New folder")
+                            .appFont(.caption2, weight: .semibold)
+                            .foregroundStyle(folderExists ? Color.red : Color.green)
+                            .padding(.horizontal, 6)
+                            .padding(.vertical, 2)
+                            .background((folderExists ? Color.red : Color.green).opacity(0.12), in: Capsule())
+                    }
                     Text(displayPath(previewFolder))
                         .appFont(.caption, design: .monospaced)
-                        .foregroundStyle(folderExists ? Color.red : Color.secondary)
-                        .lineLimit(1)
+                        .foregroundStyle(folderExists ? Color.red : Color.primary.opacity(0.82))
+                        .lineLimit(2)
                         .truncationMode(.middle)
                         .help(previewFolder.path)
+                    Text(folderExists ? "That folder already exists — choose another parent folder so nothing is overwritten." : "This folder does not exist yet. It will contain \(previewName).xcodeproj and the SwiftUI source files.")
+                        .appFont(.caption2)
+                        .foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
                 }
+                .padding(9)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .background(.primary.opacity(0.03), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
             }
         }
     }
@@ -1914,9 +2090,39 @@ extension Notification.Name {
         .help(help ?? value)
     }
 
+    private func reviewNextStep(_ number: String, _ title: String, _ detail: String) -> some View {
+        HStack(alignment: .top, spacing: 8) {
+            Text(number)
+                .font(.system(size: 10 * appFontScale, weight: .bold))
+                .foregroundStyle(.white)
+                .frame(width: 18, height: 18)
+                .background(Color.accentColor, in: Circle())
+            VStack(alignment: .leading, spacing: 1) {
+                Text(title).appFont(.caption, weight: .semibold)
+                Text(detail)
+                    .appFont(.caption)
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+        }
+    }
+
     private var createReviewPanel: some View {
         panel("Review & create", icon: "checkmark.seal") {
             VStack(alignment: .leading, spacing: 10) {
+                VStack(alignment: .leading, spacing: 6) {
+                    Text("WHAT WILL HAPPEN NEXT")
+                        .appFont(.caption2, weight: .semibold)
+                        .foregroundStyle(Color.accentColor)
+                    reviewNextStep("1", usingAI ? "AI writes your app" : "Your starter app is written", usingAI ? "\(aiSettings.provider.rawValue) · \(aiSettings.trimmedModel) creates the SwiftUI files from your prompt. Files are validated before saving." : "A clean SwiftUI starter is created with App, Models, Views, Components, Store and Resources folders.")
+                    reviewNextStep("2", "Xcode project is generated", "XcodeGen creates \(previewName).xcodeproj with a shared scheme in \(displayPath(previewFolder)).")
+                    reviewNextStep("3", "Build & Install opens", "Choose Simulator to test on this Mac with no Apple account or signing, or a real iPhone/iPad to install on your device.")
+                }
+                .padding(11)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .background(Color.accentColor.opacity(0.07), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).strokeBorder(Color.accentColor.opacity(0.20)))
+                Divider().opacity(0.5)
                 reviewRow("App", "\(previewName) · \(previewBundleID)", help: "App name and bundle ID that will be written into project.yml")
                 reviewRow("Version", "Version \(previewVersion) (build 1) · iOS \(previewMinimum)+ · \(devices.rawValue)", help: "Initial version, minimum iOS deployment target and supported device families")
                 reviewRow("Capabilities", capabilitySummary, help: "Apple capabilities, services and privacy permissions written to the entitlements file, Info.plist and extension targets: \(capabilitySummary)")
@@ -2217,12 +2423,19 @@ extension Notification.Name {
                                 .foregroundStyle(.secondary)
                                 .fixedSize(horizontal: false, vertical: true)
                         }
+                        Text("Next: open the app in Build & Install and run it on Simulator (no Apple account needed) or a real device.")
+                            .appFont(.caption)
+                            .foregroundStyle(.secondary)
+                            .fixedSize(horizontal: false, vertical: true)
                         HStack(spacing: 8) {
-                            Button("Open in Build & Install") { openAdaptedInBuilder(adapted) }
-                                .controlSize(.small)
-                                .fixedSize(horizontal: true, vertical: false)
-                                .disabled(adapted.xcodeProject == nil)
-                                .help("Close this page and load the adapted project in Build & Install so you can build it")
+                            Button { openAdaptedInBuilder(adapted) } label: {
+                                Label("1. Build & Test in Build & Install", systemImage: "play.fill")
+                            }
+                            .buttonStyle(.borderedProminent)
+                            .controlSize(.small)
+                            .fixedSize(horizontal: true, vertical: false)
+                            .disabled(adapted.xcodeProject == nil)
+                            .help("Close this page and load the adapted project in Build & Install so you can build it")
                             if !lastDiffs.isEmpty {
                                 Button { showDiffSheet = true } label: {
                                     Label("View Diff", systemImage: "plus.forwardslash.minus")
@@ -2953,6 +3166,12 @@ extension Notification.Name {
     private var footer: some View {
         HStack(spacing: 10) {
             footerStatus
+            if !adaptMode && usingAI && !aiReady && !busy && selectedExternalAgent == nil {
+                Button("Set up AI Key…") { AppWindows.showSettings(tab: .ai) }
+                    .controlSize(.small)
+                    .fixedSize(horizontal: true, vertical: false)
+                    .help("Open AI Settings to add a provider, model and API key before running Create with AI")
+            }
             Spacer(minLength: 10)
             if busy {
                 Button("Stop") { stopAgent() }

@@ -67,6 +67,15 @@ That is macOS quarantine, not a corrupted app. After dragging **iOS Build Assist
 
 ---
 
+## 🆕 Version 0.64.0 — beginner-friendly Start Here hub, progressive disclosure and guided build flow
+
+- **Start Here 3-path hub (BuilderView):** with no project loaded, the main card shows a welcoming hub instead of a dense wizard: (1) highlighted **Create a New iOS App with AI** primary action, (2) **Open an Existing Project** with **Open Project Library…**, **Open File…** and **Import Folder…**, plus a **Recent Projects** list of up to three saved projects for one-click resume, and (3) **Pull from GitHub…**. Header secondary tools (App Settings, AI Settings, Help, Update) are grouped into one **Settings & Help** menu; project actions stay in a clean row.
+- **Progressive disclosure in New Project:** Step 1 focuses on app name, icon preview and Bundle ID, with Organization Identifier in a **Bundle ID & Identifier details** disclosure (auto-opens when invalid). Step 2 puts the prompt first with **HelloWorld / Habit Tracker / Photo Journal** starter chips; **Advanced options — optional** shows live summary pills for Skills, MCP Servers, Capabilities and Swift Packages above collapsed drawers (all controls still one click away). A missing AI key shows an inline **Add an AI key** callout with **Set up AI Key…** plus a footer shortcut.
+- **Friendly Target and Review steps:** plain-language device support descriptions, minimum-iOS/version explanations, and a **Save Location** panel showing the exact folder to be created plus a “New folder / Already exists” badge. Review starts with a **What will happen next** card (AI/starter → Xcode project → Build & Install).
+- **Guided Build & Install flow:** progress labels read **Project → Build → Signing → Output & Install** with short hints under each step and a friendly helper line in the card. Simulator shows a green **no signing or Apple Developer account needed** callout, skips Signing automatically and offers **Switch to Simulator** for device choices. Signing shows an inline **Choose Xcode Team…** callout when no team is selected. Newly created projects show **Your project is ready — what's next?** with **1. Build & Run on Simulator / iPhone**, **Edit with AI…** and **Push to GitHub…**. A successful build shows a **Build complete — your app is ready** card with **Test Changes with Edit with AI…**, **Push Update to GitHub…**, **Reveal App / IPA in Finder** and **View Build Log**. Edit with AI completion highlights **1. Build & Test in Build & Install**.
+- **All Settings tabs get the same calm treatment:** App Settings and AI Settings open with a short step-by-step guide card; MCP Servers, Agent Skills and External Agents each open with a plain-language lead, live summary pills (enabled counts, protected skills, token safety) and a collapsed “How … work” drawer holding the detailed explanation. All buttons, fields, toggles and tests remain in place and unchanged.
+- **Help and screenshots updated** for the Start Here hub, New Project steps, guided wizard and completion cards; README/banner/about/help images refreshed for 0.64.0 (103). All existing workflows, CLI hooks, accessibility labels and the 1220×880 single-window architecture are preserved.
+
 ## 🆕 Version 0.63.0 — Load a prompt from a .txt or .md file (Markdown stripped before use)
 
 - **Load Prompt… button** in the New Project AI builder and Edit with AI change-request panel opens a file picker for `.txt`, `.md` and `.markdown` files and replaces the editor text with the loaded prompt. Layout keeps all buttons fully visible; a notice shows which file was loaded.
@@ -638,7 +647,7 @@ The demo app uses five SwiftUI files — `App/ContentView.swift`, `Models/Greeti
 ### 📖 Built-in Help & About
 
 <p align="center">
-  <img src="docs/screenshots/help.png" alt="Built-in Help page showing the Capabilities & Services topic with extra signing and real-device signing repair notes and Version 0.63.0 (102) footer" width="620">
+  <img src="docs/screenshots/help.png" alt="Built-in Help page showing the Capabilities & Services topic with extra signing and real-device signing repair notes and Version 0.64.0 (103) footer" width="620">
   <br>
   <sub>Help → iOS Build Assistant Help (⌘?) opens in the same window and covers new projects, the tool check, destinations, signing, export methods and troubleshooting.</sub>
 </p>
@@ -835,7 +844,7 @@ The built app is at `.build/Build/Products/Release/iOS Build Assistant.app`. You
 The script regenerates the project, builds an Apple Silicon (arm64) Release app (`ARCHS=arm64`, verified arm64-only with `lipo`), verifies the ad-hoc signature, stages the app with an Applications symlink and volume icon, and creates and verifies:
 
 ```text
-dist/iOS-Build-Assistant-0.63.0.dmg
+dist/iOS-Build-Assistant-0.64.0.dmg
 ```
 
 ### Build an Intel (x86_64) or universal version

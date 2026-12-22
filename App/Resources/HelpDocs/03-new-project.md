@@ -15,16 +15,27 @@ Use **Edit with AI** in the same header picker when you want to change an existi
 
 ## App details
 
+The four steps are **1. App → 2. AI → 3. Target → 4. Review**. Simple choices come first; professional controls stay one click away.
+
 - **App name** — letters and numbers, starting with a letter. It becomes the folder name, project name and app name.
-- **Organization identifier** — reverse-DNS style, for example `com.example`. The bundle ID is built as `organization.appname`.
-- **Minimum iOS** and **Initial version** — deployment target and `MARKETING_VERSION`. Version presets are 0.1.0, 0.5.0 and 1.0.0.
-- **Destination** — the parent folder for the new project. The app refuses to overwrite an existing folder.
+- **Bundle ID** — shown right under the app name and generated automatically as `organization.appname`. The **Bundle ID & Identifier details** disclosure opens the **Organization identifier** field (reverse-DNS style, for example `com.example`); it stays collapsed while the derived Bundle ID looks valid, and opens by itself if it does not.
+- **App icon** — the preview panel on the right shows the standard icon, a generated icon preview or an uploaded image, with clear **Standard** / accepted / current badges. **Upload Icon Image…**, **Preview icon** and **Saved icons** remain on the App step.
+- **Minimum iOS** and **Initial version** — deployment target and `MARKETING_VERSION`. Version presets are 0.1.0, 0.5.0 and 1.0.0. Both have plain-language explanations on the Target step.
+- **Destination** — the parent folder for the new app; the Target step shows the exact folder that will be created and marks whether it already exists. The app refuses to overwrite an existing folder.
 
 When a Developer name or logo is saved in App Settings, you can tick **Use developer identity in an About screen**. The builder adds an About screen with your name and logo to the prompt; unticked, it adds nothing.
 
 ## The AI builder
 
-Write what you want in the app idea field. If you attach a screenshot, you can leave the prompt empty and the app will ask for a faithful SwiftUI recreation of the image.
+Write what you want in the app idea field — it is the main focus of the AI step. If you attach a screenshot, you can leave the prompt empty and the app will ask for a faithful SwiftUI recreation of the image.
+
+### Starter ideas and advanced drawers
+
+- **Quick start chips** sit under the prompt: **HelloWorld**, **Habit Tracker** and **Photo Journal**. Click one to fill the prompt with a complete starter idea (and an icon description if that field is empty), then edit it freely. The **HelloWorld example** button in the header fills the full hello-world demo as before.
+- **Advanced options — optional** sits below the prompt. Four summary pills show the current state at a glance — **Skills (N active)**, **MCP Servers (N enabled)**, **Capabilities (N selected)** and **Swift Packages (N selected)** — and the capability/privacy checklist and Swift Packages drawers stay folded until you open them. Everything works with the defaults; professionals can expand every drawer and reach all existing controls.
+- If you type a prompt without an AI key, an orange **Add an AI key to run Create with AI** callout appears with a direct **Set up AI Key…** button (and the footer shows the same shortcut), instead of leaving you guessing why Continue or Create is disabled.
+
+![New Project AI step: starter chips under the prompt, reference image drawer, AI key callout with Set up AI Key, and the collapsed Advanced options summary below.](help-new-ai)
 
 ### Loading a prompt from a file
 
@@ -48,7 +59,9 @@ Each run uses exactly the provider and model selected in **Provider & model for 
 
 ## Reviewing and creating
 
-The wizard ends with a summary. **Create Project** builds the starter; **Create with AI** runs the model first. Returned files are validated (Swift paths only, safe relative paths, `App/ContentView.swift` present, syntax checked with `swiftc -parse`) before anything is written. XcodeGen generates the `.xcodeproj` and a shared scheme, the project is saved to SQLite, and it opens in Build & Install.
+The wizard ends with a **What will happen next** card before the summary: 1) AI writes your app (or the starter is written), 2) XcodeGen creates the `.xcodeproj` with a shared scheme in the shown folder, and 3) Build & Install opens so you can test on Simulator (no Apple account needed) or install on a real device. **Create Project** builds the starter; **Create with AI** runs the model first. Returned files are validated (Swift paths only, safe relative paths, `App/ContentView.swift` present, syntax checked with `swiftc -parse`) before anything is written.
+
+After creation, Build & Install opens the new project with a green **Your project is ready — what's next?** card: **1. Build & Run on Simulator / iPhone** is the primary button, with **Edit with AI…** and **Push to GitHub…** beside it.
 
 The plain starter writes `App/<AppName>App.swift`, `App/ContentView.swift`, empty feature folders, `Assets.xcassets`, `project.yml` and `.gitignore`. XcodeGen is required for this step; the preview panel can install it with Homebrew if it is missing.
 

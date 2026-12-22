@@ -110,6 +110,8 @@ enum SettingsTab: String, CaseIterable, Identifiable {
             Divider()
             ScrollView {
                 VStack(alignment: .leading, spacing: 14) {
+                    if selectedTab == .app { appSettingsGuide }
+                    if selectedTab == .ai { aiSettingsGuide }
                     if selectedTab == .app {
                         appearancePanel
                         developerPanel
@@ -167,6 +169,66 @@ enum SettingsTab: String, CaseIterable, Identifiable {
             guard !modelsLoadedOnce, !loadingModels else { return }
             loadModels(settings: currentSettings, token: trimmedKey, current: model)
         }
+    }
+
+    private var appSettingsGuide: some View {
+        HStack(alignment: .top, spacing: 12) {
+            Image(systemName: "gearshape.fill")
+                .font(.system(size: 16 * appFontScale, weight: .semibold))
+                .foregroundStyle(Color.accentColor)
+                .frame(width: 28, height: 28)
+                .background(Color.accentColor.opacity(0.12), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+            VStack(alignment: .leading, spacing: 3) {
+                Text("Make the app feel like yours").appFont(.callout, weight: .semibold)
+                Text("Appearance and preferences save immediately. Your name and logo are only used when you tick “Use developer identity in an About screen” in New Project or Edit with AI. Text, font sizes and reset options live under the collapsed drawer below.")
+                    .appFont(.caption)
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            Spacer(minLength: 4)
+        }
+        .padding(12)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(Color.accentColor.opacity(0.06), in: RoundedRectangle(cornerRadius: 11, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: 11, style: .continuous).strokeBorder(Color.accentColor.opacity(0.18)))
+    }
+
+    private var aiSettingsGuide: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack(spacing: 8) {
+                Image(systemName: "key.fill").foregroundStyle(Color.accentColor)
+                Text("Set up AI in four short steps").appFont(.callout, weight: .semibold)
+                Spacer(minLength: 4)
+            }
+            HStack(alignment: .top, spacing: 10) {
+                aiGuideStep("1", "Pick a provider", "OpenAI, OpenRouter, DeepSeek, Codex and more.")
+                aiGuideStep("2", "Paste your API key", "Stored only in the protected SQLite tokens table.")
+                aiGuideStep("3", "Pick a model", "Fetch the live list or type a model ID.")
+                aiGuideStep("4", "Press Save", "Then choose the saved choice for each prompt. No automatic routing.")
+            }
+        }
+        .padding(12)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(Color.accentColor.opacity(0.06), in: RoundedRectangle(cornerRadius: 11, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: 11, style: .continuous).strokeBorder(Color.accentColor.opacity(0.18)))
+    }
+
+    private func aiGuideStep(_ number: String, _ title: String, _ detail: String) -> some View {
+        VStack(alignment: .leading, spacing: 3) {
+            HStack(spacing: 5) {
+                Text(number)
+                    .font(.system(size: 9 * appFontScale, weight: .bold))
+                    .foregroundStyle(.white)
+                    .frame(width: 16, height: 16)
+                    .background(Color.accentColor, in: Circle())
+                Text(title).appFont(.caption, weight: .semibold)
+            }
+            Text(detail)
+                .appFont(.caption2)
+                .foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
     }
 
     private var header: some View {

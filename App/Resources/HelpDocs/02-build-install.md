@@ -7,24 +7,26 @@ category: Getting started
 order: 2
 ---
 
-## Opening a project
+## Start Here — three paths from the first screen
 
-There are three ways to bring a project into Build & Install:
+When no project is loaded, Build & Install shows a welcoming **Start Here** hub instead of an empty wizard:
 
-- **Open Project…** opens the project database picker. Projects created in the app are saved there automatically and their files are loaded from SQLite when you need them.
-- **Import from Disk…** adds an existing folder, `.xcodeproj`, `.xcworkspace` or `.iosproject` to the database once. After that it opens from the database like any other project.
-- **Pull from GitHub…** clones a repository into a folder and opens it for you.
+1. **Create a New iOS App with AI** — the highlighted action. Opens the New Project wizard with the AI builder.
+2. **Open an Existing Project** — **Open Project Library…** lists projects saved in `settings.sqlite3`; **Open File…** opens an `.iosproject`, `.xcodeproj` or `.xcworkspace`; **Import Folder…** adds a folder or project from disk. The **Recent Projects** list below shows up to three recently used apps for one-click resume.
+3. **Pull from GitHub** — clone a public repository or pull a private one you can access, then open it in Build & Install.
+
+The header stays small too: **New Project…**, **Pull from GitHub…** and a single **Settings & Help** menu (App Settings, AI Settings, Help, and an update when one is available). With a project loaded, **Edit with AI…** and **Push to GitHub…** join the project row.
 
 The working folder is only materialized on disk when XcodeGen or xcodebuild need real files. Closing the app does not delete your database copy.
 
 ## The four steps
 
-The wizard keeps things short, showing only what matters for the choice you made.
+Each step has a one-line helper subtitle next to its title explaining why you are making that choice:
 
-1. **Project** — choose one of the project's shared schemes. If no shared schemes are listed, open the project in Xcode once and make sure its scheme is shared.
-2. **Build** — choose the configuration (Release by default), minimum iOS version, output folder and destination.
-3. **Signing & export** — skipped for Simulator builds. For devices choose a team and sign automatically or manually, then pick the export method.
-4. **Output** — choose the build folder and whether to install when the build finishes. Review the summary and press **Build**.
+1. **Project** — open or create the app and choose one of its shared schemes. If no shared schemes are listed, open the project in Xcode once and make sure its scheme is shared.
+2. **Build** — choose the configuration (Release by default), minimum iOS version and destination. The Destination panel explains in plain language: choose **Simulator** to test immediately on this Mac without an Apple Developer account, or iPhone/iPad to install on a real device.
+3. **Signing** — only needed for real devices, and skipped automatically for Simulator. If no team is selected yet, an inline callout offers **Choose Xcode Team…**; you can still type a Team ID or use manual profiles.
+4. **Output & Install** — choose the build folder, whether to install when the build finishes, review the summary and press **Build**.
 
 If **Confirm before starting a build** is on, a short alert asks you to confirm. Turn it off once you know your way around.
 
@@ -33,7 +35,7 @@ If **Confirm before starting a build** is on, a short alert asks you to confirm.
 - **iPhone & iPhone Duo** — all iPhone hardware, including folding Duo layouts.
 - **iPad** — iPad-only apps.
 - **iPhone & iPad** — universal apps; also lists paired iPhones and iPads for install.
-- **Simulator** — fast iteration, no signing, runs in the iOS Simulator.
+- **Simulator** — fast iteration, runs on this Mac. A green callout confirms **no signing or Apple Developer account needed** and the Signing step disappears from the progress bar. The iPhone/iPad choices show a **Switch to Simulator** shortcut if you change your mind.
 
 Device builds use the generic iOS device destination and can install to a connected, paired device at the end.
 
@@ -47,8 +49,8 @@ If a project carries broken entitlements from earlier experiments, the app can r
 
 Each run gets its own timestamped folder inside your build folder. Device builds contain `App.xcarchive` and an `Export` folder with the `.ipa`; simulator builds produce an `.app`. **Show Output** opens the run folder in Finder. The generated `ExportOptions.plist` stays with the run so you can inspect exactly what was exported.
 
-When everything succeeds, Build & Install returns to the Project step with a completion banner: **New iOS App**, **Edit with AI…**, **Show Output** and **View Build Log**. When a build fails you stay on the Build Log with **Change setup** beside you — and **Fix with AI** whenever Xcode reported Swift compiler errors.
+When everything succeeds, the Build Log shows a green **Build complete — your app is ready** card with logical next actions: **Test Changes with Edit with AI…**, **Push Update to GitHub…**, **Reveal App / IPA in Finder** and **View Build Log**. Returning to the Project step shows the same completion banner: **New iOS App**, **Edit with AI…**, **Push to GitHub…**, **Show Output** and **View Build Log**. When a build fails you stay on the Build Log with **Change setup** beside you — and **Fix with AI** whenever Xcode reported Swift compiler errors.
 
 ## The header, briefly
 
-**New Project…**, **Pull from GitHub…**, **Edit with AI…** and **Push to GitHub…** are project actions. **App Settings…**, **AI Settings…**, **Help** and any available **Update** sit beside them. When there are more than five buttons, the header wraps into two tidy rows grouped that way. **Environment** at the top shows whether Xcode, the iOS SDK and optional tools are ready; open it when you want the details.
+**New Project…**, **Pull from GitHub…**, **Edit with AI…** and **Push to GitHub…** are project actions. Secondary tools are grouped in one **Settings & Help** menu (App Settings, AI Settings, Help and any available update) so there are never eight competing buttons at once. **Environment** at the top shows whether Xcode, the iOS SDK and optional tools are ready; open it when you want the details.

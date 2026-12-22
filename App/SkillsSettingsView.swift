@@ -22,6 +22,7 @@ extension Notification.Name {
     @State private var editorEnabled = true
     @State private var editorBuiltIn = false
     @State private var editorError: String?
+    @State private var showSkillsHelp = false
 
     var body: some View {
         ScrollView {
@@ -37,13 +38,50 @@ extension Notification.Name {
         .sheet(isPresented: $showingEditor) { editorSheet }
     }
 
+    private func skillPill(icon: String, text: String) -> some View {
+        Label(text, systemImage: icon)
+            .appFont(.caption2, weight: .semibold)
+            .foregroundStyle(.secondary)
+            .padding(.horizontal, 8)
+            .padding(.vertical, 4)
+            .background(.primary.opacity(0.05), in: Capsule())
+    }
+
     private var skillsPanel: some View {
         panel("Agent Skills", icon: "book.closed.fill") {
             VStack(alignment: .leading, spacing: 11) {
-                Text("Skills are reusable `SKILL.md` instructions stored in the SQLite settings database (skills table). Enabled skills are added to the coding agent's instructions during Create with AI; you can also invoke one with `/skill-name` in the app prompt (invocation works even when the toggle is off). Built-in starter skills are seeded automatically. iPhone Duo & Adaptive Layout, iPad Layout and Swift & SwiftUI Architecture are protected built-ins: they can never be deleted (the trash button is hidden), are restored automatically if their rows are missing — including after a fresh install — and can be edited or disabled. The DeepSeek pack skills (DeepSeek Mode, DeepSeek Engineering Principles, DeepSeek Design Direction and DeepSeek Unslop) are standard deletable built-ins that are only injected when the selected provider/model is DeepSeek; they come back on a fresh first run after deletion. Reinstall Built-ins restores any deleted built-in skills without overwriting existing or edited rows. The other built-ins can be edited, disabled or deleted.")
-                    .appFont(.caption)
-                    .foregroundStyle(.secondary)
-                    .fixedSize(horizontal: false, vertical: true)
+                HStack(alignment: .top, spacing: 10) {
+                    Image(systemName: "book.closed.fill")
+                        .foregroundStyle(Color.accentColor)
+                        .font(.system(size: 16 * appFontScale, weight: .semibold))
+                        .frame(width: 28, height: 28)
+                        .background(Color.accentColor.opacity(0.12), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+                    VStack(alignment: .leading, spacing: 3) {
+                        Text("Reusable instructions for your AI agent")
+                            .appFont(.callout, weight: .semibold)
+                        Text("Enable a skill to add its instructions to every Create with AI, Edit with AI and Fix with AI run. Type `/skill-id` in a prompt to use one for a single run, even when it is toggled off.")
+                            .appFont(.caption)
+                            .foregroundStyle(.secondary)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                    Spacer(minLength: 4)
+                }
+                HStack(spacing: 8) {
+                    skillPill(icon: "checkmark.circle", text: "\(skills.filter(\.enabled).count) of \(skills.count) enabled")
+                    skillPill(icon: "lock.fill", text: "\(skills.filter { SkillsStore.isProtectedBuiltIn(id: $0.id) }.count) protected")
+                    skillPill(icon: "sparkles", text: "Applied automatically when enabled")
+                    Spacer(minLength: 0)
+                }
+                DisclosureGroup(isExpanded: $showSkillsHelp) {
+                    Text("Skills are reusable `SKILL.md` instructions stored in the SQLite settings database (skills table). Enabled skills are added to the coding agent's instructions during Create with AI; you can also invoke one with `/skill-name` in the app prompt (invocation works even when the toggle is off). Built-in starter skills are seeded automatically. iPhone Duo & Adaptive Layout, iPad Layout and Swift & SwiftUI Architecture are protected built-ins: they can never be deleted (the trash button is hidden), are restored automatically if their rows are missing — including after a fresh install — and can be edited or disabled. The DeepSeek pack skills (DeepSeek Mode, DeepSeek Engineering Principles, DeepSeek Design Direction and DeepSeek Unslop) are standard deletable built-ins that are only injected when the selected provider/model is DeepSeek; they come back on a fresh first run after deletion. Reinstall Built-ins restores any deleted built-in skills without overwriting existing or edited rows. The other built-ins can be edited, disabled or deleted.")
+                        .appFont(.caption)
+                        .foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                } label: {
+                    Label("Built-in skills, protected rules and Reinstall", systemImage: "questionmark.circle")
+                        .appFont(.caption, weight: .semibold)
+                        .foregroundStyle(.secondary)
+                }
 
                 HStack(spacing: 8) {
                     Button { startNewSkill() } label: {

@@ -18,12 +18,14 @@ import SwiftUI
     @State private var newURL = ""
     @State private var newToken = ""
     @State private var showNewToken = false
+    @State private var showMCPHelp = false
 
     private var canvas: Color { .clear }
 
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 14) {
+                mcpGuide
                 serversPanel
                 addPanel
                 usagePanel
@@ -40,13 +42,61 @@ import SwiftUI
         }
     }
 
-    private var serversPanel: some View {
-        panel("MCP servers", icon: "puzzlepiece.extension.fill") {
-            VStack(alignment: .leading, spacing: 11) {
+    private var mcpEnabledCount: Int { servers.filter(\.enabled).count }
+
+    private var mcpGuide: some View {
+        VStack(alignment: .leading, spacing: 9) {
+            HStack(alignment: .top, spacing: 10) {
+                Image(systemName: "puzzlepiece.extension.fill")
+                    .foregroundStyle(Color.accentColor)
+                    .font(.system(size: 16 * appFontScale, weight: .semibold))
+                    .frame(width: 28, height: 28)
+                    .background(Color.accentColor.opacity(0.12), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+                VStack(alignment: .leading, spacing: 3) {
+                    Text("Optional up-to-date context for the AI")
+                        .appFont(.callout, weight: .semibold)
+                    Text("MCP lets the coding agent look up fresh framework docs and code for one prompt. Leave it off if you want a simple setup — nothing here is required to build apps.")
+                        .appFont(.caption)
+                        .foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                Spacer(minLength: 4)
+            }
+            HStack(spacing: 8) {
+                mcpPill(icon: "checkmark.circle", text: "\(mcpEnabledCount) of \(servers.count) servers enabled")
+                mcpPill(icon: "sparkles", text: useMCP ? "Used in prompts: On" : "Used in prompts: Off")
+                Spacer(minLength: 0)
+            }
+            DisclosureGroup(isExpanded: $showMCPHelp) {
                 Text("MCP (Model Context Protocol) servers give the coding agent up-to-date documentation. Enabled servers are queried automatically during Create with AI when useful — Context7 resolves the framework (SwiftUI, SwiftData, Charts, MapKit…), DeepWiki answers questions about a GitHub repository mentioned as owner/repo, and GitHub (with a Personal Access Token) searches code/repositories or reads file contents from GitHub. Each server can be enabled or disabled independently. Tokens are stored in the protected owner-only SQLite tokens table, never in UserDefaults, project files, drafts or logs.")
                     .appFont(.caption)
                     .foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
+                    .padding(.top, 5)
+            } label: {
+                Label("How MCP servers work", systemImage: "questionmark.circle")
+                    .appFont(.caption, weight: .semibold)
+                    .foregroundStyle(.secondary)
+            }
+        }
+        .padding(12)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(Color.accentColor.opacity(0.06), in: RoundedRectangle(cornerRadius: 11, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: 11, style: .continuous).strokeBorder(Color.accentColor.opacity(0.18)))
+    }
+
+    private func mcpPill(icon: String, text: String) -> some View {
+        Label(text, systemImage: icon)
+            .appFont(.caption2, weight: .semibold)
+            .foregroundStyle(.secondary)
+            .padding(.horizontal, 8)
+            .padding(.vertical, 4)
+            .background(.primary.opacity(0.05), in: Capsule())
+    }
+
+    private var serversPanel: some View {
+        panel("MCP servers", icon: "puzzlepiece.extension.fill") {
+            VStack(alignment: .leading, spacing: 11) {
                 Toggle("Use enabled MCP servers during Create with AI", isOn: $useMCP)
                     .toggleStyle(.switch)
                     .controlSize(.small)

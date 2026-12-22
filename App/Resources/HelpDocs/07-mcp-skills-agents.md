@@ -7,6 +7,8 @@ category: AI tools
 order: 7
 ---
 
+Each AI Settings tab starts with a short plain-language guide and live summary pills; the detailed explanation sits in a collapsed **How … work** drawer so the controls stay easy to scan.
+
 ## MCP servers
 
 MCP (Model Context Protocol) lets the coding agent pull in live documentation and code context before it answers. Three servers are built in:

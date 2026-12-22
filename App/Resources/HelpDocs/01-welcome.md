@@ -15,8 +15,8 @@ Under the hood the app is a thin, careful layer over tools you already trust: `x
 
 ## What you can do here
 
-- **Build & Install** — open an existing project, pick a scheme and destination, archive, export and install.
-- **New Project** — start from a plain SwiftUI starter, or describe an app and let your own AI provider write it.
+- **Build & Install** — the main window. With no project loaded it shows a simple **Start Here** hub: create a new app with AI, open an existing project (with your most recent projects one click away), or pull from GitHub.
+- **New Project** — a four-step guided wizard. Describe an app and let your own AI provider write it, or start from a plain SwiftUI starter. Optional extras such as capabilities, Swift packages and MCP servers sit in collapsed drawers so the first steps stay simple.
 - **Edit with AI** — keep an existing app and change it in small steps. Every edit is backed up and committed locally, so you can undo it.
 - **Fix with AI** — when the compiler complains, send the errors and the relevant source back to your model for a repair.
 - **Push & Pull on GitHub** — publish a project to a new or existing repository, or clone and pull one straight into Build & Install.
@@ -31,12 +31,15 @@ Open **Environment & tools** in Help for the full checklist.
 
 Project files stay in the folder you choose. App settings, AI profiles, the model cache, agent skills, MCP configuration and API tokens sit in one SQLite database, `settings.sqlite3`, inside `~/Library/Application Support/iOS Build Assistant/`. API keys are stored only in that database's `tokens` table. They are never written into project files, README files, Git remotes or logs.
 
-![Build & Install: load a project, choose its scheme and options, and press Build.](help-main)
+The first screen is deliberately small: a Start Here card with three clear paths and a short hint that Simulator builds need no Apple Developer account. Once a project is loaded, the same card becomes the four-step Project → Build → Signing → Output & Install wizard.
+
+![Build & Install Start Here hub: create a new app with AI, open an existing project, or pull from GitHub, with recent projects listed below.](help-main)
 
 ## A good first run
 
-1. Press **New Project…**, give the app a name and organization identifier, and either write a prompt or leave it empty for the starter.
-2. Choose your AI provider and model if you are using AI. Tokens live in **AI Settings**.
-3. Create the project. It opens in Build & Install ready to archive.
-4. Pick **Simulator** for a quick, signing-free build, or a connected device if you have a signing team.
-5. When you are happy with the build, use **Push to GitHub…** to publish it.
+1. On the Start Here hub press **Create a New iOS App with AI** (or **New Project…** in the header).
+2. Give the app a name. The Bundle ID is generated for you; open **Bundle ID & Identifier details** only if you want your own organization prefix.
+3. On the **AI** step type a prompt, load one from `.txt`/`.md`, or click a starter chip like **HelloWorld**, **Habit Tracker** or **Photo Journal**. If no AI key is saved yet, press **Set up AI Key…** right where the warning appears.
+4. On **Target** choose the device support, minimum iOS and save location — the exact folder that will be created is shown. On **Review** a **What will happen next** card summarises the steps before you press **Create with AI**.
+5. The new app opens in Build & Install with a **Your project is ready — what's next?** card. Leave Destination on **Simulator** for a quick test on this Mac with no signing, or pick a real iPhone/iPad and a team.
+6. After a successful build the Build Log shows a **Build complete** card with **Test Changes with Edit with AI…**, **Push Update to GitHub…**, **Reveal App / IPA in Finder** and **View Build Log**.
