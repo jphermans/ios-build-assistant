@@ -35,6 +35,10 @@ Change the name or logo in **App Settings › App**; every later app uses the ne
 
 Write what you want in the app idea field — it is the main focus of the AI step. If you attach a screenshot, you can leave the prompt empty and the app will ask for a faithful SwiftUI recreation of the image.
 
+### Generate unit tests (Swift Testing)
+
+Tick **Generate unit tests (Swift Testing)** in the AI step to include an optional `<AppName>Tests` unit-test target. With an AI prompt the agent returns 1–3 focused Swift Testing files (`import Testing`, `@Suite`, `@Test`, `#expect(...)`) testing models, `@Observable` store mutations, edge cases and data transformations; they are checked with `swiftc -parse` and saved inside `<AppName>Tests/`. With an empty prompt (plain starter) the project gets a starter `<AppName>Tests/<AppName>Tests.swift` and the XcodeGen target plus shared-scheme Test action, ready for **Run Tests** in Build & Install. The checkbox is off by default and turns on automatically when the agent returns test files. See **Unit Tests & Simulator Test Runner**.
+
 ### Starter ideas and advanced drawers
 
 - **Quick start chips** sit under the prompt: **HelloWorld**, **Habit Tracker** and **Photo Journal**. Click one to fill the prompt with a complete starter idea (and an icon description if that field is empty), then edit it freely. The **HelloWorld example** button in the header fills the full hello-world demo as before.

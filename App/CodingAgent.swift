@@ -158,6 +158,7 @@ enum CodingAgent {
         selectedPermissions: [AppPermission] = [],
         selectedCapabilities: [AppleCapability] = [],
         selectedPackages: [SwiftPackageDependency] = [],
+        includeTests: Bool = false,
         developerIdentityName: String = "",
         developerIdentityHasLogo: Bool = false,
         referenceImage: ReferenceImageAttachment? = nil,
@@ -212,8 +213,14 @@ enum CodingAgent {
         } else if adaptContext != nil {
             await onOutput?("Task: adapt existing app \(appName) — requesting only the Swift files that change…")
             await onOutput?("Change request: \(effectivePrompt.count) characters — preserving the existing app concept and features.")
+            if includeTests {
+                await onOutput?("Unit tests: Swift Testing generation enabled — the agent will generate/update 1–3 focused files in \(UnitTestSupport.testTargetName(for: appName))/ and validate them with swiftc -parse.")
+            }
         } else {
             await onOutput?("Prompt: \(effectivePrompt.count) characters — requesting a multi-file SwiftUI app…")
+            if includeTests {
+                await onOutput?("Unit tests: Swift Testing generation enabled — the agent will also return 1–3 focused files in \(UnitTestSupport.testTargetName(for: appName))/ and validate them with swiftc -parse.")
+            }
         }
         if !selectedPermissionList.isEmpty {
             await onOutput?("Selected permissions added to the prompt: \(selectedPermissionList.map(\.displayName).joined(separator: ", "))")
@@ -251,7 +258,7 @@ enum CodingAgent {
         var adaptAppName = appName
         var adaptSourceText = ""
         if let adaptContext {
-            var system = adaptSystemPrompt(for: request, context: adaptContext, mcpContext: mcpContext, skills: activeSkills, memoryNotes: memoryNotes, projectMemory: projectMemory, repair: repairContext, userPrompt: effectivePrompt, selectedPermissions: selectedPermissions, selectedCapabilities: selectedCapabilities)
+            var system = adaptSystemPrompt(for: request, context: adaptContext, mcpContext: mcpContext, skills: activeSkills, memoryNotes: memoryNotes, projectMemory: projectMemory, repair: repairContext, userPrompt: effectivePrompt, selectedPermissions: selectedPermissions, selectedCapabilities: selectedCapabilities, includeTests: includeTests)
             system += SwiftPackageDependency.promptSection(selected: selectedPackageList)
             if !referenceSection.isEmpty { system += referenceSection }
             systemMessage = AgentMessage(role: .system, content: system)
@@ -296,7 +303,7 @@ enum CodingAgent {
                 userMessage = AgentMessage(role: .user, content: "Existing app source files (relative to the app source root):\n\(adaptSourceText)\n\nChange request for the existing \(adaptContext.appName) app:\n\(effectivePromptWithPermissions)")
             }
         } else {
-            var system = systemPrompt(for: request, mcpContext: mcpContext, skills: activeSkills, memoryNotes: memoryNotes, projectMemory: projectMemory, userPrompt: effectivePrompt, selectedPermissions: selectedPermissions, selectedCapabilities: selectedCapabilities, developerIdentityName: developerIdentityName, developerIdentityHasLogo: developerIdentityHasLogo)
+            var system = systemPrompt(for: request, mcpContext: mcpContext, skills: activeSkills, memoryNotes: memoryNotes, projectMemory: projectMemory, userPrompt: effectivePrompt, selectedPermissions: selectedPermissions, selectedCapabilities: selectedCapabilities, developerIdentityName: developerIdentityName, developerIdentityHasLogo: developerIdentityHasLogo, includeTests: includeTests)
             system += SwiftPackageDependency.promptSection(selected: selectedPackageList)
             if !referenceSection.isEmpty { system += referenceSection }
             systemMessage = AgentMessage(role: .system, content: system)
@@ -1061,8 +1068,16 @@ enum CodingAgent {
                 throw AgentError.invalidResponse("The model returned an unsafe file path: \(path).")
             }
             let components = path.split(separator: "/", omittingEmptySubsequences: false).map(String.init)
-            guard components.count <= 4, components.allSatisfy({ !$0.isEmpty && $0 != "." && $0 != ".." }) else {
-                throw AgentError.invalidResponse("The model returned an unsafe file path: \(path).")
+            let testsPrefix = UnitTestSupport.testTargetName(for: appName) + "/"
+            let isTestFile = path.hasPrefix(testsPrefix)
+            if isTestFile {
+                if let issue = UnitTestSupport.testPathValidationError(path, appName: appName) {
+                    throw AgentError.invalidResponse(issue)
+                }
+            } else {
+                guard components.count <= 4, components.allSatisfy({ !$0.isEmpty && $0 != "." && $0 != ".." }) else {
+                    throw AgentError.invalidResponse("The model returned an unsafe file path: \(path).")
+                }
             }
             guard path.hasSuffix(".swift") else {
                 throw AgentError.invalidResponse("The model returned a non-Swift file: \(path).")
@@ -1076,6 +1091,9 @@ enum CodingAgent {
             let contents = file.contents
             guard !contents.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
                 throw AgentError.invalidResponse("The model returned an empty file: \(path).")
+            }
+            if isTestFile, let issue = UnitTestSupport.testSourceValidationError(contents, path: path) {
+                throw AgentError.invalidResponse(issue)
             }
             guard contents.range(of: #"@main\b"#, options: .regularExpression) == nil else {
                 throw AgentError.invalidResponse("The model included a second @main entry point in \(path).")
@@ -1153,7 +1171,7 @@ enum CodingAgent {
         """
     }
 
-    private static func adaptSystemPrompt(for request: NewProjectRequest, context: ProjectAdaptContext, mcpContext: String = "", skills: [AgentSkill] = [], memoryNotes: String = "", projectMemory: [AgentMemoryEntry] = [], repair: ProjectRepairContext? = nil, userPrompt: String = "", selectedPermissions: [AppPermission] = [], selectedCapabilities: [AppleCapability] = []) -> String {
+    private static func adaptSystemPrompt(for request: NewProjectRequest, context: ProjectAdaptContext, mcpContext: String = "", skills: [AgentSkill] = [], memoryNotes: String = "", projectMemory: [AgentMemoryEntry] = [], repair: ProjectRepairContext? = nil, userPrompt: String = "", selectedPermissions: [AppPermission] = [], selectedCapabilities: [AppleCapability] = [], includeTests: Bool = false) -> String {
         let base = """
         You are an expert SwiftUI engineer adapting an EXISTING iOS 18 app in place. The app already works and the user wants to add or change something without starting over. Preserve the original concept, visual identity, screens, data and behaviour; make the smallest coherent set of changes that satisfies the request.
 
@@ -1180,7 +1198,8 @@ enum CodingAgent {
         ===END FILE===
 
         Adaptation rules:
-        - Return 1 to 8 Swift files. Add new feature code in clearly named files using the existing scaffold folders (Models/, Views/, Components/, Store/); update App/ContentView.swift or the existing root/navigation only as needed to wire the new feature in.
+        - Return 1 to 8 Swift files (plus up to 3 unit-test files when unit tests are enabled). Add new feature code in clearly named files using the existing scaffold folders (Models/, Views/, Components/, Store/); update App/ContentView.swift or the existing root/navigation only as needed to wire the new feature in.
+        - Unit-test files are allowed only inside \(UnitTestSupport.testTargetName(for: context.appName))/ (for example \(UnitTestSupport.testTargetName(for: context.appName))/\(context.appName)Tests.swift). Never return test files anywhere else and never return a second @main entry point.
         - Example — "Add a Leaderboard": add Models/LeaderboardEntry.swift, Store/LeaderboardStore.swift and Views/LeaderboardView.swift, then update the existing game view/store/ContentView only where needed to record scores and show a Leaderboard button/screen. Keep the game playable exactly as before.
         - Example — "change the colour theme" or "add a settings screen": change only the affected files; keep all existing features working and accessible.
         - Never return App/\(context.appName)App.swift, any @main entry point, project.yml, Info.plist, assets, or non-Swift files. The app supplies the entry point; icons are changed separately by the app, not by you.
@@ -1196,6 +1215,9 @@ enum CodingAgent {
         let capabilityList = AppleCapability.effective(selected: Set(selectedCapabilities), permissions: permissions)
         if let capabilitySection = AppleCapability.agentSection(for: capabilityList, appName: context.appName) {
             combined += "\n\n" + capabilitySection
+        }
+        if includeTests, repair == nil {
+            combined += unitTestGenerationSection(appName: context.appName, existingTestPaths: context.includedFilePaths.filter { $0.hasPrefix(UnitTestSupport.testTargetName(for: context.appName) + "/") }, editing: true)
         }
         if let repair {
             combined += """
@@ -1236,6 +1258,23 @@ enum CodingAgent {
         """
     }
 
+    /// Swift Testing instructions injected only when the user enables unit
+    /// test generation in New Project or Edit with AI.
+    private static func unitTestGenerationSection(appName: String, existingTestPaths: [String], editing: Bool) -> String {
+        let testsFolder = UnitTestSupport.testTargetName(for: appName)
+        var lines: [String] = ["", "", "UNIT TEST GENERATION — SWIFT TESTING (ENABLED):"]
+        lines.append("- Generate \(editing ? "generate or update" : "generate") 1 to 3 focused unit-test files inside the \(testsFolder)/ folder (for example \(testsFolder)/<ModelOrStore>Tests.swift) testing core business logic, state mutations on @Observable stores, edge cases and data transformations.")
+        lines.append("- Use Apple's modern Swift Testing framework only: `import Testing`, `@testable import \(appName)`, `@Suite`, `@Test`, `#expect(...)` and `#require(...)` where useful. Add `@MainActor` to suites or tests that touch @MainActor stores. Never use XCTest, XCUITest or UI automation that requires accessibility permissions.")
+        lines.append("- Keep tests deterministic and fast: no network requests, timers that depend on wall-clock time, files outside temporary directories, or external third-party packages. Prefer pure model/store tests with explicit inputs and assertions.")
+        lines.append("- Test files count toward the returned file list and are checked with swiftc -parse together with the app sources. Never include a second `@main` entry point in tests; only return `.swift` files under \(testsFolder)/.")
+        if !existingTestPaths.isEmpty {
+            lines.append("- Existing test files sent in the project context: \(existingTestPaths.joined(separator: ", ")). Update existing tests when behaviour changes and keep them passing; do not delete passing coverage.")
+        } else if editing {
+            lines.append("- No unit-test files exist yet; add the test folder files and the app will add the \(testsFolder) bundle.unit-test target to project.yml.")
+        }
+        return lines.joined(separator: "\n")
+    }
+
     /// Required developer credit for every created app. Uses the exact saved
     /// name (canonical "JPHsystems") and the bundled DeveloperLogo asset.
     private static func developerIdentitySection(name: String, hasLogo: Bool) -> String {
@@ -1254,7 +1293,7 @@ enum CodingAgent {
         return lines.joined(separator: "\n")
     }
 
-    private static func systemPrompt(for request: NewProjectRequest, mcpContext: String = "", skills: [AgentSkill] = [], memoryNotes: String = "", projectMemory: [AgentMemoryEntry] = [], userPrompt: String = "", selectedPermissions: [AppPermission] = [], selectedCapabilities: [AppleCapability] = [], developerIdentityName: String = "", developerIdentityHasLogo: Bool = false) -> String {
+    private static func systemPrompt(for request: NewProjectRequest, mcpContext: String = "", skills: [AgentSkill] = [], memoryNotes: String = "", projectMemory: [AgentMemoryEntry] = [], userPrompt: String = "", selectedPermissions: [AppPermission] = [], selectedCapabilities: [AppleCapability] = [], developerIdentityName: String = "", developerIdentityHasLogo: Bool = false, includeTests: Bool = false) -> String {
         let base = """
         You are an expert SwiftUI engineer building a complete, modern iOS 18 app. Return only source files for the app; the app shell and Xcode project are supplied separately.
 
@@ -1281,7 +1320,7 @@ enum CodingAgent {
         Format rules:
         - Every file starts with a line exactly `===FILE: <relative path>===` and ends with `===END FILE===`.
         - Write raw Swift source inside each block exactly as it should be saved. Do not escape quotes or newlines and do not wrap the source in Markdown fences.
-        - Use paths relative to the app source root (the folder containing App/, Models/, Views/, Components/, Store/), no `..`, and only `.swift` files.
+        - Use paths relative to the app source root (the folder containing App/, Models/, Views/, Components/, Store/), no `..`, and only `.swift` files. When unit tests are enabled, test files live directly under \(UnitTestSupport.testTargetName(for: request.name))/ (for example \(UnitTestSupport.testTargetName(for: request.name))/\(request.name)Tests.swift) and are returned in the same ===FILE: path=== format.
 
         The generated project already has this exact scaffold:
         <AppName>/
@@ -1318,6 +1357,9 @@ enum CodingAgent {
         let capabilityList = AppleCapability.effective(selected: Set(selectedCapabilities), permissions: permissions)
         if let capabilitySection = AppleCapability.agentSection(for: capabilityList, appName: request.name) {
             combined += "\n\n" + capabilitySection
+        }
+        if includeTests {
+            combined += unitTestGenerationSection(appName: request.name, existingTestPaths: [], editing: false)
         }
         let skillSection = SkillsStore.promptSection(for: skills)
         if !skillSection.isEmpty {

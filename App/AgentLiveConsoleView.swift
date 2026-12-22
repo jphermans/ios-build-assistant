@@ -70,7 +70,7 @@ struct AgentLiveConsoleView: View {
         VStack(alignment: .leading, spacing: 0) {
             VStack(alignment: .leading, spacing: 5) {
                 HStack(spacing: 7) {
-                    AgentIcon(active: busy, size: 13)
+                    AgentIcon(active: busy, size: 13, overrideColor: Color(red: 0.56, green: 0.80, blue: 1.0))
                     Text(busy ? busyTitle : idleTitle)
                         .appFont(.caption, weight: .semibold)
                         .foregroundStyle(Color.white.opacity(0.94))
@@ -105,7 +105,7 @@ struct AgentLiveConsoleView: View {
                     }
                     Text("\(lines.count) event\(lines.count == 1 ? "" : "s")")
                         .font(.system(size: 9.5 * appFontScale, design: .monospaced))
-                        .foregroundStyle(Color.white.opacity(0.42))
+                        .foregroundStyle(Color.white.opacity(0.66))
                     HStack(spacing: 3) {
                         Image(systemName: isEnlarged ? "arrow.down.right.and.arrow.up.left" : "arrow.up.left.and.arrow.down.right")
                             .font(.system(size: 8.5 * appFontScale, weight: .bold))
@@ -130,7 +130,7 @@ struct AgentLiveConsoleView: View {
                     if let context, !context.isEmpty {
                         Text("· \(context)")
                             .appFont(.caption2)
-                            .foregroundStyle(Color.white.opacity(0.48))
+                            .foregroundStyle(Color.white.opacity(0.70))
                             .lineLimit(1)
                             .truncationMode(.middle)
                             .help(context)
@@ -166,7 +166,7 @@ struct AgentLiveConsoleView: View {
                             HStack(alignment: .firstTextBaseline, spacing: 7) {
                                 Text(String(format: "%02d", index + 1))
                                     .font(.system(size: 9.5 * logFontScale, design: .monospaced))
-                                    .foregroundStyle(Color.white.opacity(0.22))
+                                    .foregroundStyle(Color.white.opacity(0.52))
                                     .frame(width: 18, alignment: .trailing)
                                 Text(line)
                                     .font(.system(size: 10.5 * logFontScale, design: .monospaced))

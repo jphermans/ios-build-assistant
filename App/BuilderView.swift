@@ -62,6 +62,10 @@ import UniformTypeIdentifiers
     @State private var simulatorActionBusy = false
     @State private var lastSimulatorScreenshotURL: URL?
     @State private var lastBuild: LastBuildInfo?
+    @State private var projectHasTests = false
+    @State private var runningTests = false
+    @State private var testSummary: UnitTestRunSummary?
+    @State private var runTestsAfterBuild = SettingsDatabase.bool(forKey: "build.runTestsAfterBuild", default: false)
     @State private var install = false
     @State private var devices: [TargetDevice] = []
     @State private var device = ""
@@ -332,6 +336,14 @@ import UniformTypeIdentifiers
                     lastBuild = LastBuildInfo(folder: folder, target: .simulator, export: .development, simulatorUDID: "DEMO-SIMULATOR", bundleID: "com.example.DemoApp", ipaURL: nil, appStoreIPA: nil)
                     log = "Output: \(folder.path)\nApp was installed in the simulator and launched.\n"
                     status = "Build completed and installed"
+                    showingWizard = false
+                }
+                if ProcessInfo.processInfo.environment["IOSBA_DEMO_TESTS"] == "1" {
+                    try? await Task.sleep(nanoseconds: 700_000_000)
+                    projectHasTests = true
+                    testSummary = UnitTestRunSummary(total: 3, passed: 3, failed: 0, failures: [])
+                    log = "\n\n=== Unit Tests ===\n$ xcodebuild test -project /Users/Shared/Demo/Demo.xcodeproj -scheme Demo -destination 'platform=iOS Simulator,id=DEMO-SIMULATOR' CODE_SIGNING_ALLOWED=NO\n◇ Test run started.\n◇ Test sanity() started.\n✔ Test sanity() passed after 0.001 seconds.\n✔ Test storeAdd() passed after 0.001 seconds.\n✔ Test storeUndo() passed after 0.001 seconds.\n✔ Test run with 3 tests in 1 suite passed after 0.004 seconds.\n** TEST SUCCEEDED **\nUnit test summary: All 3 tests passed\n"
+                    status = "Unit tests: All 3 tests passed"
                     showingWizard = false
                 }
                 if ProcessInfo.processInfo.environment["IOSBA_DEMO_PUBLISH"] == "1" {
@@ -976,6 +988,13 @@ import UniformTypeIdentifiers
                 }
                 Spacer()
                 if wizardStep == .review {
+                    if projectHasTests {
+                        Button { runTestsOnSimulator() } label: {
+                            Label(runningTests ? "Running Tests…" : "Run Tests", systemImage: "checkmark.diamond")
+                        }
+                        .disabled(busy || runningTests || materializingProjectFile)
+                        .help("Run the project's Swift Testing / XCTest unit tests on an iOS Simulator with xcodebuild test and stream the output to the Build Log.")
+                    }
                     if install && allowsInstall && device.isEmpty && !loadingDevices {
                         Text("Choose a device to install on, or turn Install after build off.")
                             .appFont(.caption)
@@ -1030,6 +1049,14 @@ import UniformTypeIdentifiers
                             .fixedSize(horizontal: false, vertical: true)
                     }
                     Spacer(minLength: 8)
+                    if projectHasTests {
+                        Button { runTestsOnSimulator() } label: {
+                            Label(runningTests ? "Running Tests…" : "Run Tests", systemImage: "checkmark.diamond")
+                        }
+                        .controlSize(.large)
+                        .disabled(busy || runningTests || materializingProjectFile)
+                        .help("Run the project's Swift Testing / XCTest unit tests on an iOS Simulator with xcodebuild test and stream the output to the Build Log.")
+                    }
                     Button { requestBuild() } label: {
                         Label("Build Now", systemImage: "hammer.fill")
                             .font(.system(size: 14 * appFontScale, weight: .bold))
@@ -1133,6 +1160,15 @@ import UniformTypeIdentifiers
                     .truncationMode(.middle)
                 Spacer(minLength: 6)
                 simulatorQuickActionButtons
+                if projectHasTests {
+                    Button { runTestsOnSimulator() } label: {
+                        Label(runningTests ? "Running Tests…" : "Run Tests", systemImage: "checkmark.diamond")
+                    }
+                    .controlSize(.small)
+                    .disabled(busy || runningTests || materializingProjectFile)
+                    .help("Run the project's Swift Testing / XCTest unit tests on an iOS Simulator with xcodebuild test and stream the output to the Build Log.")
+                    .accessibilityLabel("Run Unit Tests")
+                }
                 if !busy {
                     if hasFixableBuildFailure, !fixingWithAI, fixAppliedSummary == nil {
                         if !fixAgentChoices.isEmpty {
@@ -1245,6 +1281,14 @@ import UniformTypeIdentifiers
                                 .disabled(materializingProjectFile || simulatorActionBusy)
                                 .help("Capture a fresh Simulator screenshot and open it as the Reference Image in Edit with AI, focused on the AI change request. Reuses the last captured screenshot if the simulator was just shut down.")
                             }
+                            if projectHasTests {
+                                Button { runTestsOnSimulator() } label: {
+                                    Label(runningTests ? "Running Tests…" : "Run Tests", systemImage: "checkmark.diamond")
+                                }
+                                .controlSize(.small)
+                                .disabled(materializingProjectFile || runningTests || busy)
+                                .help("Run the project's Swift Testing / XCTest unit tests on an iOS Simulator and stream the output to the Build Log.")
+                            }
                             Button { openPublishSheet(for: project) } label: {
                                 pushButtonLabel(badgeFontSize: 9)
                             }
@@ -1314,6 +1358,46 @@ import UniformTypeIdentifiers
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .background(Color.green.opacity(0.08), in: RoundedRectangle(cornerRadius: 11, style: .continuous))
                 .overlay(RoundedRectangle(cornerRadius: 11, style: .continuous).strokeBorder(Color.green.opacity(0.25)))
+            }
+            if projectHasTests && !runningTests,
+               let summary = testSummary {
+                let passed = summary.total > 0 && summary.allPassed
+                VStack(alignment: .leading, spacing: 8) {
+                    HStack(spacing: 8) {
+                        Image(systemName: passed ? "checkmark.seal.fill" : "xmark.octagon.fill")
+                            .foregroundStyle(passed ? Color.green : Color.red)
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(summary.summaryText)
+                                .appFont(.headline, weight: .semibold)
+                                .foregroundStyle(passed ? Color.green : Color.red)
+                            if summary.total == 0 {
+                                Text("No Swift Testing / XCTest results were parsed from the xcodebuild transcript. Open the Build Log for compiler or destination errors.")
+                                    .appFont(.caption)
+                                    .foregroundStyle(.secondary)
+                                    .fixedSize(horizontal: false, vertical: true)
+                            } else if !passed, !summary.failures.isEmpty {
+                                Text(summary.failures.prefix(4).map { $0.name }.joined(separator: ", "))
+                                    .appFont(.caption)
+                                    .foregroundStyle(.secondary)
+                                    .lineLimit(2)
+                            }
+                        }
+                        Spacer(minLength: 8)
+                        if !passed, project != nil {
+                            Button { fixFailingTestsWithAI() } label: {
+                                Label("Fix Failing Tests with AI…", systemImage: "wrench.and.screwdriver.fill")
+                            }
+                            .buttonStyle(.borderedProminent)
+                            .tint(Color.accentColor)
+                            .controlSize(.small)
+                            .help("Open Edit with AI prefilled with the failing test diagnostics and the project's source and test files so the agent can fix the tests or app code while preserving behaviour.")
+                        }
+                    }
+                }
+                .padding(12)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .background((passed ? Color.green : Color.red).opacity(0.08), in: RoundedRectangle(cornerRadius: 11, style: .continuous))
+                .overlay(RoundedRectangle(cornerRadius: 11, style: .continuous).strokeBorder((passed ? Color.green : Color.red).opacity(0.25)))
             }
             if let summary = fixAppliedSummary, !busy {
                 HStack(spacing: 10) {
@@ -1931,6 +2015,14 @@ import UniformTypeIdentifiers
                     .controlSize(.small)
                     .disabled(materializingProjectFile || busy)
                     .help("Edit this project with AI — add features like a Leaderboard, fix or change code, or replace the app icon without recreating the app. Files are backed up first.")
+                    if projectHasTests {
+                        Button { runTestsOnSimulator() } label: {
+                            Label(runningTests ? "Running Tests…" : "Run Tests", systemImage: "checkmark.diamond")
+                        }
+                        .controlSize(.small)
+                        .disabled(materializingProjectFile || busy || runningTests)
+                        .help("Run the project's Swift Testing / XCTest unit tests on an iOS Simulator and stream the output to the Build Log.")
+                    }
                     Button { openPublishSheet(for: project) } label: {
                         pushButtonLabel(badgeFontSize: 9)
                     }
@@ -2183,6 +2275,15 @@ import UniformTypeIdentifiers
                 Button("Change…") { output = folderPanel(message: "Choose where to save build runs") ?? output }
                     .controlSize(.small)
                 if output != nil { Button("Reset") { output = nil }.controlSize(.small) }
+            }
+            if target == .simulator && projectHasTests {
+                Toggle("Run unit tests after building", isOn: Binding(get: { runTestsAfterBuild }, set: { value in
+                    runTestsAfterBuild = value
+                    SettingsDatabase.set(value, forKey: "build.runTestsAfterBuild")
+                }))
+                .toggleStyle(.checkbox)
+                .disabled(busy || runningTests)
+                .help("After a successful Simulator build, run the project's Swift Testing / XCTest unit tests with xcodebuild test on a Simulator and stream the output into the Build Log.")
             }
             if allowsInstall {
                 Toggle("Install after build", isOn: $install)
@@ -2725,11 +2826,13 @@ import UniformTypeIdentifiers
                 _ = try? ProjectFileStore.syncProject(folder: root)
             }
             let versionInfo = ProjectVersionResolver.read(in: root, xcodeProject: url)
+            let hasTests = UnitTestSupport.hasTestTarget(in: root)
             let details = Result { try tools().schemes(url) }
             DispatchQueue.main.async {
                 guard project == url else { return }
                 loadingSchemes = false
                 projectVersion = versionInfo
+                projectHasTests = hasTests
                 if !repairLog.isEmpty { log += "\n" + repairLog + (repairLog.hasSuffix("\n") ? "" : "\n") }
                 switch details {
                 case .success(let list):
@@ -2913,6 +3016,69 @@ import UniformTypeIdentifiers
         if confirmBeforeBuild { confirm = true } else { startBuild() }
     }
 
+    /// Runs the project's unit tests on an iOS Simulator with xcodebuild test
+    /// and streams every line into the Build Log. Uses the selected Simulator
+    /// when building for Simulator, otherwise the first booted/available one.
+    private func runTestsOnSimulator() {
+        guard let project, !busy, !runningTests else { return }
+        let schemeName = scheme
+        let preferredUDID = target == .simulator ? device : ""
+        runningTests = true
+        testSummary = nil
+        failure = false
+        showingWizard = false
+        log += "\n\n=== Unit Tests ===\n"
+        status = "Preparing unit tests…"
+        DispatchQueue.global(qos: .userInitiated).async {
+            var udid = preferredUDID
+            if udid.isEmpty {
+                let simulators = (try? DeviceManager.loadSimulators()) ?? []
+                udid = simulators.first(where: \.isBooted)?.udid ?? simulators.first?.udid ?? ""
+            }
+            if udid.isEmpty {
+                DispatchQueue.main.async {
+                    runningTests = false
+                    status = "No iOS Simulator is available for unit tests"
+                    log += "Cannot run unit tests: no available iOS Simulator was found. Install an iOS Simulator runtime in Xcode › Settings › Components.\n"
+                }
+                return
+            }
+            let outcome = Result { try tools().runTests(project: project, scheme: schemeName, simulatorUDID: udid) }
+            DispatchQueue.main.async {
+                runningTests = false
+                switch outcome {
+                case .success(let summary):
+                    testSummary = summary
+                    status = "Unit tests: \(summary.summaryText)"
+                case .failure(let error):
+                    testSummary = UnitTestRunSummary(total: 0, passed: 0, failed: 0, failures: [])
+                    status = "Unit tests failed: \(error.localizedDescription)"
+                    log += "\nUnit tests error: \(error.localizedDescription)\n"
+                }
+            }
+        }
+    }
+
+    /// Opens Edit with AI prefilled with the failing-test diagnostics so the
+    /// agent can repair the test or app code with source + test files loaded.
+    private func fixFailingTestsWithAI() {
+        guard let project, let summary = testSummary, summary.total == 0 || !summary.allPassed else { return }
+        let yml = (try? String(contentsOf: project.deletingLastPathComponent().appendingPathComponent("project.yml"), encoding: .utf8)) ?? ""
+        let appName = UnitTestSupport.projectName(inProjectYML: yml) ?? project.deletingLastPathComponent().lastPathComponent
+        let testsFolder = UnitTestSupport.testTargetName(for: appName)
+        let excerpt = UnitTestSupport.failureExcerpt(from: log)
+        let failedNames = summary.failures.isEmpty ? "" : "\nFailing tests: " + summary.failures.map(\.name).joined(separator: ", ")
+        let prompt = """
+        Fix the failing unit tests in this app (\(summary.summaryText)).\(failedNames)
+        Use the test failure diagnostics below together with the project's source and test files to find the root cause. Decide for each failure whether the test expectation or the app code is wrong, then update only the files that need to change so every unit test passes. Preserve all existing app features and behaviour.
+        Keep Swift Testing conventions in \(testsFolder)/: import Testing, @testable import \(appName), @Suite, @Test, #expect(...), @MainActor for @MainActor stores, and never use XCTest or @main. Keep the tests deterministic (no network or real timers).
+
+        Test failure diagnostics from xcodebuild test:
+        \(excerpt.isEmpty ? "(see the Build Log; no parsed failure excerpt)" : excerpt)
+        """
+        AppWindows.showAdaptProject(url: project, initialPrompt: prompt, focusPrompt: true)
+    }
+
     private func startBuild() {
         guard canStart, let project, let output = output ?? defaultOutput else { return }
         showingWizard = false
@@ -2920,7 +3086,7 @@ import UniformTypeIdentifiers
         buildRequest.extraSigning = target != .simulator && extraSigning
         let request = buildRequest
         busy = true; failure = false; result = nil; log = ""; status = "Checking build tools…"
-        lastBuild = nil; lastSimulatorScreenshotURL = nil; uploadingToTestFlight = false; testFlightUploadMessage = nil; testFlightUploadError = nil
+        lastBuild = nil; lastSimulatorScreenshotURL = nil; uploadingToTestFlight = false; testFlightUploadMessage = nil; testFlightUploadError = nil; testSummary = nil
         buildErrors = []; buildFailureExcerpt = ""; buildFailureSummary = ""; fixOutput = []; fixAppliedSummary = nil; fixError = nil; fixingWithAI = false; fixActivity = nil; fixStartedAt = nil; fixContext = nil
         DispatchQueue.global(qos: .userInitiated).async {
             let details = Result { try tools().build(request) }
@@ -2948,12 +3114,15 @@ import UniformTypeIdentifiers
                     if request.target != .simulator, request.export == .appStore, uploadAfterExport, ascConfigured, ipa != nil {
                         uploadLastBuildToTestFlight()
                     }
+                    if runTestsAfterBuild, request.target == .simulator, projectHasTests {
+                        runTestsOnSimulator()
+                    }
                     // After a successful build (and install when requested), return to
                     // the main wizard step so the user can start a new iOS app or
                     // adapt this one. Failures keep the Build Log visible for review.
                     Task { @MainActor in
                         try? await Task.sleep(nanoseconds: 1_200_000_000)
-                        guard !busy, !failure, result == folder, !showingWizard else { return }
+                        guard !busy, !failure, !runningTests, result == folder, !showingWizard else { return }
                         withAnimation(.easeInOut(duration: 0.2)) {
                             wizardStep = .project
                             showingWizard = true

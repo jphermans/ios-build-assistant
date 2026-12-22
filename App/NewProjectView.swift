@@ -48,6 +48,7 @@ extension Notification.Name {
     @State private var agentStartedAt: Date?
     @State private var iconDescription = ""
     @State private var generateIcon = false
+    @State private var includeTests = false
     @State private var iconPreviewPNG: Data?
     @State private var iconPreviewImage: NSImage?
     @State private var iconPreviewAppName = ""
@@ -131,7 +132,7 @@ extension Notification.Name {
     }
 
     private var request: NewProjectRequest {
-        NewProjectRequest(name: name, organization: organization, minimum: minimum, version: initialVersion, devices: devices, destination: destination, extraSigning: effectiveExtraSigningEnabled, teamID: effectiveExtraSigningEnabled ? extraSigningTeam : "")
+        NewProjectRequest(name: name, organization: organization, minimum: minimum, version: initialVersion, devices: devices, destination: destination, extraSigning: effectiveExtraSigningEnabled, teamID: effectiveExtraSigningEnabled ? extraSigningTeam : "", includeTests: includeTests)
     }
 
     /// Selected capabilities that need extra Apple Developer signing
@@ -213,9 +214,16 @@ extension Notification.Name {
         parts.append("Do not credit any other developer and do not omit the About screen.")
         return parts.joined(separator: " ")
     }
+    /// Default change request used only when unit-test generation is enabled in
+    /// Edit with AI and the user left the prompt empty.
+    private var adaptUnitTestDefaultPrompt: String {
+        "Generate or update focused Swift Testing unit tests for this app's models and @Observable stores without changing the app's behaviour."
+    }
     /// The app idea / reference fallback without the developer identity text.
     private var generationBasePrompt: String {
-        ReferenceImageAttachment.resolvedPrompt(trimmedPrompt, referenceImage: referenceImage, adapting: adaptMode)
+        let base = ReferenceImageAttachment.resolvedPrompt(trimmedPrompt, referenceImage: referenceImage, adapting: adaptMode)
+        if adaptMode, base.isEmpty, includeTests { return adaptUnitTestDefaultPrompt }
+        return base
     }
     /// App idea plus the attached reference image fallback and the automatic
     /// About-screen instruction for every created app.
@@ -226,7 +234,7 @@ extension Notification.Name {
         }
         return base
     }
-    private var usingAI: Bool { !trimmedPrompt.isEmpty || referenceImage != nil }
+    private var usingAI: Bool { !trimmedPrompt.isEmpty || referenceImage != nil || (adaptMode && includeTests) }
     private var selectedExternalAgent: ExternalAgent? {
         guard let id = selectedExternalAgentID else { return nil }
         return externalAgents.first(where: { $0.id == id && $0.enabled })
@@ -320,7 +328,7 @@ extension Notification.Name {
 
     private var adaptCanApply: Bool {
         guard adaptedProject != nil, !busy, !iconGenerating, iconIssue == nil else { return false }
-        if trimmedPrompt.isEmpty && referenceImage == nil {
+        if trimmedPrompt.isEmpty && referenceImage == nil && !includeTests {
             return approvedIconPNG != nil || hasPendingPermissionChanges || hasPendingCapabilityChanges
         }
         return effectivePrompt.count >= 4 && aiReady
@@ -358,7 +366,7 @@ extension Notification.Name {
         switch adaptStep {
         case .project: return adaptedProject != nil && !adaptLoading
         case .change:
-            if trimmedPrompt.isEmpty && referenceImage == nil { return true }
+            if trimmedPrompt.isEmpty && referenceImage == nil && !includeTests { return true }
             return effectivePrompt.count >= 4 && aiReady
         case .icon: return true
         case .apply: return adaptCanApply
@@ -528,16 +536,18 @@ extension Notification.Name {
             var focusPromptAfterAdaptLoad = false
             if let pending = AppRouter.shared.adaptProjectURL {
                 let pendingReference = AppRouter.shared.adaptReferenceImageURL
+                let pendingInitialPrompt = AppRouter.shared.adaptInitialPrompt
                 focusPromptAfterAdaptLoad = AppRouter.shared.adaptFocusPrompt
                 AppRouter.shared.adaptProjectURL = nil
                 AppRouter.shared.adaptReferenceImageURL = nil
+                AppRouter.shared.adaptInitialPrompt = nil
                 AppRouter.shared.adaptFocusPrompt = false
                 adaptMode = true
                 adaptStep = .project
                 if let pendingReference {
                     loadReferenceImage(from: pendingReference)
                 }
-                loadAdaptProject(url: pending, focusPromptOnLoad: focusPromptAfterAdaptLoad)
+                loadAdaptProject(url: pending, focusPromptOnLoad: focusPromptAfterAdaptLoad, initialPrompt: pendingInitialPrompt)
             } else {
                 restoreAutosavedDraftIfAny()
                 createStep = .app
@@ -1028,6 +1038,13 @@ extension Notification.Name {
                 }
 
                 referenceImageSection
+                Toggle(adaptMode ? "Generate / update unit tests (Swift Testing)" : "Generate unit tests (Swift Testing)", isOn: $includeTests)
+                    .toggleStyle(.checkbox)
+                    .controlSize(.small)
+                    .disabled(busy)
+                    .help(adaptMode
+                          ? "Ask the coding agent to generate or update 1–3 focused Swift Testing files in <AppName>Tests/ testing models, @Observable stores, edge cases and data transformations, and wire the bundle.unit-test target into project.yml and the scheme Test action. With an empty change request, only unit tests are generated."
+                          : "Include an <AppName>Tests Swift Testing unit-test target in the generated Xcode project and scheme. With an AI prompt the agent writes 1–3 focused test files for models and @Observable stores; a plain starter gets a starter test file. Swift Testing (import Testing, @Test, #expect), never XCTest.")
                 promptProfilePickerRow
                 PermissionPickerView(selected: $selectedPermissions, autoDetected: autoDetectedPermissions)
                 HStack(alignment: .top, spacing: 7) {
@@ -2201,13 +2218,18 @@ extension Notification.Name {
                               trimmedPrompt.isEmpty
                                 ? (referenceImage != nil
                                     ? ReferenceImageAttachment.adaptFallbackPrompt
-                                    : (approvedIconPNG != nil ? "Icon-only update (no source changes)" : (hasPendingPermissionChanges || hasPendingCapabilityChanges ? "Settings update: \(settingsSummary)" : "No change selected")))
+                                    : (includeTests
+                                        ? adaptUnitTestDefaultPrompt
+                                        : (approvedIconPNG != nil ? "Icon-only update (no source changes)" : (hasPendingPermissionChanges || hasPendingCapabilityChanges ? "Settings update: \(settingsSummary)" : "No change selected"))))
                                 : trimmedPrompt,
-                              help: trimmedPrompt.isEmpty && referenceImage == nil ? "Only the app icon, capabilities and/or missing Info.plist permissions will be updated." : trimmedPrompt)
+                              help: trimmedPrompt.isEmpty && referenceImage == nil && !includeTests ? "Only the app icon, capabilities and/or missing Info.plist permissions will be updated." : trimmedPrompt)
                     if referenceImage != nil {
                         reviewRow("Reference", referenceImageSummaryText, help: "The attached screenshot is sent to the AI as multimodal image input together with the change request so it can inspect the current app and apply visual or layout changes while preserving existing features.")
                     }
-                    reviewRow("AI", trimmedPrompt.isEmpty && referenceImage == nil ? (approvedIconPNG != nil ? "Not needed for an icon-only update" : (hasPendingPermissionChanges || hasPendingCapabilityChanges ? "Not needed for a settings update" : "Not needed")) : "\(aiSettings.provider.rawValue) · \(aiSettings.trimmedModel)", help: "The provider and model that will apply the change")
+                    if includeTests {
+                        reviewRow("Unit tests", "Swift Testing — 1–3 focused files in \(UnitTestSupport.testTargetName(for: adapted.name))/; bundle.unit-test target + scheme Test action ensured", help: "The agent writes @Suite/@Test/#expect tests for models and @Observable stores. project.yml gets a <AppName>Tests unit-test target so xcodebuild test (Run Tests in Build & Install) works without opening Xcode.")
+                    }
+                    reviewRow("AI", trimmedPrompt.isEmpty && referenceImage == nil && !includeTests ? (approvedIconPNG != nil ? "Not needed for an icon-only update" : (hasPendingPermissionChanges || hasPendingCapabilityChanges ? "Not needed for a settings update" : "Not needed")) : "\(aiSettings.provider.rawValue) · \(aiSettings.trimmedModel)", help: "The provider and model that will apply the change")
                     reviewRow("New icon", approvedIconPNG != nil ? "Replace the app icon with iOS 26 Light, Dark and Tinted variants (AppIcon-1024*.png + Contents.json)" : "Keep the current app icon", help: "The icon that will be used after applying")
                     reviewRow("Project file", "Overwritten automatically: \(displayPath(adapted.projectFileURL))", help: "After Apply Changes this .iosproject file is overwritten automatically. The original prompt, all earlier adaptation prompts and the new settings are kept.")
                     reviewRow("Safety", "Only new or changed Swift files are written. Overwritten files and the old icon are backed up under .iosbuildassistant-backups/<timestamp>/; XcodeGen refreshes the project or the change is rolled back.", help: "Backup and rollback behaviour")
@@ -3008,9 +3030,9 @@ extension Notification.Name {
                         HStack(spacing: 6) {
                             Image(systemName: "chevron.right")
                                 .font(.system(size: 9 * appFontScale, weight: .bold))
-                                .foregroundStyle(Color.white.opacity(0.55))
+                                .foregroundStyle(Color.white.opacity(0.72))
                                 .rotationEffect(.degrees(agentOutputExpanded ? 90 : 0))
-                            AgentIcon(active: busy, size: 13)
+                            AgentIcon(active: busy, size: 13, overrideColor: Color(red: 0.56, green: 0.80, blue: 1.0))
                             Text(busy ? "Live agent output" : "Agent output")
                                 .appFont(.caption, weight: .semibold)
                                 .foregroundStyle(Color.white.opacity(0.94))
@@ -3076,7 +3098,7 @@ extension Notification.Name {
                     }
                     Text("\(agentOutput.count) event\(agentOutput.count == 1 ? "" : "s")")
                         .font(.system(size: 9.5 * appFontScale, design: .monospaced))
-                        .foregroundStyle(Color.white.opacity(0.42))
+                        .foregroundStyle(Color.white.opacity(0.66))
                     Button { toggleAgentOutputSize() } label: {
                         Image(systemName: agentOutputEnlarged ? "arrow.down.right.and.arrow.up.left" : "arrow.up.left.and.arrow.down.right")
                             .font(.system(size: 10 * appFontScale, weight: .semibold))
@@ -3093,7 +3115,7 @@ extension Notification.Name {
                         } label: { Image(systemName: "xmark.circle.fill") }
                             .buttonStyle(.borderless)
                             .controlSize(.small)
-                            .foregroundStyle(Color.white.opacity(0.48))
+                            .foregroundStyle(Color.white.opacity(0.70))
                             .help("Clear agent output")
                             .accessibilityLabel("Clear agent output")
                     }
@@ -3116,7 +3138,7 @@ extension Notification.Name {
                     if let context = agentContextLabel {
                         Text("· \(context)")
                             .appFont(.caption2)
-                            .foregroundStyle(Color.white.opacity(0.48))
+                            .foregroundStyle(Color.white.opacity(0.70))
                             .lineLimit(1)
                             .truncationMode(.middle)
                             .help(context)
@@ -3162,7 +3184,7 @@ extension Notification.Name {
                                 HStack(alignment: .firstTextBaseline, spacing: 7) {
                                     Text(String(format: "%02d", index + 1))
                                         .font(.system(size: 9.5 * logFontScale, design: .monospaced))
-                                        .foregroundStyle(Color.white.opacity(0.22))
+                                        .foregroundStyle(Color.white.opacity(0.52))
                                         .frame(width: 18, alignment: .trailing)
                                     Text(line)
                                         .font(.system(size: 10.5 * logFontScale, design: .monospaced))
@@ -3501,7 +3523,7 @@ extension Notification.Name {
             if adaptStep == .icon && trimmedPrompt.isEmpty && approvedIconPNG == nil && !hasPendingPermissionChanges && !hasPendingCapabilityChanges {
                 return ("circle", .secondary, "Choose a replacement icon", "Turn on the generator and press Preview icon, or press Upload Icon Image…, then press Continue/Apply Changes. Press Back or Cancel to keep the current icon.")
             }
-            if trimmedPrompt.isEmpty && referenceImage == nil {
+            if trimmedPrompt.isEmpty && referenceImage == nil && !includeTests {
                 if approvedIconPNG != nil {
                     return ("checkmark.circle.fill", .green, "Ready to replace the app icon", "Only AppIcon-1024.png will change; source files stay untouched.")
                 }
@@ -3522,6 +3544,9 @@ extension Notification.Name {
             }
             if !aiReady {
                 return ("exclamationmark.triangle.fill", .orange, "AI provider not ready", aiSettings.validationError(token: aiKey) ?? "Open AI Settings to configure it.")
+            }
+            if trimmedPrompt.isEmpty && referenceImage == nil && includeTests {
+                return ("checkmark.circle.fill", .green, "Ready to generate unit tests for \(adapted.name)", "\(aiSettings.provider.rawValue) · \(aiSettings.trimmedModel) writes 1–3 Swift Testing files in \(UnitTestSupport.testTargetName(for: adapted.name))/ and ensures the test target and scheme Test action.")
             }
             if referenceImage != nil && trimmedPrompt.isEmpty {
                 return ("checkmark.circle.fill", .green, "Ready to edit \(adapted.name) from the screenshot", "\(aiSettings.provider.rawValue) · \(aiSettings.trimmedModel) uses the default visual-polish prompt and the attached screenshot; existing features are preserved.")
@@ -3781,6 +3806,7 @@ extension Notification.Name {
         promptFileNotice = nil
         iconDescription = ""
         generateIcon = false
+        includeTests = false
         clearIconPreview()
         iconPreviewError = nil
         iconGenerating = false
@@ -4106,7 +4132,8 @@ extension Notification.Name {
             referenceImageName: referenceImage?.originalName,
             adaptations: adaptations.isEmpty ? nil : adaptations,
             packages: selectedPackages.isEmpty ? nil : selectedPackages,
-            githubRepository: githubRepository
+            githubRepository: githubRepository,
+            includeTests: includeTests ? true : nil
         )
     }
 
@@ -4163,6 +4190,7 @@ extension Notification.Name {
         prompt = draft.prompt
         iconDescription = draft.iconDescription
         generateIcon = draft.generateIcon
+        includeTests = draft.includeTests ?? false
         if let raw = draft.selectedPermissions {
             selectedPermissions = Set(raw.compactMap { AppPermission(rawValue: $0) })
             AppPermissionSelectionStore.save(selectedPermissions)
@@ -4431,7 +4459,7 @@ extension Notification.Name {
         }
     }
 
-    private func loadAdaptProject(url: URL, focusPromptOnLoad: Bool = false) {
+    private func loadAdaptProject(url: URL, focusPromptOnLoad: Bool = false, initialPrompt: String? = nil) {
         adaptLoading = true
         adaptError = nil
         adaptSuccess = nil
@@ -4500,6 +4528,10 @@ extension Notification.Name {
                     )
                 }
                 adaptedProject = loaded
+                includeTests = loaded.hasTestTarget
+                if loaded.hasTestTarget {
+                    appendAgentOutput("Unit tests detected: \(UnitTestSupport.testTargetName(for: loaded.name))/ — 'Generate / update unit tests' is on for this project.")
+                }
                 adaptations = baseDraft.adaptations ?? []
                 let declaredSet = AppPermission.declaredPermissions(inProject: loaded.folder)
                 projectDeclaredPermissionKeys = AppPermission.inspectProject(folder: loaded.folder).declaredKeys
@@ -4548,7 +4580,11 @@ extension Notification.Name {
                 appendAgentOutput("Source folder: \(loaded.sourceRoot.path)")
                 appendAgentOutput("Project file: \(loaded.projectFileURL.path) — \(fileExists ? "existing prompts and settings will be kept and overwritten automatically after each adaptation" : "will be created and saved automatically after each adaptation").")
                 syncAdaptedProjectToDatabase(folder: loaded.folder)
-                if focusPromptOnLoad {
+                if let initialPrompt, !initialPrompt.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                    prompt = initialPrompt
+                    adaptStep = .change
+                    focusedField = .prompt
+                } else if focusPromptOnLoad {
                     adaptStep = .change
                     focusedField = .prompt
                 }
@@ -4640,7 +4676,7 @@ extension Notification.Name {
             return
         }
         let iconPNG = approvedIconPNG
-        if trimmedPrompt.isEmpty && referenceImage == nil {
+        if trimmedPrompt.isEmpty && referenceImage == nil && !includeTests {
             if iconPNG == nil {
                 guard hasPendingPermissionChanges || hasPendingCapabilityChanges else {
                     errorMessage = "Describe the change you want, select missing permissions or capabilities, or turn on a replacement icon and choose Use icon."
@@ -4681,7 +4717,7 @@ extension Notification.Name {
             }
             return
         }
-        let idea = ReferenceImageAttachment.resolvedPrompt(trimmedPrompt, referenceImage: referenceImage, adapting: true)
+        let idea = generationBasePrompt
         guard idea.count >= 4 else {
             errorMessage = "Describe the change in a few words — for example “Add a Leaderboard” — or attach a screenshot."
             return
@@ -4711,7 +4747,8 @@ extension Notification.Name {
             minimum: adapted.minimum,
             version: adapted.version,
             devices: adapted.devices,
-            destination: adapted.folder.deletingLastPathComponent()
+            destination: adapted.folder.deletingLastPathComponent(),
+            includeTests: includeTests
         )
         let taskClassification = ProjectAdapter.editRoutingClassification(prompt: idea, for: adapted)
         let versionBump: ProjectVersionBump = taskClassification.isSmall ? .minor : .major
@@ -4724,6 +4761,9 @@ extension Notification.Name {
         appendAgentOutput("Request: \(idea)")
         if trimmedPrompt.isEmpty, referenceImage != nil {
             appendAgentOutput("Using the default visual-polish prompt for the attached screenshot (empty change request).")
+        }
+        if includeTests {
+            appendAgentOutput("Unit tests: Swift Testing generation/update enabled — 1–3 focused files in \(UnitTestSupport.testTargetName(for: adapted.name))/ will be validated with swiftc -parse; project.yml target and scheme Test action ensured.")
         }
         appendAgentOutput("Task size: \(versionBump.label) — project version will update from \(adapted.version) to \(projectedVersion) when applied.")
         if iconPNG != nil {
@@ -4749,6 +4789,7 @@ extension Notification.Name {
                     selectedPermissions: adaptPermissions,
                     selectedCapabilities: adaptCapabilities,
                     selectedPackages: selectedPackages,
+                    includeTests: includeTests,
                     referenceImage: referenceImage,
                     externalAgent: selectedAgent,
                     onOutput: { line in
@@ -4756,12 +4797,15 @@ extension Notification.Name {
                     }
                 )
                 let files = agentResult.files
+                let generatedTests = files.contains { UnitTestSupport.isTestFilePath($0.path, appName: adapted.name) }
+                let shouldIncludeTests = includeTests || generatedTests
+                if generatedTests && !includeTests { includeTests = true }
                 let packages = SwiftPackageDependency.merged(selectedPackages + agentResult.packages)
                 try Task.checkCancellation()
                 activity = "Applying \(files.count) file change\(files.count == 1 ? "" : "s") to \(adapted.name)…"
                 let result = try await Task.detached(priority: .userInitiated) {
                     try ProjectAdapter(project: adapted, log: { line in Task { @MainActor in appendAgentOutput(line) } })
-                        .apply(files: files, appIconPNG: iconPNG, versionBump: versionBump, permissions: adaptPermissions, capabilities: adaptCapabilities, packages: packages, commitMessage: LocalGitHistory.editPromptSummary(idea))
+                        .apply(files: files, appIconPNG: iconPNG, versionBump: versionBump, permissions: adaptPermissions, capabilities: adaptCapabilities, packages: packages, includeTests: shouldIncludeTests, commitMessage: LocalGitHistory.editPromptSummary(idea))
                 }.value
                 let agentProvider = selectedAgent.map { "External Agent · \($0.trimmedName)" } ?? settings.provider.rawValue
                 let agentModel = selectedAgent?.trimmedModelOverride ?? settings.trimmedModel
@@ -4819,6 +4863,7 @@ extension Notification.Name {
         draft.organization = project.organization
         draft.minimum = project.minimum
         draft.version = result.version
+        draft.includeTests = includeTests ? true : (UnitTestSupport.hasTestTarget(in: project.folder, appName: project.name) ? true : nil)
         draft.versionBumpedForTasks = true
         draft.devices = project.devices
         draft.destinationPath = project.folder.deletingLastPathComponent().path
@@ -5056,6 +5101,7 @@ extension Notification.Name {
                     selectedPermissions: permissions,
                     selectedCapabilities: capabilities,
                     selectedPackages: selectedPackages,
+                    includeTests: includeTests,
                     developerIdentityName: identity.name,
                     developerIdentityHasLogo: identity.hasLogo,
                     referenceImage: referenceImage,
@@ -5065,6 +5111,9 @@ extension Notification.Name {
                     }
                 )
                 let files = agentResult.files
+                if files.contains(where: { UnitTestSupport.isTestFilePath($0.path, appName: request.name) }), !includeTests {
+                    includeTests = true
+                }
                 let packages = SwiftPackageDependency.merged(selectedPackages + agentResult.packages)
                 try Task.checkCancellation()
                 appendAgentOutput("Writing \(files.count) Swift files into the scaffold folders…")

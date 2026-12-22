@@ -365,6 +365,64 @@ struct BuildTools {
         return output
     }
 
+    /// Runs the scheme's unit tests on a Simulator with `xcodebuild test`,
+    /// streaming every line to the Build Log and returning the parsed Swift
+    /// Testing / XCTest pass-fail summary. Test failures are reported through
+    /// the summary (not thrown) so the UI can show the banner and offer
+    /// Fix Failing Tests with AI; only a failure to launch xcodebuild throws.
+    @discardableResult
+    func runTests(project: URL, scheme: String, simulatorUDID: String) throws -> UnitTestRunSummary {
+        guard !simulatorUDID.isEmpty else {
+            throw BuildError("Choose an iOS Simulator in the Build step before running unit tests.")
+        }
+        let projectArgs = try projectArgs(project)
+        let cwd = project.deletingLastPathComponent()
+        stage("Booting simulator for tests…")
+        log("\nUnit tests: booting Simulator \(simulatorUDID)…\n")
+        _ = try run("/usr/bin/xcrun", ["simctl", "bootstatus", simulatorUDID, "-b"], stage: "Boot simulator for tests")
+        let args = UnitTestSupport.testCommandArguments(project: project, scheme: scheme, simulatorUDID: simulatorUDID)
+        log("\n$ \((["/usr/bin/xcodebuild"] + args).map { "'" + $0.replacingOccurrences(of: "'", with: "'\\''") + "'" }.joined(separator: " "))\n")
+        let process = Process()
+        let pipe = Pipe()
+        process.executableURL = URL(fileURLWithPath: "/usr/bin/xcodebuild")
+        process.arguments = args
+        process.currentDirectoryURL = cwd
+        process.standardOutput = pipe
+        process.standardError = pipe
+        process.standardInput = FileHandle.nullDevice
+        var environment = ProcessInfo.processInfo.environment
+        environment.removeValue(forKey: "SDKROOT")
+        let inherited = environment["PATH"] ?? "/usr/bin:/bin:/usr/sbin:/sbin"
+        environment["PATH"] = "/opt/homebrew/bin:/usr/local/bin:" + inherited
+        process.environment = environment
+        stage("Running unit tests…")
+        do {
+            try process.run()
+        } catch {
+            throw BuildError("Could not start xcodebuild test: \(error.localizedDescription)")
+        }
+        var transcript = ""
+        var pending = Data()
+        while true {
+            let chunk = pipe.fileHandleForReading.availableData
+            if chunk.isEmpty { break }
+            transcript += String(decoding: chunk, as: UTF8.self)
+            pending.append(chunk)
+            if let end = pending.lastIndex(of: 10) {
+                log(String(decoding: pending[...end], as: UTF8.self))
+                pending.removeSubrange(...end)
+            }
+        }
+        if !pending.isEmpty { log(String(decoding: pending, as: UTF8.self)) }
+        process.waitUntilExit()
+        if process.terminationStatus != 0 {
+            log("\nxcodebuild test exited with status \(process.terminationStatus).\n")
+        }
+        let summary = UnitTestSupport.parseTestResults(from: transcript)
+        log("Unit test summary: \(summary.summaryText)\n")
+        return summary
+    }
+
     /// Uploads an exported App Store Connect IPA to TestFlight / App Store
     /// Connect using the API key stored in the protected SQLite tokens table.
     /// The `.p8` key is written temporarily to `~/.private_keys` with 0600

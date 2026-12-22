@@ -2141,6 +2141,80 @@ func runTests() async {
         check(false, "DeviceManager test fixture error: \(error)")
     }
 
+    // MARK: UnitTestSupport (optional Swift Testing target + simulator runner)
+    do {
+        let baseYML = """
+        name: Demo
+        options:
+          deploymentTarget:
+            iOS: "18.0"
+        targets:
+          Demo:
+            type: application
+            platform: iOS
+            sources:
+              - Demo
+            settings:
+              base:
+                PRODUCT_BUNDLE_IDENTIFIER: com.example.Demo
+                MARKETING_VERSION: 0.1.0
+                TARGETED_DEVICE_FAMILY: "1,2"
+            scheme: {}
+        """
+        let withTests = UnitTestSupport.addingTestTarget(toProjectYML: baseYML, appName: "Demo", bundleID: "com.example.Demo", version: "0.1.0", devicesFamily: "1,2")
+        check(UnitTestSupport.hasUnitTestTarget(inProjectYML: withTests), "project.yml generation with includeTests adds a bundle.unit-test target")
+        check(withTests.contains("  DemoTests:") && withTests.contains("- target: Demo"), "unit-test target depends on the main app target")
+        check(withTests.range(of: #"scheme:\s*\n\s*testTargets:\s*\n\s*- DemoTests"#, options: .regularExpression) != nil, "app scheme test action references the DemoTests target")
+        check(withTests.contains("PRODUCT_BUNDLE_IDENTIFIER: com.example.Demo.tests") && withTests.contains("PRODUCT_NAME: DemoTests"), "unit-test target settings carry a test bundle identifier and product name")
+        check(UnitTestSupport.addingTestTarget(toProjectYML: withTests, appName: "Demo", bundleID: "com.example.Demo", version: "0.1.0", devicesFamily: "1,2") == withTests, "adding the unit-test target is idempotent")
+        check(!UnitTestSupport.hasUnitTestTarget(inProjectYML: baseYML), "plain starter project.yml has no unit-test target by default")
+        check(UnitTestSupport.appSchemeBlock(includeTests: false, testTargetName: "DemoTests").contains("scheme: {}"), "plain starter app scheme stays compact when tests are off")
+        check(UnitTestSupport.appSchemeBlock(includeTests: true, testTargetName: "DemoTests").contains("- DemoTests"), "scheme block lists the unit-test target when tests are on")
+        let starter = UnitTestSupport.starterTestFile(appName: "Demo")
+        check(starter.contains("import Testing") && starter.contains("@testable import Demo") && starter.contains("@Suite") && starter.contains("@Test") && starter.contains("#expect("), "starter test file uses Swift Testing with @testable import")
+        check(starter.range(of: #"@main\b"#, options: .regularExpression) == nil, "starter test file has no @main entry point")
+
+        check(UnitTestSupport.testPathValidationError("DemoTests/ModelTests.swift", appName: "Demo") == nil, "test path validation allows DemoTests/*.swift")
+        check(UnitTestSupport.testPathValidationError("DemoTests/Stores/StoreTests.swift", appName: "Demo") == nil, "test path validation allows a subfolder inside DemoTests/")
+        for bad in ["DemoTests/../App/ContentView.swift", "DemoTests/../../evil.swift", "/DemoTests/ModelTests.swift", "OtherTests/ModelTests.swift", "Demo/ModelTests.swift", "DemoTests/ModelTests.txt", "DemoTests\\ModelTests.swift"] {
+            check(UnitTestSupport.testPathValidationError(bad, appName: "Demo") != nil, "test path validation rejects unsafe/outside test path: \(bad)")
+        }
+        check(UnitTestSupport.testSourceValidationError("@Test func t() { #expect(true) }", path: "DemoTests/T.swift") == nil, "test source validation accepts Swift Testing code")
+        check(UnitTestSupport.testSourceValidationError("@main struct Evil {}\n@Test func t() {}", path: "DemoTests/T.swift") != nil, "test source validation rejects @main inside test files")
+        let projectURL = URL(fileURLWithPath: "/tmp/Demo.xcodeproj")
+        let args = UnitTestSupport.testCommandArguments(project: projectURL, scheme: "Demo", simulatorUDID: "SIM-UDID")
+        check(args.contains("test") && args.contains("-project") && args.contains("/tmp/Demo.xcodeproj") && args.contains("-scheme") && args.contains("Demo") && args.contains("CODE_SIGNING_ALLOWED=NO"), "xcodebuild test arguments include project, scheme and signing flag")
+        check(args.contains("platform=iOS Simulator,id=SIM-UDID"), "xcodebuild test arguments target the chosen iOS Simulator UDID")
+
+        let swiftTestingMix = """
+        ◇ Test run started.
+        ◇ Test add() started.
+        ✔ Test add() passed after 0.001 seconds.
+        ✘ Test subtract() failed after 0.002 seconds with 1 issue.
+        ✘ Test run with 2 tests in 1 suite failed after 0.010 seconds with 1 issue.
+        """
+        let mixed = UnitTestSupport.parseTestResults(from: swiftTestingMix)
+        check(mixed.total == 2 && mixed.passed == 1 && mixed.failed == 1 && mixed.failures.first?.name.contains("subtract") == true, "Swift Testing parser counts ✔ passed and ✘ failed tests without double-counting run summaries")
+        check(mixed.summaryText == "1 of 2 tests failed" && !mixed.allPassed, "Swift Testing parser reports mixed failure summary")
+        let allPass = UnitTestSupport.parseTestResults(from: "◇ Test run started.\n✔ Test a() passed after 0.001 seconds.\n✔ Test b() passed after 0.002 seconds.\n✔ Test run with 2 tests in 1 suite passed after 0.010 seconds.\n")
+        check(allPass.total == 2 && allPass.passed == 2 && allPass.failed == 0 && allPass.allPassed && allPass.summaryText == "All 2 tests passed", "Swift Testing parser reports all tests passed")
+        let xctest = "Test Case '-[DemoTests.ModelTests testAdd]' passed (0.001 seconds).\nTest Case '-[DemoTests.ModelTests testAndStore]' failed (0.002 seconds).\nExecuted 2 tests, with 1 failure (0 unexpected) in 0.003 (0.003) seconds\n"
+        let classic = UnitTestSupport.parseTestResults(from: xctest)
+        check(classic.total == 2 && classic.passed == 1 && classic.failed == 1 && !classic.allPassed, "XCTest Test Case parser counts passed and failed tests")
+        let onlySummary = UnitTestSupport.parseTestResults(from: "✔ Test run with 3 tests in 2 suites passed after 0.010 seconds.\n")
+        check(onlySummary.total == 3 && onlySummary.passed == 3 && onlySummary.failed == 0, "Swift Testing run summary is used when individual test lines are absent")
+        let excerpt = UnitTestSupport.failureExcerpt(from: swiftTestingMix)
+        check(!excerpt.isEmpty && excerpt.contains("subtract"), "test failure excerpt includes failing test names for Fix Failing Tests with AI")
+        check(UnitTestSupport.parseTestResults(from: "no tests here").summaryText == "No tests ran", "empty xcodebuild test output reports no tests ran")
+
+        let testsRoot = fm.temporaryDirectory.appendingPathComponent("iosba-unit-tests-\(UUID().uuidString)", isDirectory: true)
+        try? fm.createDirectory(at: testsRoot.appendingPathComponent("UnitDemoTests"), withIntermediateDirectories: true)
+        try? starter.write(to: testsRoot.appendingPathComponent("UnitDemoTests/UnitDemoTests.swift"), atomically: true, encoding: .utf8)
+        try? withTests.write(to: testsRoot.appendingPathComponent("project.yml"), atomically: true, encoding: .utf8)
+        check(UnitTestSupport.hasTestTarget(in: testsRoot), "test target detection finds the bundle.unit-test target / Swift test files")
+        try? fm.removeItem(at: testsRoot)
+    }
+
     // MARK: cleanup
     AIProfileStore.reset()
     ModelCatalogCache.resetAll()

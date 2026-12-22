@@ -14,6 +14,7 @@ struct AdaptableProject {
     let devices: ProjectDeviceSupport
     let bundleID: String
     let swiftFiles: [AgentFile]
+    let hasTestTarget: Bool
     let iconURL: URL?
     /// The project's `.iosproject` file. Existing files are overwritten after a
     /// successful adaptation; when none exists one is created beside the app.
@@ -114,10 +115,17 @@ struct ProjectAdapter {
         default: devices = .universal
         }
 
-        let files = readSwiftFiles(in: sourceRoot, log: log)
-        guard !files.isEmpty else {
+        let appFiles = readSwiftFiles(in: sourceRoot, log: log)
+        guard !appFiles.isEmpty else {
             throw BuildError("No Swift source files were found in \(sourceRoot.path) to adapt.")
         }
+        let testsFolderName = UnitTestSupport.testTargetName(for: name)
+        let testFiles = readTestSwiftFiles(in: folder, testsFolderName: testsFolderName, log: log)
+        let files = appFiles + testFiles
+        if !testFiles.isEmpty {
+            log("Adapt: included \(testFiles.count) unit-test file\(testFiles.count == 1 ? "" : "s") from \(testsFolderName)/ in the project context.")
+        }
+        let hasTests = UnitTestSupport.hasTestTarget(in: folder, appName: name)
         let iconURL = findIcon(in: sourceRoot)
         let projectFileURL = resolveProjectFileURL(originURL: file, folder: folder, appName: name)
 
@@ -133,6 +141,7 @@ struct ProjectAdapter {
             devices: devices,
             bundleID: bundleID,
             swiftFiles: files,
+            hasTestTarget: hasTests,
             iconURL: iconURL,
             projectFileURL: projectFileURL
         )
@@ -196,7 +205,7 @@ struct ProjectAdapter {
     /// and optionally replaces AppIcon-1024.png. Existing files are snapshotted
     /// in Application Support/Backups/<project-hash>/<timestamp>/ first so the
     /// whole edit can be reverted with one click.
-    func apply(files: [AgentFile], appIconPNG: Data? = nil, versionBump: ProjectVersionBump? = nil, permissions: [AppPermission] = [], capabilities: [AppleCapability] = [], packages: [SwiftPackageDependency] = [], commitMessage: String = "Edit with AI") throws -> AdaptApplyResult {
+    func apply(files: [AgentFile], appIconPNG: Data? = nil, versionBump: ProjectVersionBump? = nil, permissions: [AppPermission] = [], capabilities: [AppleCapability] = [], packages: [SwiftPackageDependency] = [], includeTests: Bool = false, commitMessage: String = "Edit with AI") throws -> AdaptApplyResult {
         let fm = FileManager.default
         let validated = files.isEmpty ? [] : try ProjectCreator.validateEditFiles(files, appName: project.name, sourceRoot: project.sourceRoot)
         let usableIcon = appIconPNG.flatMap { AppIconGenerator.isUsableIconPNG($0) ? $0 : nil }
@@ -217,17 +226,41 @@ struct ProjectAdapter {
         let declaredPackageNames = Set(declaredPackagesBefore.map { $0.name.lowercased() })
         let packagesToAdd = SwiftPackageDependency.merged(packages).filter { !declaredPackageNames.contains($0.name.lowercased()) }
         let packageChange = !packagesToAdd.isEmpty && fm.fileExists(atPath: projectYMLURL.path)
-        guard !validated.isEmpty || usableIcon != nil || permissionChange || capabilityChange || packageChange else {
+        let testsFolderName = UnitTestSupport.testTargetName(for: project.name)
+        let testsFolder = project.folder.appendingPathComponent(testsFolderName, isDirectory: true)
+        let validatedTestFiles = validated.filter { UnitTestSupport.isTestFilePath($0.path, appName: project.name) }
+        let hasYML = fm.fileExists(atPath: projectYMLURL.path)
+        let ymlWithTests = (includeTests || !validatedTestFiles.isEmpty) && hasYML
+            ? UnitTestSupport.addingTestTarget(toProjectYML: currentProjectYML, appName: project.name, bundleID: project.bundleID, version: project.version, devicesFamily: project.devices.family)
+            : currentProjectYML
+        let testTargetChange = ymlWithTests != currentProjectYML
+        let existingTestSwift = ((try? fm.contentsOfDirectory(at: testsFolder, includingPropertiesForKeys: nil, options: [.skipsHiddenFiles])) ?? []).contains { $0.pathExtension.lowercased() == "swift" }
+        let starterTestNeeded = (includeTests || !validatedTestFiles.isEmpty) && hasYML && validatedTestFiles.isEmpty && !existingTestSwift
+        let testSetupChange = testTargetChange || starterTestNeeded
+        guard !validated.isEmpty || usableIcon != nil || permissionChange || capabilityChange || packageChange || testSetupChange else {
             throw BuildError("There is nothing to apply. Describe a change, select missing permissions, capabilities or Swift packages, or generate and accept a new app icon first.")
         }
 
         let rootPath = project.sourceRoot.standardizedFileURL.path + "/"
+        let folderPrefix = project.folder.standardizedFileURL.path + "/"
+        let testsPrefix = testsFolderName + "/"
         var targets: [(file: AgentFile, url: URL)] = []
         var skippedUnchanged: [String] = []
         for file in validated {
-            let target = project.sourceRoot.appendingPathComponent(file.path).standardizedFileURL
-            guard target.path.hasPrefix(rootPath) else {
-                throw BuildError("Refusing to write outside the app source folder: \(file.path).")
+            let target: URL
+            if file.path.hasPrefix(testsPrefix) {
+                if let issue = UnitTestSupport.testPathValidationError(file.path, appName: project.name) {
+                    throw BuildError(issue)
+                }
+                target = project.folder.appendingPathComponent(file.path).standardizedFileURL
+                guard target.path.hasPrefix(folderPrefix) else {
+                    throw BuildError("Refusing to write outside the project folder: \(file.path).")
+                }
+            } else {
+                target = project.sourceRoot.appendingPathComponent(file.path).standardizedFileURL
+                guard target.path.hasPrefix(rootPath) else {
+                    throw BuildError("Refusing to write outside the app source folder: \(file.path).")
+                }
             }
             // Never rewrite a file whose contents are already identical. An AI
             // response that changes nothing must not create a backup, bump the
@@ -249,7 +282,6 @@ struct ProjectAdapter {
             let oldText = existed ? ((try? String(contentsOf: item.url, encoding: .utf8)) ?? "") : ""
             return CodeDiffEngine.diff(path: item.file.path, oldText: oldText, newText: item.file.contents, isNewFile: !existed)
         }
-        let folderPrefix = project.folder.standardizedFileURL.path + "/"
         func relativePath(_ url: URL) -> String {
             let standardized = url.standardizedFileURL
             if standardized.path.hasPrefix(folderPrefix) { return String(standardized.path.dropFirst(folderPrefix.count)) }
@@ -575,6 +607,25 @@ struct ProjectAdapter {
                 }
             }
 
+            // Optional Swift Testing unit-test target: add <AppName>Tests to
+            // project.yml + the scheme Test action and write a starter test when
+            // the AI was asked for tests but returned none (or when toggled on a
+            // project with no tests yet). Backups are tracked via writeBackedUp so
+            // Revert Last AI Edit restores project.yml and removes created tests.
+            if testSetupChange {
+                if testTargetChange {
+                    _ = try writeBackedUp(Data(ymlWithTests.utf8), to: projectYMLURL)
+                    changed.append("project.yml (unit test target \(testsFolderName))")
+                    log("Unit tests: added \(testsFolderName) bundle.unit-test target and scheme Test action to project.yml.")
+                }
+                if starterTestNeeded {
+                    let starterURL = testsFolder.appendingPathComponent("\(testsFolderName).swift")
+                    _ = try writeBackedUp(Data(UnitTestSupport.starterTestFile(appName: project.name).utf8), to: starterURL)
+                    changed.append("\(testsFolderName)/\(starterURL.lastPathComponent)")
+                    log("Unit tests: created starter test file \(testsFolderName)/\(starterURL.lastPathComponent) (Swift Testing).")
+                }
+            }
+
             // Repair older generated projects whose project.yml cleared or lost
             // ASSETCATALOG_COMPILER_APPICON_NAME, so the icon actually ships.
             let ymlURL = project.folder.appendingPathComponent("project.yml")
@@ -894,6 +945,44 @@ struct ProjectAdapter {
             return folder
         }
         return nil
+    }
+
+    private static func readTestSwiftFiles(in projectFolder: URL, testsFolderName: String, log: (String) -> Void) -> [AgentFile] {
+        let fm = FileManager.default
+        let root = projectFolder.appendingPathComponent(testsFolderName, isDirectory: true)
+        let rootPrefix = root.standardizedFileURL.path + "/"
+        guard let enumerator = fm.enumerator(at: root, includingPropertiesForKeys: [.isRegularFileKey], options: [.skipsHiddenFiles]) else { return [] }
+        var urls: [URL] = []
+        for case let url as URL in enumerator {
+            if skippedDirectories.contains(url.lastPathComponent) { enumerator.skipDescendants(); continue }
+            if url.pathExtension.lowercased() == "swift" { urls.append(url) }
+        }
+        urls.sort { $0.path.localizedStandardCompare($1.path) == .orderedAscending }
+        var files: [AgentFile] = []
+        var usedBytes = 0
+        let limit = 10
+        for url in urls {
+            guard files.count < limit else {
+                log("Adapt: more than \(limit) unit-test files found — only the first \(limit) are sent to the agent.")
+                break
+            }
+            let standardized = url.standardizedFileURL
+            guard standardized.path.hasPrefix(rootPrefix) else { continue }
+            let rel = String(standardized.path.dropFirst(rootPrefix.count))
+            guard let contents = try? String(contentsOf: standardized, encoding: .utf8),
+                  !contents.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { continue }
+            if contents.count > 40_000 {
+                log("Adapt: skipped very large unit-test file \(testsFolderName)/\(rel).")
+                continue
+            }
+            if usedBytes + contents.count > 80_000 {
+                log("Adapt: unit-test context limit reached — remaining test files are not sent to the agent.")
+                break
+            }
+            usedBytes += contents.count
+            files.append(AgentFile(path: "\(testsFolderName)/\(rel)", contents: contents))
+        }
+        return files
     }
 
     private static func readSwiftFiles(in root: URL, log: (String) -> Void) -> [AgentFile] {

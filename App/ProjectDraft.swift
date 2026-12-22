@@ -159,6 +159,8 @@ struct ProjectDraft: Codable, Equatable {
     /// Linked GitHub repository (`owner/repo`) recorded after Push to GitHub so
     /// subsequent pushes default to updating the same repository. Never holds a token.
     var githubRepository: String?
+    /// Generate Swift Testing unit tests (`<AppName>Tests` target) in New Project/Edit with AI.
+    var includeTests: Bool?
 
     init(
         name: String,
@@ -196,7 +198,8 @@ struct ProjectDraft: Codable, Equatable {
         referenceImageName: String? = nil,
         adaptations: [AdaptationSnapshot]? = nil,
         packages: [SwiftPackageDependency]? = nil,
-        githubRepository: String? = nil
+        githubRepository: String? = nil,
+        includeTests: Bool? = nil
     ) {
         self.schemaVersion = Self.currentSchemaVersion
         self.name = name
@@ -235,6 +238,7 @@ struct ProjectDraft: Codable, Equatable {
         self.adaptations = adaptations
         self.packages = packages
         self.githubRepository = githubRepository
+        self.includeTests = includeTests
     }
 
     private enum CodingKeys: String, CodingKey {
@@ -275,6 +279,7 @@ struct ProjectDraft: Codable, Equatable {
         case adaptations
         case packages
         case githubRepository
+        case includeTests
     }
 
     func encode(to encoder: Encoder) throws {
@@ -316,6 +321,7 @@ struct ProjectDraft: Codable, Equatable {
         try container.encodeIfPresent(adaptations, forKey: .adaptations)
         try container.encodeIfPresent(packages, forKey: .packages)
         try container.encodeIfPresent(githubRepository, forKey: .githubRepository)
+        try container.encodeIfPresent(includeTests, forKey: .includeTests)
     }
 
     func encoded() throws -> Data {
@@ -510,5 +516,6 @@ extension ProjectDraft {
         adaptations = try container.decodeIfPresent([AdaptationSnapshot].self, forKey: .adaptations)
         packages = try container.decodeIfPresent([SwiftPackageDependency].self, forKey: .packages)
         githubRepository = try container.decodeIfPresent(String.self, forKey: .githubRepository)
+        includeTests = try container.decodeIfPresent(Bool.self, forKey: .includeTests)
     }
 }

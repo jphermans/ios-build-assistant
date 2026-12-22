@@ -4,6 +4,11 @@ Complete release history for **iOS Build Assistant**. The latest releases are hi
 
 ---
 
+## 🆕 Version 0.74.1 — Physical Devices filter scroll fix
+
+- **Physical Devices list no longer appears blank after scrolling All:** the simulator/device list now resets its scroll offset to the top whenever the filter changes. Previously, scrolling **All** down to the paired physical-device rows and then tapping **Physical Devices** kept the old deep scroll offset in the shorter filtered list, leaving it visually empty even though the devices were present. The matching rows now appear immediately at the top.
+- **Help/version:** Devices & Simulators Help notes that switching filters returns the list to the top. Version 0.74.1 (115); banner/About/Help refreshed.
+
 ## 🆕 Version 0.74.0 — Send Simulator screenshots straight to Edit with AI + remove unavailable paired devices
 
 - **Reference screenshot in Edit with AI:** the Reference image panel now appears on the **Change** step in Edit with AI as well as Create New — **Attach Screenshot…**, drag & drop, ⌘V paste, normalized thumbnail (max 1568 px, dimensions/format/size), **Change Image…** and **Remove**. Attached screenshots are sent as multimodal image input using the same OpenAI/Anthropic/Gemini payload builders as Create New.

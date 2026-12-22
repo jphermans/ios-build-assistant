@@ -637,4 +637,43 @@ with tempfile.TemporaryDirectory(prefix='ios-builder-newproject-') as tmp:
     assert missing_value.returncode == 64 and '--reference-image needs a path' in missing_value.stdout, missing_value.stdout + missing_value.stderr
     print('Reference image CLI normalization and --reference-image validation verified.')
 
+    # Optional Swift Testing unit-test target (--include-tests) and repair.
+    assert 'bundle.unit-test' not in spec and not (folder / 'StarterAppTests').exists(), 'plain starter must not include a unit-test target by default'
+    unit_root = tmp / 'unittests'
+    unit_root.mkdir()
+    unit_create = subprocess.run(
+        [str(exe), '--create-project', 'UnitApp', 'com.example', '18.0', str(unit_root), 'iPhone', '--include-tests'],
+        check=True, capture_output=True, text=True,
+    )
+    unit_folder = unit_root / 'UnitApp'
+    unit_yml = (unit_folder / 'project.yml').read_text()
+    assert 'type: bundle.unit-test' in unit_yml, unit_yml
+    assert '  UnitAppTests:' in unit_yml and '- target: UnitApp' in unit_yml, unit_yml
+    assert 'testTargets:' in unit_yml and '- UnitAppTests' in unit_yml, unit_yml
+    unit_test_file = unit_folder / 'UnitAppTests' / 'UnitAppTests.swift'
+    assert unit_test_file.is_file(), unit_create.stdout + unit_create.stderr
+    unit_test_source = unit_test_file.read_text()
+    for needle in ['import Testing', '@testable import UnitApp', '@Suite', '@Test', '#expect(']:
+        assert needle in unit_test_source, unit_test_source
+    assert '@main' not in unit_test_source, unit_test_source
+    assert (unit_folder / 'UnitApp.xcodeproj').is_dir(), unit_create.stdout
+    unit_scheme = (unit_folder / 'UnitApp.xcodeproj' / 'xcshareddata' / 'xcschemes' / 'UnitApp.xcscheme').read_text()
+    assert 'UnitAppTests.xctest' in unit_scheme and 'BlueprintName = "UnitAppTests"' in unit_scheme, unit_scheme
+    unit_list = subprocess.run(['/usr/bin/xcodebuild', '-list', '-project', str(unit_folder / 'UnitApp.xcodeproj'), '-json'], check=True, capture_output=True, text=True)
+    unit_list_json = json.loads(unit_list.stdout[unit_list.stdout.index('{'):unit_list.stdout.rindex('}') + 1])
+    targets = unit_list_json['project']['targets']
+    assert 'UnitApp' in targets and 'UnitAppTests' in targets, targets
+
+    # Existing projects gain the test target cleanly via repairOrEnsureTestTarget.
+    repair_tests_folder = tmp / 'RepairTestsCopy'
+    shutil.copytree(folder, repair_tests_folder)
+    repair_tests = subprocess.run([str(exe), '--repair-test-target', str(repair_tests_folder)], check=True, capture_output=True, text=True)
+    assert 'Test target repaired: true' in repair_tests.stdout, repair_tests.stdout + repair_tests.stderr
+    repaired_yml = (repair_tests_folder / 'project.yml').read_text()
+    assert 'bundle.unit-test' in repaired_yml and 'StarterAppTests' in repaired_yml and 'testTargets:' in repaired_yml, repaired_yml
+    assert (repair_tests_folder / 'StarterAppTests' / 'StarterAppTests.swift').is_file()
+    repair_tests_again = subprocess.run([str(exe), '--repair-test-target', str(repair_tests_folder)], check=True, capture_output=True, text=True)
+    assert 'Test target repaired: false' in repair_tests_again.stdout, repair_tests_again.stdout
+    print('Unit-test target creation (Swift Testing starter, bundle.unit-test target, scheme Test action) and repair verified.')
+
     print('New project creation, validation, shared scheme, starter build and archive verified.')

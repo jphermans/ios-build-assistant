@@ -208,6 +208,29 @@ import SwiftUI
                 exit(1)
             }
         }
+        if args.count == 3 && args[1] == "--repair-test-target" {
+            do {
+                let folder = URL(fileURLWithPath: args[2], isDirectory: true)
+                let changed = try ProjectCreator.repairOrEnsureTestTarget(in: folder, log: { print($0, terminator: "") })
+                if changed { _ = try ProjectCreator.regenerateXcodeProject(in: folder, log: { print($0, terminator: "") }) }
+                print("Test target repaired: \(changed)")
+                exit(0)
+            } catch {
+                print(error.localizedDescription)
+                exit(1)
+            }
+        }
+        if args.count == 5 && args[1] == "--run-tests" {
+            let tools = BuildTools(log: { print($0, terminator: "") }, stage: { print($0) })
+            do {
+                let summary = try tools.runTests(project: URL(fileURLWithPath: args[2]), scheme: args[3], simulatorUDID: args[4])
+                print("SUMMARY: \(summary.summaryText) (\(summary.passed) passed, \(summary.failed) failed)")
+                exit(summary.total > 0 && summary.allPassed ? 0 : 1)
+            } catch {
+                print(error.localizedDescription)
+                exit(1)
+            }
+        }
         if args.count >= 6 && args[1] == "--create-project" {
             var rest = args.count > 6 ? Array(args[6...]) : []
             var devices: ProjectDeviceSupport = .universal
@@ -220,7 +243,7 @@ import SwiftUI
                 rest.removeFirst()
             }
             guard let options = parseCreateOptions(rest, allowSkills: false) else { exit(64) }
-            let request = NewProjectRequest(name: args[2], organization: args[3], minimum: args[4], version: options.version, devices: devices, destination: URL(fileURLWithPath: args[5], isDirectory: true), extraSigning: options.capabilities.contains(where: \.requiresExtraSigning))
+            let request = NewProjectRequest(name: args[2], organization: args[3], minimum: args[4], version: options.version, devices: devices, destination: URL(fileURLWithPath: args[5], isDirectory: true), extraSigning: options.capabilities.contains(where: \.requiresExtraSigning), includeTests: options.includeTests)
             do {
                 let identity = try options.developerIdentity()
                 let created = try ProjectCreator(log: { print($0, terminator: "") }).create(request, capabilities: options.capabilities, packages: options.packages, developerIdentity: identity)
@@ -256,7 +279,7 @@ import SwiftUI
                 exit(1)
             }
             guard let options = parseCreateOptions(Array(args[8...]), allowSkills: false) else { exit(64) }
-            let request = NewProjectRequest(name: args[2], organization: args[3], minimum: args[4], version: options.version, devices: devices, destination: URL(fileURLWithPath: args[5], isDirectory: true), extraSigning: options.capabilities.contains(where: \.requiresExtraSigning))
+            let request = NewProjectRequest(name: args[2], organization: args[3], minimum: args[4], version: options.version, devices: devices, destination: URL(fileURLWithPath: args[5], isDirectory: true), extraSigning: options.capabilities.contains(where: \.requiresExtraSigning), includeTests: options.includeTests)
             do {
                 let identity = try options.developerIdentity()
                 let created = try ProjectCreator(log: { print($0, terminator: "") }).create(request, appIconPNG: iconData, capabilities: options.capabilities, packages: options.packages, developerIdentity: identity)
@@ -287,7 +310,7 @@ import SwiftUI
                 exit(64)
             }
             guard let options = parseCreateOptions(Array(args[8...]), allowSkills: true) else { exit(64) }
-            let request = NewProjectRequest(name: args[2], organization: args[3], minimum: args[4], version: options.version, devices: devices, destination: URL(fileURLWithPath: args[5], isDirectory: true), extraSigning: options.capabilities.contains(where: \.requiresExtraSigning))
+            let request = NewProjectRequest(name: args[2], organization: args[3], minimum: args[4], version: options.version, devices: devices, destination: URL(fileURLWithPath: args[5], isDirectory: true), extraSigning: options.capabilities.contains(where: \.requiresExtraSigning), includeTests: options.includeTests)
             let idea = args[7]
             var referenceImage: ReferenceImageAttachment?
             if let imagePath = options.referenceImagePath {
@@ -324,7 +347,7 @@ import SwiftUI
             let key = AISettingsStore.apiKey(for: settings)
             Task { @MainActor in
                 do {
-                    let result = try await CodingAgent.generate(request: request, prompt: idea, settings: settings, token: key, skills: activeSkills, memoryNotes: AgentMemoryStore.notes, projectMemory: AgentMemoryStore().load(), selectedCapabilities: options.capabilities, selectedPackages: options.packages, developerIdentityName: identity?.name ?? "", developerIdentityHasLogo: identity?.hasLogo ?? false, referenceImage: referenceImage, onOutput: { line in print(line) })
+                    let result = try await CodingAgent.generate(request: request, prompt: idea, settings: settings, token: key, skills: activeSkills, memoryNotes: AgentMemoryStore.notes, projectMemory: AgentMemoryStore().load(), selectedCapabilities: options.capabilities, selectedPackages: options.packages, includeTests: options.includeTests, developerIdentityName: identity?.name ?? "", developerIdentityHasLogo: identity?.hasLogo ?? false, referenceImage: referenceImage, onOutput: { line in print(line) })
                     let allPackages = SwiftPackageDependency.merged(options.packages + result.packages)
                     let created = try ProjectCreator(log: { print($0, terminator: "") }).create(request, generatedFiles: result.files, capabilities: options.capabilities, packages: allPackages, developerIdentity: identity)
                     AgentMemoryStore().add(appName: request.name, prompt: idea, files: result.files, provider: settings.provider.rawValue, model: settings.trimmedModel)
@@ -401,6 +424,7 @@ import SwiftUI
         let referenceImagePath: String?
         let developerName: String?
         let developerLogoPath: String?
+        let includeTests: Bool
 
         func developerIdentity() throws -> DeveloperIdentity? {
             if let path = developerLogoPath {
@@ -429,6 +453,7 @@ import SwiftUI
         var referenceImagePath: String?
         var developerName: String?
         var developerLogoPath: String?
+        var includeTests = false
         var index = 0
         while index < tokens.count {
             let token = tokens[index]
@@ -530,12 +555,15 @@ import SwiftUI
             } else if token.hasPrefix("--developer-logo=") {
                 developerLogoPath = String(token.dropFirst("--developer-logo=".count))
                 index += 1
+            } else if token == "--include-tests" {
+                includeTests = true
+                index += 1
             } else {
-                print("Unknown option: \(token). Supported options: --version <version>, --capability <id>, --package <url|version|product>\(allowSkills ? ", --skill <id>, --reference-image <path>" : "").")
+                print("Unknown option: \(token). Supported options: --version <version>, --capability <id>, --package <url|version|product>, --include-tests\(allowSkills ? ", --skill <id>, --reference-image <path>" : "").")
                 return nil
             }
         }
-        return CreateOptions(version: version, skillIDs: skillIDs, capabilities: capabilities, packages: packages, referenceImagePath: referenceImagePath, developerName: developerName, developerLogoPath: developerLogoPath)
+        return CreateOptions(version: version, skillIDs: skillIDs, capabilities: capabilities, packages: packages, referenceImagePath: referenceImagePath, developerName: developerName, developerLogoPath: developerLogoPath, includeTests: includeTests)
     }
 }
 

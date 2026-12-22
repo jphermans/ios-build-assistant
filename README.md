@@ -69,6 +69,15 @@ That is macOS quarantine, not a corrupted app. After dragging **iOS Build Assist
 
 ## 🆕 What's New
 
+### 🆕 Version 0.77.0 — Automated Swift Testing generation + one-click Simulator test runner
+
+- **Unit-test target scaffold:** optional `<AppName>Tests` `bundle.unit-test` target in `project.yml` depending on the app target, with a starter `<AppName>Tests.swift` (`import Testing`, `@testable import <AppName>`, `@Suite`, `@Test`, `#expect(...)`) and the shared app scheme's Test action wired to `<AppName>Tests` so `xcodebuild test` works out of the box. New `includeTests` setting (default off for plain starters) and `ProjectCreator.repairOrEnsureTestTarget(in:appName:log:)` / `--repair-test-target <folder>` to add the target cleanly to existing projects later.
+- **AI unit-test generation:** **Generate unit tests (Swift Testing)** checkbox in New Project and **Generate / update unit tests (Swift Testing)** in Edit with AI. The agent is instructed to return 1–3 focused test files in `<AppName>Tests/` covering business logic, `@Observable` store mutations, edge cases and data transformations using Swift Testing only (never XCTest or UI automation). With an empty Edit with AI prompt and the toggle on, a focused default test prompt is used. Test files are auto-enabled in the project when generated.
+- **Validation, syntax check & backups:** tests paths must be `.swift` files inside `<AppName>Tests/` (path traversal, absolute paths, outside paths, non-Swift files and `@main` inside tests are rejected). Test files go through `swiftc -parse` with the existing one-turn repair loop. Edit with AI loads `<AppName>Tests/` files into the project context, writes them through the same backup/rollback path and includes created/changed test files and `project.yml` in **Revert Last AI Edit** snapshots.
+- **One-click Simulator test runner:** **Run Tests** in the Project step, Review step, Build Log header and Build complete card; optional **Run unit tests after building** toggle for Simulator builds. Uses `xcodebuild test -project … -scheme … -destination 'platform=iOS Simulator,id=<udid>' CODE_SIGNING_ALLOWED=NO`, boots the Simulator first, streams the full transcript into the Build Log, and parses XCTest `Test Case … passed/failed` plus Swift Testing `✔ Test … passed` / `✘ Test … failed` results. Banner shows **All 8 tests passed** or **2 of 8 tests failed** with failing test names. **Fix Failing Tests with AI…** opens Edit with AI prefilled with the failure diagnostics and the project's source and test files.
+- **Light-mode dark-console readability:** the sparkles icon in the dark Live agent output / Fix with AI console now uses an explicit bright colour instead of the appearance-adaptive theme accent, so it no longer turns dark blue on a dark console in Light mode. Faint console line numbers, event counts, helper labels and the Devices live-log placeholder use higher-contrast white opacities.
+- **CLI, tests & Help:** `--include-tests` on create hooks, `--repair-test-target`, `--run-tests <project> <scheme> <udid>`; new `App/UnitTestSupport.swift` (pure helpers) added to the profile test compile set; `Tests/quota_tests.swift` covers project.yml target/dependency/scheme, path validation/traversal/@main blocking, Swift Testing + XCTest parsing and failure excerpts; `Tests/new_project.py` verifies `--include-tests`, starter Swift Testing file, scheme Test action, `xcodebuild -list` targets and `--repair-test-target`. Help has a new **Unit Tests & Simulator Test Runner** topic plus New Project, Edit with AI and Build & Install sections. Version 0.77.0 (118).
+
 ### 🆕 Version 0.76.0 — Readable theme-aware text on every page + stronger palettes
 
 - **Text colour now adapts to the page appearance:** each theme has a separate **button fill accent** and **accent foreground** for text, icons, links, selected labels and tinted surfaces. Dark pages use bright variants (e.g. azure, aqua, emerald, orange, violet, coral) and light pages use deeper variants of the same hue, every one at least **4.8:1 contrast against its canvas**. White labels on solid button fills stay at least **4.8:1** as well. Fixes dim red/accent text on Devices & Simulators, New Project toolbar buttons, Settings selected labels, Help links and similar pages.
@@ -83,11 +92,6 @@ That is macOS quarantine, not a corrupted app. After dragging **iOS Build Assist
 - **High-contrast accent fills:** every accent now keeps at least **4.8:1 contrast with white button labels** and at least **3:1 as foreground text/icons on its dark canvas**, so switching theme never leaves white text hard to read on a coloured background. The Push to GitHub status badge also uses deep orange behind white text instead of bright system orange.
 - **Larger theme previews:** App Settings › Theme cards now show a larger dark/light split swatch plus a full-width accent bar (58×38 pt) instead of a 9 pt dot, so the palette difference is obvious before applying it.
 - **Tests & Help:** `Tests/quota_tests.swift` verifies every theme pair differs in dark canvas, light canvas and accent, and that all three colours are unique across the six themes. Help → Settings Database describes the new palettes and contrast guarantee; Theme screenshots refreshed. Version 0.75.0 (116).
-
-### 🆕 Version 0.74.1 — Physical Devices filter scroll fix
-
-- **Physical Devices list no longer appears blank after scrolling All:** the simulator/device list now resets its scroll offset to the top whenever the filter changes. Previously, scrolling **All** down to the paired physical-device rows and then tapping **Physical Devices** kept the old deep scroll offset in the shorter filtered list, leaving it visually empty even though the devices were present. The matching rows now appear immediately at the top.
-- **Help/version:** Devices & Simulators Help notes that switching filters returns the list to the top. Version 0.74.1 (115); banner/About/Help refreshed.
 
 
 
@@ -265,7 +269,7 @@ The demo app uses five SwiftUI files — `App/ContentView.swift`, `Models/Greeti
 ### 📖 Built-in Help & About
 
 <p align="center">
-  <img src="docs/screenshots/help.png" alt="Built-in Help page showing the Capabilities & Services topic with extra signing and real-device signing repair notes and Version 0.76.0 (117) footer" width="620">
+  <img src="docs/screenshots/help.png" alt="Built-in Help page showing the Capabilities & Services topic with extra signing and real-device signing repair notes and Version 0.77.0 (118) footer" width="620">
   <br>
   <sub>Help → iOS Build Assistant Help (⌘?) opens in the same window and covers new projects, the tool check, destinations, signing, export methods and troubleshooting.</sub>
 </p>
@@ -462,7 +466,7 @@ The built app is at `.build/Build/Products/Release/iOS Build Assistant.app`. You
 The script regenerates the project, builds an Apple Silicon (arm64) Release app (`ARCHS=arm64`, verified arm64-only with `lipo`), verifies the ad-hoc signature, stages the app with an Applications symlink and volume icon, and creates and verifies:
 
 ```text
-dist/iOS-Build-Assistant-0.76.0.dmg
+dist/iOS-Build-Assistant-0.77.0.dmg
 ```
 
 ### Build an Intel (x86_64) or universal version
@@ -542,7 +546,7 @@ The profile/model-cache/tier test is a standalone Swift executable with a mock H
 
 ```bash
 swiftc -swift-version 5 -O -lsqlite3 -o "$TMPDIR/profile_tests" \
-  Tests/quota_tests.swift App/AIProvider.swift App/SettingsDatabase.swift App/ModelCatalogCache.swift App/ModelCatalog.swift App/AIProfiles.swift App/SkillsStore.swift App/TierSwitch.swift App/AppPermissions.swift App/AppleCapabilities.swift App/AppIconGenerator.swift App/ReferenceImage.swift App/ProjectDraft.swift App/ProjectFileStore.swift App/SavedIconStore.swift App/ProjectContextCache.swift App/CodexCLI.swift App/CodexOAuth.swift App/ExternalAgents.swift App/ExternalAgentRunner.swift App/Pipeline.swift App/DeviceManager.swift App/BuildEntitlementRepair.swift App/MCPServers.swift App/SwiftPackages.swift App/GitHubPublisher.swift App/CodeDiff.swift App/LocalGitHistory.swift App/HelpMarkdown.swift App/PromptFileLoader.swift App/AppTheme.swift App/AppStoreConnect.swift
+  Tests/quota_tests.swift App/UnitTestSupport.swift App/AIProvider.swift App/SettingsDatabase.swift App/ModelCatalogCache.swift App/ModelCatalog.swift App/AIProfiles.swift App/SkillsStore.swift App/TierSwitch.swift App/AppPermissions.swift App/AppleCapabilities.swift App/AppIconGenerator.swift App/ReferenceImage.swift App/ProjectDraft.swift App/ProjectFileStore.swift App/SavedIconStore.swift App/ProjectContextCache.swift App/CodexCLI.swift App/CodexOAuth.swift App/ExternalAgents.swift App/ExternalAgentRunner.swift App/Pipeline.swift App/DeviceManager.swift App/BuildEntitlementRepair.swift App/MCPServers.swift App/SwiftPackages.swift App/GitHubPublisher.swift App/CodeDiff.swift App/LocalGitHistory.swift App/HelpMarkdown.swift App/PromptFileLoader.swift App/AppTheme.swift App/AppStoreConnect.swift
 "$TMPDIR/profile_tests"
 ```
 

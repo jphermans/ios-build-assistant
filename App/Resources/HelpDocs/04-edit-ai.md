@@ -29,6 +29,10 @@ A few things that make edits go well:
 - The agent is told to keep the existing concept, screens and features intact and to return only new or changed complete files.
 - The provider and model come from **Provider & model for this prompt**. If you switch the picker for one request, it does not change your saved defaults.
 
+### Generating or updating unit tests
+
+Tick **Generate / update unit tests (Swift Testing)** on the Change step to have the agent add or update 1–3 Swift Testing files inside `<AppName>Tests/` alongside the requested change. Swift Testing conventions are enforced (`import Testing`, `@testable import <AppName>`, `@Suite`, `@Test`, `#expect(...)`, `@MainActor` for `@MainActor` stores; never XCTest or UI automation tests). With an empty change request the agent generates unit tests only; existing `<AppName>Tests/` files are loaded into the project context and remain editable and revertible through **Revert Last AI Edit**. The app also ensures the `bundle.unit-test` target and scheme Test action exist in `project.yml` when tests are added. See **Unit Tests & Simulator Test Runner**.
+
 ### Editing from a Simulator screenshot
 
 Edit with AI can take a screenshot of the currently running app as a **visual reference**. This is the fastest way to fix layout, spacing, contrast or polish without describing every pixel in words.

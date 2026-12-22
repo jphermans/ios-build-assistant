@@ -655,7 +655,7 @@ struct DevicesSimulatorsView: View {
                     if visibleLogLines.isEmpty {
                         Text(emptyLogPlaceholder)
                             .font(.system(size: 11 * appFontScale, design: .monospaced))
-                            .foregroundStyle(Color.white.opacity(0.55))
+                            .foregroundStyle(Color.white.opacity(0.72))
                             .padding(6)
                     } else {
                         ForEach(Array(visibleLogLines.enumerated()), id: \.offset) { index, line in

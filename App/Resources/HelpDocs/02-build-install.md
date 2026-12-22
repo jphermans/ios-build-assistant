@@ -38,6 +38,10 @@ Need to boot, shut down or erase a Simulator, uninstall an app to clear its icon
 
 ![Simulator build log: Screenshot, Edit with AI from Screenshot… and App Data quick actions next to Show Output.](help-simulator-actions)
 
+## Run unit tests on a Simulator
+
+Projects that include a `<AppName>Tests` target get a **Run Tests** button in the **Project** step, the **Review** step, the **Build Log** header and the **Build complete** card. It boots the selected Simulator, runs `xcodebuild test -project … -scheme … -destination 'platform=iOS Simulator,id=<udid>' CODE_SIGNING_ALLOWED=NO`, streams the full transcript into the Build Log and shows a pass/fail banner (**All 8 tests passed** or **2 of 8 tests failed**). Tick **Run unit tests after building** in Output & Install to start the run automatically after a Simulator build. Failing tests offer **Fix Failing Tests with AI…**, which opens Edit with AI prefilled with the failure diagnostics and the project's source and test files. See **Unit Tests & Simulator Test Runner** for generating tests, Swift Testing rules and the full workflow.
+
 ## The four steps
 
 Each step has a one-line helper subtitle next to its title explaining why you are making that choice:

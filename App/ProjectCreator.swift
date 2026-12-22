@@ -14,8 +14,10 @@ struct NewProjectRequest {
     let extraSigning: Bool
     /// Optional Apple Developer Team ID saved into project.yml for device builds.
     let teamID: String
+    /// Include an optional `<AppName>Tests` Swift Testing unit-test target.
+    let includeTests: Bool
 
-    init(name: String, organization: String, minimum: String, version: String = NewProjectRequest.defaultVersion, devices: ProjectDeviceSupport, destination: URL, extraSigning: Bool = false, teamID: String = "") {
+    init(name: String, organization: String, minimum: String, version: String = NewProjectRequest.defaultVersion, devices: ProjectDeviceSupport, destination: URL, extraSigning: Bool = false, teamID: String = "", includeTests: Bool = false) {
         self.name = name.trimmingCharacters(in: .whitespacesAndNewlines)
         self.organization = organization.trimmingCharacters(in: .whitespacesAndNewlines)
         self.minimum = minimum.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -24,6 +26,7 @@ struct NewProjectRequest {
         self.destination = destination.standardizedFileURL
         self.extraSigning = extraSigning
         self.teamID = teamID.trimmingCharacters(in: .whitespacesAndNewlines)
+        self.includeTests = includeTests
     }
 
     var folder: URL { destination.appendingPathComponent(name, isDirectory: true) }
@@ -93,10 +96,17 @@ struct ProjectCreator {
         let resourcesFolder = appFolder.appendingPathComponent("Resources", isDirectory: true)
         let assets = resourcesFolder.appendingPathComponent("Assets.xcassets", isDirectory: true)
         let accent = assets.appendingPathComponent("AccentColor.colorset", isDirectory: true)
+        let testsFolderName = UnitTestSupport.testTargetName(for: request.name)
+        let testsFolder = folder.appendingPathComponent(testsFolderName, isDirectory: true)
+        let generatedTestFiles = (generatedFiles ?? []).filter { UnitTestSupport.isTestFilePath($0.path, appName: request.name) }
+        let includeTests = request.includeTests || !generatedTestFiles.isEmpty
         do {
             try fm.createDirectory(at: accent, withIntermediateDirectories: true)
             for scaffold in [codeFolder, modelsFolder, viewsFolder, componentsFolder, storeFolder, resourcesFolder] {
                 try fm.createDirectory(at: scaffold, withIntermediateDirectories: true)
+            }
+            if includeTests {
+                try fm.createDirectory(at: testsFolder, withIntermediateDirectories: true)
             }
             // Only a valid, approved 1024×1024 opaque PNG becomes AppIcon.appiconset.
             // When no custom icon is supplied (none selected/generated or an invalid
@@ -144,7 +154,7 @@ struct ProjectCreator {
             if !validPackages.isEmpty {
                 log("SPM packages added to project.yml: \(validPackages.map { "\($0.name) (\($0.productName)) from \($0.fromVersion)" }.joined(separator: ", "))\n")
             }
-            try write(templateSpec(request, hasIcon: usableIcon != nil, permissions: allPermissions, capabilities: effectiveCapabilities, hasEntitlements: hasEntitlements, hasWidgetExtension: hasWidgetExtension, hasWidgetEntitlements: hasWidgetEntitlements, hasLiveActivities: hasLiveActivities, packages: validPackages), to: folder.appendingPathComponent("project.yml"))
+            try write(templateSpec(request, hasIcon: usableIcon != nil, permissions: allPermissions, capabilities: effectiveCapabilities, hasEntitlements: hasEntitlements, hasWidgetExtension: hasWidgetExtension, hasWidgetEntitlements: hasWidgetEntitlements, hasLiveActivities: hasLiveActivities, packages: validPackages, includeTests: includeTests), to: folder.appendingPathComponent("project.yml"))
             if !allPermissions.isEmpty {
                 if !sourcePermissions.isEmpty {
                     log("Permissions detected in generated source: \(sourcePermissions.map(\.displayName).joined(separator: ", "))\n")
@@ -189,9 +199,31 @@ struct ProjectCreator {
                 }
                 log("Capabilities: added WidgetKit app-extension target \(widgetName) with starter files." + (hasLiveActivities ? " Live Activities ActivityKit starter (Shared attributes + Dynamic Island widget)." : "") + "\n")
             }
+            if includeTests && generatedTestFiles.isEmpty {
+                let existingTests = (try? fm.contentsOfDirectory(at: testsFolder, includingPropertiesForKeys: nil, options: [.skipsHiddenFiles]))?.contains { $0.pathExtension.lowercased() == "swift" } ?? false
+                if !existingTests {
+                    let starterURL = testsFolder.appendingPathComponent("\(testsFolderName).swift")
+                    try write(UnitTestSupport.starterTestFile(appName: request.name), to: starterURL)
+                    log("Unit tests: created starter test file \(testsFolderName)/\(starterURL.lastPathComponent) (Swift Testing).\n")
+                }
+            }
             if let generatedFiles {
                 let root = appFolder.standardizedFileURL.path + "/"
+                let projectRoot = folder.standardizedFileURL.path + "/"
+                let testsPrefix = "\(testsFolderName)/"
                 for file in generatedFiles {
+                    if file.path.hasPrefix(testsPrefix) {
+                        if let issue = UnitTestSupport.testPathValidationError(file.path, appName: request.name) {
+                            throw BuildError(issue)
+                        }
+                        let target = folder.appendingPathComponent(file.path).standardizedFileURL
+                        guard target.path.hasPrefix(projectRoot) else {
+                            throw BuildError("The model returned an unsafe test file path: \(file.path).")
+                        }
+                        try fm.createDirectory(at: target.deletingLastPathComponent(), withIntermediateDirectories: true)
+                        try write(file.contents, to: target)
+                        continue
+                    }
                     let target = appFolder.appendingPathComponent(file.path).standardizedFileURL
                     guard target.path.hasPrefix(root), file.path != "App/\(request.name)App.swift" else {
                         throw BuildError("The model returned an unsafe file path: \(file.path).")
@@ -249,13 +281,67 @@ struct ProjectCreator {
     static func validateEditFiles(_ files: [AgentFile], appName: String, sourceRoot: URL) throws -> [AgentFile] {
         let validated = try CodingAgent.validateAdaptFiles(files, appName: appName)
         let rootPath = sourceRoot.standardizedFileURL.path + "/"
+        let projectRoot = sourceRoot.deletingLastPathComponent().standardizedFileURL
+        let projectRootPath = projectRoot.path + "/"
+        let testsPrefix = UnitTestSupport.testTargetName(for: appName) + "/"
         for file in validated {
-            let target = sourceRoot.appendingPathComponent(file.path).standardizedFileURL
-            guard target.path.hasPrefix(rootPath) else {
-                throw BuildError("The model returned an unsafe file path outside the app source folder: \(file.path).")
+            if file.path.hasPrefix(testsPrefix) {
+                if let issue = UnitTestSupport.testPathValidationError(file.path, appName: appName) {
+                    throw BuildError(issue)
+                }
+                let target = projectRoot.appendingPathComponent(file.path).standardizedFileURL
+                guard target.path.hasPrefix(projectRootPath) else {
+                    throw BuildError("The model returned an unsafe test file path: \(file.path).")
+                }
+            } else {
+                let target = sourceRoot.appendingPathComponent(file.path).standardizedFileURL
+                guard target.path.hasPrefix(rootPath) else {
+                    throw BuildError("The model returned an unsafe file path outside the app source folder: \(file.path).")
+                }
             }
         }
         return validated
+    }
+
+    /// Ensures an existing project has a `<AppName>Tests` bundle.unit-test
+    /// target wired into the app scheme's Test action, plus a starter Swift
+    /// Testing file when the tests folder is empty. Returns true when project.yml
+    /// or the tests folder changed (caller should regenerate the Xcode project).
+    @discardableResult
+    static func repairOrEnsureTestTarget(in folder: URL, appName: String? = nil, log: (String) -> Void = { _ in }) throws -> Bool {
+        let fm = FileManager.default
+        let ymlURL = folder.appendingPathComponent("project.yml")
+        guard fm.fileExists(atPath: ymlURL.path),
+              let yml = try? String(contentsOf: ymlURL, encoding: .utf8) else { return false }
+        let resolvedName = {
+            let candidate = appName ?? UnitTestSupport.projectName(inProjectYML: yml) ?? folder.lastPathComponent
+            return candidate.trimmingCharacters(in: .whitespacesAndNewlines)
+        }()
+        let safeName = resolvedName.isEmpty ? folder.lastPathComponent : resolvedName
+        let testsName = UnitTestSupport.testTargetName(for: safeName)
+        let bundleID = UnitTestSupport.bannerString(inProjectYML: yml, key: "PRODUCT_BUNDLE_IDENTIFIER") ?? "com.example.\(safeName)"
+        let version = UnitTestSupport.bannerString(inProjectYML: yml, key: "MARKETING_VERSION") ?? NewProjectRequest.defaultVersion
+        let family = (UnitTestSupport.bannerString(inProjectYML: yml, key: "TARGETED_DEVICE_FAMILY") ?? "1,2").replacingOccurrences(of: "\"", with: "")
+        let updated = UnitTestSupport.addingTestTarget(toProjectYML: yml, appName: safeName, bundleID: bundleID, version: version, devicesFamily: family)
+        var changed = false
+        if updated != yml {
+            try updated.write(to: ymlURL, atomically: true, encoding: .utf8)
+            changed = true
+            log("Unit tests: added \(testsName) bundle.unit-test target and scheme test action to project.yml.\n")
+        }
+        let testsFolder = folder.appendingPathComponent(testsName, isDirectory: true)
+        if !fm.fileExists(atPath: testsFolder.path) {
+            try fm.createDirectory(at: testsFolder, withIntermediateDirectories: true)
+            changed = true
+        }
+        let hasSwiftTests = ((try? fm.contentsOfDirectory(at: testsFolder, includingPropertiesForKeys: nil, options: [.skipsHiddenFiles])) ?? []).contains { $0.pathExtension.lowercased() == "swift" }
+        if !hasSwiftTests {
+            let starterURL = testsFolder.appendingPathComponent("\(testsName).swift")
+            try UnitTestSupport.starterTestFile(appName: safeName).write(to: starterURL, atomically: true, encoding: .utf8)
+            changed = true
+            log("Unit tests: created starter test file \(testsName)/\(starterURL.lastPathComponent) (Swift Testing).\n")
+        }
+        return changed
     }
 
     /// True when project.yml has an empty `ASSETCATALOG_COMPILER_APPICON_NAME`
@@ -1110,7 +1196,7 @@ struct ProjectCreator {
         + "\n"
     }
 
-    private func templateSpec(_ request: NewProjectRequest, hasIcon: Bool = false, permissions: [AppPermission] = [], capabilities: [AppleCapability] = [], hasEntitlements: Bool = false, hasWidgetExtension: Bool = false, hasWidgetEntitlements: Bool = false, hasLiveActivities: Bool = false, packages: [SwiftPackageDependency] = []) -> String {
+    private func templateSpec(_ request: NewProjectRequest, hasIcon: Bool = false, permissions: [AppPermission] = [], capabilities: [AppleCapability] = [], hasEntitlements: Bool = false, hasWidgetExtension: Bool = false, hasWidgetEntitlements: Bool = false, hasLiveActivities: Bool = false, packages: [SwiftPackageDependency] = [], includeTests: Bool = false) -> String {
         let widgetName = AppleCapability.widgetTargetName(for: request.name)
         let appEntitlementsFile = "\(request.name).entitlements"
         let packageBlock = SwiftPackageDependency.projectYMLBlock(for: packages)
@@ -1204,8 +1290,8 @@ struct ProjectCreator {
             "        ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME: AccentColor",
             "        ASSETCATALOG_COMPILER_APPICON_NAME: \(hasIcon ? "AppIcon" : "\"\"")",
             "        ENABLE_APP_INTENTS_METADATA: NO",
-            "    scheme: {}",
         ]
+        lines += UnitTestSupport.appSchemeBlock(includeTests: includeTests, testTargetName: UnitTestSupport.testTargetName(for: request.name)).components(separatedBy: "\n")
         if hasWidgetExtension {
             lines += [
                 "  \(widgetName):",
@@ -1243,6 +1329,9 @@ struct ProjectCreator {
                 "        NSExtension:",
                 "          NSExtensionPointIdentifier: com.apple.widgetkit-extension",
             ]
+        }
+        if includeTests {
+            lines += UnitTestSupport.testTargetBlock(appName: request.name, bundleID: request.bundleID, version: request.version, devicesFamily: request.devices.family).components(separatedBy: "\n")
         }
         return lines.joined(separator: "\n") + "\n"
     }

@@ -27,6 +27,8 @@ enum AppPage: Equatable {
     @Published var adaptReferenceImageURL: URL?
     /// True when the hand-off should land on the Change step with the AI change request focused.
     @Published var adaptFocusPrompt = false
+    /// Optional prefilled change request (for example failing unit-test diagnostics).
+    @Published var adaptInitialPrompt: String?
     /// When AI/App Settings is opened from New Project, closing Settings returns
     /// to the still-mounted New Project draft.
     @Published var settingsReturnPage: AppPage?
@@ -45,13 +47,15 @@ enum AppPage: Equatable {
         adaptProjectURL = nil
         adaptReferenceImageURL = nil
         adaptFocusPrompt = false
+        adaptInitialPrompt = nil
         page = .newProject
         settingsReturnPage = nil
     }
 
-    func showAdaptProject(url: URL, referenceImageURL: URL? = nil, focusPrompt: Bool = false) {
+    func showAdaptProject(url: URL, referenceImageURL: URL? = nil, initialPrompt: String? = nil, focusPrompt: Bool = false) {
         adaptProjectURL = url
         adaptReferenceImageURL = referenceImageURL
+        adaptInitialPrompt = initialPrompt
         adaptFocusPrompt = focusPrompt
         page = .newProject
         settingsReturnPage = nil
@@ -91,6 +95,7 @@ enum AppPage: Equatable {
     func goToStartScreen() {
         adaptProjectURL = nil
         adaptReferenceImageURL = nil
+        adaptInitialPrompt = nil
         adaptFocusPrompt = false
         settingsReturnPage = nil
         page = nil
@@ -121,6 +126,7 @@ enum AppPage: Equatable {
             settingsReturnPage = nil
             adaptProjectURL = nil
             adaptReferenceImageURL = nil
+            adaptInitialPrompt = nil
             adaptFocusPrompt = false
             if page == .newProject { page = nil }
         case "help":
