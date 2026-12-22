@@ -4291,7 +4291,7 @@ extension Notification.Name {
             var servers = MCPStore.load()
             for snapshot in mcpSnapshots {
                 let restoredTransport = snapshot.transport.flatMap { MCPTransport(rawValue: $0) } ?? .http
-                let config = MCPServerConfig(
+                var config = MCPServerConfig(
                     id: snapshot.id,
                     name: snapshot.name,
                     url: snapshot.url,
@@ -4302,6 +4302,9 @@ extension Notification.Name {
                     arguments: snapshot.arguments ?? [],
                     environment: snapshot.environment ?? [:]
                 )
+                if let existing = servers.first(where: { $0.id == snapshot.id }) {
+                    config.allowAgentTools = existing.allowAgentTools
+                }
                 if let index = servers.firstIndex(where: { $0.id == snapshot.id }) {
                     servers[index] = config
                 } else {
@@ -5134,6 +5137,9 @@ extension Notification.Name {
                     developerIdentityHasLogo: identity.hasLogo,
                     referenceImage: referenceImage,
                     externalAgent: selectedAgent,
+                    toolApproval: { request in
+                        AgentToolApprovalPrompt.request(request)
+                    },
                     onOutput: { line in
                         appendAgentOutput(line)
                     }

@@ -8,15 +8,16 @@ enum AgentToolApprovalPrompt {
         let alert = NSAlert()
         alert.alertStyle = .warning
         alert.messageText = "Allow the AI agent to use “\(request.toolName)”?"
-        alert.informativeText = """
-        Path: \(request.path)
-
-        \(request.details)
-
-        Only allow this if you trust the requested change. Existing files are backed up so you can revert with Revert Last AI Edit.
-        """
+        var lines: [String] = []
+        if !request.source.isEmpty { lines.append(request.source) }
+        lines.append("Target: \(request.path)")
+        lines.append("")
+        lines.append(request.details)
+        lines.append("")
+        lines.append("Only allow this if you trust the requested change. Existing files are backed up so you can revert with Revert Last AI Edit.")
+        alert.informativeText = lines.joined(separator: "\n")
         alert.addButton(withTitle: "Allow Once")
-        alert.addButton(withTitle: "Always Allow in This Project")
+        alert.addButton(withTitle: request.alwaysAllowTitle)
         alert.addButton(withTitle: "Deny")
         NSApp.activate(ignoringOtherApps: true)
         switch alert.runModal() {

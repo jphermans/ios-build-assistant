@@ -95,7 +95,7 @@ import AppKit
             }
             DisclosureGroup(isExpanded: $showMCPHelp) {
                 VStack(alignment: .leading, spacing: 6) {
-                    Text("MCP (Model Context Protocol) servers give the coding agent up-to-date documentation and context. Enabled servers are queried automatically during Create with AI, Edit with AI and Fix with AI when useful — Context7 resolves the framework (SwiftUI, SwiftData, Charts, MapKit…), DeepWiki answers questions about a GitHub repository mentioned as owner/repo, and GitHub (with a Personal Access Token) searches code/repositories or reads file contents from GitHub. Each server can be enabled or disabled independently. Tokens are stored in the protected owner-only SQLite tokens table, never in UserDefaults, project files, drafts or logs.")
+                    Text("MCP (Model Context Protocol) servers give the coding agent up-to-date documentation and context. Enabled servers are queried automatically during Create with AI, Edit with AI and Fix with AI when useful — Context7 resolves the framework (SwiftUI, SwiftData, Charts, MapKit…), DeepWiki answers questions about a GitHub repository mentioned as owner/repo, and GitHub (with a Personal Access Token) searches code/repositories or reads file contents from GitHub. Each server can be enabled or disabled independently. Optionally, **Allow agent to call … tools** lets the built-in agent call that server's tools directly: read-only tools run automatically, while mutating or shell-like tools show an approval sheet first. Off keeps the server context-only. Tokens are stored in the protected owner-only SQLite tokens table, never in UserDefaults, project files, drafts or logs.")
                     Text("Local Command (stdio) servers run a command on this Mac — Apple Xcode (xcrun mcpbridge), Local Filesystem, Local Git or any custom command — using JSON-RPC over stdin/stdout. They are launched only for Test or while gathering context for one AI run and are terminated immediately when that query finishes, so no background MCP service is left running. Environment variable values are passed only to the child process and are never logged; project drafts omit secret-looking environment keys and values.")
                 }
                 .appFont(.caption)
@@ -129,6 +129,12 @@ import AppKit
                 Toggle("Use enabled MCP servers during AI runs", isOn: $useMCP)
                     .toggleStyle(.switch)
                     .controlSize(.small)
+                if !useMCP && servers.contains(where: { $0.allowAgentTools && $0.enabled }) {
+                    Label("Master MCP switch is off — turn it on to let the agent call the enabled servers' tools.", systemImage: "exclamationmark.triangle.fill")
+                        .appFont(.caption)
+                        .foregroundStyle(.orange)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
                 ForEach(servers) { server in
                     serverRow(server)
                     if server.id != servers.last?.id { Divider().opacity(0.6) }
@@ -151,6 +157,18 @@ import AppKit
                 servers[index].enabled = newValue
                 MCPStore.save(servers)
                 statusMessage = newValue ? "\(server.name) enabled for AI runs." : "\(server.name) disabled."
+                statusIsError = false
+            }
+        )
+        let agentToolsBinding = Binding<Bool>(
+            get: { servers.first(where: { $0.id == server.id })?.allowAgentTools ?? server.allowAgentTools },
+            set: { newValue in
+                guard let index = servers.firstIndex(where: { $0.id == server.id }) else { return }
+                servers[index].allowAgentTools = newValue
+                MCPStore.save(servers)
+                statusMessage = newValue
+                    ? "\(server.name): the AI agent may call this server's tools. Read-only tools run automatically; mutating tools ask first."
+                    : "\(server.name): agent tool calls disabled — MCP stays context-only."
                 statusIsError = false
             }
         )
@@ -215,6 +233,30 @@ import AppKit
                     .help("Remove \(server.name) and its stored token")
                     .accessibilityLabel("Remove \(server.name)")
                 }
+            }
+            HStack(spacing: 8) {
+                Toggle("Allow agent to call \(server.name) tools", isOn: agentToolsBinding)
+                    .toggleStyle(.switch)
+                    .controlSize(.small)
+                    .disabled(!server.enabled)
+                    .help("Let the built-in coding agent call tools exposed by this MCP server. Read-only tools run automatically; write/delete/shell-like tools ask for approval. Off keeps this server context-only.")
+                if server.allowAgentTools && server.enabled {
+                    Text("Agent tools on · read-only auto · mutating asks first")
+                        .appFont(.caption2)
+                        .foregroundStyle(.secondary)
+                } else if server.allowAgentTools && !server.enabled {
+                    Text("Enable this server to use its tools")
+                        .appFont(.caption2)
+                        .foregroundStyle(.orange)
+                }
+            }
+            .padding(.leading, 2)
+            if server.allowAgentTools && server.enabled {
+                Text("The built-in agent can call this server's tools during Create, Edit and Fix with AI. Read-only tools (list/read/search/status) run automatically; mutating or shell-like tools show the approval sheet with Allow Once / Always Allow This Server in This Project / Deny. Local stdio processes start only while the run needs them and stop immediately afterwards.")
+                    .appFont(.caption)
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .padding(.leading, 2)
             }
             if !server.isDeepWiki && !server.isStdio {
                 HStack(spacing: 6) {

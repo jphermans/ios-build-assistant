@@ -141,7 +141,7 @@ enum CodingAgent {
         messages: [AgentMessage],
         settings: AISettings,
         token: String,
-        session: AgentWorkspaceSession,
+        runtime: AgentToolRuntime,
         timeout: TimeInterval?,
         onOutput: (@MainActor (String) -> Void)?
     ) async -> (task: Task<String, Error>, timedOut: Bool) {
@@ -151,7 +151,7 @@ enum CodingAgent {
                 messages: messages,
                 settings: settings,
                 token: token,
-                session: session,
+                runtime: runtime,
                 onOutput: onOutput
             )
         }
@@ -183,10 +183,10 @@ enum CodingAgent {
         messages: [AgentMessage],
         settings: AISettings,
         token: String,
-        session: AgentWorkspaceSession,
+        runtime: AgentToolRuntime,
         onOutput: (@MainActor (String) -> Void)?
     ) async throws -> String {
-        let tools = session.toolSpecs()
+        let tools = runtime.toolSpecs
         var conversation = messages
         var useTextProtocol = false
         let maxRounds = 8
@@ -222,7 +222,7 @@ enum CodingAgent {
                 conversation.append(AgentMessage(role: .assistant, content: completion.text))
                 var resultLines: [String] = []
                 for (index, call) in calls.enumerated() {
-                    let result = await executeToolCall(call, session: session, onOutput: onOutput)
+                    let result = await executeToolCall(call, runtime: runtime, onOutput: onOutput)
                     resultLines.append("[\(index + 1)] \(call.name): \(result.forModel)")
                 }
                 conversation.append(AgentMessage(
@@ -232,7 +232,7 @@ enum CodingAgent {
             } else {
                 conversation.append(AgentMessage(role: .assistant, content: completion.text, toolCalls: calls))
                 for call in calls {
-                    let result = await executeToolCall(call, session: session, onOutput: onOutput)
+                    let result = await executeToolCall(call, runtime: runtime, onOutput: onOutput)
                     conversation.append(AgentMessage(role: .tool, content: result.forModel, toolCallID: call.id, toolName: call.name))
                 }
             }
@@ -244,10 +244,10 @@ enum CodingAgent {
         messages: [AgentMessage],
         settings: AISettings,
         token: String,
-        session: AgentWorkspaceSession,
+        runtime: AgentToolRuntime,
         onOutput: (@MainActor (String) -> Void)?
     ) async throws -> String {
-        let tools = session.toolSpecs()
+        let tools = runtime.toolSpecs
         var conversation = messages
         let maxRounds = 8
         let usingOAuth = CodexOAuth.isConnected()
@@ -287,7 +287,7 @@ enum CodingAgent {
             conversation.append(AgentMessage(role: .assistant, content: text))
             var resultLines: [String] = []
             for (index, call) in calls.enumerated() {
-                let result = await executeToolCall(call, session: session, onOutput: onOutput)
+                let result = await executeToolCall(call, runtime: runtime, onOutput: onOutput)
                 resultLines.append("[\(index + 1)] \(call.name): \(result.forModel)")
             }
             conversation.append(AgentMessage(
@@ -300,12 +300,12 @@ enum CodingAgent {
 
     private static func executeToolCall(
         _ call: AgentToolCall,
-        session: AgentWorkspaceSession,
+        runtime: AgentToolRuntime,
         onOutput: (@MainActor (String) -> Void)?
     ) async -> AgentWorkspaceToolResult {
         try? Task.checkCancellation()
         let started = Date()
-        let result = await session.execute(call)
+        let result = await runtime.execute(call)
         let elapsed = Date().timeIntervalSince(started)
         let status = result.isError ? "failed" : "ok"
         await onOutput?(String(format: "Workspace tool %@%@ — %@ in %.2fs", call.name, summarizeToolArguments(call.arguments), status, elapsed))
@@ -579,7 +579,6 @@ enum CodingAgent {
             if workspaceEligible, AgentWorkspaceSession.isValidWorkspace(root) {
                 let session = AgentWorkspaceSession(rootURL: root, approval: toolApproval, onOutput: onOutput)
                 workspaceSession = session
-                systemMessage = AgentMessage(role: .system, content: systemMessage.content + AgentWorkspaceSession.promptSection(rootURL: session.rootURL))
                 await onOutput?("Workspace tools enabled for \(session.rootURL.path) — list/read/search files and create/write/move/delete with approval; changes are backed up.")
             } else if workspaceEligible {
                 await onOutput?("Workspace tools skipped: the workspace folder does not exist (\(root.path)).")
@@ -587,6 +586,28 @@ enum CodingAgent {
                 await onOutput?("Workspace tools skipped: external agents use their own tools.")
             }
         }
+        var mcpAgentSession: MCPAgentToolSession?
+        if externalAgent == nil, !MCPAgentToolSession.eligibleServers().isEmpty {
+            let mcpFolder = adaptContext?.projectFolder ?? workspaceRoot
+            let session = MCPAgentToolSession(projectFolder: mcpFolder, approval: toolApproval, onOutput: onOutput)
+            _ = await session.prepare()
+            if session.hasTools {
+                mcpAgentSession = session
+            } else {
+                session.close()
+            }
+        }
+        var toolRuntime: AgentToolRuntime?
+        if workspaceSession != nil || mcpAgentSession != nil {
+            let runtime = AgentToolRuntime(workspace: workspaceSession, mcp: mcpAgentSession)
+            if runtime.hasTools {
+                toolRuntime = runtime
+                systemMessage = AgentMessage(role: .system, content: systemMessage.content + runtime.promptSection())
+            } else {
+                runtime.close()
+            }
+        }
+        defer { toolRuntime?.close() }
         var messages = [systemMessage, userMessage]
         var lastFailure = ""
         var activeSettings = settings
@@ -615,13 +636,13 @@ enum CodingAgent {
                             workingDirectory: adaptContext?.projectFolder,
                             onOutput: onOutput
                         )
-                    } else if let workspaceSession {
+                    } else if let toolRuntime {
                         if activeSettings.provider == .codex {
                             rawResult = try await runCodexWorkspaceToolLoop(
                                 messages: messages,
                                 settings: activeSettings,
                                 token: activeToken,
-                                session: workspaceSession,
+                                runtime: toolRuntime,
                                 onOutput: onOutput
                             )
                         } else if slowEligible {
@@ -631,7 +652,7 @@ enum CodingAgent {
                                 messages: messages,
                                 settings: activeSettings,
                                 token: activeToken,
-                                session: workspaceSession,
+                                runtime: toolRuntime,
                                 timeout: delay,
                                 onOutput: onOutput
                             )
@@ -673,7 +694,7 @@ enum CodingAgent {
                                 messages: messages,
                                 settings: activeSettings,
                                 token: activeToken,
-                                session: workspaceSession,
+                                runtime: toolRuntime,
                                 onOutput: onOutput
                             )
                         }

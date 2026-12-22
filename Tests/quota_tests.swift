@@ -72,6 +72,112 @@ final class ToolMockRequestCapture: @unchecked Sendable {
     var requests: [[String: Any]] = []
 }
 
+final class ApprovalRecorder: @unchecked Sendable {
+    private let lock = NSLock()
+    private var queue: [AgentToolApprovalDecision]
+    private var recorded: [AgentToolApprovalRequest] = []
+
+    init(_ decisions: [AgentToolApprovalDecision] = []) {
+        self.queue = decisions
+    }
+
+    func next(_ request: AgentToolApprovalRequest) -> AgentToolApprovalDecision {
+        lock.lock()
+        defer { lock.unlock() }
+        recorded.append(request)
+        if queue.isEmpty { return .deny }
+        return queue.removeFirst()
+    }
+
+    var count: Int {
+        lock.lock()
+        defer { lock.unlock() }
+        return recorded.count
+    }
+
+    var requests: [AgentToolApprovalRequest] {
+        lock.lock()
+        defer { lock.unlock() }
+        return recorded
+    }
+
+    func reset() {
+        lock.lock()
+        recorded.removeAll()
+        lock.unlock()
+    }
+}
+
+final class FakeMCPAgentConnection: MCPAgentConnection, @unchecked Sendable {
+    let server: MCPServerConfig
+    let tools: [MCPToolInfo]
+    private let lock = NSLock()
+    private var recordedCalls: [(name: String, arguments: [String: Any])] = []
+    private var wasClosed = false
+
+    init(server: MCPServerConfig, tools: [MCPToolInfo]) {
+        self.server = server
+        self.tools = tools
+    }
+
+    func connect() async throws -> [MCPToolInfo] { tools }
+
+    func callTool(_ name: String, arguments: [String: Any]) async throws -> String {
+        lock.lock()
+        recordedCalls.append((name, arguments))
+        lock.unlock()
+        return "mock \(name) result"
+    }
+
+    func close() {
+        lock.lock()
+        wasClosed = true
+        lock.unlock()
+    }
+
+    var calls: [(name: String, arguments: [String: Any])] {
+        lock.lock()
+        defer { lock.unlock() }
+        return recordedCalls
+    }
+
+    var closed: Bool {
+        lock.lock()
+        defer { lock.unlock() }
+        return wasClosed
+    }
+}
+
+final class FakeMCPConnectionFactory: @unchecked Sendable {
+    let tools: [MCPToolInfo]
+    private let lock = NSLock()
+    private var created: [FakeMCPAgentConnection] = []
+
+    init(tools: [MCPToolInfo]) {
+        self.tools = tools
+    }
+
+    func connection(for server: MCPServerConfig) -> MCPAgentConnection {
+        let connection = FakeMCPAgentConnection(server: server, tools: tools)
+        lock.lock()
+        created.append(connection)
+        lock.unlock()
+        return connection
+    }
+
+    var last: FakeMCPAgentConnection? {
+        lock.lock()
+        defer { lock.unlock() }
+        return created.last
+    }
+
+    var all: [FakeMCPAgentConnection] {
+        lock.lock()
+        defer { lock.unlock() }
+        return created
+    }
+}
+
 final class MCPMockCapture: @unchecked Sendable {
     var requests = 0
     var authorizations: [String?] = []
@@ -2581,6 +2687,135 @@ func runTests() async {
         check(serialized.count == 2 && serialized[0]["role"] as? String == "assistant" && (serialized[0]["tool_calls"] as? [[String: Any]])?.isEmpty == false && serialized[1]["role"] as? String == "tool" && serialized[1]["tool_call_id"] as? String == "call_1", "OpenAI message serialization supports assistant tool_calls and role tool results")
     } catch {
         check(false, "tool adapter fixture error: \(error)")
+    }
+
+    // MARK: Phase 2 opt-in MCP agent tools
+    do {
+        let originalServers = MCPStore.load()
+        let originalMaster = MCPStore.useDuringGeneration
+        defer {
+            MCPStore.save(originalServers)
+            MCPStore.setUseDuringGeneration(originalMaster)
+        }
+        MCPStore.setUseDuringGeneration(true)
+        let root = fm.temporaryDirectory.appendingPathComponent("iosba-mcp-agent-\(UUID().uuidString)", isDirectory: true)
+        try fm.createDirectory(at: root, withIntermediateDirectories: true)
+        defer { try? fm.removeItem(at: root) }
+        let wsRoot = fm.temporaryDirectory.appendingPathComponent("iosba-mcp-agent-ws-\(UUID().uuidString)", isDirectory: true)
+        try fm.createDirectory(at: wsRoot, withIntermediateDirectories: true)
+        defer { try? fm.removeItem(at: wsRoot) }
+
+        let readTool = MCPToolInfo(
+            name: "read_file",
+            description: "Read a text file from the allowed directory",
+            inputSchema: [
+                "type": "object",
+                "properties": ["path": ["type": "string"]],
+                "required": ["path"],
+                "additionalProperties": false,
+                "$schema": "http://json-schema.org/draft-07/schema#",
+            ]
+        )
+        let writeTool = MCPToolInfo(
+            name: "write_file",
+            description: "Write text to a file",
+            inputSchema: [
+                "type": "object",
+                "properties": ["path": ["type": "string"], "content": ["type": "string"]],
+                "required": ["path", "content"],
+            ]
+        )
+        let shellTool = MCPToolInfo(
+            name: "run_command",
+            description: "Execute a shell command in the workspace",
+            inputSchema: ["type": "object", "properties": ["command": ["type": "string"]]]
+        )
+        let server = MCPServerConfig(id: "agent-mcp-test", name: "Agent Mock MCP", url: "https://example.test/mcp", enabled: true, builtIn: false, allowAgentTools: true)
+        let contextOnly = MCPServerConfig(id: "agent-mcp-context-only", name: "Context Only", url: "https://example.test/mcp2", enabled: true, builtIn: false)
+        let disabledOptIn = MCPServerConfig(id: "agent-mcp-disabled", name: "Disabled Opt-in", url: "https://example.test/mcp3", enabled: false, builtIn: false, allowAgentTools: true)
+        MCPStore.save([server, contextOnly, disabledOptIn])
+
+        let eligible = MCPAgentToolSession.eligibleServers()
+        check(eligible.count == 1 && eligible.first?.id == server.id, "only enabled MCP servers with Allow agent to call tools opt-in are eligible for agent tools")
+        let legacyServer = try JSONDecoder().decode(MCPServerConfig.self, from: Data("{\"id\":\"legacy-mcp\",\"name\":\"Legacy\",\"enabled\":true,\"builtIn\":false}".utf8))
+        check(legacyServer.allowAgentTools == false, "legacy MCP server configuration defaults allowAgentTools to false (context-only)")
+        let roundTripped = try JSONDecoder().decode(MCPServerConfig.self, from: try JSONEncoder().encode(server))
+        check(roundTripped.allowAgentTools == true, "allowAgentTools persists through MCP server configuration encoding")
+        MCPStore.setUseDuringGeneration(false)
+        check(MCPAgentToolSession.eligibleServers().isEmpty, "master MCP switch off keeps agent MCP tools disabled")
+        MCPStore.setUseDuringGeneration(true)
+
+        check(!MCPAgentToolSession.isMutatingTool(readTool), "read_file MCP tool is classified read-only")
+        check(MCPAgentToolSession.isMutatingTool(writeTool) && MCPAgentToolSession.isMutatingTool(shellTool), "write_file and run_command MCP tools are classified mutating and require approval")
+
+        let workspaceSession = AgentWorkspaceSession(rootURL: wsRoot)
+        let workspaceOnlyRuntime = AgentToolRuntime(workspace: workspaceSession, mcp: nil)
+        check(workspaceOnlyRuntime.hasTools && workspaceOnlyRuntime.toolSpecs.count == 7 && workspaceOnlyRuntime.promptSection().contains("WORKSPACE TOOLS"), "AgentToolRuntime combines workspace tools and keeps Phase 1 prompt section")
+        workspaceOnlyRuntime.close()
+
+        let factory = FakeMCPConnectionFactory(tools: [readTool, writeTool, shellTool])
+        let denyRecorder = ApprovalRecorder([.deny])
+        let session = MCPAgentToolSession(
+            projectFolder: root,
+            approval: { request in denyRecorder.next(request) },
+            servers: [server],
+            connectionFactory: { server in factory.connection(for: server) }
+        )
+        let specs = await session.prepare()
+        check(specs.count == 3 && specs.allSatisfy { $0.name.hasPrefix("mcp_") }, "opted-in MCP server tools are exposed with mcp_ namespaced names")
+        let readSpec = specs.first { $0.name.hasSuffix("_read_file") }!
+        let writeSpec = specs.first { $0.name.hasSuffix("_write_file") }!
+        check(session.hasTool(named: readSpec.name) && session.hasTool(named: writeSpec.name), "MCP agent session routes namespaced specs back to server tools")
+        check((readSpec.parameters["properties"] as? [String: Any]) != nil && readSpec.parameters["additionalProperties"] == nil && readSpec.parameters["$schema"] == nil, "MCP tool schemas are cleaned for provider compatibility")
+        let firstConnection = factory.last!
+        let readResult = await session.execute(AgentToolCall(id: "m1", name: readSpec.name, arguments: "{\"path\":\"Docs/notes.txt\"}"))
+        check(!readResult.isError && readResult.text.contains("mock read_file result") && denyRecorder.count == 0 && firstConnection.calls.count == 1 && firstConnection.calls.first?.name == "read_file", "read-only MCP tools execute automatically without approval")
+        let deniedWrite = await session.execute(AgentToolCall(id: "m2", name: writeSpec.name, arguments: "{\"path\":\"Docs/notes.txt\",\"content\":\"new\"}"))
+        check(deniedWrite.isError && deniedWrite.text.lowercased().contains("denied") && denyRecorder.count == 1 && firstConnection.calls.count == 1, "denying a mutating MCP tool call blocks tools/call and returns an error result")
+        check(denyRecorder.requests.first?.alwaysAllowTitle == "Always Allow This Server in This Project", "MCP approval prompt offers always-allow per server for this project")
+        check(denyRecorder.requests.first?.details.contains("mutating or shell-like") == true && denyRecorder.requests.first?.details.contains("Docs/notes.txt") == true, "MCP approval prompt describes the mutating tool and arguments")
+        session.close()
+        check(firstConnection.closed, "closing the MCP agent session closes the server connection immediately")
+        let closedResult = await session.execute(AgentToolCall(id: "m3", name: readSpec.name, arguments: "{\"path\":\"Docs/notes.txt\"}"))
+        check(closedResult.isError, "closed MCP agent session rejects further tool calls")
+
+        let allowRecorder = ApprovalRecorder([.allowOnce])
+        let allowFactory = FakeMCPConnectionFactory(tools: [readTool, writeTool, shellTool])
+        let allowSession = MCPAgentToolSession(
+            projectFolder: root,
+            approval: { request in allowRecorder.next(request) },
+            servers: [server],
+            connectionFactory: { server in allowFactory.connection(for: server) }
+        )
+        _ = await allowSession.prepare()
+        let allowedWrite = await allowSession.execute(AgentToolCall(id: "m4", name: writeSpec.name, arguments: "{\"path\":\"Docs/notes.txt\",\"content\":\"new\"}"))
+        check(!allowedWrite.isError && allowedWrite.text.contains("mock write_file result") && allowRecorder.count == 1 && allowFactory.last?.calls.last?.name == "write_file", "Allow Once executes an approved mutating MCP tool")
+        allowSession.close()
+
+        let alwaysRecorder = ApprovalRecorder([.allowAlwaysInProject])
+        let alwaysFactory = FakeMCPConnectionFactory(tools: [readTool, writeTool, shellTool])
+        let alwaysSession = MCPAgentToolSession(
+            projectFolder: root,
+            approval: { request in alwaysRecorder.next(request) },
+            servers: [server],
+            connectionFactory: { server in alwaysFactory.connection(for: server) }
+        )
+        _ = await alwaysSession.prepare()
+        let alwaysFirst = await alwaysSession.execute(AgentToolCall(id: "m5", name: writeSpec.name, arguments: "{\"path\":\"Docs/notes.txt\",\"content\":\"new\"}"))
+        check(!alwaysFirst.isError && alwaysRecorder.count == 1, "Always Allow This Server in This Project approves the first mutating MCP call")
+        alwaysSession.close()
+        let laterFactory = FakeMCPConnectionFactory(tools: [readTool, writeTool, shellTool])
+        let laterSession = MCPAgentToolSession(
+            projectFolder: root,
+            servers: [server],
+            connectionFactory: { server in laterFactory.connection(for: server) }
+        )
+        _ = await laterSession.prepare()
+        let laterWrite = await laterSession.execute(AgentToolCall(id: "m6", name: writeSpec.name, arguments: "{\"path\":\"Docs/notes.txt\",\"content\":\"again\"}"))
+        check(!laterWrite.isError && laterFactory.last?.calls.last?.name == "write_file", "always-allow for an MCP server persists per project in SQLite")
+        laterSession.close()
+    } catch {
+        check(false, "Phase 2 MCP agent tool fixture error: \(error)")
     }
 
     // MARK: cleanup

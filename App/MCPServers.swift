@@ -36,8 +36,13 @@ struct MCPServerConfig: Codable, Equatable, Identifiable {
     var command: String = ""
     var arguments: [String] = []
     var environment: [String: String] = [:]
+    /// Phase 2 opt-in: allow the built-in coding agent to call tools exposed
+    /// by this MCP server. Read-only tools run automatically; mutating tools
+    /// always ask for approval unless the user chooses always-allow. Default
+    /// false keeps existing context-only behavior unchanged.
+    var allowAgentTools: Bool = false
 
-    init(id: String, name: String, url: String = "", enabled: Bool, builtIn: Bool, transport: MCPTransport = .http, command: String = "", arguments: [String] = [], environment: [String: String] = [:]) {
+    init(id: String, name: String, url: String = "", enabled: Bool, builtIn: Bool, transport: MCPTransport = .http, command: String = "", arguments: [String] = [], environment: [String: String] = [:], allowAgentTools: Bool = false) {
         self.id = id
         self.name = name
         self.url = url
@@ -47,10 +52,11 @@ struct MCPServerConfig: Codable, Equatable, Identifiable {
         self.command = command
         self.arguments = arguments
         self.environment = environment
+        self.allowAgentTools = allowAgentTools
     }
 
     private enum CodingKeys: String, CodingKey {
-        case id, name, url, enabled, builtIn, transport, command, arguments, environment
+        case id, name, url, enabled, builtIn, transport, command, arguments, environment, allowAgentTools
     }
 
     init(from decoder: Decoder) throws {
@@ -64,6 +70,7 @@ struct MCPServerConfig: Codable, Equatable, Identifiable {
         command = try container.decodeIfPresent(String.self, forKey: .command) ?? ""
         arguments = try container.decodeIfPresent([String].self, forKey: .arguments) ?? []
         environment = try container.decodeIfPresent([String: String].self, forKey: .environment) ?? [:]
+        allowAgentTools = try container.decodeIfPresent(Bool.self, forKey: .allowAgentTools) ?? false
     }
 
     func encode(to encoder: Encoder) throws {
@@ -77,6 +84,7 @@ struct MCPServerConfig: Codable, Equatable, Identifiable {
         if !command.isEmpty { try container.encode(command, forKey: .command) }
         if !arguments.isEmpty { try container.encode(arguments, forKey: .arguments) }
         if !environment.isEmpty { try container.encode(environment, forKey: .environment) }
+        if allowAgentTools { try container.encode(true, forKey: .allowAgentTools) }
     }
 
     var isContext7: Bool { id == MCPStore.context7ID }
@@ -1336,7 +1344,7 @@ enum MCPContextProvider {
         return spaced.lowercased().split(whereSeparator: { !$0.isLetter && !$0.isNumber }).map(String.init)
     }
 
-    private static func isReadOnlyStdioTool(_ tool: MCPToolInfo) -> Bool {
+    static func isReadOnlyTool(_ tool: MCPToolInfo) -> Bool {
         let lower = tool.name.lowercased()
         if stdioMutatingMarkers.contains(where: { lower.contains($0) }) { return false }
         let words = Set(wordTokens(tool.name))
@@ -1482,7 +1490,7 @@ enum MCPContextProvider {
         let isXcode = isAppleXcodeBridge(server, tools: tools)
         let directory = configuredDirectory(for: server)
         let query = "For an iOS SwiftUI app named \(requestName): \(String(prompt.prefix(800)))"
-        let readOnlyTools = tools.filter { isReadOnlyStdioTool($0) }
+        let readOnlyTools = tools.filter { isReadOnlyTool($0) }
         let ranked = readOnlyTools
             .map { (tool: $0, score: stdioToolScore($0, query: query, server: server, isXcode: isXcode)) }
             .sorted { lhs, rhs in

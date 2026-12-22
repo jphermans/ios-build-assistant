@@ -43,7 +43,7 @@ When you run **Edit with AI** or **Fix with AI** on an existing project with a b
 - Paths are checked after resolving symlinks: `..`, absolute paths outside the project, symlinks escaping the project, `.git`, `.ssh`, Keychain data, `settings.sqlite3` and `.env` are blocked.
 - Existing files are snapshotted in the existing `Backups/<project-hash>/<timestamp>/` system before overwrite, move or delete, so **Revert Last AI Edit** / **Revert Last AI Fix** restores them and removes files the tools created.
 
-The agent is still instructed to return Swift app source changes as `===FILE: path===` blocks so the normal validation, syntax check, XcodeGen, version bump and backup flow applies. Workspace tools are for inspecting and for supporting files/folders. External Agents use their own tools; Codex CLI and Codex OAuth use a text tool protocol and execute the same approval-gated workspace tools inside the app. Create with AI does not use a workspace yet because the project folder does not exist before creation.
+If you enabled **Allow agent to call <server> tools** on an MCP server in Settings → MCP, the agent also gets that server's tools with the same approval rules (see **MCP, Skills & External Agents**). The agent is still instructed to return Swift app source changes as `===FILE: path===` blocks so the normal validation, syntax check, XcodeGen, version bump and backup flow applies. Workspace tools are for inspecting and for supporting files/folders. External Agents use their own tools; Codex CLI and Codex OAuth use a text tool protocol and execute the same approval-gated workspace tools inside the app. Create with AI does not use a workspace yet because the project folder does not exist before creation.
 
 ### Generating or updating unit tests
 

@@ -10,6 +10,22 @@ struct AgentToolApprovalRequest {
     let toolName: String
     let path: String
     let details: String
+    let source: String
+    let alwaysAllowTitle: String
+
+    init(
+        toolName: String,
+        path: String,
+        details: String,
+        source: String = "",
+        alwaysAllowTitle: String = "Always Allow in This Project"
+    ) {
+        self.toolName = toolName
+        self.path = path
+        self.details = details
+        self.source = source
+        self.alwaysAllowTitle = alwaysAllowTitle
+    }
 }
 
 enum AgentToolApprovalDecision {

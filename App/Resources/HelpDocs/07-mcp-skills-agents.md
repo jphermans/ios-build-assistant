@@ -40,6 +40,15 @@ In **Settings → MCP → Add server…** choose **Transport → Local Command (
 
 For Filesystem, Git and other generic stdio servers the app calls the first read-only search/docs/list/read tool that accepts the prompt or the configured folder/repository. Mutating, write, build and run tools are never called automatically — only read-only documentation/search/list/read tools are considered. **Test** starts the command, completes the MCP lifecycle (`initialize` → `notifications/initialized` → `tools/list`), lists the discovered tools and terminates the process immediately. Returned text is injected into the AI system prompt as untrusted reference documentation within the shared 9,000-character budget; a missing command, timeout or tool failure is logged in **Live agent output** and never blocks generation.
 
+### Opt-in agent tools (Phase 2)
+
+Each MCP server card has an **Allow agent to call <server> tools** switch (off by default). When it is on and the server is enabled, the built-in coding agent can call that server's tools during **Create with AI**, **Edit with AI** and **Fix with AI** — the master **Use enabled MCP servers during AI runs** switch must also be on:
+- **Read-only tools** (list, read, search, status, docs, diff) run automatically.
+- **Mutating or shell-like tools** (write, edit, delete, move, create, run, command, commit, push, install, etc.) show the approval sheet: **Allow Once**, **Always Allow This Server in This Project** or **Deny**. Always-allow is remembered per project in the SQLite settings database; a denial returns an error to the agent and the tool is not called.
+- Tool calls are namespaced as `mcp_<server>_<tool>` and every call is logged in Live agent output with its server, tool name, argument summary, duration and result. Argument values for token/key/secret-like keys are redacted; long values are truncated.
+- Local stdio servers still start only on demand during the run (or Test) and are terminated immediately when the run finishes or **Stop** is pressed. A failed or unavailable server is logged and skipped without blocking generation.
+- When the opt-in is off, the server stays context-only exactly as before. Existing context retrieval never calls mutating tools.
+
 Mentions select a server for a single prompt: type `@mcp:server-id` or `/mcp:server-id` — this works for both HTTP and stdio servers, and an explicit mention selects even a disabled server for that run. The mention is removed from your app idea before it is sent. If a server has no token or there is no useful context to retrieve, the run simply skips it. The **Mention…** menu lists every configured server with a terminal icon for local stdio servers.
 
 ![MCP servers: HTTP and Local stdio badges, local presets and the Add server form with transport picker.](help-mcp)
