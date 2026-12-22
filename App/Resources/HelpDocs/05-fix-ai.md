@@ -11,6 +11,18 @@ order: 5
 
 Build an app and, if `xcodebuild` fails with Swift compiler errors, the Build Log shows **Fix with AI…** with a count of the errors it found. The button only appears for Swift compiler errors it can explain to a model — not for signing trouble, missing SDKs or broken project files. Those are setup problems, and the log tells you which step to revisit.
 
+## Live agent console
+
+While Fix with AI runs (and after it finishes), the Build Log shows a dark live console with more context:
+
+- **Header:** title, a **LIVE** (or **DONE** / **ISSUES** / **STOPPED**) status pill, provider · model · app context, elapsed time, event count, error and warning badges, and a **Click to enlarge** / **Click to normalize** hint.
+- **Status row:** the current activity (for example “Streaming output from the model…”), the selected model or external agent, and counts of error and warning lines.
+- **Log area:** numbered, timestamped agent events with live auto-scroll, syntax and result color coding, and selectable text.
+
+**Click the console header or the log area once to enlarge it; click it again to normalize the size.** The same works with the arrow button in the header, and the enlarged console is outlined in blue so you can see it is active.
+
+![The live agent console with status, model context, elapsed time, error/warning counts and the click-to-enlarge hint.](help-live-agent)
+
 ## What gets sent
 
 Fix with AI sends the compiler diagnostics, the referenced Swift sources and your project context to the provider and model chosen beside the button. That is the same **Provider & model for this prompt** picker used elsewhere; switching it for one repair doesn't change your saved choices.

@@ -67,6 +67,13 @@ That is macOS quarantine, not a corrupted app. After dragging **iOS Build Assist
 
 ---
 
+## 🆕 Version 0.70.0 — richer live agent log with click-to-enlarge and click-to-normalize
+
+- **More information in the live agent window:** both the New Project / Edit with AI live output panel and the Fix with AI Build Log console now show a status pill (LIVE / DONE / ISSUES / STOPPED), provider · model (and app name for Fix) context, elapsed time while running or total duration after finishing, event count, live current-activity row, and error/warning badges. Warning lines are highlighted separately from errors and successes.
+- **Click to enlarge, click again to normalize:** clicking the live log window (header or log area) once enlarges it to a taller reading view; clicking it again restores the normal height. An expand/collapse arrow button, a **Click to enlarge** / **Click to normalize** hint, a blue outline and shadow make the active state clear. The collapsed strip still expands on click, and accessibility actions expose enlarge/normalize.
+- **Fix with AI context:** the Build Log console now receives the provider · model · project context and lets you enlarge the console over the compact build log. The New Project / Edit with AI panel keeps its Stop, Clear and auto-scroll controls.
+- **Help & screenshots:** Help → Edit with AI and Help → Fix with AI document the richer live console and click-to-enlarge behavior with a new live-agent screenshot; README/build-version/help/about images refreshed for 0.70.0 (109). Tests: existing Swift profile suite, smoke, new-project and Release DMG checks pass.
+
 ## 🆕 Version 0.69.0 — quick version & build number bump in the Build wizard (issue 18) and multi-language Help
 
 - **Version reader & writer (issue 18):** `ProjectVersionResolver.read` detects `MARKETING_VERSION` and `CURRENT_PROJECT_VERSION` from `project.yml`, then the generated `.xcodeproj/project.pbxproj`, with `xcodebuild -showBuildSettings` as a fallback. `ProjectCreator.bumpBuildNumber` increments the build (1 → 2), updates `project.yml` and regenerates the Xcode project with XcodeGen; `bumpMarketingVersion` supports patch and minor bumps. Plain `.xcodeproj` projects without `project.yml` update `project.pbxproj` directly, and a direct `project.pbxproj` patch still runs when XcodeGen is unavailable.
@@ -682,7 +689,7 @@ The demo app uses five SwiftUI files — `App/ContentView.swift`, `Models/Greeti
 ### 📖 Built-in Help & About
 
 <p align="center">
-  <img src="docs/screenshots/help.png" alt="Built-in Help page showing the Capabilities & Services topic with extra signing and real-device signing repair notes and Version 0.69.0 (108) footer" width="620">
+  <img src="docs/screenshots/help.png" alt="Built-in Help page showing the Capabilities & Services topic with extra signing and real-device signing repair notes and Version 0.70.0 (109) footer" width="620">
   <br>
   <sub>Help → iOS Build Assistant Help (⌘?) opens in the same window and covers new projects, the tool check, destinations, signing, export methods and troubleshooting.</sub>
 </p>
@@ -879,7 +886,7 @@ The built app is at `.build/Build/Products/Release/iOS Build Assistant.app`. You
 The script regenerates the project, builds an Apple Silicon (arm64) Release app (`ARCHS=arm64`, verified arm64-only with `lipo`), verifies the ad-hoc signature, stages the app with an Applications symlink and volume icon, and creates and verifies:
 
 ```text
-dist/iOS-Build-Assistant-0.69.0.dmg
+dist/iOS-Build-Assistant-0.70.0.dmg
 ```
 
 ### Build an Intel (x86_64) or universal version

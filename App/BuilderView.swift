@@ -90,6 +90,7 @@ import UniformTypeIdentifiers
     @State private var fixOutput: [String] = []
     @State private var fixStartedAt: Date?
     @State private var fixActivity: String?
+    @State private var fixContext: String?
     @State private var fixAppliedSummary: String?
     @State private var fixError: String?
     @State private var fixProfiles: [AIProfile] = []
@@ -1296,7 +1297,8 @@ import UniformTypeIdentifiers
                     startedAt: fixStartedAt,
                     busyTitle: "Live agent output",
                     idleTitle: "AI fix output",
-                    expanded: true
+                    expanded: true,
+                    context: fixContext
                 )
             }
             if log.isEmpty {
@@ -1441,6 +1443,7 @@ import UniformTypeIdentifiers
         }
         let providerLabel = chosenExternal.map { "External Agent · \($0.trimmedName)" } ?? settings.provider.rawValue
         let modelLabel = chosenExternal.map { $0.trimmedModelOverride.isEmpty ? "default" : $0.trimmedModelOverride } ?? settings.trimmedModel
+        fixContext = "\(providerLabel) · \(modelLabel) · \(project.lastPathComponent)"
         let errors = buildErrors
         let isCompilerFailure = !errors.isEmpty
         let root = project.deletingLastPathComponent().standardizedFileURL
@@ -2791,7 +2794,7 @@ import UniformTypeIdentifiers
         let request = buildRequest
         busy = true; failure = false; result = nil; log = ""; status = "Checking build tools…"
         lastBuild = nil; uploadingToTestFlight = false; testFlightUploadMessage = nil; testFlightUploadError = nil
-        buildErrors = []; buildFailureExcerpt = ""; buildFailureSummary = ""; fixOutput = []; fixAppliedSummary = nil; fixError = nil; fixingWithAI = false; fixActivity = nil; fixStartedAt = nil
+        buildErrors = []; buildFailureExcerpt = ""; buildFailureSummary = ""; fixOutput = []; fixAppliedSummary = nil; fixError = nil; fixingWithAI = false; fixActivity = nil; fixStartedAt = nil; fixContext = nil
         DispatchQueue.global(qos: .userInitiated).async {
             let details = Result { try tools().build(request) }
             DispatchQueue.main.async {

@@ -55,6 +55,12 @@ The first edit on a large project sends all Swift sources and stores a compact d
 
 Small projects and compiler repairs still send everything, which keeps behaviour predictable.
 
+## Live agent output
+
+While Create with AI or Edit with AI works, the right-hand preview shows the live agent output panel. Its header reports the current status (LIVE, DONE, ISSUES or STOPPED), provider · model context, elapsed time or total duration, event count, and error/warning badges. The status row below shows the current activity and model or external agent.
+
+Click the live log panel once to enlarge it (taller log area); click it again to normalize the size. You can also use the expand arrow in the header or click the collapsed last-line strip to expand it. **Stop** cancels the request from the header, and **Clear** removes the output after a run finishes.
+
 ## When a run takes a while
 
 - **Stop** is always in the footer while the agent works. It cancels the request right away and applies nothing.

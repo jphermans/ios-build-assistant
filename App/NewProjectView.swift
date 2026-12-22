@@ -43,6 +43,7 @@ extension Notification.Name {
     @State private var activity: String?
     @State private var agentOutput: [String] = []
     @State private var agentOutputExpanded = false
+    @State private var agentOutputEnlarged = false
     @State private var agentStartedAt: Date?
     @State private var iconDescription = ""
     @State private var generateIcon = false
@@ -517,6 +518,7 @@ extension Notification.Name {
                 restoreAutosavedDraftIfAny()
                 createStep = .app
             }
+            if ProcessInfo.processInfo.environment["IOSBA_DEMO_AGENT_LOG"] == "1" { seedDemoAgentLog() }
             focusedField = .name
         }
         .onChange(of: extraSigningEnabled) { _, isOn in
@@ -560,7 +562,10 @@ extension Notification.Name {
             refreshAI()
         }
         .onChange(of: busy) { _, working in
-            if working && usingAI { agentOutputExpanded = true }
+            if working && usingAI {
+                agentOutputExpanded = true
+                agentOutputEnlarged = false
+            }
         }
         .onChange(of: name) {
             errorMessage = nil
@@ -2881,82 +2886,237 @@ extension Notification.Name {
         return NSImage(data: data)
     }
 
+    private func agentIsErrorLine(_ line: String) -> Bool {
+        let lower = line.lowercased()
+        return lower.contains("error") || lower.contains("failed") || lower.contains("rejected") || lower.contains("could not") || lower.contains("stopped:") || lower.contains("rolled back")
+    }
+
+    private func agentIsWarningLine(_ line: String) -> Bool {
+        let lower = line.lowercased()
+        return lower.contains("warning") || lower.contains("warn:") || lower.contains("skipped") || lower.contains("retry") || lower.contains("retrying") || lower.contains("timed out") || lower.contains("timeout") || lower.contains("fallback")
+    }
+
+    private func agentIsStoppedLine(_ line: String) -> Bool {
+        let lower = line.lowercased()
+        return lower.contains("stopped:") || lower.contains("cancelled") || lower.contains("canceled") || lower.contains("stopped by user")
+    }
+
+    private func agentIsSuccessLine(_ line: String) -> Bool {
+        let lower = line.lowercased()
+        return lower.contains("validated") || lower.contains("syntax check passed") || lower.contains("done:") || lower.contains("project file updated") || lower.contains("applied")
+    }
+
+    private var agentOutputErrorCount: Int { agentOutput.filter { agentIsErrorLine($0) }.count }
+    private var agentOutputWarningCount: Int { agentOutput.filter { agentIsWarningLine($0) && !agentIsErrorLine($0) }.count }
+    private var agentOutputStopped: Bool { agentOutput.contains { agentIsStoppedLine($0) } }
+
+    private var agentOutputStatusText: String {
+        if busy { return activity ?? "Agent is working…" }
+        if agentOutput.isEmpty { return "Waiting for agent output" }
+        if agentOutputStopped { return "Stopped" }
+        if let last = agentOutput.last, agentIsErrorLine(last), !agentIsSuccessLine(last) { return "Finished with issues" }
+        return "Finished"
+    }
+
+    private var agentOutputStatusColor: Color {
+        if busy { return Color(red: 0.46, green: 0.86, blue: 0.98) }
+        if agentOutputStopped { return Color.white.opacity(0.45) }
+        if agentOutputErrorCount > 0 { return Color(red: 1.0, green: 0.66, blue: 0.36) }
+        return Color(red: 0.46, green: 0.95, blue: 0.68)
+    }
+
+    private var agentOutputDurationLabel: String? {
+        guard !busy else { return nil }
+        for line in agentOutput.reversed() {
+            let trimmed = line.drop(while: { $0 == " " })
+            guard let token = trimmed.split(whereSeparator: { $0 == " " || $0 == "\t" }).first else { continue }
+            let value = String(token)
+            if value.hasSuffix("s"), Double(value.dropLast()) != nil { return value }
+            break
+        }
+        return nil
+    }
+
+    private var agentContextLabel: String? {
+        if let external = selectedExternalAgent {
+            return "External Agent · \(external.trimmedName)"
+        }
+        let provider = aiSettings.provider.rawValue
+        guard !provider.isEmpty else { return nil }
+        let model = aiSettings.trimmedModel
+        return model.isEmpty ? provider : "\(provider) · \(model)"
+    }
+
+    private func agentMetricBadge(_ text: String, color: Color) -> some View {
+        Text(text)
+            .font(.system(size: 9 * appFontScale, weight: .semibold, design: .monospaced))
+            .foregroundStyle(color)
+            .padding(.horizontal, 5)
+            .padding(.vertical, 1.5)
+            .background(color.opacity(0.12), in: Capsule())
+            .overlay(Capsule().strokeBorder(color.opacity(0.24)))
+            .fixedSize()
+    }
+
+    private func toggleAgentOutputSize() {
+        withAnimation(.easeInOut(duration: 0.18)) {
+            if agentOutputExpanded {
+                agentOutputEnlarged.toggle()
+            } else {
+                agentOutputExpanded = true
+                agentOutputEnlarged = false
+            }
+        }
+    }
+
     private var agentOutputPanel: some View {
         VStack(alignment: .leading, spacing: 0) {
-            HStack(spacing: 7) {
-                Button {
-                    withAnimation(.easeInOut(duration: 0.16)) { agentOutputExpanded.toggle() }
-                } label: {
-                    HStack(spacing: 6) {
-                        Image(systemName: "chevron.right")
-                            .font(.system(size: 9 * appFontScale, weight: .bold))
-                            .foregroundStyle(Color.white.opacity(0.55))
-                            .rotationEffect(.degrees(agentOutputExpanded ? 90 : 0))
-                        AgentIcon(active: busy, size: 13)
-                        Text(busy ? "Live agent output" : "Agent output")
-                            .appFont(.caption, weight: .semibold)
-                            .foregroundStyle(Color.white.opacity(0.94))
-                    }
-                    .contentShape(Rectangle())
-                }
-                .buttonStyle(.plain)
-                .accessibilityLabel(busy ? "Live agent output" : "Agent output")
-                .accessibilityHint(agentOutputExpanded ? "Collapse agent output" : "Expand agent output")
-                if busy {
-                    TimelineView(.periodic(from: Date(), by: 0.85)) { context in
-                        let on = Int(context.date.timeIntervalSinceReferenceDate / 0.85) % 2 == 0
-                        HStack(spacing: 4) {
-                            Circle()
-                                .fill(Color(red: 0.36, green: 0.95, blue: 0.60))
-                                .frame(width: 6, height: 6)
-                                .shadow(color: Color(red: 0.36, green: 0.95, blue: 0.60).opacity(on ? 0.9 : 0.15), radius: on ? 4 : 1)
-                                .opacity(on ? 1 : 0.45)
-                            Text("LIVE")
-                                .font(.system(size: 8.5 * appFontScale, weight: .heavy, design: .monospaced))
-                                .foregroundStyle(Color(red: 0.42, green: 0.96, blue: 0.64))
-                                .tracking(0.8)
+            VStack(spacing: 0) {
+                HStack(spacing: 7) {
+                    Button {
+                        withAnimation(.easeInOut(duration: 0.16)) {
+                            agentOutputExpanded.toggle()
+                            if !agentOutputExpanded { agentOutputEnlarged = false }
                         }
+                    } label: {
+                        HStack(spacing: 6) {
+                            Image(systemName: "chevron.right")
+                                .font(.system(size: 9 * appFontScale, weight: .bold))
+                                .foregroundStyle(Color.white.opacity(0.55))
+                                .rotationEffect(.degrees(agentOutputExpanded ? 90 : 0))
+                            AgentIcon(active: busy, size: 13)
+                            Text(busy ? "Live agent output" : "Agent output")
+                                .appFont(.caption, weight: .semibold)
+                                .foregroundStyle(Color.white.opacity(0.94))
+                        }
+                        .contentShape(Rectangle())
                     }
-                    .padding(.horizontal, 6)
-                    .padding(.vertical, 2)
-                    .background(Color(red: 0.36, green: 0.95, blue: 0.60).opacity(0.12), in: Capsule())
-                    .overlay(Capsule().strokeBorder(Color(red: 0.36, green: 0.95, blue: 0.60).opacity(0.28)))
-                }
-                Spacer(minLength: 4)
-                if busy, let started = agentStartedAt {
-                    TimelineView(.periodic(from: Date(), by: 1)) { context in
-                        let elapsed = Int(max(0, context.date.timeIntervalSince(started)))
-                        Text(String(format: "%02d:%02d", elapsed / 60, elapsed % 60))
-                            .font(.system(size: 10.5 * appFontScale, weight: .semibold, design: .monospaced))
-                            .foregroundStyle(Color(red: 0.62, green: 0.80, blue: 0.98))
-                            .help("Elapsed time since the agent started")
+                    .buttonStyle(.plain)
+                    .accessibilityLabel(busy ? "Live agent output" : "Agent output")
+                    .accessibilityHint(agentOutputExpanded ? "Collapse agent output" : "Expand agent output")
+                    if busy {
+                        TimelineView(.periodic(from: Date(), by: 0.85)) { timeline in
+                            let on = Int(timeline.date.timeIntervalSinceReferenceDate / 0.85) % 2 == 0
+                            HStack(spacing: 4) {
+                                Circle()
+                                    .fill(Color(red: 0.36, green: 0.95, blue: 0.60))
+                                    .frame(width: 6, height: 6)
+                                    .shadow(color: Color(red: 0.36, green: 0.95, blue: 0.60).opacity(on ? 0.9 : 0.15), radius: on ? 4 : 1)
+                                    .opacity(on ? 1 : 0.45)
+                                Text("LIVE")
+                                    .font(.system(size: 8.5 * appFontScale, weight: .heavy, design: .monospaced))
+                                    .foregroundStyle(Color(red: 0.42, green: 0.96, blue: 0.64))
+                                    .tracking(0.8)
+                            }
+                        }
+                        .padding(.horizontal, 6)
+                        .padding(.vertical, 2)
+                        .background(Color(red: 0.36, green: 0.95, blue: 0.60).opacity(0.12), in: Capsule())
+                        .overlay(Capsule().strokeBorder(Color(red: 0.36, green: 0.95, blue: 0.60).opacity(0.28)))
+                    } else if let last = agentOutput.last {
+                        Text(agentOutputStopped ? "STOPPED" : (agentOutputErrorCount > 0 ? "ISSUES" : "DONE"))
+                            .font(.system(size: 8.5 * appFontScale, weight: .heavy, design: .monospaced))
+                            .foregroundStyle(agentOutputStatusColor)
+                            .padding(.horizontal, 6)
+                            .padding(.vertical, 2)
+                            .background(agentOutputStatusColor.opacity(0.12), in: Capsule())
+                            .overlay(Capsule().strokeBorder(agentOutputStatusColor.opacity(0.26)))
                     }
-                }
-                if busy {
-                    Button { stopAgent() } label: {
-                        Label("Stop", systemImage: "stop.fill")
-                            .appFont(.caption2, weight: .semibold)
+                    Spacer(minLength: 4)
+                    if busy, let started = agentStartedAt {
+                        TimelineView(.periodic(from: Date(), by: 1)) { timeline in
+                            let elapsed = Int(max(0, timeline.date.timeIntervalSince(started)))
+                            Text(String(format: "%02d:%02d", elapsed / 60, elapsed % 60))
+                                .font(.system(size: 10.5 * appFontScale, weight: .semibold, design: .monospaced))
+                                .foregroundStyle(Color(red: 0.62, green: 0.80, blue: 0.98))
+                                .help("Elapsed time since the agent started")
+                        }
+                    } else if let duration = agentOutputDurationLabel {
+                        Text("took \(duration)")
+                            .font(.system(size: 9.5 * appFontScale, weight: .semibold, design: .monospaced))
+                            .foregroundStyle(Color(red: 0.62, green: 0.80, blue: 0.98).opacity(0.85))
+                            .help("Time from the start to the latest agent event")
+                    }
+                    if busy {
+                        Button { stopAgent() } label: {
+                            Label("Stop", systemImage: "stop.fill")
+                                .appFont(.caption2, weight: .semibold)
+                        }
+                        .buttonStyle(.borderless)
+                        .controlSize(.small)
+                        .foregroundStyle(Color(red: 1.0, green: 0.58, blue: 0.50))
+                        .help("Stop the running AI request and cancel automatic model retries/failover")
+                        .accessibilityLabel("Stop AI agent")
+                    }
+                    Text("\(agentOutput.count) event\(agentOutput.count == 1 ? "" : "s")")
+                        .font(.system(size: 9.5 * appFontScale, design: .monospaced))
+                        .foregroundStyle(Color.white.opacity(0.42))
+                    Button { toggleAgentOutputSize() } label: {
+                        Image(systemName: agentOutputEnlarged ? "arrow.down.right.and.arrow.up.left" : "arrow.up.left.and.arrow.down.right")
+                            .font(.system(size: 10 * appFontScale, weight: .semibold))
+                            .foregroundStyle(Color.white.opacity(agentOutputEnlarged ? 0.88 : 0.50))
                     }
                     .buttonStyle(.borderless)
                     .controlSize(.small)
-                    .foregroundStyle(Color(red: 1.0, green: 0.58, blue: 0.50))
-                    .help("Stop the running AI request and cancel automatic model retries/failover")
-                    .accessibilityLabel("Stop AI agent")
+                    .help(agentOutputEnlarged ? "Normalize the live log (click the log again)" : "Enlarge the live log (click the log again to normalize)")
+                    .accessibilityLabel(agentOutputEnlarged ? "Normalize live log" : "Enlarge live log")
+                    if !busy {
+                        Button {
+                            agentOutput = []
+                            agentOutputEnlarged = false
+                        } label: { Image(systemName: "xmark.circle.fill") }
+                            .buttonStyle(.borderless)
+                            .controlSize(.small)
+                            .foregroundStyle(Color.white.opacity(0.48))
+                            .help("Clear agent output")
+                            .accessibilityLabel("Clear agent output")
+                    }
                 }
-                Text("\(agentOutput.count) event\(agentOutput.count == 1 ? "" : "s")")
-                    .font(.system(size: 9.5 * appFontScale, design: .monospaced))
-                    .foregroundStyle(Color.white.opacity(0.42))
-                if !busy {
-                    Button { agentOutput = [] } label: { Image(systemName: "xmark.circle.fill") }
-                        .buttonStyle(.borderless)
-                        .controlSize(.small)
-                        .foregroundStyle(Color.white.opacity(0.48))
-                        .help("Clear agent output")
-                        .accessibilityLabel("Clear agent output")
+                .padding(.horizontal, 11)
+                .padding(.top, 7)
+                .padding(.bottom, 5)
+                HStack(spacing: 7) {
+                    if busy {
+                        ProgressView().controlSize(.mini).tint(Color(red: 0.62, green: 0.80, blue: 0.98))
+                    } else {
+                        Circle().fill(agentOutputStatusColor).frame(width: 6, height: 6)
+                    }
+                    Text(agentOutputStatusText)
+                        .appFont(.caption2, weight: .medium)
+                        .foregroundStyle(Color.white.opacity(0.78))
+                        .lineLimit(1)
+                        .truncationMode(.tail)
+                        .help(agentOutputStatusText)
+                    if let context = agentContextLabel {
+                        Text("· \(context)")
+                            .appFont(.caption2)
+                            .foregroundStyle(Color.white.opacity(0.48))
+                            .lineLimit(1)
+                            .truncationMode(.middle)
+                            .help(context)
+                    }
+                    Spacer(minLength: 4)
+                    if agentOutputErrorCount > 0 {
+                        agentMetricBadge("\(agentOutputErrorCount) error\(agentOutputErrorCount == 1 ? "" : "s")", color: Color(red: 1.0, green: 0.62, blue: 0.40))
+                    }
+                    if agentOutputWarningCount > 0 {
+                        agentMetricBadge("\(agentOutputWarningCount) warning\(agentOutputWarningCount == 1 ? "" : "s")", color: Color(red: 0.98, green: 0.82, blue: 0.40))
+                    }
+                    HStack(spacing: 3) {
+                        Image(systemName: agentOutputEnlarged ? "arrow.down.right.and.arrow.up.left" : "arrow.up.left.and.arrow.down.right")
+                            .font(.system(size: 8.5 * appFontScale, weight: .bold))
+                        Text(agentOutputEnlarged ? "Click to normalize" : "Click to enlarge")
+                            .font(.system(size: 8.5 * appFontScale, weight: .semibold))
+                    }
+                    .foregroundStyle(Color.white.opacity(agentOutputEnlarged ? 0.78 : 0.42))
+                    .help(agentOutputEnlarged ? "Click the live log to restore its normal size" : "Click the live log to make it larger")
                 }
+                .padding(.horizontal, 11)
+                .padding(.bottom, 7)
+                .contentShape(Rectangle())
+                .onTapGesture { toggleAgentOutputSize() }
+                .help(agentOutputEnlarged ? "Click to restore the live log size" : "Click to enlarge the live log")
             }
-            .padding(.horizontal, 11)
-            .padding(.vertical, 7)
             .background(Color.white.opacity(0.045))
             Rectangle().fill(Color.white.opacity(0.08)).frame(height: 1)
             if agentOutputExpanded {
@@ -2993,8 +3153,8 @@ extension Notification.Name {
                                         .font(.system(size: 10.5 * logFontScale, weight: .bold, design: .monospaced))
                                         .foregroundStyle(Color(red: 0.46, green: 0.95, blue: 0.68))
                                         .frame(width: 18, alignment: .trailing)
-                                    TimelineView(.periodic(from: Date(), by: 0.55)) { context in
-                                        let on = Int(context.date.timeIntervalSinceReferenceDate / 0.55) % 2 == 0
+                                    TimelineView(.periodic(from: Date(), by: 0.55)) { timeline in
+                                        let on = Int(timeline.date.timeIntervalSinceReferenceDate / 0.55) % 2 == 0
                                         HStack(spacing: 5) {
                                             Text(activity ?? "Agent is working…")
                                                 .font(.system(size: 10.5 * logFontScale, design: .monospaced))
@@ -3012,7 +3172,9 @@ extension Notification.Name {
                         .padding(.horizontal, 9)
                         .padding(.vertical, 9)
                     }
-                    .frame(height: busy ? 196 : 138)
+                    .frame(height: agentOutputEnlarged ? 480 : (busy ? 196 : 138))
+                    .contentShape(Rectangle())
+                    .simultaneousGesture(TapGesture().onEnded { toggleAgentOutputSize() })
                     .onChange(of: agentOutput.count) { _, _ in
                         guard !agentOutput.isEmpty else { return }
                         withAnimation(.easeOut(duration: 0.15)) {
@@ -3037,22 +3199,32 @@ extension Notification.Name {
                 }
                 .padding(.horizontal, 11)
                 .padding(.vertical, 8)
+                .contentShape(Rectangle())
+                .onTapGesture {
+                    withAnimation(.easeInOut(duration: 0.18)) { agentOutputExpanded = true }
+                }
+                .help("Click to expand the agent output")
             }
         }
         .background(Color(red: 10/255.0, green: 14/255.0, blue: 21/255.0), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
         .overlay(
             RoundedRectangle(cornerRadius: 12, style: .continuous)
-                .strokeBorder(busy ? Color(red: 0.36, green: 0.95, blue: 0.60).opacity(0.32) : Color.white.opacity(0.09), lineWidth: 1)
+                .strokeBorder(agentOutputEnlarged ? Color(red: 0.46, green: 0.86, blue: 0.98).opacity(0.50) : (busy ? Color(red: 0.36, green: 0.95, blue: 0.60).opacity(0.32) : Color.white.opacity(0.09)), lineWidth: agentOutputEnlarged ? 1.5 : 1)
         )
-        .shadow(color: Color.black.opacity(0.22), radius: 10, y: 4)
+        .shadow(color: Color.black.opacity(agentOutputEnlarged ? 0.35 : 0.22), radius: agentOutputEnlarged ? 18 : 10, y: agentOutputEnlarged ? 8 : 4)
+        .animation(.easeInOut(duration: 0.18), value: agentOutputEnlarged)
         .accessibilityElement(children: .contain)
         .accessibilityLabel("Live agent output console")
+        .accessibilityAction(named: Text(agentOutputEnlarged ? "Normalize live log" : "Enlarge live log")) { toggleAgentOutputSize() }
     }
 
     private func agentLineColor(_ line: String) -> Color {
         let lower = line.lowercased()
         if lower.contains("stopped:") || lower.contains("rejected") || lower.contains("error") || lower.contains("failed") || lower.contains("could not") {
             return Color(red: 1.0, green: 0.55, blue: 0.44)
+        }
+        if lower.contains("warning") || lower.contains("warn:") || lower.contains("skipped") || lower.contains("retry") {
+            return Color(red: 0.98, green: 0.82, blue: 0.40)
         }
         if lower.contains("validated") || lower.contains("syntax check passed") || lower.contains("done:") || lower.contains("project file updated") || lower.contains("applied") {
             return Color(red: 0.47, green: 0.93, blue: 0.64)
@@ -3079,6 +3251,26 @@ extension Notification.Name {
         generateIcon = true
         clearIconPreview()
         errorMessage = nil
+    }
+
+    private func seedDemoAgentLog() {
+        guard agentOutput.isEmpty else { return }
+        if name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { name = "PulseNotes" }
+        agentOutputExpanded = true
+        agentOutputEnlarged = false
+        agentStartedAt = Date().addingTimeInterval(-38)
+        busy = true
+        activity = "Streaming SwiftUI files from the AI provider…"
+        agentOutput = [
+            "  0.4s  Task analysis: createApp · complexity: medium",
+            "  0.8s  Active skills: ios-localization · swift-swiftui-standards · iphone-duo-adaptive-layout",
+            "  1.2s  Provider: DeepSeek · model: deepseek-flash · stream: true",
+            "  2.0s  Prompt sent: 1,842 characters · 1 response expected",
+            "  2.1s  Warning: the selected model does not advertise image input — continuing with text only.",
+            "  4.6s  Received ===FILE: PulseNotes/App/ContentView.swift===",
+            "  6.8s  Received ===FILE: PulseNotes/Views/HomeView.swift===",
+            "  9.1s  Streaming response from the AI provider…"
+        ]
     }
 
     private func appendAgentOutput(_ raw: String) {
