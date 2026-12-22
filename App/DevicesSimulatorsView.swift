@@ -273,6 +273,11 @@ struct DevicesSimulatorsView: View {
                 }
             }
             .frame(maxHeight: .infinity)
+            // A new identity per filter resets the scroll offset to the top.
+            // Without this, switching from All (scrolled down to the physical
+            // device rows) to Physical Devices kept the old deep offset and the
+            // shorter list appeared blank.
+            .id(filter)
         }
         .padding(12)
         .frame(maxWidth: .infinity, alignment: .leading)

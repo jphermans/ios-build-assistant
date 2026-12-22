@@ -69,6 +69,11 @@ That is macOS quarantine, not a corrupted app. After dragging **iOS Build Assist
 
 ## 🆕 What's New
 
+### 🆕 Version 0.74.1 — Physical Devices filter scroll fix
+
+- **Physical Devices list no longer appears blank after scrolling All:** the simulator/device list now resets its scroll offset to the top whenever the filter changes. Previously, scrolling **All** down to the paired physical-device rows and then tapping **Physical Devices** kept the old deep scroll offset in the shorter filtered list, leaving it visually empty even though the devices were present. The matching rows now appear immediately at the top.
+- **Help/version:** Devices & Simulators Help notes that switching filters returns the list to the top. Version 0.74.1 (115); banner/About/Help refreshed.
+
 ### 🆕 Version 0.74.0 — Send Simulator screenshots straight to Edit with AI + remove unavailable paired devices
 
 - **Reference screenshot in Edit with AI:** the Reference image panel now appears on the **Change** step in Edit with AI as well as Create New — **Attach Screenshot…**, drag & drop, ⌘V paste, normalized thumbnail (max 1568 px, dimensions/format/size), **Change Image…** and **Remove**. Attached screenshots are sent as multimodal image input using the same OpenAI/Anthropic/Gemini payload builders as Create New.
@@ -83,15 +88,6 @@ That is macOS quarantine, not a corrupted app. After dragging **iOS Build Assist
 - **Booted list fixed:** switching between **All**, **Booted** and **Physical Devices** now re-reads the simulator and paired-device lists before filtering, and returning to iOS Build Assistant from Simulator or Device Hub refreshes them automatically. A simulator booted or stopped outside the Devices & Simulators window now appears immediately under **Booted** without pressing **Refresh** first.
 - **Clearer empty state:** while a filter refresh is in flight the list shows a Looking for simulators and paired devices… spinner instead of a premature empty message.
 - **Help/version:** Devices & Simulators Help notes the automatic refresh behavior. Version 0.73.1 (113); banner/About/Help refreshed.
-
-### 🆕 Version 0.73.0 — Devices & Simulators manager with one-click simulator cleanup and live console logs
-
-- **New Devices & Simulators overlay:** open it from **Devices & Simulators…** in the Environment bar or from the **Devices & Simulators** card on the Start Here hub. It opens inside the existing single window with **Start** and **Close** (Esc / ⌘W) controls.
-- **Simulators & paired devices:** lists available iOS/iPadOS Simulators from `xcrun simctl list devices available -j` (name, UDID, iOS runtime, Booted/Shutdown) and paired physical iPhones/iPads from `xcrun devicectl list devices` with connection status (Connected · USB / Wi-Fi, Paired · offline or not connected). Filter with **All**, **Booted** and **Physical Devices**; press **Refresh** to re-read both lists.
-- **Simulator actions:** **Boot** runs `xcrun simctl boot <udid>` (ignoring already-booted) and opens Simulator or Device Hub focused on that device; **Shutdown** runs `xcrun simctl shutdown <udid>`; **Erase…** asks for confirmation, shuts down a booted simulator first, runs `xcrun simctl erase <udid>` and refreshes the list. Booted rows also offer **Screenshot** and **App Data** using the existing `SimulatorQuickActions` helpers.
-- **Installed apps & icon-cache cleanup:** the Installed Apps card reads each simulator's app containers and lists user apps with name, bundle ID and version, pre-selecting the loaded project's bundle ID (or last Simulator build) with a **PROJECT** badge when installed. **Uninstall** asks for confirmation, runs `xcrun simctl uninstall <udid> <bundleID>` and refreshes the list — ideal for clearing stale SwiftData/UserDefaults or a cached SpringBoard icon before reinstalling.
-- **Live Log Stream:** select a booted simulator and press **Start Stream** to run `xcrun simctl spawn <udid> log stream --style compact`. The dark monospaced console streams lines in batches with **Start / Stop Stream**, **Clear**, **Copy**, and **Follow** tail auto-scroll; an optional Process / Bundle ID field adds a server-side unified-log predicate and a Search text field filters lines client-side (case-insensitive, all words must match). The stream process is terminated when you stop, switch simulators, erase, or close the view.
-- **Service layer, tests & Help:** new `App/DeviceManager.swift` contains pure JSON/runtime parsers, installed-app Info.plist scanning, `simctl` argument builders, the log stream wrapper and shared Simulator/Device Hub opening (Build & Install device listing reuses it). `Tests/quota_tests.swift` covers `simctl list -j` parsing, command arguments, devicectl statuses, log predicate escaping, log filter matching and installed-app parsing. New Help topic **Devices & Simulators** explains booting, shutting down, erasing, uninstalling for icon cache resets, App Data, live log filtering and what to do with paired devices; Environment/Welcome/Build & Install Help cross-link to it. Version 0.73.0 (112).
 
 
 
@@ -269,7 +265,7 @@ The demo app uses five SwiftUI files — `App/ContentView.swift`, `Models/Greeti
 ### 📖 Built-in Help & About
 
 <p align="center">
-  <img src="docs/screenshots/help.png" alt="Built-in Help page showing the Capabilities & Services topic with extra signing and real-device signing repair notes and Version 0.74.0 (114) footer" width="620">
+  <img src="docs/screenshots/help.png" alt="Built-in Help page showing the Capabilities & Services topic with extra signing and real-device signing repair notes and Version 0.74.1 (115) footer" width="620">
   <br>
   <sub>Help → iOS Build Assistant Help (⌘?) opens in the same window and covers new projects, the tool check, destinations, signing, export methods and troubleshooting.</sub>
 </p>
@@ -466,7 +462,7 @@ The built app is at `.build/Build/Products/Release/iOS Build Assistant.app`. You
 The script regenerates the project, builds an Apple Silicon (arm64) Release app (`ARCHS=arm64`, verified arm64-only with `lipo`), verifies the ad-hoc signature, stages the app with an Applications symlink and volume icon, and creates and verifies:
 
 ```text
-dist/iOS-Build-Assistant-0.74.0.dmg
+dist/iOS-Build-Assistant-0.74.1.dmg
 ```
 
 ### Build an Intel (x86_64) or universal version
