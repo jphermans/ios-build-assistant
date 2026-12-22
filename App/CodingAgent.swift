@@ -136,12 +136,191 @@ enum CodingAgent {
         return (task, timedOut)
     }
 
+    private static func startWorkspaceRequest(
+        client: AgentClient,
+        messages: [AgentMessage],
+        settings: AISettings,
+        token: String,
+        session: AgentWorkspaceSession,
+        timeout: TimeInterval?,
+        onOutput: (@MainActor (String) -> Void)?
+    ) async -> (task: Task<String, Error>, timedOut: Bool) {
+        let task = Task {
+            try await runWorkspaceToolLoop(
+                client: client,
+                messages: messages,
+                settings: settings,
+                token: token,
+                session: session,
+                onOutput: onOutput
+            )
+        }
+        guard let timeout, timeout > 0 else { return (task, false) }
+        let box = CompletionRaceBox()
+        let timedOut = await withCheckedContinuation { (continuation: CheckedContinuation<Bool, Never>) in
+            Task {
+                _ = await task.result
+                if box.tryReserve() { continuation.resume(returning: false) }
+            }
+            Task {
+                try? await Task.sleep(nanoseconds: UInt64(timeout * 1_000_000_000))
+                if box.tryReserve() { continuation.resume(returning: true) }
+            }
+        }
+        return (task, timedOut)
+    }
+
     private static func awaitRequest(_ task: Task<String, Error>) async throws -> String {
         try await withTaskCancellationHandler {
             try await task.value
         } onCancel: {
             task.cancel()
         }
+    }
+
+    private static func runWorkspaceToolLoop(
+        client: AgentClient,
+        messages: [AgentMessage],
+        settings: AISettings,
+        token: String,
+        session: AgentWorkspaceSession,
+        onOutput: (@MainActor (String) -> Void)?
+    ) async throws -> String {
+        let tools = session.toolSpecs()
+        var conversation = messages
+        var useTextProtocol = false
+        let maxRounds = 8
+        for round in 0..<maxRounds {
+            try Task.checkCancellation()
+            if round > 0 {
+                await onOutput?("Workspace tools: asking the agent for the next step (round \(round + 1))…")
+            }
+            let completion: AgentToolCompletion
+            if useTextProtocol {
+                let textMessages = textToolMessages(conversation, tools: tools)
+                let text = try await client.complete(messages: textMessages, settings: settings, token: token)
+                completion = AgentToolCompletion(text: text, toolCalls: parseTextToolCalls(text))
+            } else {
+                do {
+                    completion = try await client.completeWithTools(messages: conversation, settings: settings, token: token, tools: tools)
+                } catch {
+                    if isToolsUnsupported(error) {
+                        await onOutput?("Workspace tools: provider does not support native tool calling — switching to the text tool protocol.")
+                        useTextProtocol = true
+                        continue
+                    }
+                    throw error
+                }
+            }
+            let calls = completion.toolCalls
+            if calls.isEmpty {
+                return completion.text
+            }
+            let labels = calls.map { "\($0.name)\(summarizeToolArguments($0.arguments))" }.joined(separator: ", ")
+            await onOutput?("Workspace tools: agent requested \(calls.count) call\(calls.count == 1 ? "" : "s"): \(labels)")
+            if useTextProtocol {
+                conversation.append(AgentMessage(role: .assistant, content: completion.text))
+                var resultLines: [String] = []
+                for (index, call) in calls.enumerated() {
+                    let result = await executeToolCall(call, session: session, onOutput: onOutput)
+                    resultLines.append("[\(index + 1)] \(call.name): \(result.forModel)")
+                }
+                conversation.append(AgentMessage(
+                    role: .user,
+                    content: "Workspace tool results:\n\n\(resultLines.joined(separator: "\n\n"))\n\nContinue. When you are finished, return the final answer with the required ===FILE blocks and no <tool_call> blocks."
+                ))
+            } else {
+                conversation.append(AgentMessage(role: .assistant, content: completion.text, toolCalls: calls))
+                for call in calls {
+                    let result = await executeToolCall(call, session: session, onOutput: onOutput)
+                    conversation.append(AgentMessage(role: .tool, content: result.forModel, toolCallID: call.id, toolName: call.name))
+                }
+            }
+        }
+        throw AgentError.invalidResponse("The agent used too many workspace tool rounds (\(maxRounds)) without finishing. Stop and try a smaller request.")
+    }
+
+    private static func executeToolCall(
+        _ call: AgentToolCall,
+        session: AgentWorkspaceSession,
+        onOutput: (@MainActor (String) -> Void)?
+    ) async -> AgentWorkspaceToolResult {
+        try? Task.checkCancellation()
+        let started = Date()
+        let result = await session.execute(call)
+        let elapsed = Date().timeIntervalSince(started)
+        let status = result.isError ? "failed" : "ok"
+        await onOutput?(String(format: "Workspace tool %@%@ — %@ in %.2fs", call.name, summarizeToolArguments(call.arguments), status, elapsed))
+        let flattened = result.text.replacingOccurrences(of: "\n", with: " ")
+        let preview = String(flattened.prefix(240))
+        await onOutput?("  → \(preview)\(flattened.count > 240 ? "…" : "")")
+        return result
+    }
+
+    private static func summarizeToolArguments(_ raw: String) -> String {
+        guard let data = raw.data(using: .utf8),
+              let args = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else {
+            return raw.isEmpty ? "" : "(…)"
+        }
+        var parts: [String] = []
+        if let path = args["path"] as? String { parts.append(path) }
+        if let destination = args["destination"] as? String { parts.append("→ \(destination)") }
+        if let query = args["query"] as? String { parts.append("query: \(query.prefix(60))") }
+        if let content = args["content"] as? String { parts.append("\(content.utf8.count) bytes") }
+        if let offset = args["offset"] as? Int { parts.append("offset \(offset)") }
+        if let limit = args["limit"] as? Int { parts.append("limit \(limit)") }
+        return parts.isEmpty ? "" : "(" + parts.joined(separator: ", ") + ")"
+    }
+
+    private static func isToolsUnsupported(_ error: Error) -> Bool {
+        guard let failure = (error as? AgentError)?.providerHTTPFailure else { return false }
+        guard [400, 404, 422, 500, 501].contains(failure.status) else { return false }
+        let text = (failure.message + " " + failure.bodyText).lowercased()
+        return text.contains("tool") || text.contains("function call") || text.contains("function_call")
+    }
+
+    private static func textToolMessages(_ messages: [AgentMessage], tools: [AgentToolSpec]) -> [AgentMessage] {
+        let protocolSection = """
+
+        === WORKSPACE TOOL TEXT PROTOCOL ===
+        Native tool calling is unavailable for this provider/model. To use a workspace tool, emit one or more blocks in this exact form and nothing else for this turn:
+        <tool_call>{"name":"TOOL_NAME","arguments":{...}}</tool_call>
+        Available tools and JSON arguments:
+        \(tools.map { "- \($0.name): \($0.description)" }.joined(separator: "\n"))
+        Use only relative paths inside the workspace. Wait for the tool results message before continuing. When done, return the required final answer with ===FILE blocks and no <tool_call> blocks.
+        """
+        var result = messages
+        if let index = result.firstIndex(where: { $0.role == .system }) {
+            let existing = result[index]
+            result[index] = AgentMessage(role: .system, content: existing.content + protocolSection)
+        }
+        return result
+    }
+
+    private static func parseTextToolCalls(_ raw: String) -> [AgentToolCall] {
+        let pattern = "(?s)<tool_call>\\s*(\\{.*?\\})\\s*</tool_call>"
+        guard let regex = try? NSRegularExpression(pattern: pattern) else { return [] }
+        let ns = raw as NSString
+        let matches = regex.matches(in: raw, range: NSRange(location: 0, length: ns.length))
+        var calls: [AgentToolCall] = []
+        for (index, match) in matches.enumerated() where match.numberOfRanges >= 2 {
+            let body = ns.substring(with: match.range(at: 1))
+            guard let data = body.data(using: .utf8),
+                  let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+                  let name = object["name"] as? String, !name.isEmpty else { continue }
+            let arguments: String
+            if let rawArguments = object["arguments"] as? String {
+                arguments = rawArguments.isEmpty ? "{}" : rawArguments
+            } else if let argObject = object["arguments"] as? [String: Any],
+                      let encoded = try? JSONSerialization.data(withJSONObject: argObject),
+                      let string = String(data: encoded, encoding: .utf8) {
+                arguments = string
+            } else {
+                arguments = "{}"
+            }
+            calls.append(AgentToolCall(id: "text_\(index)_\(UUID().uuidString.prefix(8))", name: name, arguments: arguments))
+        }
+        return calls
     }
 
     static func generate(
@@ -165,6 +344,8 @@ enum CodingAgent {
         developerIdentityHasLogo: Bool = false,
         referenceImage: ReferenceImageAttachment? = nil,
         externalAgent: ExternalAgent? = nil,
+        workspaceRoot: URL? = nil,
+        toolApproval: (@MainActor (AgentToolApprovalRequest) async -> AgentToolApprovalDecision)? = nil,
         onOutput: (@MainActor (String) -> Void)? = nil
     ) async throws -> AgentGenerationResult {
         ScreenAwake.begin(reason: "iOS Build Assistant is creating or editing an iOS app")
@@ -334,6 +515,20 @@ enum CodingAgent {
             }
         }
 
+        var workspaceSession: AgentWorkspaceSession?
+        let workspaceEligible = externalAgent == nil && settings.provider != .codex
+        if let root = workspaceRoot {
+            if workspaceEligible, AgentWorkspaceSession.isValidWorkspace(root) {
+                let session = AgentWorkspaceSession(rootURL: root, approval: toolApproval, onOutput: onOutput)
+                workspaceSession = session
+                systemMessage = AgentMessage(role: .system, content: systemMessage.content + AgentWorkspaceSession.promptSection(rootURL: session.rootURL))
+                await onOutput?("Workspace tools enabled for \(session.rootURL.path) — list/read/search files and create/write/move/delete with approval; changes are backed up.")
+            } else if workspaceEligible {
+                await onOutput?("Workspace tools skipped: the workspace folder does not exist (\(root.path)).")
+            } else {
+                await onOutput?("Workspace tools skipped: external agents and Codex CLI use their own tools.")
+            }
+        }
         var messages = [systemMessage, userMessage]
         var lastFailure = ""
         var activeSettings = settings
@@ -378,6 +573,60 @@ enum CodingAgent {
                                     guard let onOutput else { return }
                                     Task { @MainActor in onOutput("codex: \(line)") }
                                 }
+                            )
+                        }
+                    } else if let workspaceSession {
+                        if slowEligible {
+                            let delay = TierSwitchPolicy.slowFreeTierDelay
+                            let startedRequest = await startWorkspaceRequest(
+                                client: client,
+                                messages: messages,
+                                settings: activeSettings,
+                                token: activeToken,
+                                session: workspaceSession,
+                                timeout: delay,
+                                onOutput: onOutput
+                            )
+                            if startedRequest.timedOut {
+                                slowFreeTierPrompted = true
+                                let delayLabel = TierSwitchPolicy.slowFreeTierDelayLabel(delay)
+                                let paidOptions = TierSwitchPolicy.paidSwitchOptions(current: activeSettings, attempted: attemptedTiers)
+                                if let tierSwitchPrompt, !paidOptions.isEmpty {
+                                    await onOutput?("Free tier \(activeBefore.displayName) is still working after \(delayLabel) — asking whether to switch to a paid tier to go faster…")
+                                    let prompt = TierSwitchPrompt(
+                                        failedLabel: activeBefore.displayName,
+                                        reason: "The free-tier request has been running for \(delayLabel) without finishing. A paid tier is usually much faster.",
+                                        options: paidOptions,
+                                        kind: .slowFreeTier
+                                    )
+                                    if let chosen = await tierSwitchPrompt(prompt) {
+                                        startedRequest.task.cancel()
+                                        attemptedTiers.insert(activeBefore.key)
+                                        activeSettings = chosen.settings
+                                        activeToken = chosen.token
+                                        attemptedTiers.insert(chosen.key)
+                                        await onOutput?("Switching from \(activeBefore.displayName) to \(TierSwitchPolicy.tierLabel(for: chosen)) to go faster…")
+                                        continue
+                                    } else {
+                                        await onOutput?("Keeping the free-tier request running — continuing to wait.")
+                                    }
+                                } else if paidOptions.isEmpty {
+                                    await onOutput?("Free tier \(activeBefore.displayName) has been running for \(delayLabel), but no valid paid tier with a saved API token is set up to switch to.")
+                                }
+                            }
+                            if Task.isCancelled {
+                                startedRequest.task.cancel()
+                                throw CancellationError()
+                            }
+                            rawResult = try await awaitRequest(startedRequest.task)
+                        } else {
+                            rawResult = try await runWorkspaceToolLoop(
+                                client: client,
+                                messages: messages,
+                                settings: activeSettings,
+                                token: activeToken,
+                                session: workspaceSession,
+                                onOutput: onOutput
                             )
                         }
                     } else if slowEligible {
@@ -549,6 +798,8 @@ enum CodingAgent {
         projectMemory: [AgentMemoryEntry] = [],
         tierSwitchPrompt: (@MainActor (TierSwitchPrompt) async -> AIProfile?)? = nil,
         externalAgent: ExternalAgent? = nil,
+        workspaceRoot: URL? = nil,
+        toolApproval: (@MainActor (AgentToolApprovalRequest) async -> AgentToolApprovalDecision)? = nil,
         onOutput: (@MainActor (String) -> Void)? = nil
     ) async throws -> [AgentFile] {
         let excerpt = buildFailureExcerpt.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -592,6 +843,8 @@ enum CodingAgent {
             repairContext: repair,
             tierSwitchPrompt: tierSwitchPrompt,
             externalAgent: externalAgent,
+            workspaceRoot: workspaceRoot,
+            toolApproval: toolApproval,
             onOutput: onOutput
         )
         return result.files

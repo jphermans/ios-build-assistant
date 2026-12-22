@@ -68,6 +68,10 @@ final class OutputLog: @unchecked Sendable {
     var lines: [String] = []
 }
 
+final class ToolMockRequestCapture: @unchecked Sendable {
+    var requests: [[String: Any]] = []
+}
+
 final class MCPMockCapture: @unchecked Sendable {
     var requests = 0
     var authorizations: [String?] = []
@@ -2373,6 +2377,210 @@ func runTests() async {
         try? withTests.write(to: testsRoot.appendingPathComponent("project.yml"), atomically: true, encoding: .utf8)
         check(UnitTestSupport.hasTestTarget(in: testsRoot), "test target detection finds the bundle.unit-test target / Swift test files")
         try? fm.removeItem(at: testsRoot)
+    }
+
+    // MARK: Phase 1 workspace tools (safe file/folder access with approval + backups)
+    do {
+        let ws = fm.temporaryDirectory.appendingPathComponent("iosba-workspace-tools-\(UUID().uuidString)", isDirectory: true)
+        try fm.createDirectory(at: ws.appendingPathComponent("Docs"), withIntermediateDirectories: true)
+        defer { try? fm.removeItem(at: ws) }
+        try "hello world\nsecond line\n".write(to: ws.appendingPathComponent("Docs/notes.txt"), atomically: true, encoding: .utf8)
+        try "delete me\n".write(to: ws.appendingPathComponent("Docs/delete-me.txt"), atomically: true, encoding: .utf8)
+        try "move me\n".write(to: ws.appendingPathComponent("Docs/move-me.txt"), atomically: true, encoding: .utf8)
+
+        let readSession = AgentWorkspaceSession(rootURL: ws)
+        let listed = await readSession.execute(AgentToolCall(id: "1", name: "list_directory", arguments: "{\"path\":\".\"}"))
+        check(!listed.isError && listed.text.contains("Docs/"), "workspace list_directory lists folders inside the workspace root")
+        let readResult = await readSession.execute(AgentToolCall(id: "2", name: "read_file", arguments: "{\"path\":\"Docs/notes.txt\"}"))
+        check(!readResult.isError && readResult.text.contains("hello world") && readResult.text.contains("1|hello world"), "workspace read_file returns line-numbered UTF-8 content")
+        let searchResult = await readSession.execute(AgentToolCall(id: "3", name: "search_files", arguments: "{\"query\":\"second line\"}"))
+        check(!searchResult.isError && searchResult.text.contains("Docs/notes.txt:2:"), "workspace search_files finds text with relative path and line number")
+
+        let traversal = await readSession.execute(AgentToolCall(id: "4", name: "read_file", arguments: "{\"path\":\"../outside.txt\"}"))
+        check(traversal.isError, "workspace tools reject ../ path traversal")
+        let outsideDir = fm.temporaryDirectory.appendingPathComponent("iosba-outside-\(UUID().uuidString)", isDirectory: true)
+        try fm.createDirectory(at: outsideDir, withIntermediateDirectories: true)
+        defer { try? fm.removeItem(at: outsideDir) }
+        try "outside secret".write(to: outsideDir.appendingPathComponent("secret.txt"), atomically: true, encoding: .utf8)
+        let absoluteOutside = await readSession.execute(AgentToolCall(id: "5", name: "read_file", arguments: "{\"path\":\"\(outsideDir.path)/secret.txt\"}"))
+        check(absoluteOutside.isError, "workspace tools reject absolute paths outside the workspace")
+        let link = ws.appendingPathComponent("escape")
+        try? fm.createSymbolicLink(at: link, withDestinationURL: outsideDir)
+        let symlinkEscape = await readSession.execute(AgentToolCall(id: "6", name: "read_file", arguments: "{\"path\":\"escape/secret.txt\"}"))
+        check(symlinkEscape.isError, "workspace tools reject symlink escapes outside the workspace")
+        let protectedRead = await readSession.execute(AgentToolCall(id: "7", name: "read_file", arguments: "{\"path\":\"settings.sqlite3\"}"))
+        check(protectedRead.isError && protectedRead.text.lowercased().contains("blocked"), "workspace tools block settings.sqlite3 credential storage")
+
+        let deniedWrite = await readSession.execute(AgentToolCall(id: "8", name: "write_file", arguments: "{\"path\":\"AgentDocs/new.txt\",\"content\":\"new\"}"))
+        check(deniedWrite.isError && !fm.fileExists(atPath: ws.appendingPathComponent("AgentDocs/new.txt").path), "workspace write_file is denied when no approval is provided")
+        let createdFolder = await readSession.execute(AgentToolCall(id: "9", name: "create_folder", arguments: "{\"path\":\"AgentDocs\"}"))
+        check(createdFolder.isError && !fm.fileExists(atPath: ws.appendingPathComponent("AgentDocs").path), "workspace create_folder requires approval")
+
+        let allowSession = AgentWorkspaceSession(rootURL: ws, approval: { _ in .allowOnce })
+        let folderCreated = await allowSession.execute(AgentToolCall(id: "10", name: "create_folder", arguments: "{\"path\":\"AgentDocs\"}"))
+        check(!folderCreated.isError && fm.fileExists(atPath: ws.appendingPathComponent("AgentDocs").path), "workspace create_folder creates an approved folder")
+        let createdFile = await allowSession.execute(AgentToolCall(id: "11", name: "write_file", arguments: "{\"path\":\"AgentDocs/new.txt\",\"content\":\"new file\\n\"}"))
+        check(!createdFile.isError && (try? String(contentsOf: ws.appendingPathComponent("AgentDocs/new.txt"), encoding: .utf8)) == "new file\n", "workspace write_file creates an approved file")
+        try? await Task.sleep(nanoseconds: 20_000_000)
+        let overwriteSession = AgentWorkspaceSession(rootURL: ws, approval: { _ in .allowOnce })
+        let overwritten = await overwriteSession.execute(AgentToolCall(id: "12", name: "write_file", arguments: "{\"path\":\"Docs/notes.txt\",\"content\":\"changed\\n\"}"))
+        check(!overwritten.isError && (try? String(contentsOf: ws.appendingPathComponent("Docs/notes.txt"), encoding: .utf8)) == "changed\n", "workspace write_file overwrites an existing approved file")
+        if let backup = ProjectBackupStore.latestBackup(forProjectFolder: overwriteSession.rootURL) {
+            check(backup.manifest.overwrittenFiles.contains("Docs/notes.txt") && backup.manifest.summary == "AI workspace tools", "workspace tool changes create a ProjectBackupStore snapshot with manifest")
+            let reverted = try ProjectBackupStore.revertLatest(projectFolder: overwriteSession.rootURL)
+            check(reverted.restoredFiles.contains("Docs/notes.txt") && (try? String(contentsOf: ws.appendingPathComponent("Docs/notes.txt"), encoding: .utf8)) == "hello world\nsecond line\n", "revert restores a file overwritten by workspace tools")
+        } else {
+            check(false, "workspace overwrite should create a backup manifest")
+        }
+        try? await Task.sleep(nanoseconds: 20_000_000)
+        let createRevertSession = AgentWorkspaceSession(rootURL: ws, approval: { _ in .allowOnce })
+        let newCreated = await createRevertSession.execute(AgentToolCall(id: "13", name: "write_file", arguments: "{\"path\":\"AgentDocs/revert-me.txt\",\"content\":\"temporary\\n\"}"))
+        check(!newCreated.isError && fm.fileExists(atPath: ws.appendingPathComponent("AgentDocs/revert-me.txt").path), "workspace write_file creates new files")
+        if let _ = ProjectBackupStore.latestBackup(forProjectFolder: createRevertSession.rootURL) {
+            _ = try ProjectBackupStore.revertLatest(projectFolder: createRevertSession.rootURL)
+            check(!fm.fileExists(atPath: ws.appendingPathComponent("AgentDocs/revert-me.txt").path), "revert removes files created by workspace tools")
+        } else {
+            check(false, "workspace new file should create a backup manifest")
+        }
+        try? await Task.sleep(nanoseconds: 20_000_000)
+        let deleteSession = AgentWorkspaceSession(rootURL: ws, approval: { _ in .allowOnce })
+        let deleted = await deleteSession.execute(AgentToolCall(id: "14", name: "delete_path", arguments: "{\"path\":\"Docs/delete-me.txt\"}"))
+        check(!deleted.isError && !fm.fileExists(atPath: ws.appendingPathComponent("Docs/delete-me.txt").path), "workspace delete_path deletes an approved file")
+        if ProjectBackupStore.latestBackup(forProjectFolder: deleteSession.rootURL) != nil {
+            _ = try ProjectBackupStore.revertLatest(projectFolder: deleteSession.rootURL)
+            check((try? String(contentsOf: ws.appendingPathComponent("Docs/delete-me.txt"), encoding: .utf8)) == "delete me\n", "revert restores a file deleted by workspace tools")
+        } else {
+            check(false, "workspace delete should create a backup manifest")
+        }
+        try? await Task.sleep(nanoseconds: 20_000_000)
+        let moveSession = AgentWorkspaceSession(rootURL: ws, approval: { _ in .allowOnce })
+        let moved = await moveSession.execute(AgentToolCall(id: "15", name: "move_path", arguments: "{\"path\":\"Docs/move-me.txt\",\"destination\":\"Docs/moved.txt\"}"))
+        check(!moved.isError && !fm.fileExists(atPath: ws.appendingPathComponent("Docs/move-me.txt").path) && fm.fileExists(atPath: ws.appendingPathComponent("Docs/moved.txt").path), "workspace move_path moves an approved file")
+        if ProjectBackupStore.latestBackup(forProjectFolder: moveSession.rootURL) != nil {
+            _ = try ProjectBackupStore.revertLatest(projectFolder: moveSession.rootURL)
+            check(fm.fileExists(atPath: ws.appendingPathComponent("Docs/move-me.txt").path) && !fm.fileExists(atPath: ws.appendingPathComponent("Docs/moved.txt").path), "revert restores a moved file and removes its destination")
+        } else {
+            check(false, "workspace move should create a backup manifest")
+        }
+        let alwaysWS = fm.temporaryDirectory.appendingPathComponent("iosba-workspace-always-\(UUID().uuidString)", isDirectory: true)
+        try fm.createDirectory(at: alwaysWS, withIntermediateDirectories: true)
+        defer { try? fm.removeItem(at: alwaysWS) }
+        let alwaysSession = AgentWorkspaceSession(rootURL: alwaysWS, approval: { _ in .allowAlwaysInProject })
+        let firstAlways = await alwaysSession.execute(AgentToolCall(id: "16", name: "write_file", arguments: "{\"path\":\"a.txt\",\"content\":\"a\"}"))
+        check(!firstAlways.isError && fm.fileExists(atPath: alwaysWS.appendingPathComponent("a.txt").path), "allowAlwaysInProject allows the first write")
+        let secondAlwaysResult = await AgentWorkspaceSession(rootURL: alwaysWS).execute(AgentToolCall(id: "17", name: "write_file", arguments: "{\"path\":\"b.txt\",\"content\":\"b\"}"))
+        check(!secondAlwaysResult.isError && fm.fileExists(atPath: alwaysWS.appendingPathComponent("b.txt").path), "always-allow persists per workspace in the settings database")
+    } catch {
+        check(false, "workspace tools test fixture error: \(error)")
+    }
+
+    // MARK: Provider tool-calling adapters
+    do {
+        let ws = fm.temporaryDirectory.appendingPathComponent("iosba-tools-adapters-\(UUID().uuidString)", isDirectory: true)
+        try fm.createDirectory(at: ws, withIntermediateDirectories: true)
+        defer { try? fm.removeItem(at: ws) }
+        try "hello\n".write(to: ws.appendingPathComponent("notes.txt"), atomically: true, encoding: .utf8)
+        let specs = AgentWorkspaceSession(rootURL: ws).toolSpecs()
+        check(specs.map(\.name).contains("read_file") && specs.map(\.name).contains("write_file") && specs.map(\.name).contains("search_files"), "workspace session exposes Phase 1 file/folder tool specs")
+
+        let openAICapture = ToolMockRequestCapture()
+        MockURLProtocol.handler = { request in
+            let body = (try? JSONSerialization.jsonObject(with: mockRequestBody(request))) as? [String: Any] ?? [:]
+            openAICapture.requests.append(body)
+            let json: [String: Any] = [
+                "choices": [[
+                    "message": [
+                        "role": "assistant",
+                        "content": NSNull(),
+                        "tool_calls": [[
+                            "id": "call_1",
+                            "type": "function",
+                            "function": ["name": "read_file", "arguments": "{\"path\":\"notes.txt\"}"],
+                        ]],
+                    ],
+                ]],
+            ]
+            let data = try! JSONSerialization.data(withJSONObject: json)
+            return (HTTPURLResponse(url: request.url!, statusCode: 200, httpVersion: nil, headerFields: ["Content-Type": "application/json"])!, data)
+        }
+        do {
+            let result = try await AgentClient(session: mockSession()).completeWithTools(
+                messages: [AgentMessage(role: .system, content: "system"), AgentMessage(role: .user, content: "read notes")],
+                settings: AISettings(provider: .openAI, baseURL: AIProviderKind.openAI.defaultBaseURL, model: "gpt-4o-mini"),
+                token: "synthetic-openai-key",
+                tools: specs
+            )
+            check(result.toolCalls.count == 1 && result.toolCalls.first?.id == "call_1" && result.toolCalls.first?.name == "read_file" && result.toolCalls.first?.arguments.contains("notes.txt") == true, "OpenAI-compatible completeWithTools parses tool_calls")
+            let requestBody = openAICapture.requests.last ?? [:]
+            check((requestBody["tools"] as? [[String: Any]])?.isEmpty == false && requestBody["tool_choice"] as? String == "auto", "OpenAI-compatible tool request includes tools schema and tool_choice auto")
+        } catch {
+            check(false, "OpenAI tool adapter mock failed: \(error.localizedDescription)")
+        }
+        MockURLProtocol.handler = nil
+
+        MockURLProtocol.handler = { request in
+            let json: [String: Any] = [
+                "content": [
+                    ["type": "text", "text": "Checking files."],
+                    ["type": "tool_use", "id": "toolu_1", "name": "list_directory", "input": ["path": "."]],
+                ],
+            ]
+            let data = try! JSONSerialization.data(withJSONObject: json)
+            return (HTTPURLResponse(url: request.url!, statusCode: 200, httpVersion: nil, headerFields: ["Content-Type": "application/json"])!, data)
+        }
+        do {
+            let result = try await AgentClient(session: mockSession()).completeWithTools(
+                messages: [AgentMessage(role: .system, content: "system"), AgentMessage(role: .user, content: "list")],
+                settings: AISettings(provider: .anthropic, baseURL: AIProviderKind.anthropic.defaultBaseURL, model: "claude-sonnet-4-20250514"),
+                token: "synthetic-anthropic-key",
+                tools: specs
+            )
+            check(result.text == "Checking files." && result.toolCalls.count == 1 && result.toolCalls.first?.name == "list_directory" && result.toolCalls.first?.arguments.contains("\".\"") == true, "Anthropic completeWithTools parses tool_use blocks")
+        } catch {
+            check(false, "Anthropic tool adapter mock failed: \(error.localizedDescription)")
+        }
+        MockURLProtocol.handler = nil
+
+        let googleCapture = ToolMockRequestCapture()
+        MockURLProtocol.handler = { request in
+            let body = (try? JSONSerialization.jsonObject(with: mockRequestBody(request))) as? [String: Any] ?? [:]
+            googleCapture.requests.append(body)
+            let json: [String: Any] = [
+                "candidates": [[
+                    "content": [
+                        "parts": [
+                            ["text": "Searching."],
+                            ["functionCall": ["name": "search_files", "args": ["query": "hello"]]],
+                        ],
+                    ],
+                ]],
+            ]
+            let data = try! JSONSerialization.data(withJSONObject: json)
+            return (HTTPURLResponse(url: request.url!, statusCode: 200, httpVersion: nil, headerFields: ["Content-Type": "application/json"])!, data)
+        }
+        do {
+            let result = try await AgentClient(session: mockSession()).completeWithTools(
+                messages: [AgentMessage(role: .system, content: "system"), AgentMessage(role: .user, content: "search")],
+                settings: AISettings(provider: .google, baseURL: AIProviderKind.google.defaultBaseURL, model: "gemini-2.0-flash"),
+                token: "synthetic-google-key",
+                tools: specs
+            )
+            check(result.text == "Searching." && result.toolCalls.count == 1 && result.toolCalls.first?.name == "search_files" && result.toolCalls.first?.arguments.contains("hello") == true, "Google completeWithTools parses functionCall parts")
+            let raw = try? JSONSerialization.data(withJSONObject: googleCapture.requests.last ?? [:])
+            let text = raw.flatMap { String(data: $0, encoding: .utf8) } ?? ""
+            check(text.contains("functionDeclarations") && !text.contains("additionalProperties"), "Google tool declarations are present and strip unsupported additionalProperties")
+        } catch {
+            check(false, "Google tool adapter mock failed: \(error.localizedDescription)")
+        }
+        MockURLProtocol.handler = nil
+
+        let serialized = AgentClient.openAIMessages([
+            AgentMessage(role: .assistant, content: "", toolCalls: [AgentToolCall(id: "call_1", name: "read_file", arguments: "{\"path\":\"notes.txt\"}")]),
+            AgentMessage(role: .tool, content: "tool result", toolCallID: "call_1", toolName: "read_file"),
+        ])
+        check(serialized.count == 2 && serialized[0]["role"] as? String == "assistant" && (serialized[0]["tool_calls"] as? [[String: Any]])?.isEmpty == false && serialized[1]["role"] as? String == "tool" && serialized[1]["tool_call_id"] as? String == "call_1", "OpenAI message serialization supports assistant tool_calls and role tool results")
+    } catch {
+        check(false, "tool adapter fixture error: \(error)")
     }
 
     // MARK: cleanup

@@ -622,6 +622,36 @@ enum AgentRole: String {
     case system
     case user
     case assistant
+    case tool
+}
+
+/// Provider-neutral tool-calling types used by the Phase 1 workspace tools.
+struct AgentToolCall: Codable, Equatable {
+    let id: String
+    let name: String
+    let arguments: String
+}
+
+struct AgentToolSpec {
+    let name: String
+    let description: String
+    let parameters: [String: Any]
+
+    var openAISchema: [String: Any] {
+        [
+            "type": "function",
+            "function": [
+                "name": name,
+                "description": description,
+                "parameters": parameters,
+            ],
+        ]
+    }
+}
+
+struct AgentToolCompletion {
+    let text: String
+    let toolCalls: [AgentToolCall]
 }
 
 struct AgentImage: Equatable {
@@ -642,11 +672,24 @@ struct AgentMessage {
     let role: AgentRole
     let content: String
     let images: [AgentImage]
+    let toolCalls: [AgentToolCall]
+    let toolCallID: String?
+    let toolName: String?
 
-    init(role: AgentRole, content: String, images: [AgentImage] = []) {
+    init(
+        role: AgentRole,
+        content: String,
+        images: [AgentImage] = [],
+        toolCalls: [AgentToolCall] = [],
+        toolCallID: String? = nil,
+        toolName: String? = nil
+    ) {
         self.role = role
         self.content = content
         self.images = images
+        self.toolCalls = toolCalls
+        self.toolCallID = toolCallID
+        self.toolName = toolName
     }
 }
 
@@ -739,6 +782,193 @@ struct AgentClient {
         case .google:
             return try await completeGoogle(messages: messages, settings: settings, base: base, key: key, maxOutputTokens: maxOutputTokens)
         }
+    }
+
+    /// Tool-calling completion used by the workspace tools loop. Returns either
+    /// assistant text or one or more tool calls. Providers that reject tool
+    /// schemas surface an error the caller can turn into a text-tool fallback.
+    func completeWithTools(messages: [AgentMessage], settings: AISettings, token: String, tools: [AgentToolSpec], maxOutputTokens: Int? = nil) async throws -> AgentToolCompletion {
+        try Task.checkCancellation()
+        let key = token.trimmingCharacters(in: .whitespacesAndNewlines)
+        if let issue = settings.validationError(token: key) {
+            throw AgentError.configuration(issue)
+        }
+        guard !tools.isEmpty else {
+            return AgentToolCompletion(text: try await complete(messages: messages, settings: settings, token: token, maxOutputTokens: maxOutputTokens), toolCalls: [])
+        }
+        let base = settings.trimmedBaseURL
+        switch settings.provider.apiFormat {
+        case .openAI:
+            return try await completeOpenAIWithTools(messages: messages, settings: settings, base: base, key: key, tools: tools, maxOutputTokens: maxOutputTokens)
+        case .anthropic:
+            return try await completeAnthropicWithTools(messages: messages, settings: settings, base: base, key: key, tools: tools, maxOutputTokens: maxOutputTokens)
+        case .google:
+            return try await completeGoogleWithTools(messages: messages, settings: settings, base: base, key: key, tools: tools, maxOutputTokens: maxOutputTokens)
+        }
+    }
+
+    private func completeOpenAIWithTools(messages: [AgentMessage], settings: AISettings, base: String, key: String, tools: [AgentToolSpec], maxOutputTokens: Int?) async throws -> AgentToolCompletion {
+        let url = try endpoint(base, "chat/completions")
+        var headers: [String: String] = [:]
+        let requestKey = key.isEmpty ? (settings.provider.anonymousToken ?? "") : key
+        if !requestKey.isEmpty { headers["Authorization"] = "Bearer \(requestKey)" }
+        for (name, value) in settings.provider.extraRequestHeaders { headers[name] = value }
+        if settings.provider == .openRouter {
+            headers["HTTP-Referer"] = "https://github.com/jphermans/ios-build-assistant"
+            headers["X-Title"] = "iOS Build Assistant"
+        }
+        var payload: [String: Any] = [
+            "model": settings.trimmedModel,
+            "messages": Self.openAIMessages(messages),
+            "tools": tools.map(\.openAISchema),
+            "tool_choice": "auto",
+        ]
+        if let maxOutputTokens { payload["max_tokens"] = maxOutputTokens }
+        let data = try await send(try makeRequest(url: url, headers: headers, body: payload), settings: settings)
+        guard let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+              let choices = json["choices"] as? [[String: Any]],
+              let message = choices.first?["message"] as? [String: Any] else {
+            throw AgentError.invalidResponse("The provider returned an unexpected tool response.")
+        }
+        var text = ""
+        if let rawText = message["content"] as? String {
+            text = rawText
+        } else if let parts = message["content"] as? [[String: Any]] {
+            text = parts.compactMap { $0["text"] as? String }.joined()
+        }
+        var calls: [AgentToolCall] = []
+        if let rawCalls = message["tool_calls"] as? [[String: Any]] {
+            for (index, raw) in rawCalls.enumerated() {
+                let function = raw["function"] as? [String: Any] ?? [:]
+                guard let name = function["name"] as? String, !name.isEmpty else { continue }
+                let arguments: String
+                if let rawArguments = function["arguments"] as? String {
+                    arguments = rawArguments.isEmpty ? "{}" : rawArguments
+                } else if let object = function["arguments"] as? [String: Any],
+                          let encoded = try? JSONSerialization.data(withJSONObject: object),
+                          let string = String(data: encoded, encoding: .utf8) {
+                    arguments = string
+                } else {
+                    arguments = "{}"
+                }
+                let id = raw["id"] as? String ?? "call_\(index)_\(UUID().uuidString.prefix(8))"
+                calls.append(AgentToolCall(id: id, name: name, arguments: arguments))
+            }
+        }
+        if text.isEmpty && calls.isEmpty {
+            throw AgentError.invalidResponse("The provider returned an empty tool response.")
+        }
+        return AgentToolCompletion(text: text, toolCalls: calls)
+    }
+
+    private func completeAnthropicWithTools(messages: [AgentMessage], settings: AISettings, base: String, key: String, tools: [AgentToolSpec], maxOutputTokens: Int?) async throws -> AgentToolCompletion {
+        let url = try endpoint(base, "messages")
+        let system = messages.filter { $0.role == .system }.map(\.content).joined(separator: "\n\n")
+        let turns = Self.anthropicTurns(messages)
+        var payload: [String: Any] = [
+            "model": settings.trimmedModel,
+            "max_tokens": maxOutputTokens ?? 8192,
+            "messages": turns,
+            "tools": tools.map { tool in
+                [
+                    "name": tool.name,
+                    "description": tool.description,
+                    "input_schema": tool.parameters,
+                ] as [String: Any]
+            },
+        ]
+        if !system.isEmpty { payload["system"] = system }
+        let headers = ["x-api-key": key, "anthropic-version": "2023-06-01"]
+        let data = try await send(try makeRequest(url: url, headers: headers, body: payload), settings: settings)
+        guard let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+              let blocks = json["content"] as? [[String: Any]] else {
+            throw AgentError.invalidResponse("The provider returned an unexpected tool response.")
+        }
+        var text = ""
+        var calls: [AgentToolCall] = []
+        for block in blocks {
+            switch block["type"] as? String {
+            case "text":
+                if let value = block["text"] as? String { text += value }
+            case "tool_use":
+                guard let name = block["name"] as? String, !name.isEmpty else { continue }
+                let id = block["id"] as? String ?? "call_\(calls.count)_\(UUID().uuidString.prefix(8))"
+                let input = block["input"] as? [String: Any] ?? [:]
+                let arguments = (try? JSONSerialization.data(withJSONObject: input)).flatMap { String(data: $0, encoding: .utf8) } ?? "{}"
+                calls.append(AgentToolCall(id: id, name: name, arguments: arguments))
+            default:
+                continue
+            }
+        }
+        if text.isEmpty && calls.isEmpty {
+            throw AgentError.invalidResponse("The provider returned an empty tool response.")
+        }
+        return AgentToolCompletion(text: text, toolCalls: calls)
+    }
+
+    private func completeGoogleWithTools(messages: [AgentMessage], settings: AISettings, base: String, key: String, tools: [AgentToolSpec], maxOutputTokens: Int?) async throws -> AgentToolCompletion {
+        let rawModel = settings.trimmedModel.hasPrefix("models/") ? String(settings.trimmedModel.dropFirst("models/".count)) : settings.trimmedModel
+        let encodedModel = rawModel.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? rawModel
+        let url = try endpoint(base, "models/\(encodedModel):generateContent")
+        let system = messages.filter { $0.role == .system }.map(\.content).joined(separator: "\n\n")
+        let turns = Self.googleContents(messages)
+        let declarations = tools.map { tool -> [String: Any] in
+            [
+                "name": tool.name,
+                "description": tool.description,
+                "parameters": Self.googleCompatibleSchema(tool.parameters),
+            ]
+        }
+        var payload: [String: Any] = [
+            "contents": turns,
+            "tools": [["functionDeclarations": declarations]],
+        ]
+        if !system.isEmpty { payload["systemInstruction"] = ["parts": [["text": system]]] }
+        if let maxOutputTokens { payload["generationConfig"] = ["maxOutputTokens": maxOutputTokens] }
+        let headers = ["x-goog-api-key": key]
+        let data = try await send(try makeRequest(url: url, headers: headers, body: payload), settings: settings)
+        guard let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else {
+            throw AgentError.invalidResponse("The provider returned an unexpected tool response.")
+        }
+        var text = ""
+        var calls: [AgentToolCall] = []
+        if let candidates = json["candidates"] as? [[String: Any]],
+           let content = candidates.first?["content"] as? [String: Any],
+           let parts = content["parts"] as? [[String: Any]] {
+            for part in parts {
+                if let value = part["text"] as? String { text += value }
+                if let call = part["functionCall"] as? [String: Any],
+                   let name = call["name"] as? String, !name.isEmpty {
+                    let args = call["args"] as? [String: Any] ?? [:]
+                    let arguments = (try? JSONSerialization.data(withJSONObject: args)).flatMap { String(data: $0, encoding: .utf8) } ?? "{}"
+                    calls.append(AgentToolCall(id: "call_\(calls.count)_\(UUID().uuidString.prefix(8))", name: name, arguments: arguments))
+                }
+            }
+        }
+        if let feedback = json["promptFeedback"] as? [String: Any], let reason = feedback["blockReason"] as? String {
+            throw AgentError.invalidResponse("The provider blocked the prompt: \(reason).")
+        }
+        if text.isEmpty && calls.isEmpty {
+            throw AgentError.invalidResponse("The provider returned an empty tool response.")
+        }
+        return AgentToolCompletion(text: text, toolCalls: calls)
+    }
+
+    /// Gemini function declarations accept a subset of JSON Schema; strip the
+    /// unsupported `additionalProperties` keyword recursively.
+    private static func googleCompatibleSchema(_ schema: Any) -> Any {
+        if var dict = schema as? [String: Any] {
+            dict.removeValue(forKey: "additionalProperties")
+            for (key, value) in dict {
+                if key == "properties", let properties = value as? [String: Any] {
+                    dict[key] = properties.mapValues { googleCompatibleSchema($0) }
+                } else if key == "items" {
+                    dict[key] = googleCompatibleSchema(value)
+                }
+            }
+            return dict
+        }
+        return schema
     }
 
     private func endpoint(_ base: String, _ path: String) throws -> URL {
@@ -893,6 +1123,13 @@ struct AgentClient {
     /// attached (vision models expect `image_url` data URIs).
     static func openAIMessages(_ messages: [AgentMessage]) -> [[String: Any]] {
         messages.map { message in
+            if message.role == .tool {
+                return [
+                    "role": "tool",
+                    "tool_call_id": message.toolCallID ?? "",
+                    "content": message.content,
+                ]
+            }
             let content: Any
             if message.images.isEmpty {
                 content = message.content
@@ -909,7 +1146,20 @@ struct AgentClient {
                 }
                 content = parts
             }
-            return ["role": message.role.rawValue, "content": content]
+            var object: [String: Any] = ["role": message.role.rawValue, "content": content]
+            if !message.toolCalls.isEmpty {
+                object["tool_calls"] = message.toolCalls.map { call in
+                    [
+                        "id": call.id,
+                        "type": "function",
+                        "function": [
+                            "name": call.name,
+                            "arguments": call.arguments,
+                        ],
+                    ]
+                }
+            }
+            return object
         }
     }
 
@@ -917,9 +1167,31 @@ struct AgentClient {
     /// image turns use `image` content blocks with base64 sources.
     static func anthropicTurns(_ messages: [AgentMessage]) -> [[String: Any]] {
         messages.filter { $0.role != .system }.map { message in
+            if message.role == .tool {
+                let block: [String: Any] = [
+                    "type": "tool_result",
+                    "tool_use_id": message.toolCallID ?? "",
+                    "content": message.content,
+                ]
+                return ["role": "user", "content": [block]]
+            }
             let role = message.role == .assistant ? "assistant" : "user"
             let content: Any
-            if message.images.isEmpty {
+            if !message.toolCalls.isEmpty {
+                var blocks: [[String: Any]] = []
+                if !message.content.isEmpty {
+                    blocks.append(["type": "text", "text": message.content])
+                }
+                for call in message.toolCalls {
+                    blocks.append([
+                        "type": "tool_use",
+                        "id": call.id,
+                        "name": call.name,
+                        "input": toolArgumentsObject(call.arguments),
+                    ])
+                }
+                content = blocks
+            } else if message.images.isEmpty {
                 content = message.content
             } else {
                 var blocks: [[String: Any]] = []
@@ -946,8 +1218,17 @@ struct AgentClient {
     /// parts for attached images.
     static func googleContents(_ messages: [AgentMessage]) -> [[String: Any]] {
         messages.filter { $0.role != .system }.map { message in
+            if message.role == .tool {
+                let parts: [[String: Any]] = [[
+                    "functionResponse": [
+                        "name": message.toolName ?? "tool",
+                        "response": ["result": message.content],
+                    ],
+                ]]
+                return ["role": "user", "parts": parts]
+            }
             var parts: [[String: Any]] = []
-            if !message.content.isEmpty || message.images.isEmpty {
+            if !message.content.isEmpty || (message.images.isEmpty && message.toolCalls.isEmpty) {
                 parts.append(["text": message.content])
             }
             for image in message.images {
@@ -958,11 +1239,27 @@ struct AgentClient {
                     ],
                 ])
             }
+            for call in message.toolCalls {
+                parts.append([
+                    "functionCall": [
+                        "name": call.name,
+                        "args": toolArgumentsObject(call.arguments),
+                    ],
+                ])
+            }
             return [
                 "role": message.role == .assistant ? "model" : "user",
                 "parts": parts,
             ]
         }
+    }
+
+    private static func toolArgumentsObject(_ raw: String) -> [String: Any] {
+        if let data = raw.data(using: .utf8),
+           let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any] {
+            return object
+        }
+        return [:]
     }
 
     private func completeOpenAI(messages: [AgentMessage], settings: AISettings, base: String, key: String, maxOutputTokens: Int?) async throws -> String {

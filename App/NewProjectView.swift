@@ -4816,6 +4816,10 @@ extension Notification.Name {
                     includeTests: includeTests,
                     referenceImage: referenceImage,
                     externalAgent: selectedAgent,
+                    workspaceRoot: adapted.folder,
+                    toolApproval: { request in
+                        AgentToolApprovalPrompt.request(request)
+                    },
                     onOutput: { line in
                         appendAgentOutput(line)
                     }

@@ -39,6 +39,10 @@ When a fix has been applied, Build & Install shows a short summary of what chang
 
 Each applied fix creates a local Git commit named `Fix with AI` when Git is available, and bumps the project version MINOR.
 
+## Workspace tools during repairs
+
+Fix with AI has the same Phase 1 workspace tools as Edit with AI, confined to the loaded project folder. Read-only `list_directory`, `read_file` and `search_files` calls inspect the workspace automatically; `create_folder`, `write_file`, `move_path` and `delete_path` require the **Allow Once / Always Allow in This Project / Deny** approval sheet, are logged in the live console, and are backed up through the same `Backups/<project-hash>/<timestamp>/` system so **Revert Last AI Fix** restores them. Swift compiler fixes are still returned as `===FILE:` blocks and validated with `swiftc -parse` as before. External Agents and Codex CLI are skipped because they use their own tools.
+
 ## Good to know
 
 - Repairing compiler errors is usually cheap and fast. If you are on a free tier that has run out of credits, the app offers to switch to another saved tier before running.

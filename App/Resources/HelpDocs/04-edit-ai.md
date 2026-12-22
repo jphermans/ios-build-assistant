@@ -33,6 +33,18 @@ A few things that make edits go well:
 
 **Edit with AI** uses the same MCP context pipeline as Create with AI. Enabled **Local Command (stdio)** servers — Apple Xcode (`xcrun mcpbridge`), Local Filesystem, Local Git — are started only while gathering context for the edit, then terminated immediately. Mention a specific server with `@mcp:<server-id>` to use it for one edit even if it is disabled, or @mention it from the **Mention…** menu. Local tool errors or a missing command are logged and never block the edit.
 
+### Workspace tools (Phase 1)
+
+When you run **Edit with AI** or **Fix with AI** on an existing project with a built-in OpenAI, Anthropic or Gemini provider, the agent also gets a small set of optional workspace tools confined to the project folder:
+
+- **Read-only:** `list_directory`, `read_file` and `search_files` inspect the workspace without extra prompts.
+- **Mutating:** `create_folder`, `write_file`, `move_path` and `delete_path` always ask first with an approval sheet: **Allow Once**, **Always Allow in This Project** or **Deny**. Always-allow is remembered per project in the SQLite settings database.
+- Every tool call is logged in the Live agent output with its arguments, duration and result, and **Stop** cancels the run.
+- Paths are checked after resolving symlinks: `..`, absolute paths outside the project, symlinks escaping the project, `.git`, `.ssh`, Keychain data, `settings.sqlite3` and `.env` are blocked.
+- Existing files are snapshotted in the existing `Backups/<project-hash>/<timestamp>/` system before overwrite, move or delete, so **Revert Last AI Edit** / **Revert Last AI Fix** restores them and removes files the tools created.
+
+The agent is still instructed to return Swift app source changes as `===FILE: path===` blocks so the normal validation, syntax check, XcodeGen, version bump and backup flow applies. Workspace tools are for inspecting and for supporting files/folders; they are not enabled for External Agents or Codex CLI (which use their own tools) and Create with AI does not use a workspace yet because the project folder does not exist before creation.
+
 ### Generating or updating unit tests
 
 Tick **Generate / update unit tests (Swift Testing)** on the Change step to have the agent add or update 1–3 Swift Testing files inside `<AppName>Tests/` alongside the requested change. Swift Testing conventions are enforced (`import Testing`, `@testable import <AppName>`, `@Suite`, `@Test`, `#expect(...)`, `@MainActor` for `@MainActor` stores; never XCTest or UI automation tests). With an empty change request the agent generates unit tests only; existing `<AppName>Tests/` files are loaded into the project context and remain editable and revertible through **Revert Last AI Edit**. The app also ensures the `bundle.unit-test` target and scheme Test action exist in `project.yml` when tests are added. See **Unit Tests & Simulator Test Runner**.

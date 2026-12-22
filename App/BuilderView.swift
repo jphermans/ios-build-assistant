@@ -1641,6 +1641,10 @@ import UniformTypeIdentifiers
                         await requestTierSwitch(prompt)
                     },
                     externalAgent: chosenExternal,
+                    workspaceRoot: loaded.folder,
+                    toolApproval: { request in
+                        AgentToolApprovalPrompt.request(request)
+                    },
                     onOutput: { line in
                         appendFixOutput(line)
                     }
