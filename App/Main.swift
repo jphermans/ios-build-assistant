@@ -457,6 +457,21 @@ struct IOSBuildAssistant: App {
                 try? await Task.sleep(nanoseconds: 1_200_000_000)
                 AppWindows.showSettings(tab: .skills)
             }
+        } else if args.contains("--show-app-settings") {
+            Task { @MainActor in
+                try? await Task.sleep(nanoseconds: 1_200_000_000)
+                AppWindows.showSettings(tab: .app)
+            }
+        } else if args.contains("--show-mcp-settings") {
+            Task { @MainActor in
+                try? await Task.sleep(nanoseconds: 1_200_000_000)
+                AppWindows.showSettings(tab: .mcp)
+            }
+        } else if args.contains("--show-new-project") {
+            Task { @MainActor in
+                try? await Task.sleep(nanoseconds: 1_200_000_000)
+                AppWindows.showNewProject()
+            }
         }
     }
 

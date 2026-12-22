@@ -18,7 +18,7 @@ iOS Build Assistant doesn't ship an AI subscription or route your prompts throug
 
 Keys live only in the `tokens` table inside the protected SQLite settings database. The full key is never shown again; only the last four characters appear in summaries.
 
-![Free-tier and paid choices: save several provider and model combinations and pick one per prompt.](help-free-quota)
+![AI Settings: fill in any provider and model, save the choice, and pick it for each prompt. There is no automatic routing.](help-ai-settings)
 
 ## Models and caching
 
@@ -38,7 +38,7 @@ If a free tier runs out of credits or rate-limits mid-run, the app offers to ret
 
 The **ChatGPT subscription** card signs in with a ChatGPT Plus or Pro account using the device-code flow. Session and weekly usage bars come from the Codex usage endpoint, with a Refresh usage button and a Sign out button. OAuth tokens are stored in the SQLite database, not in `auth.json`.
 
-![Paid tiers: saved provider/model choices with their key status.](help-paid-tiers)
+![Codex / ChatGPT subscription sign-in and the saved provider & model choices list.](help-ai-saved)
 
 ## Where your prompts go
 

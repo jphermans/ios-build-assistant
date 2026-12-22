@@ -28,6 +28,8 @@ After a successful Edit with AI or Fix with AI, press **View Diff** in the succe
 - On the left, every changed Swift file, with a NEW badge for files that didn't exist before and `+added` / `−removed` line counts.
 - On the right, a line-by-line diff with old and new line numbers. Green lines were added, red lines were removed, and gray lines give three lines of context around each change. Large gaps collapse to a `⋯` marker.
 
+![Code Diff: changed files, +added/−removed counts, old and new line numbers, and green added / red removed rows with context.](help-code-diff)
+
 The diff is computed locally between the file on disk before writing and the replacement. It isn't stored in the project draft or sent anywhere. Handy for a quick review before pressing **Rebuild Now**, or before reverting a change you don't like.
 
 ## Working with backups

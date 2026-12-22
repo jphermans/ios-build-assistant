@@ -13,6 +13,8 @@ Open **Edit with AI…** from the Build & Install header, from the loaded projec
 
 The right hand side shows the app icon, bundle ID, minimum iOS, version, device support and the Swift files that will be sent to the model.
 
+![Edit with AI: open an existing project, then describe the change you want.](help-edit-ai)
+
 ## Writing the request
 
 Describe the change the way you would explain it to a colleague:

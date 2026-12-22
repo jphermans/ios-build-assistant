@@ -67,6 +67,13 @@ That is macOS quarantine, not a corrupted app. After dragging **iOS Build Assist
 
 ---
 
+## 🆕 Version 0.60.1 — Help screenshots refreshed against the current app + more images
+
+- **Every Help screenshot audited and refreshed** against the current app: Build & Install (current header with Pull from GitHub, Import Folder…), New Project, Capabilities & Services, Saved app icons sheet, MCP settings (now including built-in GitHub), Skills, AI Settings (current provider/model chooser — the outdated free-tier router and paid-tier screenshots were removed), Signing & export, GitHub Push and Pull sheets.
+- **More images in Help (15 total):** added Edit with AI, AI Settings saved choices/Codex sign-in, Code Diff, App Settings and the expanded Environment check with GitHub CLI (gh). Removed obsolete `help-free-quota.png` and `help-paid-tiers.png`.
+- **Demo-only screenshot hooks:** `IOSBA_OPEN_PROJECT`, `IOSBA_EXPAND_ENVIRONMENT`, `IOSBA_DEMO_SIGNING` and `--show-demo-diff` make reproducible documentation captures with synthetic team data (DEMO123456) and no real tokens.
+- README/banner/about/help screenshots updated for 0.60.1 (99); profile tests, smoke, new-project, OCR privacy and version checks pass.
+
 ## 🆕 Version 0.60.0 — Help rewritten as a Markdown Help Center
 
 - **Markdown-powered Help (`App/HelpMarkdown.swift`, `App/HelpView.swift`):** every Help page is now an editable Markdown file in `App/Resources/HelpDocs/` with simple front matter (`id`, `title`, `subtitle`, `icon`, `category`, `order`). The renderer supports `##`/`###` headings, paragraphs with inline bold/italic/code/links, bullet and numbered lists, `>` callouts, fenced code blocks, `---` rules and `![caption](resource)` screenshots from `Resources/Help`.
@@ -609,7 +616,7 @@ The demo app uses five SwiftUI files — `App/ContentView.swift`, `Models/Greeti
 ### 📖 Built-in Help & About
 
 <p align="center">
-  <img src="docs/screenshots/help.png" alt="Built-in Help page showing the Capabilities & Services topic with extra signing and real-device signing repair notes and Version 0.60.0 (98) footer" width="620">
+  <img src="docs/screenshots/help.png" alt="Built-in Help page showing the Capabilities & Services topic with extra signing and real-device signing repair notes and Version 0.60.1 (99) footer" width="620">
   <br>
   <sub>Help → iOS Build Assistant Help (⌘?) opens in the same window and covers new projects, the tool check, destinations, signing, export methods and troubleshooting.</sub>
 </p>
@@ -806,7 +813,7 @@ The built app is at `.build/Build/Products/Release/iOS Build Assistant.app`. You
 The script regenerates the project, builds an Apple Silicon (arm64) Release app (`ARCHS=arm64`, verified arm64-only with `lipo`), verifies the ad-hoc signature, stages the app with an Applications symlink and volume icon, and creates and verifies:
 
 ```text
-dist/iOS-Build-Assistant-0.60.0.dmg
+dist/iOS-Build-Assistant-0.60.1.dmg
 ```
 
 ### Build an Intel (x86_64) or universal version

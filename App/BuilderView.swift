@@ -2,6 +2,11 @@ import SwiftUI
 import AppKit
 
 @MainActor struct BuilderView: View {
+    private struct DemoDiffPayload: Identifiable {
+        let id = UUID()
+        let diffs: [CodeDiffFile]
+    }
+
     @Environment(\.colorScheme) private var appearance
     @Environment(\.confirmBeforeBuild) private var confirmBeforeBuild
     @Environment(\.autoOpenOutput) private var autoOpenOutput
@@ -67,6 +72,7 @@ import AppKit
     @State private var showingPullSheet = false
     @State private var fixDiffs: [CodeDiffFile] = []
     @State private var showFixDiff = false
+    @State private var demoDiffPayload: DemoDiffPayload?
     @State private var localGitAvailable = false
     @State private var initializingGit = false
 
@@ -208,6 +214,64 @@ import AppKit
                 checkForUpdates()
                 refreshBackupState()
                 refreshLocalGitState()
+                if let demoPath = ProcessInfo.processInfo.environment["IOSBA_OPEN_PROJECT"], !demoPath.isEmpty {
+                    try? await Task.sleep(nanoseconds: 400_000_000)
+                    openProjectURL(URL(fileURLWithPath: demoPath))
+                }
+                if ProcessInfo.processInfo.environment["IOSBA_EXPAND_ENVIRONMENT"] == "1" {
+                    try? await Task.sleep(nanoseconds: 600_000_000)
+                    setupExpanded = true
+                }
+                if CommandLine.arguments.contains("--show-demo-diff") {
+                    try? await Task.sleep(nanoseconds: 700_000_000)
+                    let old = """
+                    import SwiftUI
+
+                    struct ContentView: View {
+                        @State private var count = 0
+
+                        var body: some View {
+                            VStack(spacing: 20) {
+                                Text("Counter")
+                                    .font(.largeTitle.bold())
+                                Text("Taps: \\(count)")
+                                    .font(.title2)
+                                Button("Add one") { count += 1 }
+                                    .buttonStyle(.borderedProminent)
+                            }
+                            .padding()
+                        }
+                    }
+                    """
+                    let new = """
+                    import SwiftUI
+
+                    struct ContentView: View {
+                        @State private var count = 0
+
+                        var body: some View {
+                            VStack(spacing: 20) {
+                                Text("Counter")
+                                    .font(.largeTitle.bold())
+                                Text("Taps: \\(count)")
+                                    .font(.title2)
+                                    .contentTransition(.numericText())
+                                HStack(spacing: 12) {
+                                    Button("Reset") { count = 0 }
+                                        .buttonStyle(.bordered)
+                                    Button("Add one") { count += 1 }
+                                        .buttonStyle(.borderedProminent)
+                                }
+                            }
+                            .padding()
+                            .animation(.snappy, value: count)
+                        }
+                    }
+                    """
+                    if let diff = CodeDiffEngine.diff(path: "App/ContentView.swift", oldText: old, newText: new) {
+                        demoDiffPayload = DemoDiffPayload(diffs: [diff])
+                    }
+                }
                 if CommandLine.arguments.contains("--show-pull-sheet") {
                     try? await Task.sleep(nanoseconds: 700_000_000)
                     showingPullSheet = true
@@ -285,6 +349,9 @@ import AppKit
             }
             .sheet(isPresented: $showFixDiff) {
                 CodeDiffSheet(diffs: fixDiffs)
+            }
+            .sheet(item: $demoDiffPayload) { payload in
+                CodeDiffSheet(diffs: payload.diffs)
             }
             .sheet(isPresented: $showingProjectPicker) {
                 ProjectPickerSheet(
@@ -1608,6 +1675,13 @@ import AppKit
 
     private func loadXcodeSigning() {
         guard !loadingXcodeSigning else { return }
+        if ProcessInfo.processInfo.environment["IOSBA_DEMO_SIGNING"] == "1" {
+            xcodeTeams = [XcodeTeam(id: "DEMO123456", name: "Example Developer", kind: "team", isLastSelected: true, profileCount: 3, fromProfilesOnly: false)]
+            installedProfiles = []
+            team = "DEMO123456"
+            loadingXcodeSigning = false
+            return
+        }
         loadingXcodeSigning = true
         DispatchQueue.global(qos: .userInitiated).async {
             let info = XcodeSigningReader.scan()

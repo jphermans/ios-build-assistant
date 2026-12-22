@@ -22,6 +22,8 @@ The **Environment** panel at the top of Build & Install checks your toolchain on
 - **Homebrew** — only used for source tools like XcodeGen.
 - **GitHub CLI (gh)** — checked for GitHub workflows such as `gh auth login` and `gh repo`. Push to GitHub and Pull from GitHub don't need it; they use `git` and the GitHub REST API directly. If `gh` is installed you'll see its version. If it's missing and Homebrew is available, **Install** runs `brew install gh`.
 
+![Environment check: required Xcode + iOS SDK, plus optional XcodeGen, Homebrew and GitHub CLI (gh).](help-environment)
+
 When Xcode is installed but not selected, the panel offers **Use Xcode** and asks for administrator approval. When Xcode is outdated, it links to the Mac App Store. The app never installs Xcode or Homebrew silently.
 
 ## Keyboard shortcuts

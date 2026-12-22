@@ -35,6 +35,8 @@ If you want to remove a key, open AI Settings (or MCP settings for MCP tokens) a
 
 Under App Settings you can also store a **Developer name** and **logo**. When set, New Project offers an About-screen checkbox that adds a simple About screen with your name and logo to the prompt.
 
+![App Settings: appearance, developer identity, build behaviour and reset options.](help-app-settings)
+
 ## iCloud sync
 
 If you turn on iCloud sync, preferences are mirrored through iCloud key-value storage so your app settings can follow you between Macs signed in to the same account. Tokens are deliberately not part of this: secrets stay local to each Mac in the SQLite database. Sync is optional and off until you enable it.
