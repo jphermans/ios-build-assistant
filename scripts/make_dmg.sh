@@ -21,6 +21,21 @@ if [[ ! "$DMG_SUFFIX" =~ ^[A-Za-z0-9._-]*$ ]]; then
   exit 1
 fi
 
+# Optional Developer ID signing + Apple notarization. With no signing identity the
+# script keeps the default local ad-hoc signed build.
+#   IOS_BUILD_ASSISTANT_SIGN_IDENTITY="Developer ID Application: Name (TEAMID)" \
+#   IOS_BUILD_ASSISTANT_NOTARY_PROFILE="AC_PASSWORD" ./scripts/make_dmg.sh
+# Set IOS_BUILD_ASSISTANT_SKIP_NOTARIZE=1 to sign with Developer ID without submitting.
+SIGN_IDENTITY="${IOS_BUILD_ASSISTANT_SIGN_IDENTITY:-${SIGN_IDENTITY:-}}"
+NOTARY_PROFILE="${IOS_BUILD_ASSISTANT_NOTARY_PROFILE:-AC_PASSWORD}"
+SKIP_NOTARIZE="${IOS_BUILD_ASSISTANT_SKIP_NOTARIZE:-0}"
+if [[ -n "$SIGN_IDENTITY" ]]; then
+  if [[ -z "$NOTARY_PROFILE" && "$SKIP_NOTARIZE" != "1" ]]; then
+    echo "error: IOS_BUILD_ASSISTANT_NOTARY_PROFILE must not be empty when notarizing (or set IOS_BUILD_ASSISTANT_SKIP_NOTARIZE=1)" >&2
+    exit 1
+  fi
+fi
+
 if [[ -x /opt/homebrew/bin/xcodegen ]]; then
   XCODEGEN=/opt/homebrew/bin/xcodegen
 elif command -v xcodegen >/dev/null 2>&1; then
@@ -54,8 +69,34 @@ BUILT_NORMALISED="$(printf '%s' "$ARCHS_BUILT" | normalise_archs)"
 VERSION="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$APP/Contents/Info.plist")"
 BUILD="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleVersion' "$APP/Contents/Info.plist")"
 DMG_NAME="iOS-Build-Assistant-${VERSION}${DMG_SUFFIX}.dmg"
+DMG_PATH="$DIST/$DMG_NAME"
 
-codesign --verify --deep --strict "$APP"
+if [[ -n "$SIGN_IDENTITY" ]]; then
+  echo "Signing nested executables and helpers inside $APP_NAME.app with Developer ID…"
+  # Sign nested Mach-O files (helpers, frameworks, dylibs, extensions) first, deepest
+  # paths first, then any nested bundles, then the main app bundle with hardened runtime.
+  while IFS= read -r -d '' nested_file; do
+    if file -b "$nested_file" | grep -q 'Mach-O'; then
+      codesign --force --options runtime --timestamp --sign "$SIGN_IDENTITY" "$nested_file"
+    fi
+  done < <(find "$APP/Contents" -type f ! -path '*/_CodeSignature/*' ! -path "$APP/Contents/MacOS/$APP_NAME" -print0 | sort -rz)
+
+  while IFS= read -r -d '' nested_bundle; do
+    case "$nested_bundle" in
+      *.framework|*.appex|*.xpc|*.bundle|*.app)
+        codesign --force --options runtime --timestamp --sign "$SIGN_IDENTITY" "$nested_bundle"
+        ;;
+    esac
+  done < <(find "$APP/Contents" \( -name '*.framework' -o -name '*.appex' -o -name '*.xpc' -o -name '*.bundle' -o -name '*.app' \) -print0 | sort -rz)
+
+  codesign --force --deep --options runtime --timestamp --sign "$SIGN_IDENTITY" "$APP"
+  codesign --verify --deep --strict "$APP"
+  echo "Verified Developer ID signature for $APP_NAME.app"
+else
+  # Default local build: explicit ad-hoc signing, exactly as before.
+  codesign --force --deep --sign - "$APP"
+  codesign --verify --deep --strict "$APP"
+fi
 
 STAGE="$(mktemp -d "${TMPDIR:-/tmp}/ios-build-assistant-dmg.XXXXXX")"
 trap 'rm -rf "$STAGE"' EXIT
@@ -70,16 +111,33 @@ if [[ -f "$APP/Contents/Resources/AppIcon.icns" ]]; then
 fi
 
 mkdir -p "$DIST"
-rm -f "$DIST/$DMG_NAME"
+rm -f "$DMG_PATH"
 hdiutil create \
   -volname "$APP_NAME $VERSION" \
   -srcfolder "$STAGE" \
   -format UDZO \
   -ov \
-  "$DIST/$DMG_NAME"
+  "$DMG_PATH"
 
-hdiutil verify "$DIST/$DMG_NAME"
+hdiutil verify "$DMG_PATH"
+
+if [[ -n "$SIGN_IDENTITY" ]]; then
+  echo "Signing $DMG_NAME with Developer ID…"
+  codesign --force --timestamp --sign "$SIGN_IDENTITY" "$DMG_PATH"
+  codesign --verify --verbose=2 "$DMG_PATH"
+
+  if [[ "$SKIP_NOTARIZE" == "1" ]]; then
+    echo "Skipping notarization (IOS_BUILD_ASSISTANT_SKIP_NOTARIZE=1); DMG is Developer ID signed only."
+  else
+    echo "Submitting $DMG_NAME to Apple notarization (profile: $NOTARY_PROFILE)…"
+    xcrun notarytool submit "$DMG_PATH" --keychain-profile "$NOTARY_PROFILE" --wait
+    xcrun stapler staple "$DMG_PATH"
+    spctl -a -t open --context context:primary-signature -v "$DMG_PATH"
+    echo "Notarization accepted, stapled and verified by Gatekeeper."
+  fi
+fi
+
 echo
 echo "Built $APP_NAME $VERSION (build $BUILD)"
-echo "DMG: $DIST/$DMG_NAME"
-echo "Size: $(du -h "$DIST/$DMG_NAME" | awk '{print $1}')"
+echo "DMG: $DMG_PATH"
+echo "Size: $(du -h "$DMG_PATH" | awk '{print $1}')"

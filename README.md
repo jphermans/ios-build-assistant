@@ -69,6 +69,13 @@ That is macOS quarantine, not a corrupted app. After dragging **iOS Build Assist
 
 ## 🆕 What's New
 
+### 🆕 Version 0.79.0 — Developer ID signing and Apple notarization in `scripts/make_dmg.sh`
+
+- `scripts/make_dmg.sh` now supports optional **Developer ID Application** signing and **Apple notarization** through environment variables, while the default local build stays exactly ad-hoc signed.
+- `IOS_BUILD_ASSISTANT_SIGN_IDENTITY` (or fallback `SIGN_IDENTITY`) — when set, nested executables/helpers inside the `.app` are signed first with hardened runtime + secure timestamp, then the app bundle (`--force --deep --options runtime --timestamp --sign`), verified with `codesign --verify --deep --strict`. The `.dmg` is then signed with `codesign --force --timestamp --sign`, and `--force --deep --sign -` remains the default when no identity is provided.
+- `IOS_BUILD_ASSISTANT_NOTARY_PROFILE` (default `AC_PASSWORD` when signing) — runs `xcrun notarytool submit "$DMG_PATH" --keychain-profile "$PROFILE" --wait`, `xcrun stapler staple`, and `spctl -a -t open --context context:primary-signature -v` for Gatekeeper acceptance. `IOS_BUILD_ASSISTANT_SKIP_NOTARIZE=1` signs with Developer ID without submitting.
+- Existing staging (`/Applications` symlink, volume icon), `IOS_BUILD_ASSISTANT_ARCHS`, `IOS_BUILD_ASSISTANT_DMG_SUFFIX`, XcodeGen generation and `lipo` architecture verification are preserved. Script remains executable; README **Build from source → Create the DMG** documents a signed + notarized example. Version 0.79.0 (120).
+
 ### 🆕 Version 0.78.0 — Local on-demand stdio MCP servers + Xcode / Filesystem / Git presets
 
 - **Local `stdio` MCP transport alongside remote HTTP:** `MCPServerConfig` now has a `transport` (`.http` default for full backward compatibility with existing saved rows) and optional `.stdio` fields — `command`, `arguments` and `environment`. Legacy MCP JSON without the new keys decodes as HTTP. Stdio settings live in SQLite settings (`ai.mcpServers.v1`); `.iosproject` drafts and autosave store stdio metadata but strip secret-looking environment keys/values (`TOKEN`, `KEY`, `SECRET`, `PASSWORD`, `AUTH`, `CREDENTIAL`, `COOKIE`, `BEARER`, `PAT` and `*_KEY`).
@@ -86,14 +93,6 @@ That is macOS quarantine, not a corrupted app. After dragging **iOS Build Assist
 - **One-click Simulator test runner:** **Run Tests** in the Project step, Review step, Build Log header and Build complete card; optional **Run unit tests after building** toggle for Simulator builds. Uses `xcodebuild test -project … -scheme … -destination 'platform=iOS Simulator,id=<udid>' CODE_SIGNING_ALLOWED=NO`, boots the Simulator first, streams the full transcript into the Build Log, and parses XCTest `Test Case … passed/failed` plus Swift Testing `✔ Test … passed` / `✘ Test … failed` results. Banner shows **All 8 tests passed** or **2 of 8 tests failed** with failing test names. **Fix Failing Tests with AI…** opens Edit with AI prefilled with the failure diagnostics and the project's source and test files.
 - **Light-mode dark-console readability:** the sparkles icon in the dark Live agent output / Fix with AI console now uses an explicit bright colour instead of the appearance-adaptive theme accent, so it no longer turns dark blue on a dark console in Light mode. Faint console line numbers, event counts, helper labels and the Devices live-log placeholder use higher-contrast white opacities.
 - **CLI, tests & Help:** `--include-tests` on create hooks, `--repair-test-target`, `--run-tests <project> <scheme> <udid>`; new `App/UnitTestSupport.swift` (pure helpers) added to the profile test compile set; `Tests/quota_tests.swift` covers project.yml target/dependency/scheme, path validation/traversal/@main blocking, Swift Testing + XCTest parsing and failure excerpts; `Tests/new_project.py` verifies `--include-tests`, starter Swift Testing file, scheme Test action, `xcodebuild -list` targets and `--repair-test-target`. Help has a new **Unit Tests & Simulator Test Runner** topic plus New Project, Edit with AI and Build & Install sections. Version 0.77.0 (118).
-
-### 🆕 Version 0.76.0 — Readable theme-aware text on every page + stronger palettes
-
-- **Text colour now adapts to the page appearance:** each theme has a separate **button fill accent** and **accent foreground** for text, icons, links, selected labels and tinted surfaces. Dark pages use bright variants (e.g. azure, aqua, emerald, orange, violet, coral) and light pages use deeper variants of the same hue, every one at least **4.8:1 contrast against its canvas**. White labels on solid button fills stay at least **4.8:1** as well. Fixes dim red/accent text on Devices & Simulators, New Project toolbar buttons, Settings selected labels, Help links and similar pages.
-- **System controls fixed:** the root control tint now uses the readable accent foreground, while prominent buttons and segmented pickers explicitly use the dark fill accent so white labels remain readable. All `.bordered` buttons get the readable accent tint; segmented pickers (`All / Booted / Physical Devices`, `Create New / Edit with AI`, settings tabs) use dark fill chips with white labels instead of light accent chips with white text.
-- **Richer, more distinct canvases:** Midnight keeps the preferred deep slate `#11171F` / `#EBF0F7`; Ocean is `#082433` / `#CFE8EF`; Forest `#0E2C1C` / `#D6EDDB`; Sunrise `#34200F` / `#FAE2CC`; Lavender `#21143F` / `#E9DBFA`; Graphite `#2C3036` / `#E1E3E6`. Tinted backgrounds, borders, shadows and progress indicators now use the brighter readable accent at low opacity, so each theme is clearly present on every page.
-- **Theme preview swatch:** now shows the dark/light canvas split plus a three-part accent strip (button fill, dark-page foreground, light-page foreground), making the palette difference obvious before applying.
-- **Tests & Help:** `Tests/quota_tests.swift` verifies unique dark and light accent foregrounds per theme and that foregrounds differ from the button fill. Help → Settings Database explains the fill vs foreground accents and contrast guarantee. Version 0.76.0 (117).
 
 
 
@@ -271,7 +270,7 @@ The demo app uses five SwiftUI files — `App/ContentView.swift`, `Models/Greeti
 ### 📖 Built-in Help & About
 
 <p align="center">
-  <img src="docs/screenshots/help.png" alt="Built-in Help page showing the Capabilities & Services topic with extra signing and real-device signing repair notes and Version 0.78.0 (119) footer" width="620">
+  <img src="docs/screenshots/help.png" alt="Built-in Help page showing the Capabilities & Services topic with extra signing and real-device signing repair notes and Version 0.79.0 (120) footer" width="620">
   <br>
   <sub>Help → iOS Build Assistant Help (⌘?) opens in the same window and covers new projects, the tool check, destinations, signing, export methods and troubleshooting.</sub>
 </p>
@@ -465,11 +464,21 @@ The built app is at `.build/Build/Products/Release/iOS Build Assistant.app`. You
 ./scripts/make_dmg.sh
 ```
 
-The script regenerates the project, builds an Apple Silicon (arm64) Release app (`ARCHS=arm64`, verified arm64-only with `lipo`), verifies the ad-hoc signature, stages the app with an Applications symlink and volume icon, and creates and verifies:
+The script regenerates the project, builds an Apple Silicon (arm64) Release app (`ARCHS=arm64`, verified arm64-only with `lipo`), ad-hoc signs and verifies the app, stages it with an Applications symlink and volume icon, and creates and verifies:
 
 ```text
-dist/iOS-Build-Assistant-0.78.0.dmg
+dist/iOS-Build-Assistant-0.79.0.dmg
 ```
+
+For a Gatekeeper-clean release, sign with your **Developer ID Application** certificate and notarize the DMG (first store a notarytool profile once with `xcrun notarytool store-credentials AC_PASSWORD`):
+
+```bash
+IOS_BUILD_ASSISTANT_SIGN_IDENTITY="Developer ID Application: Your Name (TEAMID)" \
+IOS_BUILD_ASSISTANT_NOTARY_PROFILE="AC_PASSWORD" \
+./scripts/make_dmg.sh
+```
+
+When `IOS_BUILD_ASSISTANT_SIGN_IDENTITY` (or `SIGN_IDENTITY`) is set, the script signs nested executables/helpers first, signs the app with hardened runtime and a secure timestamp, signs the DMG, submits it with `xcrun notarytool submit --wait`, staples the ticket and checks it with `spctl`. Pass `IOS_BUILD_ASSISTANT_SKIP_NOTARIZE=1` to sign with Developer ID without submitting to Apple; leave the variables unset for the default local ad-hoc build.
 
 ### Build an Intel (x86_64) or universal version
 

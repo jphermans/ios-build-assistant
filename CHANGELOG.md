@@ -4,6 +4,14 @@ Complete release history for **iOS Build Assistant**. The latest releases are hi
 
 ---
 
+## 🆕 Version 0.76.0 — Readable theme-aware text on every page + stronger palettes
+
+- **Text colour now adapts to the page appearance:** each theme has a separate **button fill accent** and **accent foreground** for text, icons, links, selected labels and tinted surfaces. Dark pages use bright variants (e.g. azure, aqua, emerald, orange, violet, coral) and light pages use deeper variants of the same hue, every one at least **4.8:1 contrast against its canvas**. White labels on solid button fills stay at least **4.8:1** as well. Fixes dim red/accent text on Devices & Simulators, New Project toolbar buttons, Settings selected labels, Help links and similar pages.
+- **System controls fixed:** the root control tint now uses the readable accent foreground, while prominent buttons and segmented pickers explicitly use the dark fill accent so white labels remain readable. All `.bordered` buttons get the readable accent tint; segmented pickers (`All / Booted / Physical Devices`, `Create New / Edit with AI`, settings tabs) use dark fill chips with white labels instead of light accent chips with white text.
+- **Richer, more distinct canvases:** Midnight keeps the preferred deep slate `#11171F` / `#EBF0F7`; Ocean is `#082433` / `#CFE8EF`; Forest `#0E2C1C` / `#D6EDDB`; Sunrise `#34200F` / `#FAE2CC`; Lavender `#21143F` / `#E9DBFA`; Graphite `#2C3036` / `#E1E3E6`. Tinted backgrounds, borders, shadows and progress indicators now use the brighter readable accent at low opacity, so each theme is clearly present on every page.
+- **Theme preview swatch:** now shows the dark/light canvas split plus a three-part accent strip (button fill, dark-page foreground, light-page foreground), making the palette difference obvious before applying.
+- **Tests & Help:** `Tests/quota_tests.swift` verifies unique dark and light accent foregrounds per theme and that foregrounds differ from the button fill. Help → Settings Database explains the fill vs foreground accents and contrast guarantee. Version 0.76.0 (117).
+
 ## 🆕 Version 0.75.0 — Clearly distinct colour themes and readable white-on-colour text
 
 - **Themes are now visibly different:** each of the six themes has its own clearly tinted dark canvas, light canvas and saturated accent instead of nearly identical near-black canvases and muted accents. Midnight stays the default deep slate (`#11171F` dark, `#EBF0F7` light) with an azure accent; Ocean is deep ocean blue with a rich aqua accent; Forest is deep pine green with an emerald accent; Sunrise is warm espresso with a vivid orange accent; Lavender is deep aubergine with a violet accent; Graphite is neutral graphite with a crimson accent.
