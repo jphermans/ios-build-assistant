@@ -539,7 +539,7 @@ import UniformTypeIdentifiers
                     .foregroundStyle(Color.accentColor)
                 Text("What would you like to do?")
                     .appFont(.title2, weight: .bold)
-                Text("Start with an idea and let AI build the app, continue a project, or pull one from GitHub. Everything stays in this one window.")
+                Text("Start with an idea and let AI build the app, continue a project, pull one from GitHub, or manage your simulators. Everything stays in this one window.")
                     .appFont(.callout)
                     .foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
@@ -583,40 +583,54 @@ import UniformTypeIdentifiers
             .help("Open the New Project wizard in Create mode. Enter an app name and prompt; the selected AI provider writes the SwiftUI files and Xcode project.")
             .accessibilityLabel("Create a New iOS App with AI. Describe your app idea and let AI build a complete SwiftUI project.")
 
-            HStack(alignment: .top, spacing: 12) {
-                startHubSecondaryCard(
-                    icon: "folder",
-                    title: "Open an Existing Project",
-                    detail: "Resume a project from your SQLite library, or open an .xcodeproj / folder from disk.",
-                    primaryTitle: "Open Project Library…",
-                    primaryHelp: "Show projects saved in settings.sqlite3 and import a folder or Xcode project from disk.",
-                    action: {
-                        refreshRecentProjects()
-                        showingProjectPicker = true
-                    },
-                    extraActions: {
-                        AnyView(
-                            HStack(spacing: 6) {
-                                Button("Open File…") { openFilePanelForBuilder() }
-                                    .controlSize(.small)
-                                    .help("Open an .iosproject, .xcodeproj or .xcworkspace from disk")
-                                Button("Import Folder…") { importProjectFromDisk() }
-                                    .controlSize(.small)
-                                    .help("Copy an existing project folder or Xcode project into the SQLite library and open it")
-                            }
-                        )
-                    }
-                )
-                startHubSecondaryCard(
-                    icon: "arrow.down.to.line.circle",
-                    title: "Pull from GitHub",
-                    detail: "Clone a public repository, or pull updates for a private repository you can access.",
-                    primaryTitle: "Pull from GitHub…",
-                    primaryHelp: "Clone or pull a repository with your saved GitHub token (or without a token for public repos).",
-                    action: { showingPullSheet = true },
-                    extraActions: { AnyView(EmptyView()) }
-                )
+            Grid(alignment: .topLeading, horizontalSpacing: 12, verticalSpacing: 0) {
+                GridRow {
+                    startHubSecondaryCard(
+                        icon: "folder",
+                        title: "Open an Existing Project",
+                        detail: "Resume a project from your SQLite library, or open an .xcodeproj / folder from disk.",
+                        primaryTitle: "Open Project Library…",
+                        primaryHelp: "Show projects saved in settings.sqlite3 and import a folder or Xcode project from disk.",
+                        action: {
+                            refreshRecentProjects()
+                            showingProjectPicker = true
+                        },
+                        extraActions: {
+                            AnyView(
+                                HStack(spacing: 6) {
+                                    Button("Open File…") { openFilePanelForBuilder() }
+                                        .controlSize(.small)
+                                        .help("Open an .iosproject, .xcodeproj or .xcworkspace from disk")
+                                    Button("Import Folder…") { importProjectFromDisk() }
+                                        .controlSize(.small)
+                                        .help("Copy an existing project folder or Xcode project into the SQLite library and open it")
+                                }
+                            )
+                        }
+                    )
+                    startHubSecondaryCard(
+                        icon: "arrow.down.to.line.circle",
+                        title: "Pull from GitHub",
+                        detail: "Clone a public repository, or pull updates for a private repository you can access.",
+                        primaryTitle: "Pull from GitHub…",
+                        primaryHelp: "Clone or pull a repository with your saved GitHub token (or without a token for public repos).",
+                        action: { showingPullSheet = true },
+                        extraActions: { AnyView(EmptyView()) }
+                    )
+                    startHubSecondaryCard(
+                        icon: "iphone.gen3",
+                        title: "Devices & Simulators",
+                        detail: "Boot, shut down or erase Simulators, manage installed apps and follow live console logs.",
+                        primaryTitle: "Devices & Simulators…",
+                        primaryHelp: "Inspect iOS Simulators and paired devices, uninstall apps to clear stale icon caches, and stream live simulator logs.",
+                        action: {
+                            AppWindows.showDevicesSimulators(preferredBundleID: devicesManagerPreferredBundleID)
+                        },
+                        extraActions: { AnyView(EmptyView()) }
+                    )
+                }
             }
+            .fixedSize(horizontal: false, vertical: true)
 
             VStack(alignment: .leading, spacing: 7) {
                 HStack(spacing: 6) {
@@ -707,7 +721,7 @@ import UniformTypeIdentifiers
             extraActions()
         }
         .padding(13)
-        .frame(maxWidth: .infinity, alignment: .topLeading)
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         .background(.primary.opacity(0.03), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
         .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).strokeBorder(.primary.opacity(0.08)))
     }
@@ -761,6 +775,25 @@ import UniformTypeIdentifiers
 
     private func refreshRecentProjects() {
         recentProjects = Array(ProjectFileStore.projects().sorted { $0.updatedAt > $1.updatedAt }.prefix(3))
+    }
+
+    /// Bundle ID of the loaded project (or last Simulator build) so Devices &
+    /// Simulators can pre-select it in Installed Apps and App Data.
+    private var devicesManagerPreferredBundleID: String? {
+        if let build = lastBuild, build.target == .simulator, let bundle = build.bundleID, !bundle.isEmpty {
+            return bundle
+        }
+        guard let project else { return nil }
+        let fm = FileManager.default
+        let ext = project.pathExtension.lowercased()
+        let folder = (ext == "xcodeproj" || ext == "xcworkspace" || ext == ProjectDraft.fileExtension)
+            ? project.deletingLastPathComponent()
+            : project
+        let yml = folder.appendingPathComponent("project.yml")
+        let hasDraft = ((try? fm.contentsOfDirectory(at: folder, includingPropertiesForKeys: nil, options: [.skipsHiddenFiles])) ?? [])
+            .contains { $0.pathExtension.lowercased() == ProjectDraft.fileExtension }
+        guard fm.fileExists(atPath: yml.path) || hasDraft else { return nil }
+        return GitHubPublisher.projectInfo(in: folder).bundleID
     }
 
     /// Unloads the current project from the screen (never deletes it) and shows
@@ -2203,6 +2236,17 @@ import UniformTypeIdentifiers
                     Text("Could not check tools").appFont(.callout).foregroundStyle(.secondary)
                 }
                 Spacer(minLength: 4)
+                Button {
+                    AppWindows.showDevicesSimulators(
+                        preferredBundleID: devicesManagerPreferredBundleID,
+                        preferredSimulatorUDID: lastBuild?.target == .simulator ? lastBuild?.simulatorUDID : nil
+                    )
+                } label: {
+                    Label("Devices & Simulators…", systemImage: "iphone.gen3")
+                }
+                .controlSize(.small)
+                .fixedSize(horizontal: true, vertical: false)
+                .help("Inspect iOS Simulators and paired devices, boot or shut down and erase Simulators, uninstall apps to reset icon caches, and stream live console logs")
                 Button { checkSetup() } label: { Image(systemName: "arrow.clockwise") }
                     .buttonStyle(.borderless)
                     .disabled(checkingSetup || setupBusy != nil || busy)

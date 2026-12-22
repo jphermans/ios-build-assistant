@@ -69,6 +69,15 @@ That is macOS quarantine, not a corrupted app. After dragging **iOS Build Assist
 
 ## 🆕 What's New
 
+### 🆕 Version 0.73.0 — Devices & Simulators manager with one-click simulator cleanup and live console logs
+
+- **New Devices & Simulators overlay:** open it from **Devices & Simulators…** in the Environment bar or from the **Devices & Simulators** card on the Start Here hub. It opens inside the existing single window with **Start** and **Close** (Esc / ⌘W) controls.
+- **Simulators & paired devices:** lists available iOS/iPadOS Simulators from `xcrun simctl list devices available -j` (name, UDID, iOS runtime, Booted/Shutdown) and paired physical iPhones/iPads from `xcrun devicectl list devices` with connection status (Connected · USB / Wi-Fi, Paired · offline or not connected). Filter with **All**, **Booted** and **Physical Devices**; press **Refresh** to re-read both lists.
+- **Simulator actions:** **Boot** runs `xcrun simctl boot <udid>` (ignoring already-booted) and opens Simulator or Device Hub focused on that device; **Shutdown** runs `xcrun simctl shutdown <udid>`; **Erase…** asks for confirmation, shuts down a booted simulator first, runs `xcrun simctl erase <udid>` and refreshes the list. Booted rows also offer **Screenshot** and **App Data** using the existing `SimulatorQuickActions` helpers.
+- **Installed apps & icon-cache cleanup:** the Installed Apps card reads each simulator's app containers and lists user apps with name, bundle ID and version, pre-selecting the loaded project's bundle ID (or last Simulator build) with a **PROJECT** badge when installed. **Uninstall** asks for confirmation, runs `xcrun simctl uninstall <udid> <bundleID>` and refreshes the list — ideal for clearing stale SwiftData/UserDefaults or a cached SpringBoard icon before reinstalling.
+- **Live Log Stream:** select a booted simulator and press **Start Stream** to run `xcrun simctl spawn <udid> log stream --style compact`. The dark monospaced console streams lines in batches with **Start / Stop Stream**, **Clear**, **Copy**, and **Follow** tail auto-scroll; an optional Process / Bundle ID field adds a server-side unified-log predicate and a Search text field filters lines client-side (case-insensitive, all words must match). The stream process is terminated when you stop, switch simulators, erase, or close the view.
+- **Service layer, tests & Help:** new `App/DeviceManager.swift` contains pure JSON/runtime parsers, installed-app Info.plist scanning, `simctl` argument builders, the log stream wrapper and shared Simulator/Device Hub opening (Build & Install device listing reuses it). `Tests/quota_tests.swift` covers `simctl list -j` parsing, command arguments, devicectl statuses, log predicate escaping, log filter matching and installed-app parsing. New Help topic **Devices & Simulators** explains booting, shutting down, erasing, uninstalling for icon cache resets, App Data, live log filtering and what to do with paired devices; Environment/Welcome/Build & Install Help cross-link to it. Version 0.73.0 (112).
+
 ### 🆕 Version 0.72.0 — developer identity always bundled (exact JPHsystems name + saved logo)
 
 - **Developer identity is included automatically in every created app:** removed the opt-in checkbox flow. New Project now always passes the saved **Developer name** and **logo** from App Settings into the AI prompt and the generated project.
@@ -84,12 +93,6 @@ That is macOS quarantine, not a corrupted app. After dragging **iOS Build Assist
 - **Regression coverage:** `Tests/new_project.py` adds `--apply-edit-same` verification on a git-initialized project: unchanged Edit with AI returns a no-change error, leaves `HEAD` unchanged, keeps `MARKETING_VERSION`, and leaves `git status --porcelain` empty. Existing `LocalGitHistory` no-change commit tests remain green.
 - **Help & version:** Help → Build & Install, Edit with AI, Fix with AI and Local Git history document auto-follow and the no-change rule. Version 0.71.0 (110); banner/About/Help refreshed.
 
-### 🆕 Version 0.70.0 — richer live agent log with click-to-enlarge and click-to-normalize
-
-- **More information in the live agent window:** both the New Project / Edit with AI live output panel and the Fix with AI Build Log console now show a status pill (LIVE / DONE / ISSUES / STOPPED), provider · model (and app name for Fix) context, elapsed time while running or total duration after finishing, event count, live current-activity row, and error/warning badges. Warning lines are highlighted separately from errors and successes.
-- **Click to enlarge, click again to normalize:** clicking the live log window (header or log area) once enlarges it to a taller reading view; clicking it again restores the normal height. An expand/collapse arrow button, a **Click to enlarge** / **Click to normalize** hint, a blue outline and shadow make the active state clear. The collapsed strip still expands on click, and accessibility actions expose enlarge/normalize.
-- **Fix with AI context:** the Build Log console now receives the provider · model · project context and lets you enlarge the console over the compact build log. The New Project / Edit with AI panel keeps its Stop, Clear and auto-scroll controls.
-- **Help & screenshots:** Help → Edit with AI and Help → Fix with AI document the richer live console and click-to-enlarge behavior with a new live-agent screenshot; README/build-version/help/about images refreshed for 0.70.0 (109). Tests: existing Swift profile suite, smoke, new-project and Release DMG checks pass.
 
 [Full release history in CHANGELOG.md](CHANGELOG.md)
 
@@ -101,6 +104,7 @@ That is macOS quarantine, not a corrupted app. After dragging **iOS Build Assist
 | :--- | :--- | :--- | :--- | :--- |
 | Required vs optional tools, with inline install actions | Release / Debug, configurable minimum iOS version | Automatic team signing or manual `.mobileprovision` profiles | Development, Ad Hoc or App Store Connect `.ipa` | Simulator with `simctl`, paired devices with `devicectl` |
 
+- **Devices & Simulators:** open **Devices & Simulators…** from the Environment bar or Start Here hub to inspect available iOS Simulators and paired devices, boot or shut down simulators, erase a simulator after confirmation, uninstall an installed app to clear stale data or SpringBoard icon caches, open its App Data or capture a screenshot, and follow live unified console logs with optional process/bundle and text filters.
 - **New Project…** creates a SwiftUI scaffold — `App/`, `Models/`, `Views/`, `Components/`, `Store/`, `Resources/` — and an `.xcodeproj` in a full-window page over Build & Install, then loads it for building. New Project, App Settings, AI Settings, Help and About all open in the one main window, so Command-Tab always shows a single iOS Build Assistant window.
 - **AI builder (BYOK) with explicit per-prompt provider/model choice:** add an app idea and a coding agent writes a multi-file SwiftUI app using the provider and model you choose for that prompt. In **AI Settings** fill in any of the 92 providers and models, save your API key, and press **Save** to add each provider/model combination to your saved choices. The New Project prompt and Build & Install's **Fix with AI** each show a **Provider & model for this prompt** picker; the prompt is sent to exactly that provider and model. There is no automatic routing, failover, FreeLLMAPI catalog, Fast Helper or paid-approval flow. Free-tier models are marked FREE and can be selected with the Free only filter if you want them. The workflow is plan-then-build: the model returns a short `<plan>` checklist, then the files; files are validated and checked with `swiftc -parse`, and errors are sent back to the same model for one correction turn. Tokens live in a protected owner-only file; model lists come live from the provider and are cached owner-only for instant AI Settings opening.
 - **MCP servers (Context7 and DeepWiki built in):** the **MCP** tab in Settings includes two built-in servers, each with an enable/disable switch (both start off, opt-in): **Context7** (`https://mcp.context7.com/mcp`, optional API key) and **DeepWiki** (`https://mcp.deepwiki.com/mcp`, free and keyless). DeepWiki asks `ask_wiki_question` (falling back to `read_wiki_contents`/`read_wiki_structure`) about a GitHub repository mentioned in your prompt as `owner/repo` or a github.com URL. You can also add more remote Streamable HTTP MCP servers with their own optional tokens. Enabled servers are queried automatically during Create with AI and added to the agent prompt as reference context; mention `@mcp:deepwiki` or `@mcp:context7` to use one server for a single run.
@@ -163,7 +167,7 @@ defaults delete io.jphsystems.IOSBuildAssistant debug.simulateVersion
 ## 📸 Screenshots
 
 <p align="center">
-  <img src="docs/screenshots/main.png" alt="iOS Build Assistant Build & Install progress wizard with Environment ready, step indicator Project, Build, Signing, Review and Open Project controls" width="900">
+  <img src="docs/screenshots/main.png" alt="iOS Build Assistant Start Here hub with Create a New iOS App with AI, Open an Existing Project, Pull from GitHub and Devices &amp; Simulators cards" width="900">
 </p>
 
 <p align="center"><sub><b>One window, one simple flow.</b> Build & Install asks one thing at a time — Project → Build → Signing → Review — with a progress indicator and a summary before building. <b>App Settings…</b>, <b>AI Settings…</b> and everything else open in place.</sub></p>
@@ -193,6 +197,14 @@ defaults delete io.jphsystems.IOSBuildAssistant debug.simulateVersion
 </p>
 
 <p align="center"><sub><b>Follow the agent while it works.</b> The sparkle icon animates, the badge shows <b>AI agent working</b>, and the <b>Agent output</b> panel logs each step with timestamps: provider/model, endpoint, prompt size, response bytes and time, validation, file list, writes and XcodeGen.</sub></p>
+
+### 📱 Devices & Simulators
+
+<p align="center">
+  <img src="docs/screenshots/devices-simulators.png" alt="Devices & Simulators window with simulator and paired-device list, Installed Apps card and Live Log Stream console" width="900">
+</p>
+
+<p align="center"><sub><b>One calm place for simulators and paired devices.</b> Boot, shut down or erase a Simulator, uninstall an app to clear stale state or SpringBoard icon caches, open its App Data or screenshot, and follow live unified console logs without opening Xcode or Terminal. The new Help topic explains every workflow.</sub></p>
 
 ### 🧪 Example: HelloWorld
 
@@ -256,7 +268,7 @@ The demo app uses five SwiftUI files — `App/ContentView.swift`, `Models/Greeti
 ### 📖 Built-in Help & About
 
 <p align="center">
-  <img src="docs/screenshots/help.png" alt="Built-in Help page showing the Capabilities & Services topic with extra signing and real-device signing repair notes and Version 0.72.0 (111) footer" width="620">
+  <img src="docs/screenshots/help.png" alt="Built-in Help page showing the Capabilities & Services topic with extra signing and real-device signing repair notes and Version 0.73.0 (112) footer" width="620">
   <br>
   <sub>Help → iOS Build Assistant Help (⌘?) opens in the same window and covers new projects, the tool check, destinations, signing, export methods and troubleshooting.</sub>
 </p>
@@ -453,7 +465,7 @@ The built app is at `.build/Build/Products/Release/iOS Build Assistant.app`. You
 The script regenerates the project, builds an Apple Silicon (arm64) Release app (`ARCHS=arm64`, verified arm64-only with `lipo`), verifies the ad-hoc signature, stages the app with an Applications symlink and volume icon, and creates and verifies:
 
 ```text
-dist/iOS-Build-Assistant-0.72.0.dmg
+dist/iOS-Build-Assistant-0.73.0.dmg
 ```
 
 ### Build an Intel (x86_64) or universal version
@@ -533,7 +545,7 @@ The profile/model-cache/tier test is a standalone Swift executable with a mock H
 
 ```bash
 swiftc -swift-version 5 -O -lsqlite3 -o "$TMPDIR/profile_tests" \
-  Tests/quota_tests.swift App/AIProvider.swift App/SettingsDatabase.swift App/ModelCatalogCache.swift App/ModelCatalog.swift App/AIProfiles.swift App/SkillsStore.swift App/TierSwitch.swift App/AppPermissions.swift App/AppleCapabilities.swift App/AppIconGenerator.swift App/ProjectFileStore.swift App/SavedIconStore.swift App/ProjectContextCache.swift App/CodexCLI.swift App/CodexOAuth.swift App/ExternalAgents.swift App/ExternalAgentRunner.swift
+  Tests/quota_tests.swift App/AIProvider.swift App/SettingsDatabase.swift App/ModelCatalogCache.swift App/ModelCatalog.swift App/AIProfiles.swift App/SkillsStore.swift App/TierSwitch.swift App/AppPermissions.swift App/AppleCapabilities.swift App/AppIconGenerator.swift App/ReferenceImage.swift App/ProjectDraft.swift App/ProjectFileStore.swift App/SavedIconStore.swift App/ProjectContextCache.swift App/CodexCLI.swift App/CodexOAuth.swift App/ExternalAgents.swift App/ExternalAgentRunner.swift App/Pipeline.swift App/DeviceManager.swift App/BuildEntitlementRepair.swift App/MCPServers.swift App/SwiftPackages.swift App/GitHubPublisher.swift App/CodeDiff.swift App/LocalGitHistory.swift App/HelpMarkdown.swift App/PromptFileLoader.swift App/AppTheme.swift App/AppStoreConnect.swift
 "$TMPDIR/profile_tests"
 ```
 

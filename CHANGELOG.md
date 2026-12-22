@@ -4,6 +4,13 @@ Complete release history for **iOS Build Assistant**. The latest releases are hi
 
 ---
 
+## 🆕 Version 0.70.0 — richer live agent log with click-to-enlarge and click-to-normalize
+
+- **More information in the live agent window:** both the New Project / Edit with AI live output panel and the Fix with AI Build Log console now show a status pill (LIVE / DONE / ISSUES / STOPPED), provider · model (and app name for Fix) context, elapsed time while running or total duration after finishing, event count, live current-activity row, and error/warning badges. Warning lines are highlighted separately from errors and successes.
+- **Click to enlarge, click again to normalize:** clicking the live log window (header or log area) once enlarges it to a taller reading view; clicking it again restores the normal height. An expand/collapse arrow button, a **Click to enlarge** / **Click to normalize** hint, a blue outline and shadow make the active state clear. The collapsed strip still expands on click, and accessibility actions expose enlarge/normalize.
+- **Fix with AI context:** the Build Log console now receives the provider · model · project context and lets you enlarge the console over the compact build log. The New Project / Edit with AI panel keeps its Stop, Clear and auto-scroll controls.
+- **Help & screenshots:** Help → Edit with AI and Help → Fix with AI document the richer live console and click-to-enlarge behavior with a new live-agent screenshot; README/build-version/help/about images refreshed for 0.70.0 (109). Tests: existing Swift profile suite, smoke, new-project and Release DMG checks pass.
+
 ## 🆕 Version 0.69.0 — quick version & build number bump in the Build wizard (issue 18) and multi-language Help
 
 - **Version reader & writer (issue 18):** `ProjectVersionResolver.read` detects `MARKETING_VERSION` and `CURRENT_PROJECT_VERSION` from `project.yml`, then the generated `.xcodeproj/project.pbxproj`, with `xcodebuild -showBuildSettings` as a fallback. `ProjectCreator.bumpBuildNumber` increments the build (1 → 2), updates `project.yml` and regenerates the Xcode project with XcodeGen; `bumpMarketingVersion` supports patch and minor bumps. Plain `.xcodeproj` projects without `project.yml` update `project.pbxproj` directly, and a direct `project.pbxproj` patch still runs when XcodeGen is unavailable.

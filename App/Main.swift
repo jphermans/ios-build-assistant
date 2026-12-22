@@ -588,6 +588,11 @@ struct IOSBuildAssistant: App {
                 try? await Task.sleep(nanoseconds: 1_200_000_000)
                 AppWindows.showNewProject()
             }
+        } else if args.contains("--show-devices") {
+            Task { @MainActor in
+                try? await Task.sleep(nanoseconds: 1_200_000_000)
+                AppWindows.showDevicesSimulators()
+            }
         }
     }
 

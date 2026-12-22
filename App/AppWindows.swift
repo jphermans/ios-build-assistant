@@ -10,8 +10,8 @@ enum AppWindowMetrics {
 }
 
 enum AppWindows {
-    static let marketingVersion = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "0.72.0"
-    static let buildNumber = Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? "111"
+    static let marketingVersion = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "0.73.0"
+    static let buildNumber = Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? "112"
 
     @MainActor private static func focusMainWindow() {
         NSApp.activate(ignoringOtherApps: true)
@@ -59,6 +59,11 @@ enum AppWindows {
 
     @MainActor static func showAbout() {
         AppRouter.shared.showAbout()
+        focusMainWindow()
+    }
+
+    @MainActor static func showDevicesSimulators(preferredBundleID: String? = nil, preferredSimulatorUDID: String? = nil) {
+        AppRouter.shared.showDevicesSimulators(preferredBundleID: preferredBundleID, preferredSimulatorUDID: preferredSimulatorUDID)
         focusMainWindow()
     }
 }

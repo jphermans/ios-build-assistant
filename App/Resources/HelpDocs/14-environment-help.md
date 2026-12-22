@@ -26,6 +26,20 @@ The **Environment** panel at the top of Build & Install checks your toolchain on
 
 When Xcode is installed but not selected, the panel offers **Use Xcode** and asks for administrator approval. When Xcode is outdated, it links to the Mac App Store. The app never installs Xcode or Homebrew silently.
 
+## Managing your simulators
+
+Press **Devices & Simulators…** in the Environment bar to open the simulator and device utility inside the same window. It is the quickest way to:
+
+- **See what is available:** available iOS Simulators with their runtime and Booted/Shutdown state, plus paired physical iPhones/iPads and whether they are connected or offline.
+- **Boot a simulator:** runs `xcrun simctl boot <udid>` (ignoring an already-booted result) and opens Simulator or Device Hub focused on that device.
+- **Shut down a simulator:** keeps its apps and settings but frees memory and CPU.
+- **Erase a simulator:** shuts it down if needed, then runs `xcrun simctl erase <udid>`. Use this for a broken simulator or a completely clean test; only the selected simulator is reset.
+- **Uninstall one app:** select the simulator, pick the app in Installed Apps and press **Uninstall**. This clears stale SwiftData/UserDefaults or a cached SpringBoard icon without wiping the rest of the simulator.
+- **Open app data or take a screenshot:** use **App Data** to open the app's sandbox in Finder, or **Screenshot** to save a PNG to `~/Downloads/iOS Build Assistant/Screenshots`.
+- **Read live logs:** start a unified log stream from the selected booted simulator, filter by Process / Bundle ID or search text, then Copy the lines you need.
+
+For step-by-step scenarios — fixing a stale Home Screen icon, resetting a simulator, reading crash logs and what each destructive action affects — see **Devices & Simulators** in the Help sidebar.
+
 ## Keyboard shortcuts
 
 - **⌘N** — New iOS Project

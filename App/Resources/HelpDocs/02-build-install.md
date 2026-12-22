@@ -23,6 +23,8 @@ The working folder is only materialized on disk when XcodeGen or xcodebuild need
 
 When the destination is a real device and the export method is **App Store Connect**, the Output & Install step offers **Upload to TestFlight after export** (once your App Store Connect API key is saved in Settings › Publish). After a successful Simulator install, the Build Log header and bottom bar show **Screenshot** and **App Data** quick actions next to **Show Output**. See **Publish to TestFlight & App Store** for the full walkthrough.
 
+Need to boot, shut down or erase a Simulator, uninstall an app to clear its icon cache or follow live Simulator logs? Press **Devices & Simulators…** in the **Environment** bar. See **Devices & Simulators** for the full guide.
+
 ![Simulator build log: Screenshot and App Data quick actions next to Show Output.](help-simulator-actions)
 
 ## The four steps

@@ -154,31 +154,17 @@ struct BuildTools {
 
     func devices(_ target: Destination) throws -> [TargetDevice] {
         if target == .simulator {
-            let root = try json(run("/usr/bin/xcrun", ["simctl", "list", "devices", "available", "-j"], stage: "Simulator listing", capture: true))
-            let groups = root["devices"] as? [String: [[String: Any]]] ?? [:]
-            return groups.filter { $0.key.contains(".iOS-") }.flatMap { runtime, entries in
-                entries.compactMap { item in
-                    guard let id = item["udid"] as? String, let name = item["name"] as? String else { return nil }
-                    let version = runtime.components(separatedBy: ".iOS-").last?.split(separator: "-").prefix(2).joined(separator: ".") ?? ""
-                    let booted = item["state"] as? String == "Booted" ? " · Booted" : ""
-                    return TargetDevice(id: id, label: "\(name) · iOS \(version)\(booted) · \(id.suffix(4))")
-                }
+            let simulators = try DeviceManager.loadSimulators()
+            return simulators.map { simulator in
+                let booted = simulator.isBooted ? " · Booted" : ""
+                return TargetDevice(id: simulator.udid, label: "\(simulator.name) · \(simulator.runtime)\(booted) · \(simulator.udid.suffix(4))")
             }.sorted { $0.label.localizedStandardCompare($1.label) == .orderedAscending }
         }
-        let folder = try temporaryFolder()
-        defer { try? fm.removeItem(at: folder) }
-        let file = folder.appendingPathComponent("devices.json")
-        try run("/usr/bin/xcrun", ["devicectl", "list", "devices", "--timeout", "20", "--json-output", file.path], stage: "Device listing", capture: true)
-        let root = try json(Data(contentsOf: file))
-        let entries = (root["result"] as? [String: Any])?["devices"] as? [[String: Any]] ?? []
-        return entries.compactMap { item in
-            let hardware = item["hardwareProperties"] as? [String: Any]
-            let connection = item["connectionProperties"] as? [String: Any]
-            let details = item["deviceProperties"] as? [String: Any]
-            guard hardware?["reality"] as? String == "physical", let deviceType = hardware?["deviceType"] as? String, target.deviceTypes.contains(deviceType),
-                  connection?["pairingState"] as? String == "paired", connection?["tunnelState"] as? String != "unavailable",
-                  let id = item["identifier"] as? String else { return nil }
-            return TargetDevice(id: id, label: "\(details?["name"] as? String ?? target.title) · \(id.suffix(4))")
+        let devices = try DeviceManager.loadPhysicalDevices()
+        return devices.compactMap { device in
+            guard target.deviceTypes.contains(device.deviceType),
+                  device.tunnelState.lowercased() != "unavailable" else { return nil }
+            return TargetDevice(id: device.udid, label: "\(device.name) · \(device.udid.suffix(4))")
         }.sorted { $0.label.localizedStandardCompare($1.label) == .orderedAscending }
     }
 
@@ -193,38 +179,7 @@ struct BuildTools {
     /// that app and replaced it with Device Hub (Contents/Applications/DeviceHub.app),
     /// which focuses a booted simulator through its `devices://device/open?id=` URL.
     private func openSimulatorGUI(_ id: String) {
-        let developerDir = ((try? run("/usr/bin/xcode-select", ["-p"], stage: "Locate Xcode", capture: true, logCommand: false))
-            .map { String(decoding: $0, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines) }) ?? ""
-        let contents: URL? = developerDir.isEmpty ? nil : URL(fileURLWithPath: developerDir).deletingLastPathComponent()
-        let simulatorApp = contents?.appendingPathComponent("Developer/Applications/Simulator.app").path ?? ""
-        if !simulatorApp.isEmpty, fm.fileExists(atPath: simulatorApp) {
-            do {
-                try run("/usr/bin/open", [simulatorApp, "--args", "-CurrentDeviceUDID", id], stage: "Open Simulator")
-                return
-            } catch {
-                log("Simulator.app could not be opened on the selected device (\(error.localizedDescription)).\n")
-            }
-        }
-        let deviceHub = contents?.appendingPathComponent("Applications/DeviceHub.app").path ?? ""
-        if !deviceHub.isEmpty, fm.fileExists(atPath: deviceHub) {
-            do {
-                try run("/usr/bin/open", ["devices://device/open?id=\(id)"], stage: "Open Device Hub")
-                return
-            } catch {
-                log("Device Hub deep link failed (\(error.localizedDescription)); trying Device Hub directly.\n")
-            }
-            do {
-                try run("/usr/bin/open", [deviceHub, "--args", "-CurrentDeviceUDID", id], stage: "Open Device Hub")
-                return
-            } catch {
-                log("Device Hub could not be opened on the selected simulator (\(error.localizedDescription)).\n")
-            }
-        }
-        do {
-            try run("/usr/bin/open", ["-a", "Simulator", "--args", "-CurrentDeviceUDID", id], stage: "Open Simulator")
-        } catch {
-            log("Simulator GUI could not be opened (\(error.localizedDescription)); continuing with headless boot, install and launch.\n")
-        }
+        DeviceManager.openSimulatorGUI(udid: id, log: log)
     }
 
     private func temporaryFolder() throws -> URL {

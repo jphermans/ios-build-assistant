@@ -10,6 +10,7 @@ enum AppPage: Equatable {
     case settings
     case help
     case about
+    case devices
 }
 
 /// Single-window router: every helper page (New Project, App/AI Settings, Help and
@@ -26,6 +27,9 @@ enum AppPage: Equatable {
     /// to the still-mounted New Project draft.
     @Published var settingsReturnPage: AppPage?
     @Published var settingsTab: SettingsTab = .app
+    /// Loaded project details handed to Devices & Simulators for pre-selection.
+    @Published var devicesPreferredBundleID: String?
+    @Published var devicesPreferredSimulatorUDID: String?
 
     private init() {}
 
@@ -66,6 +70,13 @@ enum AppPage: Equatable {
         settingsReturnPage = nil
     }
 
+    func showDevicesSimulators(preferredBundleID: String? = nil, preferredSimulatorUDID: String? = nil) {
+        devicesPreferredBundleID = preferredBundleID
+        devicesPreferredSimulatorUDID = preferredSimulatorUDID
+        page = .devices
+        settingsReturnPage = nil
+    }
+
     /// Closes any overlay page and asks Build & Install to unload the current
     /// project so the Start Here hub is shown again. Project files in SQLite
     /// and on disk are untouched.
@@ -82,6 +93,7 @@ enum AppPage: Equatable {
         case .newProject: close("newProject")
         case .help: close("help")
         case .about: close("about")
+        case .devices: close("devices")
         case nil: break
         }
     }
@@ -103,6 +115,8 @@ enum AppPage: Equatable {
             if page == .help { page = nil }
         case "about":
             if page == .about { page = nil }
+        case "devices":
+            if page == .devices { page = nil }
         default:
             page = nil
         }
@@ -147,6 +161,13 @@ enum AppPage: Equatable {
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
                 .background(canvas)
+            }
+
+            if router.page == .devices {
+                DevicesSimulatorsView(
+                    preferredBundleID: router.devicesPreferredBundleID,
+                    preferredSimulatorUDID: router.devicesPreferredSimulatorUDID
+                )
             }
         }
         .frame(width: AppWindowMetrics.width, height: AppWindowMetrics.height)

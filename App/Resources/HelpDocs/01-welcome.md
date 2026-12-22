@@ -31,7 +31,7 @@ Open **Environment & tools** in Help for the full checklist.
 
 Project files stay in the folder you choose. App settings, AI profiles, the model cache, agent skills, MCP configuration and API tokens sit in one SQLite database, `settings.sqlite3`, inside `~/Library/Application Support/iOS Build Assistant/`. API keys are stored only in that database's `tokens` table. They are never written into project files, README files, Git remotes or logs.
 
-The first screen is deliberately small: a Start Here card with three clear paths and a short hint that Simulator builds need no Apple Developer account. Once a project is loaded, the same card becomes the four-step Project → Build → Signing → Output & Install wizard.
+The first screen is deliberately small: a Start Here card with a primary **Create a New iOS App with AI** action, cards for opening an existing project, pulling from GitHub and **Devices & Simulators**, plus a short hint that Simulator builds need no Apple Developer account. Use **Devices & Simulators** when you need to boot or erase a Simulator, uninstall an app or stream live console logs. Once a project is loaded, the hub becomes the four-step Project → Build → Signing → Output & Install wizard.
 
 ![Build & Install Start Here hub: create a new app with AI, open an existing project, or pull from GitHub, with recent projects listed below.](help-main)
 

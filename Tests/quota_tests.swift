@@ -1963,6 +1963,129 @@ func runTests() async {
         check(info.display == "Version 0.1.0 (build 2)", "version info display shows marketing version and build number")
     }
 
+    // MARK: Devices & Simulators (DeviceManager)
+    do {
+        let simctlJSON = """
+        {
+          "devices" : {
+            "com.apple.CoreSimulator.SimRuntime.iOS-27-2-iPhone19-4" : [
+              {
+                "dataPath" : "/tmp/Duo",
+                "isAvailable" : true,
+                "name" : "iPhone Duo",
+                "state" : "Booted",
+                "udid" : "11111111-AAAA-BBBB-CCCC-111111111111"
+              }
+            ],
+            "com.apple.CoreSimulator.SimRuntime.iOS-26-5" : [
+              {
+                "dataPath" : "/tmp/SE",
+                "isAvailable" : true,
+                "name" : "iPhone SE (3rd generation)",
+                "state" : "Shutdown",
+                "udid" : "22222222-AAAA-BBBB-CCCC-222222222222"
+              },
+              {
+                "dataPath" : "/tmp/Unavailable",
+                "isAvailable" : false,
+                "name" : "Unavailable Phone",
+                "state" : "Shutdown",
+                "udid" : "33333333-AAAA-BBBB-CCCC-333333333333"
+              }
+            ],
+            "com.apple.CoreSimulator.SimRuntime.watchOS-12-0" : [
+              {
+                "dataPath" : "/tmp/Watch",
+                "isAvailable" : true,
+                "name" : "Apple Watch",
+                "state" : "Shutdown",
+                "udid" : "44444444-AAAA-BBBB-CCCC-444444444444"
+              }
+            ]
+          }
+        }
+        """
+        let sims = try DeviceManager.parseSimulators(from: Data(simctlJSON.utf8))
+        check(sims.count == 2, "simctl list devices -j parser keeps only available iOS simulators")
+        check(sims.first?.name == "iPhone Duo" && sims.first?.isBooted == true, "simctl parser detects Booted state and sorts booted first")
+        check(sims.first?.runtime == "iOS 27.2", "simctl parser extracts readable iOS runtime from the CoreSimulator identifier")
+        check(sims.last?.name == "iPhone SE (3rd generation)" && sims.last?.isBooted == false && sims.last?.runtime == "iOS 26.5", "simctl parser keeps Shutdown state and runtime version")
+        check(DeviceManager.runtimeDisplay(for: "com.apple.CoreSimulator.SimRuntime.iOS-18-2") == "iOS 18.2", "CoreSimulator runtime display handles standard iOS identifiers")
+        check(DeviceManager.runtimeDisplay(for: "com.apple.CoreSimulator.SimRuntime.watchOS-12-0") == nil, "non-iOS runtimes are excluded from Devices & Simulators")
+        check(DeviceManager.simulatorListArguments() == ["simctl", "list", "devices", "available", "-j"], "simctl list devices uses the available JSON arguments")
+        check(DeviceManager.bootArguments(udid: "UDID-1") == ["simctl", "boot", "UDID-1"], "simctl boot argument construction")
+        check(DeviceManager.shutdownArguments(udid: "UDID-1") == ["simctl", "shutdown", "UDID-1"], "simctl shutdown argument construction")
+        check(DeviceManager.eraseArguments(udid: "UDID-1") == ["simctl", "erase", "UDID-1"], "simctl erase argument construction")
+        check(DeviceManager.uninstallArguments(udid: "UDID-1", bundleID: "com.example.Demo") == ["simctl", "uninstall", "UDID-1", "com.example.Demo"], "simctl uninstall argument construction")
+        check(DeviceManager.listAppsArguments(udid: "UDID-1") == ["simctl", "listapps", "UDID-1"], "simctl listapps argument construction")
+        let plainLog = DeviceManager.logStreamArguments(udid: "UDID-1")
+        check(plainLog.prefix(8) == ["simctl", "spawn", "UDID-1", "log", "stream", "--style", "compact"] && !plainLog.contains("--predicate"), "log stream command uses simctl spawn log stream --style compact")
+        let filteredLog = DeviceManager.logStreamArguments(udid: "UDID-1", processFilter: "Pulse\"Notes")
+        check(filteredLog.contains("--predicate"), "non-empty process filter adds a unified-log predicate")
+        let predicate = DeviceManager.logPredicate(processFilter: "PulseNotes") ?? ""
+        check(predicate.contains("process == \"PulseNotes\"") && predicate.contains("processImagePath CONTAINS[c] \"PulseNotes\""), "log predicate matches process name and image path")
+        check((DeviceManager.logPredicate(processFilter: "Pulse\"Notes") ?? "").contains("Pulse\\\"Notes"), "log predicate escapes quotes in the process or bundle filter")
+        check(DeviceManager.isAlreadyBootedMessage("Unable to boot device because it is already booted"), "already-booted simulator errors are recognized and ignored")
+        check(!DeviceManager.isAlreadyBootedMessage("Device type not supported"), "unrelated boot errors are not treated as already booted")
+
+        let deviceCtlJSON = """
+        {
+          "result" : {
+            "devices" : [
+              {
+                "identifier" : "PHYSICAL-IPHONE-0001",
+                "hardwareProperties" : { "reality" : "physical", "deviceType" : "iPhone" },
+                "connectionProperties" : { "pairingState" : "paired", "tunnelState" : "connected", "transportType" : "wired" },
+                "deviceProperties" : { "name" : "Example iPhone", "osVersionNumber" : "27.3" }
+              },
+              {
+                "identifier" : "PHYSICAL-IPAD-0002",
+                "hardwareProperties" : { "reality" : "physical", "deviceType" : "iPad" },
+                "connectionProperties" : { "pairingState" : "paired", "tunnelState" : "disconnected", "transportType" : "localNetwork" },
+                "deviceProperties" : { "name" : "Example iPad", "osVersionNumber" : "27.3" }
+              },
+              {
+                "identifier" : "SIMULATED-DEVICE",
+                "hardwareProperties" : { "reality" : "simulated", "deviceType" : "iPhone" },
+                "connectionProperties" : { "pairingState" : "paired", "tunnelState" : "connected" },
+                "deviceProperties" : { "name" : "Simulated", "osVersionNumber" : "27.2" }
+              }
+            ]
+          }
+        }
+        """
+        let physical = DeviceManager.parsePhysicalDevices(from: Data(deviceCtlJSON.utf8))
+        check(physical.count == 2, "devicectl parser returns paired physical iPhones/iPads and skips simulated entries")
+        check(physical.first?.name == "Example iPad" && physical.first?.isConnected == false && physical.first?.connectionStatus == "Paired · Wi-Fi", "devicectl parser reports disconnected Wi-Fi status")
+        check(physical.last?.name == "Example iPhone" && physical.last?.isConnected == true && physical.last?.connectionStatus == "Connected · USB", "devicectl parser reports connected USB status and OS version")
+        // Sorted alphabetically, so Example iPad comes first.
+        check(physical.last?.osVersion == "27.3", "devicectl parser reads iOS version")
+
+        check(DeviceLogFilter.matches("2026-12-22 PulseNotes[42] Store loaded", searchText: ""), "empty log search matches every line")
+        check(DeviceLogFilter.matches("2026-12-22 PulseNotes[42] Store loaded", searchText: "store LOADED"), "log search is case-insensitive")
+        check(DeviceLogFilter.matches("2026-12-22 PulseNotes[42] Store loaded 12 notes", searchText: "pulsenotes 12 notes"), "log search requires every whitespace-separated token")
+        check(!DeviceLogFilter.matches("2026-12-22 PulseNotes[42] Store loaded", searchText: "pulsenotes error"), "log search rejects lines missing a token")
+
+        let appPlist: [String: Any] = ["CFBundleIdentifier": "com.example.Demo", "CFBundleDisplayName": "Demo App", "CFBundleShortVersionString": "1.2.3"]
+        let appData = try PropertyListSerialization.data(fromPropertyList: appPlist, format: .xml, options: 0)
+        let parsedApp = DeviceManager.parseInstalledApp(infoPlistData: appData, bundlePath: "/tmp/Demo.app")
+        check(parsedApp?.name == "Demo App" && parsedApp?.bundleID == "com.example.Demo" && parsedApp?.version == "1.2.3", "installed app Info.plist parser reads display name, bundle ID and version")
+        let systemPlist: [String: Any] = ["CFBundleIdentifier": "com.apple.springboard", "CFBundleName": "SpringBoard"]
+        let systemData = try PropertyListSerialization.data(fromPropertyList: systemPlist, format: .xml, options: 0)
+        check(DeviceManager.parseInstalledApp(infoPlistData: systemData, bundlePath: "/tmp/SpringBoard.app") == nil, "installed app parser ignores system com.apple bundles")
+
+        let fakeRoot = fm.temporaryDirectory.appendingPathComponent("iosba-apps-\(UUID().uuidString)", isDirectory: true)
+        let container = fakeRoot.appendingPathComponent("FAKE-UDID/data/Containers/Bundle/Application/APP-CONTAINER", isDirectory: true)
+        let demoBundle = container.appendingPathComponent("Demo.app", isDirectory: true)
+        try fm.createDirectory(at: demoBundle, withIntermediateDirectories: true)
+        try appData.write(to: demoBundle.appendingPathComponent("Info.plist"))
+        let listedApps = DeviceManager.installedApps(udid: "FAKE-UDID", devicesRoot: fakeRoot)
+        check(listedApps.count == 1 && listedApps.first?.bundleID == "com.example.Demo", "installed apps scanner reads bundle containers from the simulator data directory")
+        try? fm.removeItem(at: fakeRoot)
+    } catch {
+        check(false, "DeviceManager test fixture error: \(error)")
+    }
+
     // MARK: cleanup
     AIProfileStore.reset()
     ModelCatalogCache.resetAll()
