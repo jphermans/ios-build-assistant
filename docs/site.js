@@ -5,21 +5,21 @@
   const reduceMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
   const $ = (selector, root = document) => root.querySelector(selector);
   const $$ = (selector, root = document) => Array.from(root.querySelectorAll(selector));
+  const clamp = (value, min, max) => Math.min(max, Math.max(min, value));
 
   /* ---------- Year ---------- */
   const yearEl = $('#year');
   if (yearEl) yearEl.textContent = String(new Date().getFullYear());
 
-  /* ---------- Navigation ---------- */
+  /* ---------- Navigation, scroll progress & active link ---------- */
   const navWrap = $('#site-nav');
   const navToggle = $('#nav-toggle');
   const navLinks = $('#nav-links');
-
-  const syncNav = () => {
-    if (navWrap) navWrap.classList.toggle('scrolled', window.scrollY > 24);
-  };
-  syncNav();
-  window.addEventListener('scroll', syncNav, { passive: true });
+  const progressBar = $('#scroll-progress-bar');
+  const navAnchors = $$('#nav-links a');
+  const navSections = navAnchors
+    .map((anchor) => ({ anchor, section: $(anchor.getAttribute('href')) }))
+    .filter((entry) => entry.section);
 
   if (navToggle && navLinks) {
     navToggle.addEventListener('click', () => {
@@ -42,6 +42,41 @@
     });
   }
 
+  let scrollTicking = false;
+  const updateScrollUI = () => {
+    scrollTicking = false;
+    const scrollY = window.scrollY || window.pageYOffset;
+    if (navWrap) navWrap.classList.toggle('scrolled', scrollY > 24);
+    const max = Math.max(1, document.documentElement.scrollHeight - window.innerHeight);
+    if (progressBar) progressBar.style.transform = `scaleX(${clamp(scrollY / max, 0, 1)})`;
+
+    if (navSections.length) {
+      let current = null;
+      const probe = scrollY + window.innerHeight * 0.34;
+      navSections.forEach((entry) => {
+        const top = entry.section.getBoundingClientRect().top + scrollY;
+        if (top <= probe) current = entry;
+      });
+      navAnchors.forEach((anchor) => anchor.classList.toggle('active', current !== null && anchor === current.anchor));
+    }
+  };
+  const requestScrollUI = () => {
+    if (scrollTicking) return;
+    scrollTicking = true;
+    requestAnimationFrame(updateScrollUI);
+  };
+  updateScrollUI();
+  window.addEventListener('scroll', requestScrollUI, { passive: true });
+  window.addEventListener('resize', requestScrollUI, { passive: true });
+
+  /* ---------- Hero title intro ---------- */
+  const hero = $('.hero');
+  if (hero) {
+    requestAnimationFrame(() => {
+      requestAnimationFrame(() => hero.classList.add('hero-in'));
+    });
+  }
+
   /* ---------- Scroll reveal ---------- */
   const revealEls = $$('.reveal');
   if (reduceMotion || !('IntersectionObserver' in window)) {
@@ -54,8 +89,16 @@
           observer.unobserve(entry.target);
         }
       });
-    }, { threshold: 0.12, rootMargin: '0px 0px -40px 0px' });
+    }, { threshold: 0.08, rootMargin: '0px 0px -36px 0px' });
     revealEls.forEach((el) => revealObserver.observe(el));
+
+    // Safety net: ensure above-the-fold content is visible even if the observer is delayed.
+    window.setTimeout(() => {
+      revealEls.forEach((el) => {
+        const rect = el.getBoundingClientRect();
+        if (rect.top < window.innerHeight * 0.96 && rect.bottom > 0) el.classList.add('in-view');
+      });
+    }, 650);
   }
 
   /* ---------- Animated stats ---------- */
@@ -66,7 +109,7 @@
       el.textContent = String(target);
       return;
     }
-    const duration = 900;
+    const duration = 1100;
     const start = performance.now();
     const tick = (now) => {
       const progress = Math.min(1, (now - start) / duration);
@@ -76,7 +119,7 @@
     };
     requestAnimationFrame(tick);
   };
-  if ('IntersectionObserver' in window) {
+  if ('IntersectionObserver' in window && !reduceMotion) {
     const counterObserver = new IntersectionObserver((entries, observer) => {
       entries.forEach((entry) => {
         if (entry.isIntersecting) {
@@ -90,12 +133,11 @@
     counters.forEach(animateCounter);
   }
 
-  /* ---------- Hero particle field ---------- */
+  /* ---------- Hero particle field (subtle Apple-blue) ---------- */
   const canvas = $('#particles');
   if (canvas) {
     const ctx = canvas.getContext('2d');
     if (ctx) {
-      const hero = $('.hero');
       let width = 0;
       let height = 0;
       let dpr = 1;
@@ -103,8 +145,7 @@
       let raf = null;
       let heroVisible = true;
       const pointer = { x: -1000, y: -1000 };
-
-      const palette = ['#5b9dff', '#24d3ee', '#b18cff', '#8cc8ff'];
+      const palette = ['#2997ff', '#64d2ff', '#bf5af2', '#ffffff'];
 
       const resize = () => {
         const rect = canvas.getBoundingClientRect();
@@ -114,13 +155,13 @@
         canvas.width = Math.round(width * dpr);
         canvas.height = Math.round(height * dpr);
         ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-        const count = Math.max(26, Math.min(76, Math.round((width * height) / 21000)));
+        const count = Math.max(24, Math.min(62, Math.round((width * height) / 24000)));
         points = Array.from({ length: count }, () => ({
           x: Math.random() * width,
           y: Math.random() * height,
-          r: Math.random() * 1.5 + 0.6,
-          vx: (Math.random() - 0.5) * 0.22,
-          vy: (Math.random() - 0.5) * 0.22,
+          r: Math.random() * 1.4 + 0.5,
+          vx: (Math.random() - 0.5) * 0.2,
+          vy: (Math.random() - 0.5) * 0.2,
           color: palette[Math.floor(Math.random() * palette.length)],
           phase: Math.random() * Math.PI * 2,
         }));
@@ -138,27 +179,25 @@
             if (p.x > width + 20) p.x = -20;
             if (p.y < -20) p.y = height + 20;
             if (p.y > height + 20) p.y = -20;
-
             const dx = p.x - pointer.x;
             const dy = p.y - pointer.y;
             const dist = Math.hypot(dx, dy);
             if (dist < 110 && dist > 0.01) {
               const force = (110 - dist) / 110;
-              p.x += (dx / dist) * force * 0.6;
-              p.y += (dy / dist) * force * 0.6;
+              p.x += (dx / dist) * force * 0.55;
+              p.y += (dy / dist) * force * 0.55;
             }
           }
-
-          const twinkle = reduceMotion ? 0.55 : 0.46 + Math.sin(time * 0.001 + p.phase) * 0.24;
+          const twinkle = reduceMotion ? 0.5 : 0.38 + Math.sin(time * 0.001 + p.phase) * 0.22;
           ctx.beginPath();
           ctx.arc(p.x, p.y, p.r, 0, Math.PI * 2);
           ctx.fillStyle = p.color;
-          ctx.globalAlpha = Math.max(0.12, twinkle);
+          ctx.globalAlpha = Math.max(0.1, twinkle);
           ctx.fill();
         }
 
         ctx.globalAlpha = 1;
-        const linkDist = 128;
+        const linkDist = 132;
         for (let i = 0; i < points.length; i++) {
           for (let j = i + 1; j < points.length; j++) {
             const a = points[i];
@@ -168,12 +207,11 @@
             if (Math.abs(dx) > linkDist || Math.abs(dy) > linkDist) continue;
             const dist = Math.hypot(dx, dy);
             if (dist >= linkDist) continue;
-            const alpha = (1 - dist / linkDist) * 0.13;
             ctx.beginPath();
             ctx.moveTo(a.x, a.y);
             ctx.lineTo(b.x, b.y);
-            ctx.strokeStyle = '#8cc8ff';
-            ctx.globalAlpha = alpha;
+            ctx.strokeStyle = '#64d2ff';
+            ctx.globalAlpha = (1 - dist / linkDist) * 0.095;
             ctx.lineWidth = 0.7;
             ctx.stroke();
           }
@@ -189,7 +227,6 @@
         draw(time);
         raf = requestAnimationFrame(loop);
       };
-
       const start = () => {
         if (reduceMotion || raf !== null) return;
         raf = requestAnimationFrame(loop);
@@ -248,7 +285,6 @@
       let lineIndex = 0;
       let charIndex = 0;
       let activeLine = null;
-      let cursorEl = null;
 
       const newLine = () => {
         activeLine = document.createElement('div');
@@ -256,12 +292,11 @@
         terminal.appendChild(activeLine);
         const cursorLine = document.createElement('div');
         cursorLine.className = 'term-line';
-        cursorEl = document.createElement('span');
+        const cursorEl = document.createElement('span');
         cursorEl.className = 'term-cursor';
         cursorEl.setAttribute('aria-hidden', 'true');
         cursorLine.appendChild(cursorEl);
         terminal.appendChild(cursorLine);
-
         const all = terminal.querySelectorAll('.term-line');
         if (all.length > 7) all[0].remove();
         if (all.length > 8) all[1].remove();
@@ -293,27 +328,51 @@
     }
   }
 
-  /* ---------- Hero pointer parallax ---------- */
+  /* ---------- Hero pointer + scroll parallax ---------- */
   const heroParallax = $('[data-parallax]');
   const heroVisual = $('.hero-visual');
-  if (heroParallax && heroVisual && !reduceMotion && window.matchMedia('(pointer: fine)').matches) {
+  if (heroParallax && heroVisual && !reduceMotion) {
+    const finePointer = window.matchMedia('(pointer: fine)').matches;
     let raf = null;
     let target = { x: 0, y: 0 };
+    let scrollShift = 0;
+
     const apply = () => {
       raf = null;
+      if (window.innerWidth <= 900 && !finePointer) {
+        heroParallax.style.transform = `translate3d(0, ${scrollShift * 18}px, 0)`;
+        return;
+      }
       heroParallax.style.transform =
-        `translate3d(${target.x * 10}px, ${target.y * 7}px, 0) rotateX(${-target.y * 3.2}deg) rotateY(${target.x * 4}deg)`;
+        `translate3d(${target.x * 10}px, ${target.y * 7 + scrollShift * 26}px, 0) ` +
+        `rotateX(${-target.y * 3.2 + scrollShift * 1.6}deg) rotateY(${target.x * 4}deg) ` +
+        `scale(${1 - scrollShift * 0.025})`;
     };
-    heroVisual.addEventListener('pointermove', (event) => {
-      const rect = heroVisual.getBoundingClientRect();
-      target.x = ((event.clientX - rect.left) / rect.width - 0.5) * 2;
-      target.y = ((event.clientY - rect.top) / rect.height - 0.5) * 2;
+    const schedule = () => {
       if (raf === null) raf = requestAnimationFrame(apply);
-    }, { passive: true });
-    heroVisual.addEventListener('pointerleave', () => {
-      target = { x: 0, y: 0 };
-      if (raf === null) raf = requestAnimationFrame(apply);
-    });
+    };
+
+    if (finePointer) {
+      heroVisual.addEventListener('pointermove', (event) => {
+        const rect = heroVisual.getBoundingClientRect();
+        target.x = ((event.clientX - rect.left) / rect.width - 0.5) * 2;
+        target.y = ((event.clientY - rect.top) / rect.height - 0.5) * 2;
+        schedule();
+      }, { passive: true });
+      heroVisual.addEventListener('pointerleave', () => {
+        target = { x: 0, y: 0 };
+        schedule();
+      });
+    }
+    const updateHeroScroll = () => {
+      if (!hero) return;
+      const rect = hero.getBoundingClientRect();
+      const progress = clamp(-rect.top / Math.max(1, rect.height), 0, 1);
+      scrollShift = progress;
+      schedule();
+    };
+    window.addEventListener('scroll', updateHeroScroll, { passive: true });
+    updateHeroScroll();
   }
 
   /* ---------- Feature card cursor glow ---------- */
@@ -393,6 +452,16 @@
       };
     };
 
+    const updateLightbox = (index) => {
+      const data = slideData(index);
+      if (lightboxImg) {
+        lightboxImg.src = data.src;
+        lightboxImg.alt = data.alt;
+      }
+      if (lightboxTitle) lightboxTitle.textContent = data.title;
+      if (lightboxDesc) lightboxDesc.textContent = data.desc;
+    };
+
     const showSlide = (index, immediate = false) => {
       currentSlide = (index + galleryItems.length) % galleryItems.length;
       const data = slideData(currentSlide);
@@ -419,16 +488,6 @@
       if (lightbox && !lightbox.hidden) updateLightbox(currentSlide);
     };
 
-    const updateLightbox = (index) => {
-      const data = slideData(index);
-      if (lightboxImg) {
-        lightboxImg.src = data.src;
-        lightboxImg.alt = data.alt;
-      }
-      if (lightboxTitle) lightboxTitle.textContent = data.title;
-      if (lightboxDesc) lightboxDesc.textContent = data.desc;
-    };
-
     let lastFocused = null;
     const openLightbox = () => {
       if (!lightbox) return;
@@ -446,7 +505,7 @@
         lightbox.hidden = true;
         document.body.style.overflow = '';
         if (lastFocused && typeof lastFocused.focus === 'function') lastFocused.focus();
-      }, reduceMotion ? 0 : 230);
+      }, reduceMotion ? 0 : 240);
     };
 
     galleryItems.forEach((item, index) => {
@@ -485,34 +544,87 @@
     }
   }
 
-  /* ---------- Latest release (progressive enhancement) ---------- */
+  /* ---------- Latest release (version, DMG, release notes) ---------- */
   const downloadLinks = $$('[data-download]');
   const versionLabels = $$('[data-release-version]');
+  const releaseLink = $('[data-release-link]');
+  const releaseTitle = $('#latest-release-title');
+  const releaseDate = $('#latest-release-date');
+  const releaseList = $('#latest-release-highlights');
   const repoApi = 'https://api.github.com/repos/jphermans/ios-build-assistant/releases/latest';
+
+  const fillFormattedText = (element, text) => {
+    element.textContent = '';
+    const parts = text.split(/(\*\*[^*]+\*\*|`[^`]+`)/g);
+    parts.forEach((part) => {
+      if (!part) return;
+      if (part.startsWith('**') && part.endsWith('**')) {
+        const strong = document.createElement('strong');
+        strong.textContent = part.slice(2, -2);
+        element.appendChild(strong);
+      } else if (part.startsWith('`') && part.endsWith('`')) {
+        const code = document.createElement('code');
+        code.textContent = part.slice(1, -1);
+        element.appendChild(code);
+      } else {
+        element.appendChild(document.createTextNode(part));
+      }
+    });
+  };
 
   const upgradeRelease = async () => {
     try {
       const response = await fetch(repoApi, { headers: { Accept: 'application/vnd.github+json' } });
       if (!response.ok) throw new Error(`HTTP ${response.status}`);
       const release = await response.json();
+
       const tag = typeof release.tag_name === 'string' ? release.tag_name.trim() : '';
+      const label = tag ? (tag.startsWith('v') ? tag : `v${tag}`) : '';
       const assets = Array.isArray(release.assets) ? release.assets : [];
       const dmg = assets.find((asset) => typeof asset.name === 'string' && asset.name.toLowerCase().endsWith('.dmg') && asset.browser_download_url);
+
       if (dmg && dmg.browser_download_url) {
         downloadLinks.forEach((link) => {
           link.href = dmg.browser_download_url;
+          link.setAttribute('title', `Download ${dmg.name}`);
         });
       }
-      if (tag) {
-        const label = tag.startsWith('v') ? tag : `v${tag}`;
+      if (label) {
         versionLabels.forEach((el) => { el.textContent = label; });
       }
-      if (release.html_url) {
-        const asset = dmg && dmg.browser_download_url ? dmg.browser_download_url : null;
-        if (asset) downloadLinks.forEach((link) => link.setAttribute('title', `Download ${dmg.name}`));
+      if (release.html_url && releaseLink) releaseLink.href = release.html_url;
+
+      if (releaseTitle && typeof release.name === 'string' && release.name.trim()) {
+        releaseTitle.textContent = release.name
+          .replace(/^iOS Build Assistant\s+[0-9.]+\s*[—–-]\s*/i, '')
+          .trim() || release.name.trim();
+      }
+      if (releaseDate && release.published_at) {
+        const date = new Date(release.published_at);
+        if (!Number.isNaN(date.getTime())) {
+          const monthYear = new Intl.DateTimeFormat('en-US', { month: 'long', year: 'numeric' }).format(date);
+          releaseDate.textContent = `${monthYear} · Latest GitHub release${label ? ` · ${label}` : ''}`;
+        }
+      }
+      if (releaseList && typeof release.body === 'string') {
+        const bullets = release.body
+          .split(/\r?\n/)
+          .map((line) => line.trim())
+          .filter((line) => /^[-*]\s+/.test(line))
+          .map((line) => line.replace(/^[-*]\s+/, '').replace(/\[([^\]]+)\]\([^)]+\)/g, '$1').trim())
+          .filter((line) => line.length > 4)
+          .slice(0, 5);
+        if (bullets.length) {
+          releaseList.textContent = '';
+          bullets.forEach((bullet) => {
+            const li = document.createElement('li');
+            fillFormattedText(li, bullet);
+            releaseList.appendChild(li);
+          });
+        }
       }
     } catch {
-      /* Offline or rate-limited: keep the fallback links to the latest release. */
+      /* Offline or rate-limited: keep the fallback links and notes. */
     }
   };
   upgradeRelease();

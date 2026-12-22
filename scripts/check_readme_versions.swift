@@ -97,4 +97,22 @@ guard containsVersion(help, version), help.contains("(\(build))") else {
 }
 print("✓ docs/screenshots/help.png shows Version \(version) (\(build))")
 
+// Keep the GitHub Pages landing page in sync with every app version bump.
+let site = read("docs/index.html")
+let siteVersionPattern = #"data-release-version>v([0-9]+\.[0-9]+\.[0-9]+)<"#
+let siteVersionRegex = try NSRegularExpression(pattern: siteVersionPattern)
+let siteRange = NSRange(site.startIndex..., in: site)
+let siteVersions = siteVersionRegex.matches(in: site, range: siteRange).compactMap { result -> String? in
+    guard result.numberOfRanges > 1, let swiftRange = Range(result.range(at: 1), in: site) else { return nil }
+    return String(site[swiftRange])
+}
+guard !siteVersions.isEmpty else {
+    fail("docs/index.html has no data-release-version fallback — add v\(version) to the website")
+}
+let staleSiteVersions = Set(siteVersions).filter { $0 != version }
+guard staleSiteVersions.isEmpty else {
+    fail("docs/index.html fallback version(s) \(staleSiteVersions.sorted().joined(separator: ", ")) do not match \(version) — update the website with the app version")
+}
+print("✓ docs/index.html shows v\(version) fallback across \(siteVersions.count) version labels")
+
 print("All README version checks passed.")

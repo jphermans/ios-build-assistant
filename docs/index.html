@@ -4,11 +4,11 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>iOS Build Assistant — Build, sign &amp; install iOS apps without opening Xcode</title>
-  <meta name="description" content="iOS Build Assistant is a native macOS SwiftUI workbench for creating, building, signing, exporting and installing iOS and iPadOS apps. Bring your own AI key, keep everything local, and ship from one calm window.">
-  <meta name="theme-color" content="#050810">
+  <meta name="description" content="iOS Build Assistant is a native macOS SwiftUI workbench for creating, building, signing, exporting and installing iOS and iPadOS apps. Less CPU, less heat, real devices and Simulators — all in one calm window.">
+  <meta name="theme-color" content="#000000">
   <meta property="og:type" content="website">
   <meta property="og:title" content="iOS Build Assistant — Build iOS apps without opening Xcode">
-  <meta property="og:description" content="A native macOS workbench for SwiftUI apps: AI builder, xcodebuild, signing, Simulator, devices and App Store export — all in one window.">
+  <meta property="og:description" content="A native macOS workbench for SwiftUI apps: AI builder, xcodebuild, signing, Simulator, real devices and App Store export — all in one window.">
   <meta property="og:url" content="https://jphermans.github.io/ios-build-assistant/">
   <meta property="og:image" content="https://jphermans.github.io/ios-build-assistant/banner.png">
   <meta name="twitter:card" content="summary_large_image">
@@ -20,29 +20,23 @@
 </head>
 <body>
   <a class="skip-link" href="#main">Skip to content</a>
-
-  <div class="page-bg" aria-hidden="true">
-    <div class="aurora aurora-a"></div>
-    <div class="aurora aurora-b"></div>
-    <div class="aurora aurora-c"></div>
-    <div class="grid-glow"></div>
-  </div>
+  <div class="scroll-progress" aria-hidden="true"><span id="scroll-progress-bar"></span></div>
 
   <header class="nav-wrap" id="site-nav">
-    <nav class="nav container" aria-label="Main navigation">
+    <nav class="nav container-wide" aria-label="Main navigation">
       <a class="brand" href="#top" aria-label="iOS Build Assistant home">
         <span class="brand-mark" aria-hidden="true">
-          <svg viewBox="0 0 48 48" role="img" aria-hidden="true">
+          <svg viewBox="0 0 48 48" aria-hidden="true">
             <defs>
               <linearGradient id="bm-grad" x1="4" y1="4" x2="44" y2="44" gradientUnits="userSpaceOnUse">
-                <stop stop-color="#60a5fa"/>
-                <stop offset=".52" stop-color="#22d3ee"/>
-                <stop offset="1" stop-color="#c084fc"/>
+                <stop stop-color="#2997ff"/>
+                <stop offset=".55" stop-color="#0071e3"/>
+                <stop offset="1" stop-color="#7d7aff"/>
               </linearGradient>
             </defs>
-            <rect x="3" y="3" width="42" height="42" rx="13" fill="url(#bm-grad)"/>
-            <rect x="12" y="14" width="24" height="20" rx="4" fill="none" stroke="#06101f" stroke-width="2.4"/>
-            <path d="M17 22l5 4-5 4M25 31h6" fill="none" stroke="#06101f" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/>
+            <rect x="3" y="3" width="42" height="42" rx="12" fill="url(#bm-grad)"/>
+            <rect x="12" y="14" width="24" height="20" rx="4" fill="none" stroke="#000" stroke-opacity=".85" stroke-width="2.4"/>
+            <path d="M17 22l5 4-5 4M25 31h6" fill="none" stroke="#000" stroke-opacity=".85" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/>
             <path d="M35.5 10.5l1.2 2.8 2.8 1.2-2.8 1.2-1.2 2.8-1.2-2.8-2.8-1.2 2.8-1.2 1.2-2.8z" fill="#fff"/>
           </svg>
         </span>
@@ -58,6 +52,8 @@
 
       <div class="nav-links" id="nav-links">
         <a href="#features">Features</a>
+        <a href="#benefits">Why better</a>
+        <a href="#updates">What’s new</a>
         <a href="#screenshots">Screenshots</a>
         <a href="#how">How it works</a>
         <a href="#install">Install</a>
@@ -67,7 +63,7 @@
       <div class="nav-actions">
         <a class="nav-gh" href="https://github.com/jphermans/ios-build-assistant" target="_blank" rel="noopener" aria-label="View source on GitHub">
           <svg viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M12 .6a11.4 11.4 0 0 0-3.6 22.2c.6.1.8-.2.8-.6v-2c-3.3.7-4-1.4-4-1.4-.5-1.3-1.2-1.7-1.2-1.7-1-.7.1-.7.1-.7 1.1.1 1.7 1.2 1.7 1.2 1 1.7 2.7 1.2 3.3.9.1-.7.4-1.2.7-1.5-2.6-.3-5.4-1.3-5.4-5.8 0-1.3.5-2.3 1.2-3.2-.1-.3-.5-1.5.1-3.1 0 0 1-.3 3.3 1.2a11 11 0 0 1 6 0c2.3-1.5 3.3-1.2 3.3-1.2.6 1.6.2 2.8.1 3.1.7.9 1.2 1.9 1.2 3.2 0 4.5-2.8 5.5-5.4 5.8.4.4.8 1.1.8 2.2v3.3c0 .4.2.7.8.6A11.4 11.4 0 0 0 12 .6Z"/></svg>
-          <span>GitHub</span>
+          <span>Source</span>
         </a>
         <a class="btn btn-primary btn-sm" data-download href="https://github.com/jphermans/ios-build-assistant/releases/latest" target="_blank" rel="noopener" aria-label="Download iOS Build Assistant">
           <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3v12m0 0 5-5m-5 5-5-5M5 20h14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>
@@ -80,54 +76,47 @@
   <main id="main">
     <section class="hero" id="top">
       <canvas id="particles" aria-hidden="true"></canvas>
-      <div class="container hero-grid">
-        <div class="hero-copy">
-          <div class="eyebrow reveal">
-            <span class="pulse-dot" aria-hidden="true"></span>
-            Native SwiftUI for macOS
-            <span class="sep">·</span>
-            <span data-release-version>v0.79.0</span>
-          </div>
-          <h1 class="reveal" style="--delay: 70ms">
-            Build iOS apps.<br>
-            <span class="grad-text">Without opening Xcode.</span>
-          </h1>
-          <p class="lede reveal" style="--delay: 140ms">
-            A calm, native macOS workbench for creating, building, signing, exporting and installing
-            iPhone and iPad apps. Bring your own AI key, keep your projects and tokens on your Mac,
-            and go from idea to Home Screen in one window.
-          </p>
-          <div class="hero-actions reveal" style="--delay: 210ms">
-            <a class="btn btn-primary btn-lg shine" data-download href="https://github.com/jphermans/ios-build-assistant/releases/latest" target="_blank" rel="noopener">
-              <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3v12m0 0 5-5m-5 5-5-5M5 20h14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>
-              Download for macOS
-              <span class="btn-note" data-release-version>v0.79.0</span>
-            </a>
-            <a class="btn btn-ghost btn-lg" href="#how">
-              See how it works
-              <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12h14m-5-5 5 5-5 5" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>
-            </a>
-          </div>
-          <ul class="hero-meta reveal" style="--delay: 280ms" aria-label="Highlights">
-            <li>
-              <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12.5l4.2 4.2L19 7" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round"/></svg>
-              Apple Silicon · macOS 14+
-            </li>
-            <li>
-              <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12.5l4.2 4.2L19 7" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round"/></svg>
-              Xcode 16+ &amp; iOS SDK
-            </li>
-            <li>
-              <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12.5l4.2 4.2L19 7" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round"/></svg>
-              Open source · MIT
-            </li>
-          </ul>
-        </div>
+      <div class="hero-beam hero-beam-a" aria-hidden="true"></div>
+      <div class="hero-beam hero-beam-b" aria-hidden="true"></div>
 
-        <div class="hero-visual reveal" style="--delay: 220ms" aria-label="iOS Build Assistant app preview">
+      <div class="container-wide hero-content">
+        <div class="eyebrow reveal">
+          <span class="pulse-dot" aria-hidden="true"></span>
+          Native macOS <span class="sep">·</span> Apple Silicon <span class="sep">·</span> <span data-release-version>v0.79.0</span>
+        </div>
+        <h1 class="hero-title">
+          <span class="line"><span>Build iOS apps.</span></span>
+          <span class="line"><span class="grad-text">Without opening Xcode.</span></span>
+        </h1>
+        <p class="lede reveal" style="--delay: 160ms">
+          A native SwiftUI workbench for creating, building, signing, exporting and installing
+          iPhone and iPad apps. Bring your own AI key, keep everything on your Mac, and go
+          from idea to Home Screen in one calm window.
+        </p>
+        <div class="hero-actions reveal" style="--delay: 230ms">
+          <a class="btn btn-primary btn-lg shine" data-download href="https://github.com/jphermans/ios-build-assistant/releases/latest" target="_blank" rel="noopener">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3v12m0 0 5-5m-5 5-5-5M5 20h14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>
+            Download for macOS
+            <span class="btn-note" data-release-version>v0.79.0</span>
+          </a>
+          <a class="btn btn-ghost btn-lg" href="#features">
+            Explore features
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12h14m-5-5 5 5-5 5" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>
+          </a>
+        </div>
+        <ul class="hero-meta reveal" style="--delay: 300ms" aria-label="Highlights">
+          <li>Apple Silicon · arm64</li>
+          <li>macOS 14+</li>
+          <li>Xcode 16+ &amp; iOS SDK</li>
+          <li>Open source · MIT</li>
+        </ul>
+      </div>
+
+      <div class="hero-visual reveal" style="--delay: 340ms" aria-label="iOS Build Assistant app preview">
+        <div class="hero-visual-inner">
           <div class="hero-halo" aria-hidden="true"></div>
           <div class="hero-parallax" data-parallax>
-            <div class="app-window" data-depth="18">
+            <div class="app-window">
               <div class="window-bar">
                 <div class="traffic" aria-hidden="true"><i class="t-red"></i><i class="t-amber"></i><i class="t-green"></i></div>
                 <div class="window-title">iOS Build Assistant <span>— Build &amp; Install</span></div>
@@ -139,7 +128,7 @@
               <div class="window-scan" aria-hidden="true"></div>
             </div>
 
-            <div class="float-card terminal-float" data-depth="34" aria-hidden="true">
+            <div class="float-card terminal-float" aria-hidden="true">
               <div class="float-head">
                 <span class="terminal-dots"><i></i><i></i><i></i></span>
                 <span>Live agent output</span>
@@ -148,21 +137,21 @@
               <div class="terminal-body" id="typing-terminal"></div>
             </div>
 
-            <div class="float-card chip-float chip-float-a" data-depth="44" aria-hidden="true">
+            <div class="float-card chip-float chip-float-a" aria-hidden="true">
               <span class="chip-icon icon-blue">
                 <svg viewBox="0 0 24 24"><path d="M12 3l8 4.5v9L12 21l-8-4.5v-9L12 3Z" fill="none" stroke="currentColor" stroke-width="1.8"/><path d="M12 12l8-4.5M12 12v9M12 12 4 7.5" fill="none" stroke="currentColor" stroke-width="1.8"/></svg>
               </span>
               <span><b>Archive</b><small>Build succeeded</small></span>
             </div>
 
-            <div class="float-card chip-float chip-float-b" data-depth="52" aria-hidden="true">
+            <div class="float-card chip-float chip-float-b" aria-hidden="true">
               <span class="chip-icon icon-green">
                 <svg viewBox="0 0 24 24"><path d="M12 3l7 3v5c0 4.4-2.9 8-7 10-4.1-2-7-5.6-7-10V6l7-3Z" fill="none" stroke="currentColor" stroke-width="1.8"/><path d="M8.8 12.2l2.3 2.3 4.3-4.6" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg>
               </span>
               <span><b>Signed</b><small>Device ready</small></span>
             </div>
 
-            <div class="float-card chip-float chip-float-c" data-depth="28" aria-hidden="true">
+            <div class="float-card chip-float chip-float-c" aria-hidden="true">
               <span class="chip-icon icon-violet">
                 <svg viewBox="0 0 24 24"><path d="M12 3l1.8 5.2L19 10l-5.2 1.8L12 17l-1.8-5.2L5 10l5.2-1.8L12 3Z" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"/><path d="M18.5 15.5l.8 2.2 2.2.8-2.2.8-.8 2.2-.8-2.2-2.2-.8 2.2-.8.8-2.2Z" fill="currentColor"/></svg>
               </span>
@@ -172,14 +161,14 @@
         </div>
       </div>
 
-      <a class="scroll-hint" href="#features" aria-label="Scroll to features">
+      <a class="scroll-hint" href="#journey" aria-label="Scroll to explore">
         <span class="mouse"><i></i></span>
         <span>Explore</span>
       </a>
     </section>
 
     <section class="stats-strip" aria-label="At a glance">
-      <div class="container stats-grid">
+      <div class="container-wide stats-grid">
         <div class="stat reveal">
           <strong><span data-count="1">1</span></strong>
           <span>fixed window for everything</span>
@@ -199,12 +188,23 @@
       </div>
     </section>
 
+    <div class="marquee-band" aria-hidden="true">
+      <div class="marquee-track" id="marquee-track">
+        <div class="marquee-group">
+          <span>SwiftUI</span><i>·</i><span>Xcode 16+</span><i>·</i><span>iPhone Duo adaptive layout</span><i>·</i><span>iOS 26 app icons</span><i>·</i><span>Swift Testing</span><i>·</i><span>MCP stdio</span><i>·</i><span>App Store Connect</span><i>·</i><span>GitHub push &amp; pull</span><i>·</i><span>Six themes</span><i>·</i><span>Owner-only SQLite</span><i>·</i><span>Apple capabilities</span><i>·</i><span>Devices &amp; Simulators</span><i>·</i>
+        </div>
+        <div class="marquee-group">
+          <span>SwiftUI</span><i>·</i><span>Xcode 16+</span><i>·</i><span>iPhone Duo adaptive layout</span><i>·</i><span>iOS 26 app icons</span><i>·</i><span>Swift Testing</span><i>·</i><span>MCP stdio</span><i>·</i><span>App Store Connect</span><i>·</i><span>GitHub push &amp; pull</span><i>·</i><span>Six themes</span><i>·</i><span>Owner-only SQLite</span><i>·</i><span>Apple capabilities</span><i>·</i><span>Devices &amp; Simulators</span><i>·</i>
+        </div>
+      </div>
+    </div>
+
     <section class="section journey" id="journey">
       <div class="container">
         <div class="section-head reveal">
           <span class="kicker">The whole pipeline</span>
-          <h2>From a sentence to the <span class="grad-text">Home Screen</span></h2>
-          <p>No switching between Xcode, Terminal, Transporter and Finder. iOS Build Assistant keeps the steps in one calm flow — and shows you every command it runs.</p>
+          <h2>From a sentence to the <span class="grad-text">Home Screen.</span></h2>
+          <p>No switching between Xcode, Terminal, Transporter and Finder. iOS Build Assistant keeps every step in one calm flow — and shows you exactly what it runs.</p>
         </div>
 
         <div class="journey-grid">
@@ -218,7 +218,7 @@
             <span class="step-tag">Create / Edit with AI</span>
           </article>
 
-          <article class="journey-step reveal" style="--delay: 90ms">
+          <article class="journey-step reveal" style="--delay: 80ms">
             <span class="step-num">02</span>
             <span class="step-icon icon-violet">
               <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3l8 4.5v9L12 21l-8-4.5v-9L12 3Z" fill="none" stroke="currentColor" stroke-width="1.8"/><path d="M12 12l8-4.5M12 12v9M12 12 4 7.5" fill="none" stroke="currentColor" stroke-width="1.8"/><path d="M8.5 12.5l2.2 2.2 4.2-4.6" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg>
@@ -228,7 +228,7 @@
             <span class="step-tag">xcodebuild · live log</span>
           </article>
 
-          <article class="journey-step reveal" style="--delay: 180ms">
+          <article class="journey-step reveal" style="--delay: 160ms">
             <span class="step-num">03</span>
             <span class="step-icon icon-green">
               <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3l7 3v5c0 4.4-2.9 8-7 10-4.1-2-7-5.6-7-10V6l7-3Z" fill="none" stroke="currentColor" stroke-width="1.8"/><path d="M8.8 12.2l2.3 2.3 4.3-4.6" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg>
@@ -238,7 +238,7 @@
             <span class="step-tag">Automatic · Manual</span>
           </article>
 
-          <article class="journey-step reveal" style="--delay: 270ms">
+          <article class="journey-step reveal" style="--delay: 240ms">
             <span class="step-num">04</span>
             <span class="step-icon icon-amber">
               <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="7" y="2.8" width="10" height="18.4" rx="2.4" fill="none" stroke="currentColor" stroke-width="1.8"/><path d="M10.5 18.2h3" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/><path d="M9.5 8.2l2 2-2 2M13.2 12.2h2" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/></svg>
@@ -248,7 +248,6 @@
             <span class="step-tag">Simulator · real devices</span>
           </article>
         </div>
-
         <div class="pipeline-line reveal" aria-hidden="true"><span></span></div>
       </div>
     </section>
@@ -258,11 +257,11 @@
         <div class="section-head reveal">
           <span class="kicker">Everything in one window</span>
           <h2>Small app. <span class="grad-text">Serious toolchain.</span></h2>
-          <p>Built for people who want Xcode's power without living inside Xcode. Native SwiftUI, local SQLite storage, and a workflow that stays out of your way.</p>
+          <p>Built for people who want Xcode’s power without living inside Xcode. Native SwiftUI, local SQLite storage, and a workflow that stays out of your way.</p>
         </div>
 
         <div class="bento">
-          <article class="feature-card feature-wide reveal">
+          <article class="feature-card feature-wide feature-dark reveal">
             <div class="feature-icon icon-blue">
               <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3l1.7 5.3L19 10l-5.3 1.7L12 17l-1.7-5.3L5 10l5.3-1.7L12 3Z" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"/><path d="M18.5 15.5l.7 2.1 2.1.7-2.1.7-.7 2.1-.7-2.1-2.1-.7 2.1-.7.7-2.1Z" fill="currentColor"/></svg>
             </div>
@@ -273,13 +272,13 @@
 
           <article class="feature-card reveal" style="--delay: 70ms">
             <div class="feature-icon icon-violet">
-              <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 5h14v14H5z" fill="none" stroke="currentColor" stroke-width="1.8" rx="2"/><path d="M8.5 9l2.5 2.5L8.5 14M13 14h3" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg>
+              <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="5" y="5" width="14" height="14" rx="2" fill="none" stroke="currentColor" stroke-width="1.8"/><path d="M8.5 9l2.5 2.5L8.5 14M13 14h3" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg>
             </div>
             <h3>Create with AI</h3>
             <p>Plan-then-build multi-file SwiftUI apps with iPhone Duo adaptive layout by default. Files are validated and syntax-checked with <code>swiftc -parse</code> before anything is written.</p>
           </article>
 
-          <article class="feature-card reveal" style="--delay: 140ms">
+          <article class="feature-card reveal" style="--delay: 120ms">
             <div class="feature-icon icon-cyan">
               <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h10M4 12h16M4 17h7" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/><path d="M16.5 15.5l2.8 2.8-2.8 2.8" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg>
             </div>
@@ -287,15 +286,15 @@
             <p>Keep your existing app and ask for changes in place. Originals are backed up before writing, and <strong>Revert Last AI Edit</strong> restores them. When a build fails, Fix with AI reads the real compiler diagnostics.</p>
           </article>
 
-          <article class="feature-card reveal" style="--delay: 210ms">
+          <article class="feature-card reveal" style="--delay: 170ms">
             <div class="feature-icon icon-green">
               <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3l7 3v5c0 4.4-2.9 8-7 10-4.1-2-7-5.6-7-10V6l7-3Z" fill="none" stroke="currentColor" stroke-width="1.8"/><path d="M8.8 12.2l2.3 2.3 4.3-4.6" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg>
             </div>
             <h3>Signing that reads Xcode</h3>
-            <p>Team IDs come from Xcode's saved Accounts teams and installed provisioning profiles. Automatic or manual signing, with Development, Ad Hoc and App Store Connect exports.</p>
+            <p>Team IDs come from Xcode’s saved Accounts teams and installed provisioning profiles. Automatic or manual signing, with Development, Ad Hoc and App Store Connect exports.</p>
           </article>
 
-          <article class="feature-card feature-tall reveal" style="--delay: 280ms">
+          <article class="feature-card feature-tall reveal" style="--delay: 220ms">
             <div class="feature-icon icon-amber">
               <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3.5" y="5" width="17" height="12" rx="2" fill="none" stroke="currentColor" stroke-width="1.8"/><path d="M8 21h8M12 17v4" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg>
             </div>
@@ -308,7 +307,7 @@
             </ul>
           </article>
 
-          <article class="feature-card reveal" style="--delay: 350ms">
+          <article class="feature-card reveal" style="--delay: 270ms">
             <div class="feature-icon icon-blue">
               <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 4h9l4 4v12H6z" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"/><path d="M9 11h7M9 15h5" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg>
             </div>
@@ -316,7 +315,7 @@
             <p>Built-in Context7 and DeepWiki, remote HTTP MCP servers, and one-click local <code>stdio</code> presets for Apple Xcode, Filesystem and Git — started only on demand and stopped immediately. Plus ten built-in Agent Skills and <code>@skill</code> / <code>@mcp</code> mentions.</p>
           </article>
 
-          <article class="feature-card reveal" style="--delay: 420ms">
+          <article class="feature-card reveal" style="--delay: 320ms">
             <div class="feature-icon icon-violet">
               <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 4h8M8 20h8M7 8h10v8H7z" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"/><path d="M5 12h2M17 12h2" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg>
             </div>
@@ -324,7 +323,7 @@
             <p>Generate a Swift Testing target for new or existing projects, run tests on any Simulator, parse XCTest and Swift Testing results, and send failures back to Edit with AI.</p>
           </article>
 
-          <article class="feature-card feature-wide reveal" style="--delay: 490ms">
+          <article class="feature-card feature-wide reveal" style="--delay: 370ms">
             <div class="feature-icon icon-green">
               <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3l7 3v5c0 4.4-2.9 8-7 10-4.1-2-7-5.6-7-10V6l7-3Z" fill="none" stroke="currentColor" stroke-width="1.8"/><path d="M12 9v6M9 12h6" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg>
             </div>
@@ -336,11 +335,165 @@
       </div>
     </section>
 
+    <section class="section benefits-section" id="benefits">
+      <div class="container">
+        <div class="section-head reveal">
+          <span class="kicker">Why it’s better</span>
+          <h2>Light on your Mac. <span class="grad-text">Ready for every device.</span></h2>
+          <p>Native code, on-demand processes and a single window keep your Mac cool and responsive — while real iPhones, iPads and Simulators stay one click away.</p>
+        </div>
+
+        <div class="benefits-grid">
+          <article class="benefit-card benefit-wide benefit-dark reveal">
+            <div class="benefit-top">
+              <span class="benefit-icon icon-green">
+                <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3c2.5 2.2 4 4.8 4 7.7 0 2.3-1.2 4.1-3 5.3v2H9v-2c-1.8-1.2-3-3-3-5.3C6 7.8 9.5 5.2 12 3Z" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"/><path d="M9.5 21h5M8.5 9.5c1-2 2.3-3.4 3.5-4.4" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg>
+              </span>
+              <span class="benefit-tag">Power &amp; thermals</span>
+            </div>
+            <h3>Less CPU. Less heat. Longer battery.</h3>
+            <p>iOS Build Assistant is a native SwiftUI app — no Electron, no browser engine and no bundled runtime. When idle, it sits quietly in the background instead of keeping Xcode’s full IDE busy. There are no background services or helper daemons, and local MCP processes start only during an AI run or Test, then stop immediately.</p>
+            <ul class="benefit-points">
+              <li>Native SwiftUI and Apple Silicon code — no web wrapper</li>
+              <li>No background services or leftover MCP processes</li>
+              <li><code>xcodebuild</code> runs only when you press Build</li>
+              <li>One compact window instead of a heavy IDE workspace</li>
+            </ul>
+          </article>
+
+          <article class="benefit-card reveal" style="--delay: 70ms">
+            <div class="benefit-top">
+              <span class="benefit-icon icon-blue">
+                <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="7" y="2.8" width="10" height="18.4" rx="2.4" fill="none" stroke="currentColor" stroke-width="1.8"/><path d="M10.5 18.2h3" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/><path d="M9.5 8.2l2 2-2 2M13.2 12.2h2" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/></svg>
+              </span>
+              <span class="benefit-tag">Devices</span>
+            </div>
+            <h3>Real devices &amp; Simulators</h3>
+            <p>Build for iPhone, iPad or Simulator with the same wizard. Install and launch on a Simulator with <code>simctl</code>, or on a paired iPhone/iPad with <code>devicectl</code> — then inspect live logs, App Data and screenshots without opening Xcode.</p>
+            <ul class="benefit-points">
+              <li>Simulator: boot, install, launch, test, screenshot</li>
+              <li>Real iPhone / iPad: signing, install and launch</li>
+              <li>iPhone Duo adaptive layout in generated apps</li>
+              <li>Development, Ad Hoc and App Store Connect exports</li>
+            </ul>
+          </article>
+
+          <article class="benefit-card reveal" style="--delay: 140ms">
+            <div class="benefit-top">
+              <span class="benefit-icon icon-violet">
+                <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3v4M12 17v4M3 12h4M17 12h4" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/><circle cx="12" cy="12" r="4.2" fill="none" stroke="currentColor" stroke-width="1.8"/></svg>
+              </span>
+              <span class="benefit-tag">Speed</span>
+            </div>
+            <h3>A faster feedback loop</h3>
+            <p>Everything lives in one window: describe a change, build, read the log, ask AI to fix compiler errors, install and test. No hopping between Xcode, Terminal, Transporter and Finder — and every command is still shown in plain text.</p>
+            <ul class="benefit-points">
+              <li>Live build log with every command and line of output</li>
+              <li>Fix with AI from real compiler diagnostics</li>
+              <li>Built-in Swift Testing test runner</li>
+            </ul>
+          </article>
+
+          <article class="benefit-card reveal" style="--delay: 210ms">
+            <div class="benefit-top">
+              <span class="benefit-icon icon-amber">
+                <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3l7 3v5c0 4.4-2.9 8-7 10-4.1-2-7-5.6-7-10V6l7-3Z" fill="none" stroke="currentColor" stroke-width="1.8"/><path d="M8.8 12.2l2.3 2.3 4.3-4.6" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg>
+              </span>
+              <span class="benefit-tag">Trust</span>
+            </div>
+            <h3>Local, private, reversible</h3>
+            <p>Settings, tokens and project files stay in an owner-only SQLite database on your Mac. AI edits are backed up before writing and can be reverted; updating the app never deletes your keys, skills or saved projects.</p>
+            <ul class="benefit-points">
+              <li>No account, no telemetry, no background service</li>
+              <li>Owner-only <code>0600</code> local database</li>
+              <li>Revert Last AI Edit and project backups</li>
+            </ul>
+          </article>
+        </div>
+
+        <div class="supported-strip reveal" aria-label="Supported destinations and workflows">
+          <span>Also built in</span>
+          <div class="supported-chips">
+            <span>iPhone</span><span>iPad</span><span>iPhone Duo</span><span>Simulator</span><span>GitHub push &amp; pull</span><span>App Store Connect</span><span>Apple capabilities</span><span>Swift Testing</span><span>MCP HTTP &amp; stdio</span><span>Six themes</span>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <section class="section updates-section" id="updates">
+      <div class="container">
+        <div class="section-head reveal">
+          <span class="kicker">Release notes</span>
+          <h2>What’s new in <span class="grad-text" data-release-version>v0.79.0</span></h2>
+          <p>Every release is published on GitHub with a DMG and full notes. The latest release details below stay in sync with GitHub.</p>
+        </div>
+
+        <div class="updates-grid">
+          <article class="release-card reveal">
+            <div class="release-glow" aria-hidden="true"></div>
+            <div class="release-head">
+              <span class="release-badge">Latest release</span>
+              <span class="release-version" data-release-version>v0.79.0</span>
+            </div>
+            <h3 id="latest-release-title">Developer ID signing &amp; Apple notarization</h3>
+            <p class="release-date" id="latest-release-date">December 2026 · iOS Build Assistant 0.79.0 (120)</p>
+            <ul class="release-list" id="latest-release-highlights">
+              <li>Optional <strong>Developer ID Application signing and Apple notarization</strong> in <code>scripts/make_dmg.sh</code>.</li>
+              <li>Nested helpers are signed first; the app uses hardened runtime and a secure timestamp; the DMG is signed, notarized, stapled and checked with <code>spctl</code>.</li>
+              <li>Default local ad-hoc build stays unchanged. <code>IOS_BUILD_ASSISTANT_SKIP_NOTARIZE=1</code> signs without submitting.</li>
+              <li>Previous release 0.78.0 added on-demand local <code>stdio</code> MCP servers with Xcode, Filesystem and Git presets.</li>
+            </ul>
+            <div class="release-actions">
+              <a class="btn btn-primary" data-download href="https://github.com/jphermans/ios-build-assistant/releases/latest" target="_blank" rel="noopener">
+                <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3v12m0 0 5-5m-5 5-5-5M5 20h14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>
+                Download latest DMG
+              </a>
+              <a class="release-link" data-release-link href="https://github.com/jphermans/ios-build-assistant/releases/latest" target="_blank" rel="noopener">Release notes <span aria-hidden="true">↗</span></a>
+            </div>
+          </article>
+
+          <aside class="updates-side">
+            <article class="update-mini reveal" style="--delay: 80ms">
+              <span class="update-icon icon-blue">
+                <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3l7 3v5c0 4.4-2.9 8-7 10-4.1-2-7-5.6-7-10V6l7-3Z" fill="none" stroke="currentColor" stroke-width="1.8"/><path d="M12 9v6M9 12h6" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg>
+              </span>
+              <div>
+                <h3>Signed &amp; notarized option</h3>
+                <p>Produce a Gatekeeper-clean DMG with your Developer ID, or keep the local ad-hoc build as the default.</p>
+              </div>
+            </article>
+            <article class="update-mini reveal" style="--delay: 140ms">
+              <span class="update-icon icon-green">
+                <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3l8 4.5v9L12 21l-8-4.5v-9L12 3Z" fill="none" stroke="currentColor" stroke-width="1.8"/><path d="M12 12l8-4.5M12 12v9M12 12 4 7.5" fill="none" stroke="currentColor" stroke-width="1.8"/></svg>
+              </span>
+              <div>
+                <h3>Local MCP, on demand</h3>
+                <p>Apple Xcode, Filesystem and Git presets start only during an AI run or Test, then stop immediately.</p>
+              </div>
+            </article>
+            <article class="update-mini reveal" style="--delay: 200ms">
+              <span class="update-icon icon-violet">
+                <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 4h9l4 4v12H6z" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"/><path d="M9 11h7M9 15h5" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg>
+              </span>
+              <div>
+                <h3>Complete history</h3>
+                <p>Read every feature and fix in the changelog, release notes and built-in Help.</p>
+              </div>
+            </article>
+            <div class="update-links reveal" style="--delay: 260ms">
+              <a href="https://github.com/jphermans/ios-build-assistant/releases" target="_blank" rel="noopener">All releases <span aria-hidden="true">↗</span></a>
+              <a href="https://github.com/jphermans/ios-build-assistant/blob/main/CHANGELOG.md" target="_blank" rel="noopener">Changelog <span aria-hidden="true">↗</span></a>
+            </div>
+          </aside>
+        </div>
+      </div>
+    </section>
+
     <section class="section gallery-section" id="screenshots">
       <div class="container">
         <div class="section-head reveal">
           <span class="kicker">A look inside</span>
-          <h2>See it in <span class="grad-text">action</span></h2>
+          <h2>See it in <span class="grad-text">action.</span></h2>
           <p>Every page opens in the same fixed-size window. Click a screenshot to enlarge it, or use the thumbnails to browse.</p>
         </div>
 
@@ -391,7 +544,7 @@
             </button>
             <button class="thumb" type="button" role="tab" aria-selected="false" data-gallery-item
               data-src="screenshots/signing.png" data-title="Signing &amp; export"
-              data-desc="Team and profiles are read from Xcode's saved accounts and installed profiles. Choose Development, Ad Hoc or App Store Connect and the app builds the matching archive and IPA."
+              data-desc="Team and profiles are read from Xcode’s saved accounts and installed profiles. Choose Development, Ad Hoc or App Store Connect and the app builds the matching archive and IPA."
               data-alt="Signing and export setup panel">
               <img src="screenshots/signing.png" alt="" loading="lazy"><span>Signing</span>
             </button>
@@ -422,7 +575,7 @@
       <div class="container">
         <div class="section-head reveal">
           <span class="kicker">Quick start</span>
-          <h2>How to use it</h2>
+          <h2>How to use it.</h2>
           <p>You can build an existing project in minutes. Creating a new app with AI is optional — and you choose how much AI you want.</p>
         </div>
 
@@ -436,7 +589,7 @@
             </div>
           </article>
 
-          <article class="quick-card reveal" style="--delay: 90ms">
+          <article class="quick-card reveal" style="--delay: 80ms">
             <div class="quick-head"><span class="quick-num">2</span><h3>Create or adapt</h3></div>
             <p>Press <strong>New Project…</strong> (<kbd>⌘N</kbd>) and describe your app, or choose <strong>Edit with AI</strong> to change an existing <code>.iosproject</code>, <code>.xcodeproj</code> or <code>.xcworkspace</code>. Add an app icon, Apple capabilities, skills and reference context right in the page.</p>
             <div class="note-pill">
@@ -445,7 +598,7 @@
             </div>
           </article>
 
-          <article class="quick-card reveal" style="--delay: 180ms">
+          <article class="quick-card reveal" style="--delay: 160ms">
             <div class="quick-head"><span class="quick-num">3</span><h3>Build, sign &amp; export</h3></div>
             <p>Open <strong>Build &amp; Install</strong>. Pick your project or scan a folder, choose Release or Debug, a destination (iPhone, iPad or Simulator), then review your choices and press <strong>Build</strong>. Watch every command in the live build log.</p>
             <div class="note-pill">
@@ -454,7 +607,7 @@
             </div>
           </article>
 
-          <article class="quick-card reveal" style="--delay: 270ms">
+          <article class="quick-card reveal" style="--delay: 240ms">
             <div class="quick-head"><span class="quick-num">4</span><h3>Test &amp; iterate</h3></div>
             <p>Use <strong>Run Tests</strong> for Swift Testing on a Simulator, or open <strong>Devices &amp; Simulators</strong> to inspect installed apps and live logs. If a build fails, press <strong>Fix with AI</strong> to send compiler errors and your sources back to your chosen model.</p>
             <div class="note-pill">
@@ -467,7 +620,7 @@
         <div class="adapt-banner reveal">
           <div class="adapt-copy">
             <span class="mini-label">Already have an app?</span>
-            <h3>Adapt it — don't start over.</h3>
+            <h3>Adapt it — don’t start over.</h3>
             <p>Load an existing project, describe a change like “Add a Leaderboard screen with local high scores”, and only the new or changed Swift files are written. Your original concept stays intact, and everything is backed up before it changes.</p>
           </div>
           <div class="adapt-code" aria-label="Example change request">
@@ -483,7 +636,7 @@ keeping the existing game and screens unchanged.</pre>
       <div class="container">
         <div class="section-head reveal">
           <span class="kicker">Get started</span>
-          <h2>Download, drag, build.</h2>
+          <h2>Download. Drag. Build.</h2>
           <p>Free and open source. The latest DMG is on GitHub Releases; build from source whenever you want to sign or notarize it yourself.</p>
         </div>
 
@@ -516,14 +669,14 @@ keeping the existing game and screens unchanged.</pre>
                   <p>Open the latest release DMG from the button above. The official asset is named <code>iOS-Build-Assistant-&lt;version&gt;.dmg</code>.</p>
                 </div>
               </div>
-              <div class="install-step reveal" style="--delay: 80ms">
+              <div class="install-step reveal" style="--delay: 70ms">
                 <span class="install-num">2</span>
                 <div>
                   <h3>Drag to Applications</h3>
                   <p>Open the DMG and drag <strong>iOS Build Assistant.app</strong> onto the Applications folder. Keep Xcode 16+ installed with the iOS SDK selected.</p>
                 </div>
               </div>
-              <div class="install-step reveal" style="--delay: 160ms">
+              <div class="install-step reveal" style="--delay: 140ms">
                 <span class="install-num">3</span>
                 <div>
                   <h3>Launch and check Environment</h3>
@@ -584,38 +737,28 @@ IOS_BUILD_ASSISTANT_NOTARY_PROFILE="AC_PASSWORD" \
             </details>
           </div>
 
-          <aside class="requirements reveal" style="--delay: 120ms" aria-label="Requirements">
+          <aside class="requirements reveal" style="--delay: 100ms" aria-label="Requirements">
             <span class="mini-label">What you need</span>
             <h3>Before you start</h3>
             <ul class="req-list">
               <li>
-                <span class="req-icon req-ok">
-                  <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12.5l4.2 4.2L19 7" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round"/></svg>
-                </span>
+                <span class="req-icon req-ok"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12.5l4.2 4.2L19 7" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round"/></svg></span>
                 <div><strong>Apple Silicon Mac (arm64)</strong><span>Official release DMGs are built for Apple Silicon. Local Intel/universal builds are possible from source with <code>IOS_BUILD_ASSISTANT_ARCHS</code>.</span></div>
               </li>
               <li>
-                <span class="req-icon req-ok">
-                  <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12.5l4.2 4.2L19 7" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round"/></svg>
-                </span>
+                <span class="req-icon req-ok"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12.5l4.2 4.2L19 7" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round"/></svg></span>
                 <div><strong>macOS 14 or newer</strong><span>Native SwiftUI app, no Electron or web wrapper.</span></div>
               </li>
               <li>
-                <span class="req-icon req-ok">
-                  <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12.5l4.2 4.2L19 7" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round"/></svg>
-                </span>
+                <span class="req-icon req-ok"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12.5l4.2 4.2L19 7" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round"/></svg></span>
                 <div><strong>Full Xcode 16+ selected</strong><span>Install Xcode from the App Store and make sure <code>xcode-select</code> points to it. Command Line Tools alone do not include the iOS SDK.</span></div>
               </li>
               <li>
-                <span class="req-icon req-optional">
-                  <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="8.5" fill="none" stroke="currentColor" stroke-width="1.8"/><path d="M12 8v4.5M12 16v.2" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg>
-                </span>
+                <span class="req-icon req-optional"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="8.5" fill="none" stroke="currentColor" stroke-width="1.8"/><path d="M12 8v4.5M12 16v.2" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg></span>
                 <div><strong>XcodeGen <em>for new projects</em></strong><span>Optional for building existing apps; needed to create a SwiftUI scaffold. The app can offer <code>brew install xcodegen</code> when Homebrew is present.</span></div>
               </li>
               <li>
-                <span class="req-icon req-optional">
-                  <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="8.5" fill="none" stroke="currentColor" stroke-width="1.8"/><path d="M12 8v4.5M12 16v.2" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg>
-                </span>
+                <span class="req-icon req-optional"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="8.5" fill="none" stroke="currentColor" stroke-width="1.8"/><path d="M12 8v4.5M12 16v.2" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg></span>
                 <div><strong>An AI provider key <em>optional</em></strong><span>Only needed for Create/Edit/Fix with AI. Use a free-tier model or a local OpenAI-compatible endpoint such as Ollama or LM Studio.</span></div>
               </li>
             </ul>
@@ -631,7 +774,7 @@ IOS_BUILD_ASSISTANT_NOTARY_PROFILE="AC_PASSWORD" \
       <div class="container">
         <div class="section-head reveal">
           <span class="kicker">Good to know</span>
-          <h2>Thoughtful details that matter</h2>
+          <h2>Thoughtful details that matter.</h2>
         </div>
         <div class="good-grid">
           <article class="good-card reveal">
@@ -662,7 +805,7 @@ IOS_BUILD_ASSISTANT_NOTARY_PROFILE="AC_PASSWORD" \
       <div class="container narrow">
         <div class="section-head reveal">
           <span class="kicker">Questions</span>
-          <h2>Frequently asked</h2>
+          <h2>Frequently asked.</h2>
         </div>
 
         <div class="faq-list reveal">
@@ -725,19 +868,19 @@ IOS_BUILD_ASSISTANT_NOTARY_PROFILE="AC_PASSWORD" \
   </main>
 
   <footer class="footer">
-    <div class="container footer-grid">
+    <div class="container-wide footer-grid">
       <div class="footer-brand">
         <a class="brand" href="#top" aria-label="iOS Build Assistant home">
           <span class="brand-mark small" aria-hidden="true">
             <svg viewBox="0 0 48 48" aria-hidden="true">
               <defs>
                 <linearGradient id="fm-grad" x1="4" y1="4" x2="44" y2="44" gradientUnits="userSpaceOnUse">
-                  <stop stop-color="#60a5fa"/><stop offset=".52" stop-color="#22d3ee"/><stop offset="1" stop-color="#c084fc"/>
+                  <stop stop-color="#2997ff"/><stop offset=".55" stop-color="#0071e3"/><stop offset="1" stop-color="#7d7aff"/>
                 </linearGradient>
               </defs>
-              <rect x="3" y="3" width="42" height="42" rx="13" fill="url(#fm-grad)"/>
-              <rect x="12" y="14" width="24" height="20" rx="4" fill="none" stroke="#06101f" stroke-width="2.4"/>
-              <path d="M17 22l5 4-5 4M25 31h6" fill="none" stroke="#06101f" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/>
+              <rect x="3" y="3" width="42" height="42" rx="12" fill="url(#fm-grad)"/>
+              <rect x="12" y="14" width="24" height="20" rx="4" fill="none" stroke="#000" stroke-opacity=".85" stroke-width="2.4"/>
+              <path d="M17 22l5 4-5 4M25 31h6" fill="none" stroke="#000" stroke-opacity=".85" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/>
             </svg>
           </span>
           <span class="brand-copy"><strong>iOS Build Assistant</strong><small>by JPHsystems</small></span>
@@ -747,6 +890,8 @@ IOS_BUILD_ASSISTANT_NOTARY_PROFILE="AC_PASSWORD" \
       <div class="footer-col">
         <h4>Explore</h4>
         <a href="#features">Features</a>
+        <a href="#benefits">Why better</a>
+        <a href="#updates">What’s new</a>
         <a href="#screenshots">Screenshots</a>
         <a href="#how">How to use</a>
         <a href="#install">Install</a>
@@ -765,7 +910,7 @@ IOS_BUILD_ASSISTANT_NOTARY_PROFILE="AC_PASSWORD" \
         <a href="https://github.com/jphermans/ios-build-assistant/blob/main/README.md#-if-macos-blocks-the-app-not-signed--not-notarized" target="_blank" rel="noopener">Gatekeeper help</a>
       </div>
     </div>
-    <div class="container footer-bottom">
+    <div class="container-wide footer-bottom">
       <span>© <span id="year">2026</span> JPHsystems · Built with SwiftUI · MIT License</span>
       <span class="footer-status"><span class="pulse-dot tiny" aria-hidden="true"></span> Latest release: <span data-release-version>v0.79.0</span></span>
     </div>
@@ -790,7 +935,11 @@ IOS_BUILD_ASSISTANT_NOTARY_PROFILE="AC_PASSWORD" \
     </button>
   </div>
 
-  <noscript><style>.reveal{opacity:1 !important;transform:none !important}</style></noscript>
+  <noscript><style>
+    .reveal { opacity: 1 !important; transform: none !important; filter: none !important; }
+    .hero-title .line > span { transform: none !important; opacity: 1 !important; }
+    .marquee-track { animation: none !important; }
+  </style></noscript>
   <script src="site.js"></script>
 </body>
 </html>

@@ -530,14 +530,14 @@ python3 Tools/make_banner.py    # docs/banner.png
 
 ### Release preflight (run before every push)
 
-The README banner, **About** screenshot and **Help** footer all display the app version. Whenever `MARKETING_VERSION` / `CURRENT_PROJECT_VERSION` changes, regenerate the banner, recapture **About** and **Help** from the new build, update the README DMG path, and then run the check before committing or pushing:
+The README banner, **About** screenshot, **Help** footer, README DMG path and the GitHub Pages website (`docs/index.html`) all display or reference the app version. Whenever app code or `MARKETING_VERSION` / `CURRENT_PROJECT_VERSION` changes, regenerate the banner, recapture **About** and **Help** from the new build, update the README DMG path, update the website (`docs/index.html` version fallbacks and release-notes/feature/benefit copy), and then run the check before committing or pushing:
 
 ```bash
 python3 Tools/make_banner.py
 swift scripts/check_readme_versions.swift
 ```
 
-The script OCR-verifies that `docs/banner.png`, `docs/screenshots/about.png` and `docs/screenshots/help.png` show the version and build from `project.yml`, that the `AppWindows.swift` fallbacks match, and that the README references the matching DMG filename.
+The script OCR-verifies that `docs/banner.png`, `docs/screenshots/about.png` and `docs/screenshots/help.png` show the version and build from `project.yml`, verifies that the `AppWindows.swift` fallbacks match, that the README references the matching DMG filename, and that every `data-release-version` fallback in `docs/index.html` matches the app version. The website also pulls the latest GitHub release tag, DMG download and release notes at runtime once a release is published.
 
 ---
 
