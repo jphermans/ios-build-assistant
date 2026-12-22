@@ -440,7 +440,7 @@ func runTests() async {
     let legacyMarkdown = "---\nname: Legacy Skill\ndescription: Imported from an old SKILL.md\nenabled: false\nbuiltIn: false\n---\n\nAlways keep legacy features working.\n"
     try? legacyMarkdown.write(to: legacySkillURL, atomically: true, encoding: .utf8)
     let allSkills = skillsStore.load()
-    check(SettingsDatabase.skillCount == 10, "SkillsStore seeds 5 core + 4 DeepSeek built-ins and imports legacy SKILL.md into SQLite")
+    check(SettingsDatabase.skillCount == 11, "SkillsStore seeds 6 core + 4 DeepSeek built-ins and imports legacy SKILL.md into SQLite")
     check(allSkills.contains { $0.id == "legacy-skill" && $0.instructions.contains("legacy features") && $0.enabled == false }, "legacy SKILL.md content, enabled flag and builtIn flag are preserved in SQLite")
     check(!fm.fileExists(atPath: skillsStore.directory.path), "legacy Skills folder is removed after SQLite import")
     check(allSkills.contains { $0.id == "iphone-duo-adaptive-layout" && $0.builtIn && $0.enabled }, "built-in starter skills are stored in SQLite with enabled state")
@@ -449,9 +449,13 @@ func runTests() async {
     let swiftStandards = allSkills.first { $0.id == "swift-swiftui-standards" }
     check(swiftStandards?.description == "Enforces modern Swift concurrency, @Observable state management, clean MV/Store architecture, NavigationStack routing, and crash-free SwiftUI best practices.", "Swift & SwiftUI Architecture has the supplied description")
     check(swiftStandards?.instructions.contains("# Swift & SwiftUI Architecture Standards") == true && swiftStandards?.instructions.contains("@Observable") == true && swiftStandards?.instructions.contains("NavigationStack") == true && swiftStandards?.instructions.contains("Zero Force Unwraps") == true && swiftStandards?.instructions.contains("No Placeholders") == true && swiftStandards?.instructions.contains("Adaptive Layout") == true, "Swift & SwiftUI Architecture carries the full supplied markdown instructions")
+    let localizationSkill = allSkills.first { $0.id == "ios-localization" }
+    check(allSkills.contains { $0.id == "ios-localization" && $0.name == "iOS Localization" && $0.builtIn && $0.enabled }, "iOS Localization is seeded enabled as a protected built-in skill")
+    check(localizationSkill?.description == "Enforces strict multi-language localization rules, String Catalog management, and in-app language switching for SwiftUI iOS apps. Always active whenever creating or modifying UI views, user-facing text, alerts, or onboarding screens.", "iOS Localization has the supplied description")
+    check(localizationSkill?.instructions.contains("# System Standard: Mandatory Multi-Language Localization") == true && localizationSkill?.instructions.contains("Save and enforce the following rules as a permanent, always-on project standard") == true && localizationSkill?.instructions.contains("10 Locales") == true && localizationSkill?.instructions.contains("No Hardcoded Strings") == true && localizationSkill?.instructions.contains("Translate All 10 Languages Immediately") == true && localizationSkill?.instructions.contains("`ar` (العربية — Requires Right-to-Left layout support)") == true && localizationSkill?.instructions.contains(".environment(\\.locale, ...)") == true && localizationSkill?.instructions.contains(".environment(\\.layoutDirection, ...)") == true && localizationSkill?.instructions.contains("Pre-Completion Check") == true && localizationSkill?.instructions.contains("%@") == true && localizationSkill?.instructions.contains("%lld") == true && localizationSkill?.instructions.contains("Acknowledge that this localization standard is now active for the entire project.") == true && localizationSkill?.instructions.contains("Wees voorzichtig met code") == false, "iOS Localization carries the full supplied standard, 10 locales, architecture rules and pre-completion check")
     check(allSkills.first(where: { $0.id == "ipad-layout" })?.description.contains("multi-column navigation") == true && allSkills.first(where: { $0.id == "ipad-layout" })?.instructions.contains("Two-column") == false && allSkills.first(where: { $0.id == "ipad-layout" })?.instructions.contains("Adaptive Layout & Size Classes") == true && allSkills.first(where: { $0.id == "ipad-layout" })?.instructions.contains("Verification Checklist") == true && allSkills.first(where: { $0.id == "ipad-layout" })?.instructions.contains("Stage Manager resizable windows") == true, "iPad Layout built-in carries the full supplied description and guidelines")
-    check(SkillsStore.isProtectedBuiltIn(id: "ipad-layout") && SkillsStore.isProtectedBuiltIn(id: "iphone-duo-adaptive-layout") && SkillsStore.isProtectedBuiltIn(id: "swift-swiftui-standards") && !SkillsStore.isProtectedBuiltIn(id: "swiftdata-persistence") && !SkillsStore.isProtectedBuiltIn(id: "ds-mode") && !SkillsStore.isProtectedBuiltIn(id: "accessibility-voiceover"), "iPad Layout, iPhone Duo & Adaptive Layout and Swift & SwiftUI Architecture are the protected built-in skills")
-    check(SkillsStore.protectedBuiltIns.map(\.id).sorted() == ["ipad-layout", "iphone-duo-adaptive-layout", "swift-swiftui-standards"], "exactly three built-ins are protected")
+    check(SkillsStore.isProtectedBuiltIn(id: "ipad-layout") && SkillsStore.isProtectedBuiltIn(id: "iphone-duo-adaptive-layout") && SkillsStore.isProtectedBuiltIn(id: "swift-swiftui-standards") && SkillsStore.isProtectedBuiltIn(id: "ios-localization") && !SkillsStore.isProtectedBuiltIn(id: "swiftdata-persistence") && !SkillsStore.isProtectedBuiltIn(id: "ds-mode") && !SkillsStore.isProtectedBuiltIn(id: "accessibility-voiceover"), "iPad Layout, iPhone Duo & Adaptive Layout and Swift & SwiftUI Architecture are the protected built-in skills")
+    check(SkillsStore.protectedBuiltIns.map(\.id).sorted() == ["ios-localization", "ipad-layout", "iphone-duo-adaptive-layout", "swift-swiftui-standards"], "exactly four built-ins are protected")
     do {
         try skillsStore.delete(id: "ipad-layout")
         check(false, "deleting the protected iPad Layout built-in should fail")
@@ -470,26 +474,38 @@ func runTests() async {
     } catch {
         check(error.localizedDescription.contains("Swift & SwiftUI Architecture") && error.localizedDescription.contains("protected built-in") && SettingsDatabase.skillExists(id: "swift-swiftui-standards"), "protected Swift & SwiftUI Architecture cannot be deleted and its row stays in SQLite")
     }
+    do {
+        try skillsStore.delete(id: "ios-localization")
+        check(false, "deleting the protected iOS Localization built-in should fail")
+    } catch {
+        check(error.localizedDescription.contains("iOS Localization") && error.localizedDescription.contains("protected built-in") && SettingsDatabase.skillExists(id: "ios-localization"), "protected iOS Localization cannot be deleted and its row stays in SQLite")
+    }
     // Even if its row disappears from SQLite, loading restores the protected
     // built-in (covers upgrades, fresh installs and accidental DB deletion).
     SettingsDatabase.deleteSkill(id: "ipad-layout")
     SettingsDatabase.deleteSkill(id: "iphone-duo-adaptive-layout")
     SettingsDatabase.deleteSkill(id: "swift-swiftui-standards")
+    SettingsDatabase.deleteSkill(id: "ios-localization")
     let restoredSkills = skillsStore.load()
     check(restoredSkills.contains { $0.id == "ipad-layout" && $0.builtIn && $0.enabled && $0.instructions.contains("iPad Layout Guidelines") } && SettingsDatabase.skillExists(id: "ipad-layout"), "protected iPad Layout is recreated automatically when its row is missing")
     check(restoredSkills.contains { $0.id == "iphone-duo-adaptive-layout" && $0.builtIn && $0.enabled && $0.instructions.contains("iPhone Duo") } && SettingsDatabase.skillExists(id: "iphone-duo-adaptive-layout"), "protected iPhone Duo & Adaptive Layout is recreated automatically when its row is missing")
     check(restoredSkills.contains { $0.id == "swift-swiftui-standards" && $0.builtIn && $0.enabled && $0.instructions.contains("# Swift & SwiftUI Architecture Standards") && $0.instructions.contains("@Observable") } && SettingsDatabase.skillExists(id: "swift-swiftui-standards"), "protected Swift & SwiftUI Architecture is recreated automatically when its row is missing")
+    check(restoredSkills.contains { $0.id == "ios-localization" && $0.builtIn && $0.enabled && $0.instructions.contains("# System Standard: Mandatory Multi-Language Localization") && $0.instructions.contains("Localizable.xcstrings") } && SettingsDatabase.skillExists(id: "ios-localization"), "protected iOS Localization is recreated automatically when its row is missing")
     let forcedBuiltIn = try? skillsStore.save(AgentSkill(id: "ipad-layout", name: "iPad Layout", description: "Custom description", instructions: "Keep the built-in flag.", enabled: false, builtIn: false))
     check(forcedBuiltIn?.builtIn == true && skillsStore.skill(id: "ipad-layout")?.builtIn == true, "saving the protected built-in always keeps builtIn true")
     let forcedSwiftBuiltIn = try? skillsStore.save(AgentSkill(id: "swift-swiftui-standards", name: "Swift & SwiftUI Architecture", description: "Custom description", instructions: "Keep my custom Swift standards.", enabled: false, builtIn: false))
     check(forcedSwiftBuiltIn?.builtIn == true && skillsStore.skill(id: "swift-swiftui-standards")?.builtIn == true, "saving Swift & SwiftUI Architecture always forces builtIn true")
+    let forcedLocalizationBuiltIn = try? skillsStore.save(AgentSkill(id: "ios-localization", name: "iOS Localization", description: "Custom description", instructions: "Keep my custom localization rules.", enabled: false, builtIn: false))
+    check(forcedLocalizationBuiltIn?.builtIn == true && skillsStore.skill(id: "ios-localization")?.builtIn == true, "saving iOS Localization always forces builtIn true")
     check(skillsStore.load().first(where: { $0.id == "swift-swiftui-standards" })?.instructions == "Keep my custom Swift standards.", "existing edits to Swift & SwiftUI Architecture are not overwritten by seeding")
     // Recreate the seeded default after the edit test.
     SettingsDatabase.deleteSkill(id: "ipad-layout")
     SettingsDatabase.deleteSkill(id: "swift-swiftui-standards")
+    SettingsDatabase.deleteSkill(id: "ios-localization")
     let restoredDefaults = skillsStore.load()
     check(restoredDefaults.contains { $0.id == "ipad-layout" && $0.enabled && $0.instructions.contains("iPad Layout Guidelines") }, "missing protected built-in is restored with its default enabled instructions")
     check(restoredDefaults.contains { $0.id == "swift-swiftui-standards" && $0.enabled && $0.builtIn && $0.instructions.contains("# Swift & SwiftUI Architecture Standards") }, "missing protected Swift & SwiftUI Architecture restores its default enabled instructions")
+    check(restoredDefaults.contains { $0.id == "ios-localization" && $0.enabled && $0.builtIn && $0.instructions.contains("# System Standard: Mandatory Multi-Language Localization") }, "missing protected iOS Localization restores its default enabled instructions")
     let created = try? skillsStore.create(name: "My Custom Skill", description: "Test skill", instructions: "Do the custom thing.", enabled: true)
     check(created?.id == "my-custom-skill" && SettingsDatabase.skillExists(id: "my-custom-skill"), "creating a skill saves a row in the SQLite skills table")
     if let created {
@@ -504,18 +520,18 @@ func runTests() async {
     let externalURL = fm.temporaryDirectory.appendingPathComponent("iosba-import-test-\(ProcessInfo.processInfo.processIdentifier).md")
     try? legacyMarkdown.write(to: externalURL, atomically: true, encoding: .utf8)
     let importedSkill = try? skillsStore.importSkill(from: externalURL)
-    check(importedSkill != nil && importedSkill?.builtIn == false && importedSkill?.id == "legacy-skill-2" && SettingsDatabase.skillCount == 11, "importing a SKILL.md file from disk stores a duplicate-safe skill row in SQLite")
+    check(importedSkill != nil && importedSkill?.builtIn == false && importedSkill?.id == "legacy-skill-2" && SettingsDatabase.skillCount == 12, "importing a SKILL.md file from disk stores a duplicate-safe skill row in SQLite")
     try? fm.removeItem(at: externalURL)
     // Existing installation with the one-time core seed marker already set
     // still receives the protected iPad Layout and the DeepSeek pack.
     SettingsDatabase.resetAll()
     SettingsDatabase.set(true, forKey: SkillsStore.seededDefaultsKey)
     let upgraded = skillsStore.load()
-    check(upgraded.count == 7 && upgraded.contains { $0.id == "ipad-layout" && $0.builtIn && $0.enabled } && upgraded.contains { $0.id == "iphone-duo-adaptive-layout" && $0.builtIn && $0.enabled } && upgraded.contains { $0.id == "swift-swiftui-standards" && $0.builtIn && $0.enabled && $0.instructions.contains("@Observable") } && upgraded.contains { $0.id == "ds-mode" && $0.builtIn && $0.enabled }, "existing installation with core seed marker set receives protected iPad Layout, iPhone Duo & Adaptive Layout, Swift & SwiftUI Architecture and the DeepSeek pack")
+    check(upgraded.count == 8 && upgraded.contains { $0.id == "ipad-layout" && $0.builtIn && $0.enabled } && upgraded.contains { $0.id == "iphone-duo-adaptive-layout" && $0.builtIn && $0.enabled } && upgraded.contains { $0.id == "swift-swiftui-standards" && $0.builtIn && $0.enabled && $0.instructions.contains("@Observable") } && upgraded.contains { $0.id == "ios-localization" && $0.builtIn && $0.enabled } && upgraded.contains { $0.id == "ds-mode" && $0.builtIn && $0.enabled }, "existing installation with core seed marker set receives protected iPad Layout, iPhone Duo & Adaptive Layout, Swift & SwiftUI Architecture, iOS Localization and the DeepSeek pack")
     check(SettingsDatabase.bool(forKey: SkillsStore.deepSeekSeededDefaultsKey), "DeepSeek pack seeding is recorded with its own marker")
     SettingsDatabase.resetAll()
     let freshInstall = skillsStore.load()
-    check(SettingsDatabase.skillCount == 9 && freshInstall.filter(\.builtIn).count == 9 && freshInstall.contains { $0.id == "ipad-layout" && $0.builtIn && $0.enabled } && freshInstall.contains { $0.id == "swift-swiftui-standards" && $0.builtIn && $0.enabled }, "fresh install seeds five core and four DeepSeek built-ins including protected Swift & SwiftUI Architecture")
+    check(SettingsDatabase.skillCount == 10 && freshInstall.filter(\.builtIn).count == 10 && freshInstall.contains { $0.id == "ipad-layout" && $0.builtIn && $0.enabled } && freshInstall.contains { $0.id == "swift-swiftui-standards" && $0.builtIn && $0.enabled } && freshInstall.contains { $0.id == "ios-localization" && $0.builtIn && $0.enabled }, "fresh install seeds six core and four DeepSeek built-ins including protected Swift & SwiftUI Architecture and iOS Localization")
     check(freshInstall.contains { $0.id == "ds-mode" && $0.name == "DeepSeek Mode" && $0.builtIn && $0.enabled }, "DeepSeek Mode is seeded enabled as a deletable built-in")
     check(freshInstall.contains { $0.id == "ds-principles" && $0.name == "DeepSeek Engineering Principles" && $0.builtIn && $0.enabled }, "DeepSeek Engineering Principles is seeded enabled as a deletable built-in")
     check(freshInstall.contains { $0.id == "ds-design" && $0.name == "DeepSeek Design Direction" && $0.builtIn && $0.enabled }, "DeepSeek Design Direction is seeded enabled as a deletable built-in")
@@ -524,9 +540,9 @@ func runTests() async {
     check(freshInstall.first(where: { $0.id == "ds-mode" })?.instructions.contains("single-response Swift file-block workflow") == true && freshInstall.first(where: { $0.id == "ds-design" })?.instructions.contains("cannot take screenshots") == true && freshInstall.first(where: { $0.id == "ds-principles" })?.instructions.contains("Types (Swift)") == true, "DeepSeek skills are adapted for the app's single-response SwiftUI workflow")
     // Model gating: DeepSeek-only skills apply only for DeepSeek models/providers.
     let openAIEnabled = skillsStore.activeSkills(forPrompt: "Build a notes app", from: freshInstall, provider: .openAI, modelID: "gpt-4o-mini")
-    check(openAIEnabled.contains { $0.id == "iphone-duo-adaptive-layout" } && openAIEnabled.contains { $0.id == "swift-swiftui-standards" && $0.enabled } && !openAIEnabled.contains { SkillsStore.isDeepSeekOnlySkill(id: $0.id) }, "non-DeepSeek models include Swift & SwiftUI Architecture and exclude all DeepSeek-pack skills")
+    check(openAIEnabled.contains { $0.id == "iphone-duo-adaptive-layout" } && openAIEnabled.contains { $0.id == "swift-swiftui-standards" && $0.enabled } && openAIEnabled.contains { $0.id == "ios-localization" && $0.enabled } && !openAIEnabled.contains { SkillsStore.isDeepSeekOnlySkill(id: $0.id) }, "non-DeepSeek models include Swift & SwiftUI Architecture, iOS Localization and exclude all DeepSeek-pack skills")
     let swiftPromptSection = SkillsStore.promptSection(for: openAIEnabled)
-    check(swiftPromptSection.contains("Swift & SwiftUI Architecture") && swiftPromptSection.contains("@Observable") && swiftPromptSection.contains("NavigationStack"), "Swift & SwiftUI Architecture instructions are injected into the agent prompt")
+    check(swiftPromptSection.contains("Swift & SwiftUI Architecture") && swiftPromptSection.contains("@Observable") && swiftPromptSection.contains("NavigationStack") && swiftPromptSection.contains("iOS Localization") && swiftPromptSection.contains("Localizable.xcstrings"), "Swift & SwiftUI Architecture and iOS Localization instructions are injected into the agent prompt")
     let deepSeekEnabled = skillsStore.activeSkills(forPrompt: "Build a notes app", from: freshInstall, provider: .deepSeek, modelID: "deepseek-chat")
     check(["ds-mode", "ds-principles", "ds-design"].allSatisfy { id in deepSeekEnabled.contains { $0.id == id } } && !deepSeekEnabled.contains { $0.id == "ds-unslop" }, "DeepSeek provider enables the DeepSeek pack defaults and leaves opt-in Unslop off")
     let gatewayDeepSeek = skillsStore.activeSkills(forPrompt: "Build a notes app", from: freshInstall, provider: .openRouter, modelID: "deepseek/deepseek-chat-v3")
@@ -561,10 +577,10 @@ func runTests() async {
     SettingsDatabase.deleteSkill(id: "ds-design")
     SettingsDatabase.resetAll()
     let reinstalled = skillsStore.load()
-    check(reinstalled.contains { $0.id == "ds-design" && $0.builtIn && $0.enabled } && SettingsDatabase.skillCount == 9, "fresh first run reinstalls the DeepSeek built-in pack")
+    check(reinstalled.contains { $0.id == "ds-design" && $0.builtIn && $0.enabled } && SettingsDatabase.skillCount == 10, "fresh first run reinstalls the DeepSeek built-in pack")
     SettingsDatabase.resetAll()
     _ = skillsStore.load()
-    check(SettingsDatabase.skillCount == 9, "protected and DeepSeek built-in seeding leaves a clean nine-skill database")
+    check(SettingsDatabase.skillCount == 10, "protected and DeepSeek built-in seeding leaves a clean ten-skill database")
 
     // MARK: Model category + settings validation
     check(ModelCatalog.classifyCategory(id: "gpt-image-1", name: nil, description: nil) == .image, "image models are classified Image")
