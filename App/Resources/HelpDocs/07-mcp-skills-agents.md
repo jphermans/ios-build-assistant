@@ -27,6 +27,10 @@ Mentions select a server for a single prompt: type `@mcp:server-id` or `/mcp:ser
 
 Skills are reusable instruction sets stored as `SKILL.md` files — house style rules, framework notes, checklists, whatever you find yourself repeating in prompts. The app ships a few essentials and you can add your own from **AI Settings › Skills**.
 
+Three built-ins are protected so they are always available: **iPhone Duo & Adaptive Layout**, **iPad Layout** and **Swift & SwiftUI Architecture** (`/swift-swiftui-standards`). They ship enabled, can never be deleted, and are restored automatically if their rows go missing — including after a fresh install or an upgrade. You can still edit their instructions or toggle them off.
+
+**Swift & SwiftUI Architecture** is the engineering baseline injected into every Create with AI, Edit with AI and Fix with AI run. It asks the agent to use `@Observable` stores with `@MainActor`, `@State`/`@Bindable` ownership rules, `.task` structured concurrency, zero force unwraps on external data, `NavigationStack` with type-safe destinations, small focused views and native SwiftUI controls, adaptive layouts without hard-coded `UIScreen.main.bounds`, and complete compilable code with realistic sample data — no TODOs or placeholder buttons.
+
 Use a skill by mentioning it in the prompt with `/skill-id` or `@skill-id`. Mentioning a skill applies it for that run even if it is switched off by default. Skills you leave enabled are included automatically. The **Mention…** menu beside the example prompt inserts both skills and MCP mentions if you don't want to type them.
 
 ![Agent Skills: reusable instructions you can include automatically or mention in a prompt.](help-skills)

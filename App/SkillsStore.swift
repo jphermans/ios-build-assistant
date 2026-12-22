@@ -154,6 +154,42 @@ struct SkillsStore {
             """,
             enabled: true,
             protected: true
+        ),
+        BuiltInSkill(
+            id: "swift-swiftui-standards",
+            name: "Swift & SwiftUI Architecture",
+            description: "Enforces modern Swift concurrency, @Observable state management, clean MV/Store architecture, NavigationStack routing, and crash-free SwiftUI best practices.",
+            instructions: """
+            # Swift & SwiftUI Architecture Standards
+
+            Follow these strict engineering and UI standards when creating, editing, or fixing any Swift / SwiftUI app:
+
+            ## 1. Modern State & Data Flow
+            - **Use `@Observable` (`Observation` framework):** Prefer `@Observable final class` for stores and models instead of legacy `ObservableObject`, `@Published`, or `@StateObject`.
+            - **View Ownership:**
+              - Use `@State` when the view creates and owns an `@Observable` instance.
+              - Use `@Bindable` when passing an `@Observable` object down to child views that need `$property` bindings.
+              - Use plain properties or `let` when a view only reads data from an `@Observable` store.
+            - **Single Source of Truth:** Never duplicate mutable state across multiple `@State` variables when it can be derived via computed properties.
+
+            ## 2. Swift Concurrency & Safety
+            - **MainActor UI Safety:** Annotate `@Observable` view stores and UI-facing managers with `@MainActor`.
+            - **Structured Concurrency:** Use SwiftUI's `.task` and `.task(id:)` modifiers for async loading so tasks cancel automatically when the view disappears. Avoid unstructured `Task.detached` unless explicitly required.
+            - **Zero Force Unwraps:** Never use `!` (force unwrap), `try!`, or `as!` on external data, URLs, JSON decoding, or user input. Always use `guard let`, `if let`, optional chaining, or proper `do / catch` error handling.
+
+            ## 3. Navigation & View Composition
+            - **Modern Navigation:** Always use `NavigationStack` (with type-safe `navigationDestination(for:)` where appropriate) instead of deprecated `NavigationView`.
+            - **Small, Focused Views:** Keep views modular and readable. Extract reusable cards, rows, badges, and sections into `Components/` and screen-level views into `Views/`.
+            - **System Components First:** Prefer native SwiftUI controls (`ContentUnavailableView`, `List`, `Form`, `Section`, `Sheet`, `ConfirmationDialog`, `.searchable`, `SF Symbols`) over fragile custom gesture hacks.
+            - **Adaptive Layout:** Never hardcode `UIScreen.main.bounds`. Use `ViewThatFits`, `Layout`, `@Environment(\\.horizontalSizeClass)`, and flexible frames (`maxWidth: .infinity`) so layouts adapt cleanly across iPhone, iPhone Duo, and iPad.
+
+            ## 4. Complete, Compilable Code Only
+            - **No Placeholders:** Never leave `// TODO`, `fatalError("Not implemented")`, or empty button actions. Every visible button, toggle, filter, and navigation link must work end-to-end.
+            - **Realistic Sample Data:** Include rich, realistic initial/sample data in `Models/` or `Store/` so the app looks complete and interactive immediately on launch.
+            - **Verify Imports:** Explicitly `import SwiftUI` (and `Observation`, `Foundation`, or required Apple frameworks) in every file that uses them.
+            """,
+            enabled: true,
+            protected: true
         )
     ]
 
