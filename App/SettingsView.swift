@@ -9,6 +9,7 @@ enum SettingsTab: String, CaseIterable, Identifiable {
     case app = "App"
     case ai = "AI"
     case mcp = "MCP"
+    case terminal = "Terminal"
     case skills = "Skills"
     case externalAgents = "External Agents"
     case publish = "Publish"
@@ -128,6 +129,8 @@ enum SettingsTab: String, CaseIterable, Identifiable {
                         aiProfilesCard
                     } else if selectedTab == .mcp {
                         MCPSettingsView()
+                    } else if selectedTab == .terminal {
+                        AgentTerminalSettingsView()
                     } else if selectedTab == .skills {
                         SkillsSettingsView()
                     } else if selectedTab == .externalAgents {
@@ -271,6 +274,7 @@ enum SettingsTab: String, CaseIterable, Identifiable {
         case .app: return "App Settings"
         case .ai: return "AI Settings"
         case .mcp: return "MCP Servers"
+        case .terminal: return "Agent Terminal"
         case .skills: return "Agent Skills"
         case .externalAgents: return "External Agents"
         case .publish: return "App Store Publishing"
@@ -282,6 +286,7 @@ enum SettingsTab: String, CaseIterable, Identifiable {
         case .app: return "Application appearance, developer identity and preferences."
         case .ai: return "Fill in any provider and model, save the choice, and pick it for each prompt. No automatic routing."
         case .mcp: return "Model Context Protocol servers (Context7, DeepWiki and read-only GitHub) that supply current docs and code context to the coding agent."
+        case .terminal: return "Optional Phase 3 persistent terminal tool for the coding agent — off by default, explicit folder trust and command approvals."
         case .skills: return "Reusable SKILL.md instructions injected into the coding agent during Create with AI."
         case .externalAgents: return "Local CLI/ACP agents and HTTP endpoints you can select per prompt alongside provider/model profiles."
         case .publish: return "App Store Connect API key for TestFlight and App Store uploads, stored only in the protected SQLite tokens table."
@@ -293,6 +298,7 @@ enum SettingsTab: String, CaseIterable, Identifiable {
         case .app: return "App"
         case .ai: return "BYOK"
         case .mcp: return "MCP"
+        case .terminal: return "Terminal"
         case .skills: return "Skills"
         case .externalAgents: return "Agents"
         case .publish: return "Publish"
@@ -304,6 +310,7 @@ enum SettingsTab: String, CaseIterable, Identifiable {
         case .app: return "gearshape.fill"
         case .ai: return "key.fill"
         case .mcp: return "puzzlepiece.extension.fill"
+        case .terminal: return "terminal.fill"
         case .skills: return "book.closed.fill"
         case .externalAgents: return "terminal.fill"
         case .publish: return "paperplane.fill"
@@ -315,6 +322,7 @@ enum SettingsTab: String, CaseIterable, Identifiable {
         case .app: return "Applied immediately to every window."
         case .ai: return "Save stores this provider/model choice and key; each prompt can pick any saved choice."
         case .mcp: return "HTTP tokens stay in SQLite (mcp.<id>); local stdio commands run only during AI runs or Test and stop immediately."
+        case .terminal: return "Off by default. Trusted folders and allowed commands live in SQLite; closing a run kills the shell process group."
         case .skills: return "SKILL.md files are saved immediately; toggles apply to the next generation."
         case .externalAgents: return "Profiles live in the external_agents table; tokens stay masked under agent.<id>."
         case .publish: return "App Store Connect API credentials live in the protected tokens table and power TestFlight uploads."
@@ -331,7 +339,7 @@ enum SettingsTab: String, CaseIterable, Identifiable {
             .pickerStyle(.segmented)
             .tint(appTheme.accentColor)
             .labelsHidden()
-            .frame(width: 580)
+            .frame(width: 720)
             .accessibilityLabel("Settings area")
             Spacer(minLength: 8)
             Text(tabHint)
@@ -1395,7 +1403,7 @@ enum SettingsTab: String, CaseIterable, Identifiable {
                     .lineLimit(2)
                     .help(status.message)
             } else {
-                Image(systemName: selectedTab == .app || selectedTab == .skills || selectedTab == .externalAgents || selectedTab == .publish ? "checkmark.circle" : "lock.shield").foregroundStyle(.secondary)
+                Image(systemName: selectedTab == .app || selectedTab == .terminal || selectedTab == .skills || selectedTab == .externalAgents || selectedTab == .publish ? "checkmark.circle" : "lock.shield").foregroundStyle(.secondary)
                 Text(footerHint).appFont(.callout).foregroundStyle(.secondary)
             }
         }
@@ -1407,6 +1415,7 @@ enum SettingsTab: String, CaseIterable, Identifiable {
         case .skills: return "Skills are saved immediately and injected into Create with AI."
         case .ai: return "Save stores this provider/model choice and key; each prompt can pick any saved choice."
         case .mcp: return "HTTP tokens stay in SQLite; local stdio processes start on demand only."
+        case .terminal: return "Agent terminal is off by default; folder trust and command approvals apply."
         case .externalAgents: return "Profiles are saved in settings.sqlite3; tokens are protected and masked."
         case .publish: return "App Store Connect key is stored in the protected SQLite tokens table."
         }

@@ -1,5 +1,6 @@
 import Foundation
 import AppKit
+import Darwin
 import CoreGraphics
 import ImageIO
 
@@ -2816,6 +2817,114 @@ func runTests() async {
         laterSession.close()
     } catch {
         check(false, "Phase 2 MCP agent tool fixture error: \(error)")
+    }
+
+    // MARK: Phase 3 optional persistent agent terminal
+    do {
+        defer { AgentTerminalSettings.clearAlwaysAllowedCommands() }
+        SettingsDatabase.remove(forKey: AgentTerminalSettings.enabledKey)
+        check(!AgentTerminalSettings.isEnabled, "agent terminal is off by default")
+        AgentTerminalSettings.setEnabled(true)
+        check(AgentTerminalSettings.isEnabled, "agent terminal enable toggle persists in SQLite")
+        AgentTerminalSettings.setEnabled(false)
+
+        check(AgentTerminalPolicy.isSafeReadOnlyCommand("pwd") && AgentTerminalPolicy.isSafeReadOnlyCommand("ls -la") && AgentTerminalPolicy.isSafeReadOnlyCommand("git status") && AgentTerminalPolicy.isSafeReadOnlyCommand("swift --version"), "terminal policy auto-allows safe read-only commands")
+        check(!AgentTerminalPolicy.isSafeReadOnlyCommand("rm -rf build") && !AgentTerminalPolicy.isSafeReadOnlyCommand("echo hi > file") && !AgentTerminalPolicy.isSafeReadOnlyCommand("pwd; ls") && !AgentTerminalPolicy.isSafeReadOnlyCommand("git push") && !AgentTerminalPolicy.isSafeReadOnlyCommand("cd ..") && !AgentTerminalPolicy.isSafeReadOnlyCommand("swift build"), "terminal policy requires approval for mutating/shell-meta commands")
+
+        let root = fm.temporaryDirectory.appendingPathComponent("iosba-terminal-\(UUID().uuidString)", isDirectory: true)
+        try fm.createDirectory(at: root.appendingPathComponent("Sub"), withIntermediateDirectories: true)
+        defer { try? fm.removeItem(at: root) }
+        try "hello terminal\n".write(to: root.appendingPathComponent("notes.txt"), atomically: true, encoding: .utf8)
+        AgentTerminalSettings.untrust(folder: root)
+        check(!AgentTerminalSettings.isTrusted(folder: root), "folder starts untrusted for the agent terminal")
+        AgentTerminalSettings.trust(folder: root)
+        check(AgentTerminalSettings.isTrusted(folder: root), "Trust Folder persists in SQLite")
+        AgentTerminalSettings.untrust(folder: root)
+        check(!AgentTerminalSettings.isTrusted(folder: root), "Remove trusted folder clears trust")
+        AgentTerminalSettings.allowCommand("touch allowed.txt", folder: root)
+        check(AgentTerminalSettings.isCommandAlwaysAllowed("touch allowed.txt", folder: root), "always-allow command persists per folder")
+        AgentTerminalSettings.clearAlwaysAllowedCommands()
+        check(!AgentTerminalSettings.isCommandAlwaysAllowed("touch allowed.txt", folder: root), "clear always-allowed commands removes saved commands")
+
+        let recorder = ApprovalRecorder([.allowAlwaysInProject, .allowOnce, .deny, .allowOnce, .allowAlwaysInProject])
+        let session = AgentTerminalSession(rootURL: root, approval: { request in recorder.next(request) })
+        defer { session.close() }
+        let specs = session.toolSpecs()
+        check(specs.map(\.name) == ["terminal", "terminal_control"], "terminal session exposes terminal and terminal_control tools")
+        check(specs.first?.parameters["properties"] != nil && AgentTerminalSession.promptSection().contains("AGENT TERMINAL"), "terminal tool has a schema and prompt section")
+
+        let pwd = await session.execute(AgentToolCall(id: "p1", name: "terminal", arguments: "{\"command\":\"pwd\"}"))
+        check(!pwd.isError && pwd.text.contains(root.path) && recorder.count == 1 && recorder.requests.first?.alwaysAllowTitle == "Trust This Folder", "first terminal command asks Trust This Folder; safe pwd runs automatically after trust")
+        check(AgentTerminalSettings.isTrusted(folder: root), "Allow Always Trust Folder persists the folder in SQLite")
+
+        let cd = await session.execute(AgentToolCall(id: "p2", name: "terminal", arguments: "{\"command\":\"cd Sub\"}"))
+        check(!cd.isError && recorder.count == 2 && recorder.requests.last?.alwaysAllowTitle == "Always Allow This Command in This Folder", "non-safe commands ask for command approval")
+        let pwd2 = await session.execute(AgentToolCall(id: "p3", name: "terminal", arguments: "{\"command\":\"pwd\"}"))
+        check(!pwd2.isError && pwd2.text.contains(root.appendingPathComponent("Sub").path) && recorder.count == 2, "foreground commands share a persistent bash session (cd persists) and safe commands run without prompts")
+        let cat = await session.execute(AgentToolCall(id: "p4", name: "terminal", arguments: "{\"command\":\"cat ../notes.txt\"}"))
+        check(!cat.isError && cat.text.contains("hello terminal") && recorder.count == 2, "safe read-only cat reads workspace files without approval")
+
+        let deniedTouch = await session.execute(AgentToolCall(id: "p5", name: "terminal", arguments: "{\"command\":\"touch blocked.txt\"}"))
+        check(deniedTouch.isError && deniedTouch.text.lowercased().contains("denied") && !fm.fileExists(atPath: root.appendingPathComponent("Sub/blocked.txt").path) && recorder.count == 3, "denying a mutating terminal command does not execute it")
+        let allowedTouch = await session.execute(AgentToolCall(id: "p6", name: "terminal", arguments: "{\"command\":\"touch allowed.txt\"}"))
+        check(!allowedTouch.isError && fm.fileExists(atPath: root.appendingPathComponent("Sub/allowed.txt").path) && recorder.count == 4, "Allowing a mutating terminal command executes it in the persistent session")
+        let alwaysEcho = await session.execute(AgentToolCall(id: "p7", name: "terminal", arguments: "{\"command\":\"echo persisted\"}"))
+        check(!alwaysEcho.isError && alwaysEcho.text.contains("persisted") && recorder.count == 5, "Always Allow This Command executes and stores the exact command")
+        session.close()
+        let afterCloseResult = await session.execute(AgentToolCall(id: "p8", name: "terminal", arguments: "{\"command\":\"pwd\"}"))
+        check(afterCloseResult.isError, "closed terminal session rejects further commands")
+
+        let alwaysSession = AgentTerminalSession(rootURL: root)
+        defer { alwaysSession.close() }
+        let alwaysAgain = await alwaysSession.execute(AgentToolCall(id: "p9", name: "terminal", arguments: "{\"command\":\"echo persisted\"}"))
+        check(!alwaysAgain.isError && alwaysAgain.text.contains("persisted"), "trusted folder and Always Allow This Command persist for a later run without approval")
+
+        let timeoutRecorder = ApprovalRecorder([.allowOnce])
+        let timeoutSession = AgentTerminalSession(rootURL: root, approval: { request in timeoutRecorder.next(request) })
+        defer { timeoutSession.close() }
+        let started = Date()
+        let timedOut = await timeoutSession.execute(AgentToolCall(id: "p10", name: "terminal", arguments: "{\"command\":\"sleep 3\",\"timeout\":1}"))
+        let elapsed = Date().timeIntervalSince(started)
+        check(timedOut.isError && timedOut.text.contains("Timed out") && elapsed < 2.6, "foreground command timeout kills the shell process group and reports timeout")
+        let pwdAfterTimeout = await timeoutSession.execute(AgentToolCall(id: "p11", name: "terminal", arguments: "{\"command\":\"pwd\"}"))
+        check(!pwdAfterTimeout.isError && pwdAfterTimeout.text.contains(root.path), "terminal restarts a clean shell after a timeout")
+        timeoutSession.close()
+
+        let bgRecorder = ApprovalRecorder([.allowOnce])
+        let bgSession = AgentTerminalSession(rootURL: root, approval: { request in bgRecorder.next(request) })
+        defer { bgSession.close() }
+        let startedBG = await bgSession.execute(AgentToolCall(id: "p12", name: "terminal", arguments: "{\"command\":\"sleep 5\",\"background\":true}"))
+        check(!startedBG.isError && startedBG.text.contains("Started background session bg-1") && bgRecorder.count == 1, "background terminal command starts a detached session after approval")
+        let listed = await bgSession.execute(AgentToolCall(id: "p13", name: "terminal_control", arguments: "{\"action\":\"list\"}"))
+        check(!listed.isError && listed.text.contains("bg-1") && listed.text.contains("running=true"), "terminal_control list reports background session state")
+        let pidMatch = startedBG.text.range(of: #"pid (\d+)"#, options: .regularExpression).flatMap { Int(startedBG.text[$0].dropFirst(4)) }
+        check(pidMatch != nil, "background start result includes the process id")
+        let stopped = await bgSession.execute(AgentToolCall(id: "p14", name: "terminal_control", arguments: "{\"action\":\"stop\",\"id\":\"bg-1\"}"))
+        check(!stopped.isError && stopped.text.contains("Stopped background session bg-1"), "terminal_control stop terminates a background session")
+        try? await Task.sleep(nanoseconds: 250_000_000)
+        if let pid = pidMatch {
+            check(kill(pid_t(pid), 0) != 0, "stopped background process group is gone")
+        }
+        let outAfterStop = await bgSession.execute(AgentToolCall(id: "p15", name: "terminal_control", arguments: "{\"action\":\"output\",\"id\":\"bg-1\"}"))
+        check(!outAfterStop.isError && outAfterStop.text.contains("running=false"), "terminal_control output reports a stopped background session")
+
+        let cleanupRecorder = ApprovalRecorder([.allowOnce])
+        let cleanupSession = AgentTerminalSession(rootURL: root, approval: { request in cleanupRecorder.next(request) })
+        let startedCleanup = await cleanupSession.execute(AgentToolCall(id: "p16", name: "terminal", arguments: "{\"command\":\"sleep 10\",\"background\":true}"))
+        let cleanupPid = startedCleanup.text.range(of: #"pid (\d+)"#, options: .regularExpression).flatMap { Int(startedCleanup.text[$0].dropFirst(4)) }
+        cleanupSession.close()
+        try? await Task.sleep(nanoseconds: 250_000_000)
+        if let pid = cleanupPid {
+            check(kill(pid_t(pid), 0) != 0, "closing the terminal session kills background process groups")
+        } else {
+            check(false, "cleanup background session should report pid")
+        }
+
+        let runtime = AgentToolRuntime(workspace: nil, mcp: nil, terminal: alwaysSession)
+        check(runtime.toolSpecs.contains { $0.name == "terminal" } && runtime.promptSection().contains("AGENT TERMINAL"), "AgentToolRuntime includes terminal tools and prompt section")
+        runtime.close()
+    } catch {
+        check(false, "Phase 3 agent terminal fixture error: \(error)")
     }
 
     // MARK: cleanup

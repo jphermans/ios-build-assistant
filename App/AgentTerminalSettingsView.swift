@@ -1,0 +1,214 @@
+import SwiftUI
+import AppKit
+
+/// Phase 3 Settings → Terminal: optional a0lite-style persistent shell for the
+/// built-in coding agent. Off by default; folders must be explicitly trusted.
+@MainActor struct AgentTerminalSettingsView: View {
+    @Environment(\.appFontScale) private var appFontScale
+    @Environment(\.appAccent) private var appAccent
+    @State private var enabled = AgentTerminalSettings.isEnabled
+    @State private var trustedFolders = AgentTerminalSettings.trustedFolders()
+    @State private var statusMessage: String?
+    @State private var statusIsError = false
+
+    var body: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 14) {
+                guide
+                controlsPanel
+                trustedPanel
+                policyPanel
+            }
+            .padding(18)
+            .frame(maxWidth: 1000, alignment: .leading)
+            .frame(maxWidth: .infinity)
+        }
+        .onAppear { reload() }
+    }
+
+    private var guide: some View {
+        VStack(alignment: .leading, spacing: 9) {
+            HStack(alignment: .top, spacing: 10) {
+                Image(systemName: "terminal.fill")
+                    .foregroundStyle(appAccent)
+                    .font(.system(size: 16 * appFontScale, weight: .semibold))
+                    .frame(width: 28, height: 28)
+                    .background(appAccent.opacity(0.12), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+                VStack(alignment: .leading, spacing: 3) {
+                    Text("Optional persistent terminal for the coding agent")
+                        .appFont(.callout, weight: .semibold)
+                    Text("Phase 3 adds an a0lite-style terminal tool to Create, Edit and Fix with AI. It is off by default, requires an explicitly trusted folder, and runs inside a sanitized persistent bash session. Safe read-only commands run automatically after trust; every other command requires approval first.")
+                        .appFont(.caption)
+                        .foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                Spacer(minLength: 4)
+            }
+            HStack(spacing: 8) {
+                pill(icon: enabled ? "checkmark.circle" : "circle", text: enabled ? "Terminal: On" : "Terminal: Off")
+                pill(icon: "folder.badge.checkmark", text: "\(trustedFolders.count) trusted folder\(trustedFolders.count == 1 ? "" : "s")")
+                Spacer(minLength: 0)
+            }
+        }
+        .padding(12)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(appAccent.opacity(0.06), in: RoundedRectangle(cornerRadius: 11, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: 11, style: .continuous).strokeBorder(appAccent.opacity(0.18)))
+    }
+
+    private var controlsPanel: some View {
+        panel("Agent terminal", icon: "apple.terminal") {
+            VStack(alignment: .leading, spacing: 10) {
+                Toggle("Enable agent terminal (Phase 3)", isOn: Binding(
+                    get: { enabled },
+                    set: { newValue in
+                        enabled = newValue
+                        AgentTerminalSettings.setEnabled(newValue)
+                        statusMessage = newValue
+                            ? "Agent terminal enabled. Trust a folder before commands can run."
+                            : "Agent terminal disabled — the terminal tool is not exposed to AI runs."
+                        statusIsError = false
+                    }
+                ))
+                .toggleStyle(.switch)
+                .controlSize(.small)
+
+                Text("When enabled, the built-in agent gets a `terminal` tool and a `terminal_control` tool for background processes during Create, Edit and Fix with AI. External Agents use their own tools and are not affected. The terminal inherits a clean environment (PATH, HOME, TMPDIR, USER, LANG) — app tokens and secrets are not passed to it.")
+                    .appFont(.caption)
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+
+                if enabled && trustedFolders.isEmpty {
+                    Label("No trusted folders yet. Edit/Fix will ask Trust This Folder on the first terminal command; Create with AI needs at least one trusted folder below.", systemImage: "exclamationmark.triangle.fill")
+                        .appFont(.caption)
+                        .foregroundStyle(.orange)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+            }
+        }
+    }
+
+    private var trustedPanel: some View {
+        panel("Trusted folders", icon: "folder.badge.plus") {
+            VStack(alignment: .leading, spacing: 9) {
+                Text("Explicit folder trust is required before any terminal command runs. Edit with AI and Fix with AI use the loaded project folder; if it is not in this list, the first terminal call shows a Trust This Folder approval. Create with AI uses the first trusted folder listed here.")
+                    .appFont(.caption)
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+                if trustedFolders.isEmpty {
+                    Text("No trusted folders.")
+                        .appFont(.caption)
+                        .foregroundStyle(.secondary)
+                } else {
+                    ForEach(trustedFolders, id: \.self) { path in
+                        HStack(spacing: 8) {
+                            Image(systemName: "folder.fill")
+                                .foregroundStyle(appAccent)
+                            Text(path)
+                                .font(.system(size: 11 * appFontScale, design: .monospaced))
+                                .textSelection(.enabled)
+                                .lineLimit(2)
+                                .truncationMode(.middle)
+                            Spacer(minLength: 4)
+                            Button("Remove") {
+                                AgentTerminalSettings.untrust(folder: URL(fileURLWithPath: path))
+                                reload()
+                                statusMessage = "Removed trusted folder: \(path)"
+                                statusIsError = false
+                            }
+                            .controlSize(.small)
+                        }
+                    }
+                }
+                HStack(spacing: 8) {
+                    Button {
+                        chooseTrustedFolder()
+                    } label: {
+                        Label("Add Trusted Folder…", systemImage: "folder.badge.plus")
+                    }
+                    .controlSize(.small)
+                    Button("Clear Always-Allowed Commands") {
+                        AgentTerminalSettings.clearAlwaysAllowedCommands()
+                        statusMessage = "Cleared all Always Allow This Command entries."
+                        statusIsError = false
+                    }
+                    .controlSize(.small)
+                }
+                if let statusMessage {
+                    Label(statusMessage, systemImage: statusIsError ? "exclamationmark.triangle.fill" : "checkmark.circle.fill")
+                        .appFont(.caption)
+                        .foregroundStyle(statusIsError ? Color.orange : Color.green)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+            }
+        }
+    }
+
+    private var policyPanel: some View {
+        panel("Command approval rules", icon: "list.bullet.rectangle") {
+            VStack(alignment: .leading, spacing: 7) {
+                bullet("Safe read-only commands run automatically after folder trust: pwd, ls, cat, head, tail, wc, grep, rg, which, uname, date, git status/diff/log/show/rev-parse/ls-files, swift --version, xcodebuild -version, xcrun --find.")
+                bullet("Any shell operator, pipe, redirection or command substitution requires explicit approval.")
+                bullet("Every other command asks with Allow Once / Always Allow This Command in This Folder / Deny. Always-allow stores that exact command for that folder in SQLite.")
+                bullet("Foreground commands share one persistent bash session, so cd and exported variables persist. Each foreground command has a timeout (default 30s, max 300s); a timeout kills the shell process group and the next command restarts a clean shell.")
+                bullet("Background commands (background=true) run in a detached process group. Inspect with terminal_control action list/output and stop them with action stop; closing the run kills the shell and all background process groups.")
+                bullet("Terminal output is capped at 20,000 characters. Logs show the command summary, duration and result; tokens/keys in arguments are never sent to the shell environment.")
+            }
+        }
+    }
+
+    private func chooseTrustedFolder() {
+        let app = NSApp
+        app?.activate(ignoringOtherApps: true)
+        let panel = NSOpenPanel()
+        panel.title = "Trust a Folder for the Agent Terminal"
+        panel.message = "Choose a folder where the agent terminal may run commands."
+        panel.prompt = "Trust Folder"
+        panel.canChooseDirectories = true
+        panel.canChooseFiles = false
+        panel.allowsMultipleSelection = false
+        panel.canCreateDirectories = true
+        guard panel.runModal() == .OK, let url = panel.url else { return }
+        AgentTerminalSettings.trust(folder: url)
+        reload()
+        statusMessage = "Trusted folder: \(AgentTerminalSettings.canonicalFolder(url).path)"
+        statusIsError = false
+    }
+
+    private func reload() {
+        enabled = AgentTerminalSettings.isEnabled
+        trustedFolders = AgentTerminalSettings.trustedFolders()
+    }
+
+    private func panel<Content: View>(_ title: String, icon: String, @ViewBuilder content: () -> Content) -> some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Label(title, systemImage: icon)
+                .appFont(.callout, weight: .semibold)
+                .foregroundStyle(appAccent)
+            content()
+        }
+        .padding(13)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(.primary.opacity(0.035), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).strokeBorder(.primary.opacity(0.08)))
+    }
+
+    private func pill(icon: String, text: String) -> some View {
+        Label(text, systemImage: icon)
+            .appFont(.caption2, weight: .semibold)
+            .foregroundStyle(.secondary)
+            .padding(.horizontal, 8)
+            .padding(.vertical, 4)
+            .background(.primary.opacity(0.05), in: Capsule())
+    }
+
+    private func bullet(_ text: String) -> some View {
+        HStack(alignment: .top, spacing: 6) {
+            Text("•").foregroundStyle(appAccent)
+            Text(text)
+                .appFont(.caption)
+                .foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+    }
+}

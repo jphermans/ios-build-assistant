@@ -325,6 +325,13 @@ enum CodingAgent {
         if let destination = args["destination"] as? String { parts.append("→ \(destination)") }
         if let query = args["query"] as? String { parts.append("query: \(query.prefix(60))") }
         if let content = args["content"] as? String { parts.append("\(content.utf8.count) bytes") }
+        if let command = args["command"] as? String {
+            let singleLine = command.replacingOccurrences(of: "\n", with: " ")
+            parts.append("command: \(singleLine.prefix(120))")
+        }
+        if let background = args["background"] as? Bool, background { parts.append("background") }
+        if let action = args["action"] as? String { parts.append("action: \(action)") }
+        if let id = args["id"] as? String { parts.append("id: \(id)") }
         if let offset = args["offset"] as? Int { parts.append("offset \(offset)") }
         if let limit = args["limit"] as? Int { parts.append("limit \(limit)") }
         return parts.isEmpty ? "" : "(" + parts.joined(separator: ", ") + ")"
@@ -597,9 +604,28 @@ enum CodingAgent {
                 session.close()
             }
         }
+        var terminalSession: AgentTerminalSession?
+        if externalAgent == nil, AgentTerminalSettings.isEnabled {
+            var terminalFolder: URL?
+            if let root = workspaceRoot, AgentWorkspaceSession.isValidWorkspace(root) {
+                terminalFolder = root
+            } else if let folder = adaptContext?.projectFolder, AgentWorkspaceSession.isValidWorkspace(folder) {
+                terminalFolder = folder
+            } else if let trusted = AgentTerminalSettings.firstTrustedFolder(), AgentWorkspaceSession.isValidWorkspace(trusted) {
+                terminalFolder = trusted
+            }
+            if let folder = terminalFolder {
+                let session = AgentTerminalSession(rootURL: folder, approval: toolApproval, onOutput: onOutput)
+                terminalSession = session
+                let trusted = AgentTerminalSettings.isTrusted(folder: folder)
+                await onOutput?("Agent terminal enabled for \(folder.path) — \(trusted ? "folder trusted" : "folder is not trusted yet; first command asks to trust this folder"); safe read-only commands run automatically, everything else asks first.")
+            } else {
+                await onOutput?("Agent terminal skipped: enable it and trust a folder in Settings → Terminal (or use Edit/Fix on an existing project folder).")
+            }
+        }
         var toolRuntime: AgentToolRuntime?
-        if workspaceSession != nil || mcpAgentSession != nil {
-            let runtime = AgentToolRuntime(workspace: workspaceSession, mcp: mcpAgentSession)
+        if workspaceSession != nil || mcpAgentSession != nil || terminalSession != nil {
+            let runtime = AgentToolRuntime(workspace: workspaceSession, mcp: mcpAgentSession, terminal: terminalSession)
             if runtime.hasTools {
                 toolRuntime = runtime
                 systemMessage = AgentMessage(role: .system, content: systemMessage.content + runtime.promptSection())
