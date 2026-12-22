@@ -19,6 +19,12 @@ The header stays small too: **New Project…**, **Pull from GitHub…** and a si
 
 The working folder is only materialized on disk when XcodeGen or xcodebuild need real files. Closing the app does not delete your database copy.
 
+## Shipping a build
+
+When the destination is a real device and the export method is **App Store Connect**, the Output & Install step offers **Upload to TestFlight after export** (once your App Store Connect API key is saved in Settings › Publish). After a successful Simulator install, the Build Log header and bottom bar show **Screenshot** and **App Data** quick actions next to **Show Output**. See **Publish to TestFlight & App Store** for the full walkthrough.
+
+![Simulator build log: Screenshot and App Data quick actions next to Show Output.](help-simulator-actions)
+
 ## The four steps
 
 Each step has a one-line helper subtitle next to its title explaining why you are making that choice:

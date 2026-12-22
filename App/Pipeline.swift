@@ -409,6 +409,121 @@ struct BuildTools {
         }
         return output
     }
+
+    /// Uploads an exported App Store Connect IPA to TestFlight / App Store
+    /// Connect using the API key stored in the protected SQLite tokens table.
+    /// The `.p8` key is written temporarily to `~/.private_keys` with 0600
+    /// permissions and restored or removed when the upload finishes.
+    func uploadToTestFlight(ipa: URL, credentials: AppStoreConnectCredentials) throws {
+        if let problem = credentials.validationError { throw AppStoreConnectError.invalid(problem) }
+        guard fm.fileExists(atPath: ipa.path) else {
+            throw AppStoreConnectError.invalid("The exported IPA could not be found at \(ipa.path). Export an App Store Connect build again.")
+        }
+        let temporaryKey = try TemporaryAppStoreConnectKey(keyID: credentials.trimmedKeyID, privateKey: credentials.trimmedPrivateKey)
+        defer { temporaryKey.cleanup() }
+        stage("Uploading to TestFlight…")
+        log("\nUploading \(ipa.lastPathComponent) to App Store Connect for TestFlight. Keep this window open while Apple checks the IPA.\n")
+        _ = try run("/usr/bin/xcrun", TestFlightUploadCommand.arguments(ipa: ipa, credentials: credentials), stage: "TestFlight upload")
+        log("TestFlight upload finished. App Store Connect can take a few minutes to process the build; then it appears under TestFlight for testers and can be submitted for App Store review.\n")
+    }
+}
+
+/// Simulator quick actions for a build that was installed and launched on a
+/// Simulator: capture a clean PNG screenshot and locate the app's sandbox data
+/// container using `xcrun simctl`.
+enum SimulatorQuickActions {
+    private static func runCapture(_ args: [String]) throws -> String {
+        let process = Process()
+        let pipe = Pipe()
+        process.executableURL = URL(fileURLWithPath: "/usr/bin/xcrun")
+        process.arguments = args
+        process.standardOutput = pipe
+        process.standardError = pipe
+        process.standardInput = FileHandle.nullDevice
+        try process.run()
+        let data = pipe.fileHandleForReading.readDataToEndOfFile()
+        process.waitUntilExit()
+        let text = String(decoding: data, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines)
+        guard process.terminationStatus == 0 else {
+            throw BuildError(text.isEmpty ? "xcrun \(args.joined(separator: " ")) failed (exit \(process.terminationStatus))." : text)
+        }
+        return text
+    }
+
+    /// Saves a timestamped PNG into the current run's Build-… output folder and
+    /// returns its URL so the caller can reveal it in Finder.
+    static func screenshot(udid: String, outputFolder: URL, date: Date = Date()) throws -> URL {
+        let udid = udid.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !udid.isEmpty else { throw BuildError("No simulator was recorded for the last build.") }
+        let fm = FileManager.default
+        let formatter = DateFormatter()
+        formatter.locale = Locale(identifier: "en_US_POSIX")
+        formatter.dateFormat = "yyyyMMdd-HHmmss"
+        let stamp = formatter.string(from: date)
+        var destination = outputFolder.appendingPathComponent("Screenshot-\(stamp).png")
+        var counter = 2
+        while fm.fileExists(atPath: destination.path) {
+            destination = outputFolder.appendingPathComponent("Screenshot-\(stamp)-\(counter).png")
+            counter += 1
+        }
+        try fm.createDirectory(at: outputFolder, withIntermediateDirectories: true)
+        do {
+            _ = try runCapture(["simctl", "io", udid, "screenshot", destination.path])
+        } catch {
+            // Foldable/multi-display simulators (for example iPhone Duo) need an
+            // explicit display. Ask for the primary screen and retry once.
+            let message = error.localizedDescription
+            guard message.contains("Cannot choose between") || message.contains("--display") else { throw error }
+            _ = try runCapture(["simctl", "io", udid, "screenshot", "--display=primary", destination.path])
+        }
+        guard fm.fileExists(atPath: destination.path) else {
+            throw BuildError("The simulator did not produce a screenshot file.")
+        }
+        return destination
+    }
+
+    /// Returns the app's sandbox data container URL from `simctl get_app_container`.
+    static func dataContainerURL(udid: String, bundleID: String) throws -> URL {
+        let udid = udid.trimmingCharacters(in: .whitespacesAndNewlines)
+        let bundleID = bundleID.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !udid.isEmpty, !bundleID.isEmpty else {
+            throw BuildError("No installed Simulator app was recorded for the last build.")
+        }
+        let path = try runCapture(["simctl", "get_app_container", udid, bundleID, "data"])
+        var isDirectory: ObjCBool = false
+        guard !path.isEmpty, FileManager.default.fileExists(atPath: path, isDirectory: &isDirectory), isDirectory.boolValue else {
+            throw BuildError("The app data container was not found for \(bundleID) on the simulator. Install and launch the app first.")
+        }
+        return URL(fileURLWithPath: path)
+    }
+
+    /// Reads the bundle identifier from the simulator app inside a run folder.
+    static func installedBundleIdentifier(inBuildFolder folder: URL) -> String? {
+        let fm = FileManager.default
+        guard let enumerator = fm.enumerator(at: folder, includingPropertiesForKeys: nil, options: [.skipsHiddenFiles]) else { return nil }
+        for case let url as URL in enumerator where url.pathExtension == "app" {
+            let plistURL = url.appendingPathComponent("Info.plist")
+            guard let data = try? Data(contentsOf: plistURL),
+                  let plist = try? PropertyListSerialization.propertyList(from: data, format: nil) as? [String: Any],
+                  let bundle = plist["CFBundleIdentifier"] as? String, !bundle.isEmpty else { continue }
+            return bundle
+        }
+        return nil
+    }
+
+    /// Finds the exported IPA in a run folder (`Export/*.ipa`), or nil.
+    static func ipaURL(inBuildFolder folder: URL) -> URL? {
+        let exportFolder = folder.appendingPathComponent("Export", isDirectory: true)
+        if let files = try? FileManager.default.contentsOfDirectory(at: exportFolder, includingPropertiesForKeys: nil) {
+            if let ipa = files.first(where: { $0.pathExtension.lowercased() == "ipa" }) { return ipa }
+        }
+        if let enumerator = FileManager.default.enumerator(at: folder, includingPropertiesForKeys: nil, options: [.skipsHiddenFiles]) {
+            for case let url as URL in enumerator where url.pathExtension.lowercased() == "ipa" {
+                return url
+            }
+        }
+        return nil
+    }
 }
 
 /// One actionable Swift compiler diagnostic extracted from an `xcodebuild` log.

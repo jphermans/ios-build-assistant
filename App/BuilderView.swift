@@ -8,6 +8,22 @@ import UniformTypeIdentifiers
         let diffs: [CodeDiffFile]
     }
 
+    /// Details of the most recent successful build used by the Build Log quick
+    /// actions (Simulator screenshot / app data) and TestFlight upload.
+    private struct LastBuildInfo {
+        let folder: URL
+        let target: Destination
+        let export: Export
+        let simulatorUDID: String?
+        let bundleID: String?
+        let ipaURL: URL?
+        let appStoreIPA: URL?
+
+        var hasSimulatorApp: Bool {
+            target == .simulator && simulatorUDID != nil && bundleID != nil
+        }
+    }
+
     @Environment(\.colorScheme) private var appearance
     @Environment(\.appTheme) private var appTheme
     @Environment(\.confirmBeforeBuild) private var confirmBeforeBuild
@@ -33,6 +49,13 @@ import UniformTypeIdentifiers
     @State private var installedProfiles: [XcodeSigningProfile] = []
     @State private var loadingXcodeSigning = false
     @State private var export = Export.development
+    @State private var uploadAfterExport = false
+    @State private var ascConfigured = AppStoreConnectTokenStore.isConfigured()
+    @State private var uploadingToTestFlight = false
+    @State private var testFlightUploadMessage: String?
+    @State private var testFlightUploadError: String?
+    @State private var simulatorActionBusy = false
+    @State private var lastBuild: LastBuildInfo?
     @State private var install = false
     @State private var devices: [TargetDevice] = []
     @State private var device = ""
@@ -172,6 +195,7 @@ import UniformTypeIdentifiers
         Menu {
             Button { AppWindows.showSettings(tab: .app) } label: { Label("App Settings…", systemImage: "gearshape") }
             Button { AppWindows.showSettings(tab: .ai) } label: { Label("AI Settings…", systemImage: "sparkles") }
+            Button { AppWindows.showSettings(tab: .publish) } label: { Label("Publish Settings…", systemImage: "paperplane") }
             Divider()
             Button { AppWindows.showHelp() } label: { Label("Help", systemImage: "questionmark.circle") }
             if let availableUpdate {
@@ -184,7 +208,7 @@ import UniformTypeIdentifiers
             Label(availableUpdate == nil ? "Settings & Help" : "Settings & Help · Update available", systemImage: "gearshape")
         }
         .fixedSize(horizontal: true, vertical: false)
-        .help("App Settings, AI Settings, Help and available updates. Your protected tokens and choices stay untouched.")
+        .help("App Settings, AI Settings, Publish Settings, Help and available updates. Your protected tokens and choices stay untouched.")
     }
 
     var body: some View {
@@ -221,6 +245,7 @@ import UniformTypeIdentifiers
                 else { Image(systemName: failure ? "exclamationmark.triangle.fill" : result == nil ? "circle" : "checkmark.circle.fill").foregroundStyle(failure ? Color.orange : result == nil ? Color.secondary : Color.green) }
                 Text(status).lineLimit(2).help(status)
                 Spacer()
+                simulatorQuickActionButtons
                 if let folder = result { Button("Show Output") { NSWorkspace.shared.open(folder) } }
             }.padding(.horizontal, 17).padding(.vertical, 12)
         }.frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -290,6 +315,26 @@ import UniformTypeIdentifiers
                         demoDiffPayload = DemoDiffPayload(diffs: [diff])
                     }
                 }
+                if ProcessInfo.processInfo.environment["IOSBA_DEMO_SIM_ACTIONS"] == "1" {
+                    try? await Task.sleep(nanoseconds: 700_000_000)
+                    let folder = FileManager.default.temporaryDirectory.appendingPathComponent("iosba-demo-sim-actions", isDirectory: true)
+                    result = folder
+                    lastBuild = LastBuildInfo(folder: folder, target: .simulator, export: .development, simulatorUDID: "DEMO-SIMULATOR", bundleID: "com.example.DemoApp", ipaURL: nil, appStoreIPA: nil)
+                    log = "Output: \(folder.path)\nApp was installed in the simulator and launched.\n"
+                    status = "Build completed and installed"
+                    showingWizard = false
+                }
+                if ProcessInfo.processInfo.environment["IOSBA_DEMO_PUBLISH"] == "1" {
+                    try? await Task.sleep(nanoseconds: 700_000_000)
+                    let folder = FileManager.default.temporaryDirectory.appendingPathComponent("iosba-demo-publish", isDirectory: true)
+                    result = folder
+                    target = .phone
+                    export = .appStore
+                    lastBuild = LastBuildInfo(folder: folder, target: .phone, export: .appStore, simulatorUDID: nil, bundleID: "com.example.DemoApp", ipaURL: folder.appendingPathComponent("Export/DemoApp.ipa"), appStoreIPA: folder.appendingPathComponent("Export/DemoApp.ipa"))
+                    log = "Output: \(folder.path)\nIPA: \(folder.appendingPathComponent("Export/DemoApp.ipa").path)\n"
+                    status = "Build completed"
+                    showingWizard = false
+                }
                 if CommandLine.arguments.contains("--show-pull-sheet") {
                     try? await Task.sleep(nanoseconds: 700_000_000)
                     showingPullSheet = true
@@ -339,8 +384,12 @@ import UniformTypeIdentifiers
                 refreshLocalGitState()
                 refreshRecentProjects()
             }
+            .onReceive(NotificationCenter.default.publisher(for: .appStoreConnectChanged)) { _ in
+                ascConfigured = AppStoreConnectTokenStore.isConfigured()
+            }
             .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
                 if project != nil { refreshLocalGitState() }
+                ascConfigured = AppStoreConnectTokenStore.isConfigured()
             }
             .onReceive(Timer.publish(every: 4, on: .main, in: .common).autoconnect()) { _ in
                 if project != nil && !busy { refreshLocalGitState() }
@@ -824,7 +873,7 @@ import UniformTypeIdentifiers
         case .project: return "Pick the app you want to build — create a new one, resume from your library, or open an existing Xcode project."
         case .settings: return "Choose Simulator to test immediately on this Mac without an Apple Developer account, or iPhone/iPad to install on a real device. Simulator builds skip signing."
         case .signing: return "Signing is only needed for real devices. Pick your Apple team or profiles; Simulator builds never ask for this."
-        case .review: return "Choose where the build is saved and whether to install it automatically, then press Build. Nothing is uploaded anywhere."
+        case .review: return "Choose where the build is saved and whether to install or upload it automatically, then press Build. App Store Connect IPAs are only uploaded when you turn on Upload to TestFlight or press the upload button afterwards."
         }
     }
 
@@ -989,6 +1038,33 @@ import UniformTypeIdentifiers
         return "Log"
     }
 
+    private var completionNextText: String {
+        if lastBuild?.appStoreIPA != nil {
+            return "What next? Upload the IPA to TestFlight for App Store Connect, submit it for review there when ready, change the app with AI, share the update on GitHub, or read the full log below."
+        }
+        if lastBuild?.hasSimulatorApp == true {
+            return "What next? Capture a Simulator screenshot or open the app data container in the Build Log header, change the app with AI, share the update on GitHub, or read the full log below."
+        }
+        return "What next? Change the app with AI, share the update on GitHub, open the output in Finder, or read the full log below."
+    }
+
+    private var simulatorQuickActionButtons: some View {
+        Group {
+            if let info = lastBuild, info.hasSimulatorApp, !busy {
+                Button { captureSimulatorScreenshot() } label: { Label("Screenshot", systemImage: "camera") }
+                    .controlSize(.small)
+                    .disabled(simulatorActionBusy)
+                    .help("Capture a clean PNG screenshot of the running Simulator app into this build's output folder and reveal it in Finder (xcrun simctl io <udid> screenshot)")
+                    .accessibilityLabel("Capture Simulator Screenshot")
+                Button { openSimulatorAppData() } label: { Label("App Data", systemImage: "folder.badge.gearshape") }
+                    .controlSize(.small)
+                    .disabled(simulatorActionBusy)
+                    .help("Reveal this app's sandbox data container in Finder to inspect SwiftData stores, UserDefaults and cached files (xcrun simctl get_app_container)")
+                    .accessibilityLabel("Open Simulator App Data Container")
+            }
+        }
+    }
+
     private var logView: some View {
         VStack(alignment: .leading, spacing: 10) {
             HStack(spacing: 10) {
@@ -999,6 +1075,7 @@ import UniformTypeIdentifiers
                     .lineLimit(1)
                     .truncationMode(.middle)
                 Spacer(minLength: 6)
+                simulatorQuickActionButtons
                 if !busy {
                     if hasFixableBuildFailure, !fixingWithAI, fixAppliedSummary == nil {
                         if !fixAgentChoices.isEmpty {
@@ -1078,19 +1155,29 @@ import UniformTypeIdentifiers
                         }
                         Spacer(minLength: 8)
                     }
-                    Text("What next? Change the app with AI, share the update on GitHub, open the output in Finder, or read the full log below.")
+                    Text(completionNextText)
                         .appFont(.caption)
                         .foregroundStyle(.secondary)
                         .fixedSize(horizontal: false, vertical: true)
                     HStack(spacing: 8) {
                         if let project {
-                            Button { AppWindows.showAdaptProject(url: project) } label: {
-                                Label("Test Changes with Edit with AI…", systemImage: "pencil.and.sparkles")
+                            if lastBuild?.appStoreIPA != nil {
+                                Button { AppWindows.showAdaptProject(url: project) } label: {
+                                    Label("Test Changes with Edit with AI…", systemImage: "pencil.and.sparkles")
+                                }
+                                .buttonStyle(.bordered)
+                                .controlSize(.small)
+                                .disabled(materializingProjectFile)
+                                .help("Open this app in Edit with AI to change features or the icon, then build again")
+                            } else {
+                                Button { AppWindows.showAdaptProject(url: project) } label: {
+                                    Label("Test Changes with Edit with AI…", systemImage: "pencil.and.sparkles")
+                                }
+                                .buttonStyle(.borderedProminent)
+                                .controlSize(.small)
+                                .disabled(materializingProjectFile)
+                                .help("Open this app in Edit with AI to change features or the icon, then build again")
                             }
-                            .buttonStyle(.borderedProminent)
-                            .controlSize(.small)
-                            .disabled(materializingProjectFile)
-                            .help("Open this app in Edit with AI to change features or the icon, then build again")
                             Button { openPublishSheet(for: project) } label: {
                                 pushButtonLabel(badgeFontSize: 9)
                             }
@@ -1111,6 +1198,47 @@ import UniformTypeIdentifiers
                         .controlSize(.small)
                         .fixedSize(horizontal: true, vertical: false)
                         .help("Keep the build log open for this build")
+                    }
+                    if let info = lastBuild, info.appStoreIPA != nil {
+                        Divider().opacity(0.4)
+                        HStack(spacing: 8) {
+                            if uploadingToTestFlight {
+                                ProgressView().controlSize(.small)
+                                Text("Uploading to App Store Connect for TestFlight…")
+                                    .appFont(.caption, weight: .semibold)
+                                    .foregroundStyle(Color.accentColor)
+                            } else if let message = testFlightUploadMessage {
+                                Label(message, systemImage: "checkmark.seal.fill")
+                                    .appFont(.caption, weight: .semibold)
+                                    .foregroundStyle(.green)
+                                    .fixedSize(horizontal: false, vertical: true)
+                            } else if let error = testFlightUploadError {
+                                Label("TestFlight upload failed: \(error)", systemImage: "exclamationmark.triangle.fill")
+                                    .appFont(.caption)
+                                    .foregroundStyle(.orange)
+                                    .fixedSize(horizontal: false, vertical: true)
+                            }
+                            Spacer(minLength: 4)
+                            if !uploadingToTestFlight, testFlightUploadMessage == nil {
+                                if ascConfigured {
+                                    Button { uploadLastBuildToTestFlight() } label: {
+                                        Label("Upload to TestFlight…", systemImage: "arrow.up.circle.fill")
+                                    }
+                                    .buttonStyle(.borderedProminent)
+                                    .controlSize(.small)
+                                    .fixedSize(horizontal: true, vertical: false)
+                                    .help("Upload this exported IPA to App Store Connect with your saved API key, then check TestFlight after Apple processes it")
+                                } else {
+                                    Button { AppWindows.showSettings(tab: .publish) } label: {
+                                        Label("Set Up App Store Connect Key…", systemImage: "key.fill")
+                                    }
+                                    .buttonStyle(.borderedProminent)
+                                    .controlSize(.small)
+                                    .fixedSize(horizontal: true, vertical: false)
+                                    .help("Save your App Store Connect API key once in Settings › Publish, then upload this IPA to TestFlight")
+                                }
+                            }
+                        }
                     }
                 }
                 .padding(12)
@@ -1891,8 +2019,45 @@ import UniformTypeIdentifiers
                             .disabled(loadingDevices).accessibilityLabel("Refresh devices")
                     }
                 }
-            } else {
-                Text("App Store Connect exports cannot be installed directly.").appFont(.caption).foregroundStyle(.secondary)
+            } else if target != .simulator && export == .appStore {
+                VStack(alignment: .leading, spacing: 7) {
+                    Text("App Store Connect exports produce an .ipa for TestFlight / the App Store and cannot be installed directly.")
+                        .appFont(.caption)
+                        .foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                    if ascConfigured {
+                        Toggle("Upload to TestFlight after export", isOn: $uploadAfterExport)
+                            .disabled(busy)
+                            .help("After the App Store Connect IPA is exported, upload it to App Store Connect with your saved API key. The Build Log shows live altool progress.")
+                        if uploadAfterExport {
+                            Text("After the IPA is exported it is uploaded straight to App Store Connect. Processing usually takes a few minutes before the build appears in TestFlight.")
+                                .appFont(.caption)
+                                .foregroundStyle(.secondary)
+                                .fixedSize(horizontal: false, vertical: true)
+                        }
+                    } else {
+                        HStack(alignment: .top, spacing: 8) {
+                            Image(systemName: "paperplane.circle.fill").foregroundStyle(Color.accentColor).appFont(.callout)
+                            VStack(alignment: .leading, spacing: 3) {
+                                Text("Publish to TestFlight without leaving the app")
+                                    .appFont(.caption, weight: .semibold)
+                                Text("Add your App Store Connect API key once, then come back here to turn on Upload to TestFlight after export or upload a finished IPA from the Build Log.")
+                                    .appFont(.caption)
+                                    .foregroundStyle(.secondary)
+                                    .fixedSize(horizontal: false, vertical: true)
+                            }
+                            Spacer(minLength: 4)
+                            Button("Set Up App Store Connect Key…") { AppWindows.showSettings(tab: .publish) }
+                                .controlSize(.small)
+                                .fixedSize(horizontal: true, vertical: false)
+                                .help("Open Settings › Publish to save your App Store Connect API key in the protected SQLite tokens table")
+                        }
+                        .padding(9)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .background(Color.accentColor.opacity(0.07), in: RoundedRectangle(cornerRadius: 9, style: .continuous))
+                        .overlay(RoundedRectangle(cornerRadius: 9, style: .continuous).strokeBorder(Color.accentColor.opacity(0.20)))
+                    }
+                }
             }
         }
     }
@@ -1901,6 +2066,7 @@ import UniformTypeIdentifiers
         var lines = [project?.lastPathComponent ?? "", "Scheme: \(scheme) • \(configuration)", "Destination: \(target.title) • iOS \(minimum)+"]
         if target != .simulator { lines += ["Signing: \(signing.rawValue) • Export: \(export.rawValue)"] }
         if install, let selected = devices.first(where: { $0.id == device }) { lines += ["Install on: \(selected.label)"] }
+        if target != .simulator, export == .appStore, uploadAfterExport, ascConfigured { lines += ["TestFlight: upload after export"] }
         return lines.joined(separator: "\n")
     }
 
@@ -2420,6 +2586,81 @@ import UniformTypeIdentifiers
         }
     }
 
+    private func captureSimulatorScreenshot() {
+        guard let info = lastBuild, let udid = info.simulatorUDID, !simulatorActionBusy else { return }
+        simulatorActionBusy = true
+        let folder = info.folder
+        status = "Capturing Simulator screenshot…"
+        DispatchQueue.global(qos: .userInitiated).async {
+            let outcome = Result { try SimulatorQuickActions.screenshot(udid: udid, outputFolder: folder) }
+            DispatchQueue.main.async {
+                simulatorActionBusy = false
+                switch outcome {
+                case .success(let url):
+                    log += "\nSimulator screenshot saved: \(url.path)\n"
+                    status = "Screenshot saved to the build folder"
+                    NSWorkspace.shared.activateFileViewerSelecting([url])
+                case .failure(let error):
+                    log += "\nSimulator screenshot failed: \(error.localizedDescription)\n"
+                    status = "Screenshot failed: \(error.localizedDescription)"
+                }
+            }
+        }
+    }
+
+    private func openSimulatorAppData() {
+        guard let info = lastBuild, let udid = info.simulatorUDID, let bundle = info.bundleID, !simulatorActionBusy else { return }
+        simulatorActionBusy = true
+        status = "Locating the app data container…"
+        DispatchQueue.global(qos: .userInitiated).async {
+            let outcome = Result { try SimulatorQuickActions.dataContainerURL(udid: udid, bundleID: bundle) }
+            DispatchQueue.main.async {
+                simulatorActionBusy = false
+                switch outcome {
+                case .success(let url):
+                    log += "\nApp data container: \(url.path)\n"
+                    status = "Opened the app data container in Finder"
+                    NSWorkspace.shared.open(url)
+                case .failure(let error):
+                    log += "\nApp data container failed: \(error.localizedDescription)\n"
+                    status = "App Data failed: \(error.localizedDescription)"
+                }
+            }
+        }
+    }
+
+    private func uploadLastBuildToTestFlight() {
+        guard let info = lastBuild, let ipa = info.appStoreIPA ?? info.ipaURL, !uploadingToTestFlight else { return }
+        guard info.target != .simulator, info.export == .appStore else { return }
+        let credentials = AppStoreConnectTokenStore.load()
+        if let problem = credentials.validationError {
+            testFlightUploadError = problem
+            status = "TestFlight upload needs a valid App Store Connect API key"
+            log += "\nTestFlight upload not started: \(problem)\n"
+            return
+        }
+        uploadingToTestFlight = true
+        testFlightUploadMessage = nil
+        testFlightUploadError = nil
+        status = "Uploading to TestFlight…"
+        let uploader = tools()
+        DispatchQueue.global(qos: .userInitiated).async {
+            let outcome = Result { try uploader.uploadToTestFlight(ipa: ipa, credentials: credentials) }
+            DispatchQueue.main.async {
+                uploadingToTestFlight = false
+                switch outcome {
+                case .success:
+                    testFlightUploadMessage = "Uploaded to App Store Connect — check TestFlight in a few minutes."
+                    status = "Build completed and uploaded to TestFlight"
+                case .failure(let error):
+                    testFlightUploadError = error.localizedDescription
+                    status = "Build completed, but the TestFlight upload failed"
+                    log += "\nTestFlight upload failed: \(error.localizedDescription)\n"
+                }
+            }
+        }
+    }
+
     private nonisolated func tools() -> BuildTools {
         BuildTools(log: { text in DispatchQueue.main.async { log += text } }, stage: { name in DispatchQueue.main.async { status = name } })
     }
@@ -2435,6 +2676,7 @@ import UniformTypeIdentifiers
         buildRequest.extraSigning = target != .simulator && extraSigning
         let request = buildRequest
         busy = true; failure = false; result = nil; log = ""; status = "Checking build tools…"
+        lastBuild = nil; uploadingToTestFlight = false; testFlightUploadMessage = nil; testFlightUploadError = nil
         buildErrors = []; buildFailureExcerpt = ""; buildFailureSummary = ""; fixOutput = []; fixAppliedSummary = nil; fixError = nil; fixingWithAI = false; fixActivity = nil; fixStartedAt = nil
         DispatchQueue.global(qos: .userInitiated).async {
             let details = Result { try tools().build(request) }
@@ -2445,8 +2687,23 @@ import UniformTypeIdentifiers
                     result = folder
                     buildFailureExcerpt = ""
                     buildFailureSummary = ""
+                    let ipa = SimulatorQuickActions.ipaURL(inBuildFolder: folder)
+                    let simulatorUDID = request.target == .simulator ? request.installID : nil
+                    let simulatorBundle = simulatorUDID != nil ? SimulatorQuickActions.installedBundleIdentifier(inBuildFolder: folder) : nil
+                    lastBuild = LastBuildInfo(
+                        folder: folder,
+                        target: request.target,
+                        export: request.export,
+                        simulatorUDID: simulatorUDID,
+                        bundleID: simulatorBundle,
+                        ipaURL: ipa,
+                        appStoreIPA: request.export == .appStore && request.target != .simulator ? ipa : nil
+                    )
                     status = request.installID == nil ? "Build completed" : "Build completed and installed"
                     if autoOpenOutput { NSWorkspace.shared.open(folder) }
+                    if request.target != .simulator, request.export == .appStore, uploadAfterExport, ascConfigured, ipa != nil {
+                        uploadLastBuildToTestFlight()
+                    }
                     // After a successful build (and install when requested), return to
                     // the main wizard step so the user can start a new iOS app or
                     // adapt this one. Failures keep the Build Log visible for review.

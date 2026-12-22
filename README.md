@@ -67,6 +67,14 @@ That is macOS quarantine, not a corrupted app. After dragging **iOS Build Assist
 
 ---
 
+## 🆕 Version 0.67.0 — Simulator screenshot & app data quick actions (issue 17) and one-click TestFlight / App Store upload (issue 24)
+
+- **Issue 17 — Simulator quick actions:** after a build installs and launches on a Simulator, the Build Log header and bottom bar show **Screenshot** and **App Data** next to **Show Output**. `SimulatorQuickActions` in `App/Pipeline.swift` runs `xcrun simctl io <udid> screenshot` (timestamped PNG saved in the current `Build-…` folder, revealed in Finder, and multi-display/foldable simulators such as iPhone Duo automatically fall back to `--display=primary`) and `xcrun simctl get_app_container <udid> <bundleID> data` to open the app sandbox in Finder. Both write their result paths into the Build Log.
+- **Issue 24 — TestFlight / App Store upload:** new **Settings › Publish** tab (`App/PublishSettingsView.swift`) with a three-step guide, Issuer ID, Key ID and `.p8` import/paste. Credentials live exclusively in the protected owner-only SQLite `tokens` table (`asc.issuerID`, `asc.keyID`, `asc.privateKey`) and are never shown again, logged or put on a command line.
+- **Easy publish flow in Build & Install:** with destination iPhone/iPad and **Export method › App Store Connect**, Output & Install offers **Upload to TestFlight after export** (or a one-click **Set Up App Store Connect Key…** callout when no key is saved). The finished-build card also shows **Upload to TestFlight…** for any exported App Store IPA, streaming live `altool` output to the Build Log and reporting success/failure without losing the IPA. `BuildTools.uploadToTestFlight` writes the `.p8` temporarily to `~/.private_keys/AuthKey_<KEYID>.p8` with 0600 permissions, restores any existing file at that path, removes the temporary file/folder in a `defer`, and runs `xcrun altool --upload-app --type ios -f <ipa> --apiKey <keyID> --apiIssuer <issuerID>`.
+- **Help & README:** new Help topic **Publish to TestFlight & App Store** (`15-publish-app-store.md`) with `help-publish-settings.png`, plus updates to Build & Install and Settings & Database; README/banner/about/help images refreshed for 0.67.0 (106). Tests cover credential validation, SQLite token storage, altool arguments (no private key on the command line), 0600 temporary key handling, cleanup and restore of an existing key.
+- **Also included:** Start button from 0.65.0 and the six persisted themes from 0.66.0 (available in the same build).
+
 ## 🆕 Version 0.66.0 — colour themes in App Settings, saved to SQLite and restored on restart
 
 - **Six app themes (`AppTheme`):** Midnight (default deep slate + calm blue), Ocean (navy-teal + aqua), Forest (green slate + sage), Sunrise (warm charcoal + terracotta), Lavender (indigo slate + violet) and Graphite (neutral graphite + steel). Each supplies a dark canvas, a light canvas and an accent colour; the existing System/Light/Dark Appearance control decides which canvas is shown. Theme applies across every window — Builder, New Project, Settings, Help and all sheets/overlays (canvas + accent tint) — immediately on click.
@@ -660,7 +668,7 @@ The demo app uses five SwiftUI files — `App/ContentView.swift`, `Models/Greeti
 ### 📖 Built-in Help & About
 
 <p align="center">
-  <img src="docs/screenshots/help.png" alt="Built-in Help page showing the Capabilities & Services topic with extra signing and real-device signing repair notes and Version 0.66.0 (105) footer" width="620">
+  <img src="docs/screenshots/help.png" alt="Built-in Help page showing the Capabilities & Services topic with extra signing and real-device signing repair notes and Version 0.67.0 (106) footer" width="620">
   <br>
   <sub>Help → iOS Build Assistant Help (⌘?) opens in the same window and covers new projects, the tool check, destinations, signing, export methods and troubleshooting.</sub>
 </p>
@@ -857,7 +865,7 @@ The built app is at `.build/Build/Products/Release/iOS Build Assistant.app`. You
 The script regenerates the project, builds an Apple Silicon (arm64) Release app (`ARCHS=arm64`, verified arm64-only with `lipo`), verifies the ad-hoc signature, stages the app with an Applications symlink and volume icon, and creates and verifies:
 
 ```text
-dist/iOS-Build-Assistant-0.66.0.dmg
+dist/iOS-Build-Assistant-0.67.0.dmg
 ```
 
 ### Build an Intel (x86_64) or universal version

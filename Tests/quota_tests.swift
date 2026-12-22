@@ -368,6 +368,57 @@ func runTests() async {
     AIProfileStore.reset()
     SettingsDatabase.resetAll()
 
+    // App Store Connect credentials persist only in the protected SQLite tokens table.
+    let syntheticKey = "-----BEGIN PRIVATE KEY-----\nMIGTAgEAMBMGByqGSM49AgEGCCqGSM49AwEHBHkwdwIBAQQg\n-----END PRIVATE KEY-----"
+    let validASC = AppStoreConnectCredentials(issuerID: "12345678-1234-1234-1234-123456789012", keyID: "ABCDE12345", privateKey: syntheticKey)
+    check(validASC.validationError == nil, "valid App Store Connect API credentials pass validation")
+    check(AppStoreConnectCredentials(issuerID: "", keyID: "ABCDE12345", privateKey: syntheticKey).validationError != nil, "missing Issuer ID is rejected")
+    check(AppStoreConnectCredentials(issuerID: "12345678-1234-1234-1234-123456789012", keyID: "abc", privateKey: syntheticKey).validationError != nil, "malformed Key ID is rejected")
+    check(AppStoreConnectCredentials(issuerID: "12345678-1234-1234-1234-123456789012", keyID: "ABCDE12345", privateKey: "not a key").validationError != nil, "non-PEM private key is rejected")
+    SettingsDatabase.resetAll()
+    check(!AppStoreConnectTokenStore.isConfigured(), "TestFlight upload is unavailable before a key is saved")
+    do {
+        try AppStoreConnectTokenStore.save(validASC)
+        let loadedASC = AppStoreConnectTokenStore.load()
+        check(loadedASC == validASC, "saved App Store Connect credentials load back unchanged")
+        check(SettingsDatabase.token(account: "asc.issuerID") == validASC.issuerID && SettingsDatabase.token(account: "asc.keyID") == "ABCDE12345" && SettingsDatabase.token(account: "asc.privateKey") == syntheticKey, "credentials are stored in SQLite tokens under asc.issuerID, asc.keyID and asc.privateKey")
+        check(AppStoreConnectTokenStore.isConfigured() && AppStoreConnectTokenStore.hasStoredPrivateKey() && AppStoreConnectTokenStore.privateKeyCharacterCount() == syntheticKey.count, "stored key reports configured status without exposing the key")
+        let args = TestFlightUploadCommand.arguments(ipa: URL(fileURLWithPath: "/tmp/App.ipa"), credentials: validASC)
+        check(args.contains("altool") && args.contains("--upload-app") && args.contains("--type") && args.contains("ios") && args.contains("--apiKey") && args.contains("ABCDE12345") && args.contains("--apiIssuer") && args.contains(validASC.issuerID) && args.contains("/tmp/App.ipa"), "altool upload command uses key ID, Issuer ID and IPA path")
+        check(!args.joined(separator: " ").contains("PRIVATE KEY"), "private key contents are never placed on the altool command line")
+        let tempHome = FileManager.default.temporaryDirectory.appendingPathComponent("asc-key-test-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: tempHome, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: tempHome) }
+        let tempKey = try TemporaryAppStoreConnectKey(keyID: "ABCDE12345", privateKey: syntheticKey, homeDirectory: tempHome)
+        let keyPath = tempKey.fileURL.path
+        check(tempKey.fileURL.path.hasSuffix("/.private_keys/AuthKey_ABCDE12345.p8") && FileManager.default.fileExists(atPath: keyPath), "temporary App Store Connect key is written to ~/.private_keys/AuthKey_<KEYID>.p8")
+        let fileMode = ((try FileManager.default.attributesOfItem(atPath: keyPath)[.posixPermissions]) as? NSNumber)?.intValue ?? 0
+        let dirMode = ((try FileManager.default.attributesOfItem(atPath: tempHome.appendingPathComponent(".private_keys").path)[.posixPermissions]) as? NSNumber)?.intValue ?? 0
+        check(fileMode == 0o600, "temporary .p8 key has owner-only 0600 permissions")
+        check(dirMode == 0o700, "created ~/.private_keys directory has owner-only 0700 permissions")
+        tempKey.cleanup()
+        check(!FileManager.default.fileExists(atPath: keyPath) && !FileManager.default.fileExists(atPath: tempHome.appendingPathComponent(".private_keys").path), "cleanup removes the temporary key file and the folder it created")
+        // Existing user key with the same Key ID is preserved and restored after upload.
+        let existingDir = tempHome.appendingPathComponent(".private_keys", isDirectory: true)
+        try FileManager.default.createDirectory(at: existingDir, withIntermediateDirectories: true)
+        let existingFile = existingDir.appendingPathComponent("AuthKey_ABCDE12345.p8")
+        try "existing-user-key".write(to: existingFile, atomically: true, encoding: .utf8)
+        try FileManager.default.setAttributes([.posixPermissions: 0o640], ofItemAtPath: existingFile.path)
+        let replacingKey = try TemporaryAppStoreConnectKey(keyID: "ABCDE12345", privateKey: syntheticKey, homeDirectory: tempHome)
+        let duringUploadContents = try String(contentsOf: existingFile, encoding: .utf8)
+        check(duringUploadContents.contains("BEGIN PRIVATE KEY"), "upload key replaces the temporary path while uploading")
+        replacingKey.cleanup()
+        let restoredContents = try String(contentsOf: existingFile, encoding: .utf8)
+        check(restoredContents == "existing-user-key", "cleanup restores an existing key file at the same path")
+        let restoredMode = ((try FileManager.default.attributesOfItem(atPath: existingFile.path)[.posixPermissions]) as? NSNumber)?.intValue ?? 0
+        check(restoredMode == 0o640, "cleanup restores the existing key file permissions")
+        AppStoreConnectTokenStore.remove()
+        check(!AppStoreConnectTokenStore.isConfigured() && SettingsDatabase.token(account: "asc.privateKey") == nil, "removing the key deletes all three SQLite token rows")
+    } catch {
+        check(false, "App Store Connect credential test threw: \(error.localizedDescription)")
+    }
+    SettingsDatabase.resetAll()
+
     // App themes persist in settings.sqlite3 (app.theme.v1) and survive restart-style reloads.
     SettingsDatabase.resetAll()
     check(AppThemeStore.load() == .midnight, "default app theme is Midnight when nothing is stored")

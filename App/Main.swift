@@ -467,6 +467,11 @@ struct IOSBuildAssistant: App {
                 try? await Task.sleep(nanoseconds: 1_200_000_000)
                 AppWindows.showSettings(tab: .mcp)
             }
+        } else if args.contains("--show-publish-settings") {
+            Task { @MainActor in
+                try? await Task.sleep(nanoseconds: 1_200_000_000)
+                AppWindows.showSettings(tab: .publish)
+            }
         } else if args.contains("--show-new-project") {
             Task { @MainActor in
                 try? await Task.sleep(nanoseconds: 1_200_000_000)
@@ -493,6 +498,7 @@ struct IOSBuildAssistant: App {
                         .keyboardShortcut(",", modifiers: .command)
                     Button("AI Settings…") { AppWindows.showSettings(tab: .ai) }
                         .keyboardShortcut(",", modifiers: [.command, .shift])
+                    Button("Publish Settings…") { AppWindows.showSettings(tab: .publish) }
                 }
                 CommandGroup(replacing: .help) {
                     Button("iOS Build Assistant Help") { AppWindows.showHelp() }

@@ -29,6 +29,10 @@ Only the endpoints you configure are contacted: your selected AI provider when y
 
 If you want to remove a key, open AI Settings (or MCP settings for MCP tokens) and use **Clear**. Deleting a token does not affect your projects.
 
+## Publishing credentials
+
+**Settings › Publish** stores App Store Connect API credentials only in the `tokens` table (`asc.issuerID`, `asc.keyID`, `asc.privateKey`). The database stays owner-only (0600); the private key is masked in Settings and is never written to logs, project files or drafts. See **Publish to TestFlight & App Store** for the upload flow.
+
 ## Appearance and identity
 
 **App Settings › Appearance** switches the whole app between System, Light and Dark. The single window stays in the same place; pages don't bounce around.
