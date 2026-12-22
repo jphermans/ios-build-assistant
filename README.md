@@ -3,6 +3,9 @@
 </p>
 
 <p align="center">
+  <a href="https://jphermans.github.io/ios-build-assistant/">
+    <img src="https://img.shields.io/badge/Website-Live-22d3ee?style=for-the-badge&logo=safari&logoColor=white" alt="iOS Build Assistant website">
+  </a>
   <a href="https://github.com/jphermans/ios-build-assistant/releases/latest">
     <img src="https://img.shields.io/badge/Download-DMG-2f81f7?style=for-the-badge&logo=apple&logoColor=white" alt="Download the latest DMG">
   </a>
