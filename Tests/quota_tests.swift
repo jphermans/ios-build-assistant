@@ -1944,6 +1944,25 @@ func runTests() async {
         check(fallback.title == "Plain title" && fallback.id == "fallback", "markdown help falls back to first heading and filename")
     }
 
+    // MARK: version reader/bump helpers (issue 18)
+    do {
+        let yml = "        MARKETING_VERSION: 1.4.2\n        CURRENT_PROJECT_VERSION: 7\n"
+        let parsedYml = ProjectVersionResolver.projectYMLVersion(in: yml)
+        check(parsedYml.marketing == "1.4.2" && parsedYml.build == "7", "project.yml version parser reads MARKETING_VERSION and CURRENT_PROJECT_VERSION")
+        let pbx = "MARKETING_VERSION = 1.4.2;\nCURRENT_PROJECT_VERSION = 7;\n"
+        check(ProjectVersionResolver.newest(ProjectVersionResolver.marketingVersions(inPbxproj: pbx)) == "1.4.2", "pbxproj version parser reads MARKETING_VERSION")
+        check(ProjectVersionResolver.buildNumbers(inPbxproj: pbx).compactMap { Int($0) }.max() == 7, "pbxproj version parser reads CURRENT_PROJECT_VERSION")
+        let settings = "    MARKETING_VERSION = 2.0.0\n    CURRENT_PROJECT_VERSION = 12\n"
+        let parsedSettings = ProjectVersionResolver.buildSettingsVersion(in: settings)
+        check(parsedSettings.marketing == "2.0.0" && parsedSettings.build == "12", "xcodebuild -showBuildSettings version parser reads both values")
+        check(ProjectVersionResolver.bump("0.1.0", by: .patch) == "0.1.1", "patch bump increments the third component")
+        check(ProjectVersionResolver.bump("1.4.2", by: .minor) == "1.5.0", "minor bump resets patch and increments minor")
+        check(ProjectVersionResolver.bump("1.4.2", by: .major) == "2.0.0", "major bump resets minor and patch")
+        check(ProjectVersionResolver.bump("1.4", by: .patch) == "1.4.1", "patch bump on a two-component version produces three components")
+        let info = ProjectVersionInfo(marketingVersion: "0.1.0", buildNumber: "2")
+        check(info.display == "Version 0.1.0 (build 2)", "version info display shows marketing version and build number")
+    }
+
     // MARK: cleanup
     AIProfileStore.reset()
     ModelCatalogCache.resetAll()

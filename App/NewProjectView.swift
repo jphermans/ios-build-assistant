@@ -1581,7 +1581,7 @@ extension Notification.Name {
                     .controlSize(.small)
                     .padding(.bottom, 5)
                     .help("Quick version presets — 0.1.0, 0.5.0 or 1.0.0")
-                    Text("The app version number people see. The build number starts at 1 and bumps automatically when you build.")
+                    Text("The app version number people see. The build number starts at 1; you can bump it in Build & Install just before archiving or uploading to TestFlight.")
                         .appFont(.caption)
                         .foregroundStyle(.secondary)
                         .fixedSize(horizontal: false, vertical: true)

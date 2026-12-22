@@ -635,6 +635,23 @@ struct BuildCompilerError: Identifiable, Hashable, Codable {
 }
 
 
+/// The app version and build number read from a project before a build.
+struct ProjectVersionInfo: Equatable {
+    var marketingVersion: String
+    var buildNumber: String
+
+    var display: String { "Version \(marketingVersion) (build \(buildNumber))" }
+}
+
+/// The result of bumping the build number or marketing version before a build.
+struct ProjectVersionUpdate: Equatable {
+    let previous: ProjectVersionInfo
+    let updated: ProjectVersionInfo
+    let changedProjectYML: Bool
+    let changedXcodeProject: Bool
+    let regeneratedXcodeProject: Bool
+}
+
 /// Resolves the current marketing version for an existing project from both
 /// project.yml and the generated Xcode project, so editing never downgrades a
 /// project (for example 0.1.1) to a stale default 0.1.0.
@@ -664,12 +681,19 @@ enum ProjectVersionResolver {
         return best
     }
 
-    /// Bumps MAJOR for complex/major tasks or MINOR for localized/minor tasks.
-    /// Keeps the same number of components as the current version (2 or 3).
+    /// Bumps MAJOR for complex/major tasks, MINOR for localized/minor tasks,
+    /// or PATCH for a quick bug-fix/TestFlight release. MAJOR/MINOR keep the
+    /// current number of components (2 or 3); PATCH always uses 3 components.
     static func bump(_ version: String, by bump: ProjectVersionBump) -> String {
         let trimmed = version.trimmingCharacters(in: .whitespacesAndNewlines)
         guard trimmed.range(of: #"^[0-9]+(?:\.[0-9]+){1,2}$"#, options: .regularExpression) != nil else { return trimmed }
         let original = trimmed.split(separator: ".").map { Int($0) ?? 0 }
+        if bump == .patch {
+            var parts = original
+            while parts.count < 3 { parts.append(0) }
+            parts[2] += 1
+            return parts.prefix(3).map(String.init).joined(separator: ".")
+        }
         let count = original.count == 2 ? 2 : 3
         var parts = original
         while parts.count < count { parts.append(0) }
@@ -680,6 +704,8 @@ enum ProjectVersionResolver {
         case .minor:
             parts[1] += 1
             if count > 2 { parts[2] = 0 }
+        case .patch:
+            break
         }
         return parts.prefix(count).map(String.init).joined(separator: ".")
     }
@@ -705,17 +731,119 @@ enum ProjectVersionResolver {
             match.numberOfRanges > 1 && match.range(at: 1).location != NSNotFound ? ns.substring(with: match.range(at: 1)) : nil
         }
     }
+
+    /// Extracts all CURRENT_PROJECT_VERSION values from a project.pbxproj build settings block.
+    static func buildNumbers(inPbxproj text: String) -> [String] {
+        guard let regex = try? NSRegularExpression(pattern: #"CURRENT_PROJECT_VERSION\s*=\s*\"?([0-9]+)\"?\s*;"#) else { return [] }
+        let ns = text as NSString
+        return regex.matches(in: text, range: NSRange(location: 0, length: ns.length)).compactMap { match in
+            match.numberOfRanges > 1 && match.range(at: 1).location != NSNotFound ? ns.substring(with: match.range(at: 1)) : nil
+        }
+    }
+
+    /// Reads MARKETING_VERSION and CURRENT_PROJECT_VERSION values from project.yml.
+    static func projectYMLVersion(in text: String) -> (marketing: String?, build: String?) {
+        func values(_ key: String) -> [String] {
+            let escaped = NSRegularExpression.escapedPattern(for: key)
+            guard let regex = try? NSRegularExpression(pattern: #"(?m)^[ \t]*"# + escaped + #":[ \t]*\"?([^\"\n]+?)\"?[ \t]*$"#) else { return [] }
+            let ns = text as NSString
+            return regex.matches(in: text, range: NSRange(location: 0, length: ns.length)).compactMap { match in
+                match.numberOfRanges > 1 && match.range(at: 1).location != NSNotFound ? ns.substring(with: match.range(at: 1)).trimmingCharacters(in: .whitespacesAndNewlines) : nil
+            }
+        }
+        let marketing = newest(values("MARKETING_VERSION"))
+        let builds = values("CURRENT_PROJECT_VERSION").compactMap { Int($0) }
+        let build = builds.max().map(String.init)
+        return (marketing, build)
+    }
+
+    /// Parses xcodebuild -showBuildSettings output into (marketing, build).
+    static func buildSettingsVersion(in text: String) -> (marketing: String?, build: String?) {
+        func first(_ key: String) -> String? {
+            guard let regex = try? NSRegularExpression(pattern: #"(?m)^[ \t]*"# + NSRegularExpression.escapedPattern(for: key) + #"\s*=\s*(\S+)[ \t]*$"#) else { return nil }
+            let ns = text as NSString
+            guard let match = regex.firstMatch(in: text, range: NSRange(location: 0, length: ns.length)), match.numberOfRanges > 1, match.range(at: 1).location != NSNotFound else { return nil }
+            return ns.substring(with: match.range(at: 1)).trimmingCharacters(in: CharacterSet(charactersIn: "\""))
+        }
+        return (first("MARKETING_VERSION"), first("CURRENT_PROJECT_VERSION"))
+    }
+
+    /// Reads the current app version and build number from project.yml, then
+    /// the generated .xcodeproj, with an xcodebuild -showBuildSettings fallback
+    /// for projects that only expose their version there.
+    static func read(in folder: URL, xcodeProject: URL? = nil, scheme: String = "", configuration: String = "Release", allowXcodeBuildFallback: Bool = true) -> ProjectVersionInfo? {
+        let fm = FileManager.default
+        var marketing: String?
+        var build: String?
+        let ymlURL = folder.appendingPathComponent("project.yml")
+        if let text = try? String(contentsOf: ymlURL, encoding: .utf8) {
+            let parsed = projectYMLVersion(in: text)
+            marketing = parsed.marketing
+            build = parsed.build
+        }
+        let xcode: URL? = {
+            if let xcodeProject {
+                let ext = xcodeProject.pathExtension.lowercased()
+                if ext == "xcodeproj" { return xcodeProject }
+                if ext == "xcworkspace" {
+                    let sibling = xcodeProject.deletingPathExtension().appendingPathExtension("xcodeproj")
+                    if fm.fileExists(atPath: sibling.path) { return sibling }
+                    return nil
+                }
+            }
+            return (try? fm.contentsOfDirectory(at: folder, includingPropertiesForKeys: nil, options: [.skipsHiddenFiles]))?.first { $0.pathExtension.lowercased() == "xcodeproj" }
+        }()
+        if marketing == nil || build == nil, let xcode {
+            let pbxURL = xcode.appendingPathComponent("project.pbxproj")
+            if let text = try? String(contentsOf: pbxURL, encoding: .utf8) {
+                if marketing == nil { marketing = newest(marketingVersions(inPbxproj: text)) }
+                if build == nil { build = buildNumbers(inPbxproj: text).compactMap { Int($0) }.max().map(String.init) }
+            }
+        }
+        if (marketing == nil || build == nil), allowXcodeBuildFallback, let xcode {
+            var arguments = ["xcodebuild", "-showBuildSettings", "-project", xcode.path, "-configuration", configuration.isEmpty ? "Release" : configuration]
+            if !scheme.isEmpty { arguments += ["-scheme", scheme] }
+            if let output = runXcodeBuildShowSettings(arguments) {
+                let parsed = buildSettingsVersion(in: output)
+                marketing = marketing ?? parsed.marketing
+                build = build ?? parsed.build
+            }
+        }
+        guard let marketing, let build, !marketing.isEmpty, !build.isEmpty else { return nil }
+        return ProjectVersionInfo(marketingVersion: marketing, buildNumber: build)
+    }
+
+    /// Runs `xcrun xcodebuild -showBuildSettings` for projects whose version is
+    /// only discoverable through Xcode's resolved build settings.
+    private static func runXcodeBuildShowSettings(_ arguments: [String]) -> String? {
+        let process = Process()
+        process.executableURL = URL(fileURLWithPath: "/usr/bin/xcrun")
+        process.arguments = arguments
+        let pipe = Pipe()
+        process.standardOutput = pipe
+        process.standardError = FileHandle.nullDevice
+        process.standardInput = FileHandle.nullDevice
+        do { try process.run() } catch { return nil }
+        let data = pipe.fileHandleForReading.readDataToEndOfFile()
+        process.waitUntilExit()
+        guard process.terminationStatus == 0 else { return nil }
+        return String(decoding: data, as: UTF8.self)
+    }
 }
 
 
 enum ProjectVersionBump: String, Equatable {
     case major
     case minor
+    case patch
+
+    static let allowedCLINames: [String] = ["patch", "minor", "major"]
 
     var label: String {
         switch self {
         case .major: return "major"
         case .minor: return "minor"
+        case .patch: return "patch"
         }
     }
 }

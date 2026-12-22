@@ -36,6 +36,17 @@ Each step has a one-line helper subtitle next to its title explaining why you ar
 
 If **Confirm before starting a build** is on, a short alert asks you to confirm. Turn it off once you know your way around.
 
+## Bumping the version or build number before an upload
+
+Step 2 (**Build**) shows the project's detected app version and build number — for example **1.4.2 (build 3)**. The values are read from `project.yml`, then from the generated Xcode project (`project.pbxproj`), with `xcodebuild -showBuildSettings` as a fallback for projects that only expose their version there.
+
+- **Bump Build (+1)** increments `CURRENT_PROJECT_VERSION` (for example 1 → 2). Do this before every TestFlight or App Store Connect upload so each upload has a new build number.
+- The **⋯** menu offers **Bump Patch Version (+0.0.1)** (0.1.0 → 0.1.1) and **Bump Minor Version (+0.1.0)** (0.1.0 → 0.2.0) for `MARKETING_VERSION`.
+- With a `project.yml`, the new values are written there and XcodeGen regenerates the `.xcodeproj` before you archive. For a plain `.xcodeproj` without `project.yml`, `project.pbxproj` is updated directly. If XcodeGen is not installed, the builder still patches `project.pbxproj` so the archive uses the new number.
+- The **Output & Install** summary repeats the detected version and build number, and the change is saved back to your project library in `settings.sqlite3`.
+
+![Build step showing the detected Version (Build) with the compact Bump Build (+1) button and version menu.](help-version-bump)
+
 ## Choosing a destination
 
 - **iPhone & iPhone Duo** — all iPhone hardware, including folding Duo layouts.

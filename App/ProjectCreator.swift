@@ -359,6 +359,16 @@ struct ProjectCreator {
         return changed
     }
 
+    private static func resolvedXcodeProject(in folder: URL, xcodeProject: URL?) -> URL? {
+        let fm = FileManager.default
+        if let xcodeProject, xcodeProject.pathExtension.lowercased() == "xcodeproj" { return xcodeProject }
+        if let xcodeProject, xcodeProject.pathExtension.lowercased() == "xcworkspace" {
+            let sibling = xcodeProject.deletingPathExtension().appendingPathExtension("xcodeproj")
+            if fm.fileExists(atPath: sibling.path) { return sibling }
+        }
+        return (try? fm.contentsOfDirectory(at: folder, includingPropertiesForKeys: nil, options: [.skipsHiddenFiles]))?.first { $0.pathExtension.lowercased() == "xcodeproj" }
+    }
+
     /// Writes the marketing version to project.yml when present, otherwise
     /// updates MARKETING_VERSION in the generated Xcode project's build settings.
     @discardableResult
@@ -366,9 +376,15 @@ struct ProjectCreator {
         if FileManager.default.fileExists(atPath: folder.appendingPathComponent("project.yml").path) {
             return try syncMarketingVersion(in: folder, version: version, log: log)
         }
+        return try setMarketingVersionInPBXProj(in: folder, xcodeProject: xcodeProject, version: version, log: log)
+    }
+
+    /// Directly updates every MARKETING_VERSION in project.pbxproj. Used for
+    /// projects without project.yml and as a fallback when XcodeGen is not installed.
+    @discardableResult
+    static func setMarketingVersionInPBXProj(in folder: URL, xcodeProject: URL?, version: String, log: (String) -> Void = { _ in }) throws -> Bool {
         let fm = FileManager.default
-        let xcodeproj = xcodeProject ?? ((try? fm.contentsOfDirectory(at: folder, includingPropertiesForKeys: nil, options: [.skipsHiddenFiles]))?.first { $0.pathExtension.lowercased() == "xcodeproj" })
-        guard let xcodeproj else { return false }
+        guard let xcodeproj = resolvedXcodeProject(in: folder, xcodeProject: xcodeProject) else { return false }
         let pbxURL = xcodeproj.appendingPathComponent("project.pbxproj")
         guard fm.fileExists(atPath: pbxURL.path), var text = try? String(contentsOf: pbxURL, encoding: .utf8) else { return false }
         let trimmed = version.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -377,13 +393,129 @@ struct ProjectCreator {
         guard let regex = try? NSRegularExpression(pattern: pattern) else { return false }
         let ns = text as NSString
         let matches = regex.matches(in: text, range: NSRange(location: 0, length: ns.length))
-        guard let first = matches.first else { return false }
-        let current = ns.substring(with: first.range(at: 1))
-        guard current != trimmed else { return false }
+        let oldValues = matches.compactMap { match -> String? in
+            match.numberOfRanges > 1 && match.range(at: 1).location != NSNotFound ? ns.substring(with: match.range(at: 1)) : nil
+        }
+        guard !oldValues.isEmpty, oldValues.contains(where: { $0 != trimmed }) else { return false }
         text = regex.stringByReplacingMatches(in: text, range: NSRange(location: 0, length: ns.length), withTemplate: "MARKETING_VERSION = \(trimmed);")
         try text.write(to: pbxURL, atomically: true, encoding: .utf8)
-        log("App version: updated project.pbxproj MARKETING_VERSION to \(trimmed) (was \(current)).\n")
+        log("App version: updated project.pbxproj MARKETING_VERSION to \(trimmed) (was \(Set(oldValues).sorted().joined(separator: ", "))).\n")
         return true
+    }
+
+    /// Synchronizes CURRENT_PROJECT_VERSION in project.yml (all targets).
+    @discardableResult
+    static func syncBuildNumber(in folder: URL, build: String, log: (String) -> Void = { _ in }) throws -> Bool {
+        let trimmed = build.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard trimmed.range(of: #"^[0-9]+$"#, options: .regularExpression) != nil else { return false }
+        let ymlURL = folder.appendingPathComponent("project.yml")
+        guard FileManager.default.fileExists(atPath: ymlURL.path),
+              var text = try? String(contentsOf: ymlURL, encoding: .utf8) else { return false }
+        let pattern = #"(?m)^([ \t]*)CURRENT_PROJECT_VERSION:[ \t]*"?([^"\n]+?)"?[ \t]*$"#
+        guard let regex = try? NSRegularExpression(pattern: pattern) else { return false }
+        let ns = text as NSString
+        let matches = regex.matches(in: text, range: NSRange(location: 0, length: ns.length))
+        guard let first = matches.first else { return false }
+        let oldValues = matches.compactMap { match -> String? in
+            match.numberOfRanges > 2 && match.range(at: 2).location != NSNotFound ? ns.substring(with: match.range(at: 2)).trimmingCharacters(in: .whitespacesAndNewlines) : nil
+        }
+        guard oldValues.contains(where: { $0 != trimmed }) else { return false }
+        let indent = ns.substring(with: first.range(at: 1))
+        let replacement = "\(indent)CURRENT_PROJECT_VERSION: \(trimmed)"
+        text = regex.stringByReplacingMatches(in: text, range: NSRange(location: 0, length: ns.length), withTemplate: NSRegularExpression.escapedTemplate(for: replacement))
+        try text.write(to: ymlURL, atomically: true, encoding: .utf8)
+        log("Build number: updated project.yml CURRENT_PROJECT_VERSION to \(trimmed) (was \(Set(oldValues).sorted().joined(separator: ", "))).\n")
+        return true
+    }
+
+    /// Directly updates every CURRENT_PROJECT_VERSION in project.pbxproj. Used
+    /// for projects without project.yml and when XcodeGen is not installed.
+    @discardableResult
+    static func setBuildNumberInPBXProj(in folder: URL, xcodeProject: URL?, build: String, log: (String) -> Void = { _ in }) throws -> Bool {
+        let fm = FileManager.default
+        guard let xcodeproj = resolvedXcodeProject(in: folder, xcodeProject: xcodeProject) else { return false }
+        let pbxURL = xcodeproj.appendingPathComponent("project.pbxproj")
+        guard fm.fileExists(atPath: pbxURL.path), var text = try? String(contentsOf: pbxURL, encoding: .utf8) else { return false }
+        let trimmed = build.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard trimmed.range(of: #"^[0-9]+$"#, options: .regularExpression) != nil else { return false }
+        let pattern = #"CURRENT_PROJECT_VERSION\s*=\s*"?([0-9]+)"?\s*;"#
+        guard let regex = try? NSRegularExpression(pattern: pattern) else { return false }
+        let ns = text as NSString
+        let matches = regex.matches(in: text, range: NSRange(location: 0, length: ns.length))
+        let oldValues = matches.compactMap { match -> String? in
+            match.numberOfRanges > 1 && match.range(at: 1).location != NSNotFound ? ns.substring(with: match.range(at: 1)) : nil
+        }
+        guard !oldValues.isEmpty, oldValues.contains(where: { $0 != trimmed }) else { return false }
+        text = regex.stringByReplacingMatches(in: text, range: NSRange(location: 0, length: ns.length), withTemplate: "CURRENT_PROJECT_VERSION = \(trimmed);")
+        try text.write(to: pbxURL, atomically: true, encoding: .utf8)
+        log("Build number: updated project.pbxproj CURRENT_PROJECT_VERSION to \(trimmed) (was \(Set(oldValues).sorted().joined(separator: ", "))).\n")
+        return true
+    }
+
+    private static func applyVersionChange(
+        in folder: URL,
+        xcodeProject: URL?,
+        marketingVersion: String?,
+        buildNumber: String?,
+        log: (String) -> Void
+    ) throws -> (changedYML: Bool, changedPBX: Bool, regenerated: Bool) {
+        let fm = FileManager.default
+        let ymlURL = folder.appendingPathComponent("project.yml")
+        var changedYML = false
+        var changedPBX = false
+        var regenerated = false
+        if fm.fileExists(atPath: ymlURL.path) {
+            if let buildNumber { changedYML = try syncBuildNumber(in: folder, build: buildNumber, log: log) || changedYML }
+            if let marketingVersion { changedYML = try syncMarketingVersion(in: folder, version: marketingVersion, log: log) || changedYML }
+            if changedYML {
+                regenerated = try regenerateXcodeProject(in: folder, log: log)
+            }
+        }
+        // Also patch project.pbxproj directly when there is no project.yml or
+        // when XcodeGen is unavailable (regenerateXcodeProject returned false).
+        if let buildNumber { changedPBX = try setBuildNumberInPBXProj(in: folder, xcodeProject: xcodeProject, build: buildNumber, log: log) || changedPBX }
+        if let marketingVersion { changedPBX = try setMarketingVersionInPBXProj(in: folder, xcodeProject: xcodeProject, version: marketingVersion, log: log) || changedPBX }
+        return (changedYML, changedPBX, regenerated)
+    }
+
+    /// Increments CURRENT_PROJECT_VERSION by one, updating project.yml and
+    /// regenerating the Xcode project (or project.pbxproj when no project.yml).
+    @discardableResult
+    static func bumpBuildNumber(in folder: URL, xcodeProject: URL? = nil, log: (String) -> Void = { _ in }) throws -> ProjectVersionUpdate {
+        guard let previous = ProjectVersionResolver.read(in: folder, xcodeProject: xcodeProject, allowXcodeBuildFallback: false) else {
+            throw BuildError("Could not read MARKETING_VERSION and CURRENT_PROJECT_VERSION from project.yml or the Xcode project. Open the project once, then try again.")
+        }
+        guard let currentBuild = Int(previous.buildNumber), currentBuild >= 0 else {
+            throw BuildError("The current build number \(previous.buildNumber) is not a number, so it cannot be incremented.")
+        }
+        let updatedBuild = String(currentBuild + 1)
+        let applied = try applyVersionChange(in: folder, xcodeProject: xcodeProject, marketingVersion: nil, buildNumber: updatedBuild, log: log)
+        guard applied.changedYML || applied.changedPBX else {
+            throw BuildError("Could not update CURRENT_PROJECT_VERSION — no CURRENT_PROJECT_VERSION setting was found in project.yml or project.pbxproj.")
+        }
+        let updated = ProjectVersionResolver.read(in: folder, xcodeProject: xcodeProject, allowXcodeBuildFallback: false) ?? ProjectVersionInfo(marketingVersion: previous.marketingVersion, buildNumber: updatedBuild)
+        log("Build number bumped: \(previous.buildNumber) → \(updated.buildNumber).\n")
+        return ProjectVersionUpdate(previous: previous, updated: updated, changedProjectYML: applied.changedYML, changedXcodeProject: applied.regenerated || applied.changedPBX, regeneratedXcodeProject: applied.regenerated)
+    }
+
+    /// Bumps MARKETING_VERSION by patch, minor or major, updating project.yml
+    /// and regenerating the Xcode project (or project.pbxproj when absent).
+    @discardableResult
+    static func bumpMarketingVersion(in folder: URL, xcodeProject: URL? = nil, bump: ProjectVersionBump, log: (String) -> Void = { _ in }) throws -> ProjectVersionUpdate {
+        guard let previous = ProjectVersionResolver.read(in: folder, xcodeProject: xcodeProject, allowXcodeBuildFallback: false) else {
+            throw BuildError("Could not read MARKETING_VERSION and CURRENT_PROJECT_VERSION from project.yml or the Xcode project. Open the project once, then try again.")
+        }
+        let nextVersion = ProjectVersionResolver.bump(previous.marketingVersion, by: bump)
+        guard nextVersion != previous.marketingVersion else {
+            throw BuildError("The current app version \(previous.marketingVersion) cannot be bumped by \(bump.label).")
+        }
+        let applied = try applyVersionChange(in: folder, xcodeProject: xcodeProject, marketingVersion: nextVersion, buildNumber: nil, log: log)
+        guard applied.changedYML || applied.changedPBX else {
+            throw BuildError("Could not update MARKETING_VERSION — no MARKETING_VERSION setting was found in project.yml or project.pbxproj.")
+        }
+        let updated = ProjectVersionResolver.read(in: folder, xcodeProject: xcodeProject, allowXcodeBuildFallback: false) ?? ProjectVersionInfo(marketingVersion: nextVersion, buildNumber: previous.buildNumber)
+        log("App version bumped: \(previous.marketingVersion) → \(updated.marketingVersion) (\(bump.label)).\n")
+        return ProjectVersionUpdate(previous: previous, updated: updated, changedProjectYML: applied.changedYML, changedXcodeProject: applied.regenerated || applied.changedPBX, regeneratedXcodeProject: applied.regenerated)
     }
 
     /// Synchronizes project.yml MARKETING_VERSION to the project's current

@@ -208,6 +208,52 @@ with tempfile.TemporaryDirectory(prefix='ios-builder-newproject-') as tmp:
     assert not (version_root / 'BadVersionApp').exists()
     print('Configurable initial version (--version) verified and invalid versions rejected.')
 
+    # Issue 18: quick version and build number bumps in the Build wizard.
+    vfolder = version_root / 'VersionedApp'
+    vpbx = vfolder / 'VersionedApp.xcodeproj' / 'project.pbxproj'
+    read_initial = subprocess.run([str(exe), '--project-version', str(vfolder)], check=True, capture_output=True, text=True)
+    assert 'Version: 1.4.2' in read_initial.stdout and 'Build: 1' in read_initial.stdout, read_initial.stdout
+
+    bump1 = subprocess.run([str(exe), '--bump-build', str(vfolder)], check=True, capture_output=True, text=True)
+    assert '1 → 2' in bump1.stdout and 'Regenerated Xcode project: true' in bump1.stdout, bump1.stdout + bump1.stderr
+    vyml = (vfolder / 'project.yml').read_text()
+    assert 'CURRENT_PROJECT_VERSION: 2' in vyml, vyml
+    assert 'MARKETING_VERSION: 1.4.2' in vyml, vyml
+    assert 'CURRENT_PROJECT_VERSION = 2;' in vpbx.read_text(), vpbx.read_text()
+    assert 'CURRENT_PROJECT_VERSION = 1;' not in vpbx.read_text(), 'stale build number in pbxproj'
+
+    bump2 = subprocess.run([str(exe), '--bump-build', str(vfolder)], check=True, capture_output=True, text=True)
+    assert '2 → 3' in bump2.stdout, bump2.stdout + bump2.stderr
+    assert 'CURRENT_PROJECT_VERSION: 3' in (vfolder / 'project.yml').read_text()
+    assert 'CURRENT_PROJECT_VERSION = 3;' in vpbx.read_text()
+
+    # Plain .xcodeproj projects (no project.yml) are updated in project.pbxproj.
+    pbxonly_root = tmp / 'pbxonly'
+    pbxonly_root.mkdir()
+    pbxonly = pbxonly_root / 'VersionedApp'
+    shutil.copytree(vfolder, pbxonly)
+    (pbxonly / 'project.yml').unlink()
+    pbx_before = pbxonly / 'VersionedApp.xcodeproj' / 'project.pbxproj'
+    bump_pbx = subprocess.run([str(exe), '--bump-build', str(pbxonly)], check=True, capture_output=True, text=True)
+    assert '3 → 4' in bump_pbx.stdout, bump_pbx.stdout + bump_pbx.stderr
+    assert 'CURRENT_PROJECT_VERSION = 4;' in pbx_before.read_text(), pbx_before.read_text()
+    pbx_read = subprocess.run([str(exe), '--project-version', str(pbxonly)], check=True, capture_output=True, text=True)
+    assert 'Version: 1.4.2' in pbx_read.stdout and 'Build: 4' in pbx_read.stdout, pbx_read.stdout
+
+    # Patch/minor marketing version bumps update both project.yml and the Xcode project.
+    patch_bump = subprocess.run([str(exe), '--bump-version', str(vfolder), 'patch'], check=True, capture_output=True, text=True)
+    assert '1.4.2 → 1.4.3' in patch_bump.stdout, patch_bump.stdout + patch_bump.stderr
+    assert 'MARKETING_VERSION: 1.4.3' in (vfolder / 'project.yml').read_text()
+    assert 'MARKETING_VERSION = 1.4.3;' in vpbx.read_text()
+    assert 'CURRENT_PROJECT_VERSION: 3' in (vfolder / 'project.yml').read_text()
+    minor_bump = subprocess.run([str(exe), '--bump-version', str(vfolder), 'minor'], check=True, capture_output=True, text=True)
+    assert '1.4.3 → 1.5.0' in minor_bump.stdout, minor_bump.stdout + minor_bump.stderr
+    assert 'MARKETING_VERSION: 1.5.0' in (vfolder / 'project.yml').read_text()
+    assert 'MARKETING_VERSION = 1.5.0;' in vpbx.read_text()
+    bad_bump = subprocess.run([str(exe), '--bump-version', str(vfolder), 'mega'], capture_output=True, text=True)
+    assert bad_bump.returncode == 64 and 'patch, minor, major' in bad_bump.stdout, bad_bump.stdout + bad_bump.stderr
+    print('Version/build bumps (project.yml + xcodegen, plain .xcodeproj fallback, patch/minor marketing version) verified.')
+
     # Swift Package Manager dependencies (issue 26): curated/custom packages are
     # written to project.yml (packages: + target dependencies:) before XcodeGen
     # and XcodeGen links the package product into the app target.

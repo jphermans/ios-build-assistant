@@ -113,6 +113,56 @@ import SwiftUI
                 exit(1)
             }
         }
+        if args.count == 3 && args[1] == "--project-version" {
+            let url = URL(fileURLWithPath: args[2]).standardizedFileURL
+            let ext = url.pathExtension.lowercased()
+            let folder = (ext == "xcodeproj" || ext == "xcworkspace" || ext == ProjectDraft.fileExtension) ? url.deletingLastPathComponent() : url
+            let xcodeProject = ext == "xcodeproj" ? url : nil
+            guard let info = ProjectVersionResolver.read(in: folder, xcodeProject: xcodeProject) else {
+                print("Could not read the project version from project.yml or the Xcode project.")
+                exit(1)
+            }
+            print("Version: \(info.marketingVersion)")
+            print("Build: \(info.buildNumber)")
+            print("Display: \(info.display)")
+            exit(0)
+        }
+        if args.count == 3 && args[1] == "--bump-build" {
+            let url = URL(fileURLWithPath: args[2]).standardizedFileURL
+            let ext = url.pathExtension.lowercased()
+            let folder = (ext == "xcodeproj" || ext == "xcworkspace" || ext == ProjectDraft.fileExtension) ? url.deletingLastPathComponent() : url
+            let xcodeProject = ext == "xcodeproj" ? url : nil
+            do {
+                let update = try ProjectCreator.bumpBuildNumber(in: folder, xcodeProject: xcodeProject, log: { print($0, terminator: "") })
+                print("Previous: \(update.previous.display)")
+                print("Updated: \(update.updated.display)")
+                print("Regenerated Xcode project: \(update.regeneratedXcodeProject)")
+                exit(0)
+            } catch {
+                print(error.localizedDescription)
+                exit(1)
+            }
+        }
+        if args.count == 4 && args[1] == "--bump-version" {
+            guard let bump = ProjectVersionBump(rawValue: args[3]) else {
+                print("Bump must be one of: \(ProjectVersionBump.allowedCLINames.joined(separator: ", ")).")
+                exit(64)
+            }
+            let url = URL(fileURLWithPath: args[2]).standardizedFileURL
+            let ext = url.pathExtension.lowercased()
+            let folder = (ext == "xcodeproj" || ext == "xcworkspace" || ext == ProjectDraft.fileExtension) ? url.deletingLastPathComponent() : url
+            let xcodeProject = ext == "xcodeproj" ? url : nil
+            do {
+                let update = try ProjectCreator.bumpMarketingVersion(in: folder, xcodeProject: xcodeProject, bump: bump, log: { print($0, terminator: "") })
+                print("Previous: \(update.previous.display)")
+                print("Updated: \(update.updated.display)")
+                print("Regenerated Xcode project: \(update.regeneratedXcodeProject)")
+                exit(0)
+            } catch {
+                print(error.localizedDescription)
+                exit(1)
+            }
+        }
         if args.count == 3 && args[1] == "--repair-app-icon" {
             do {
                 let folder = URL(fileURLWithPath: args[2], isDirectory: true)

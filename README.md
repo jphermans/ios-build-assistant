@@ -67,6 +67,14 @@ That is macOS quarantine, not a corrupted app. After dragging **iOS Build Assist
 
 ---
 
+## 🆕 Version 0.69.0 — quick version & build number bump in the Build wizard (issue 18) and multi-language Help
+
+- **Version reader & writer (issue 18):** `ProjectVersionResolver.read` detects `MARKETING_VERSION` and `CURRENT_PROJECT_VERSION` from `project.yml`, then the generated `.xcodeproj/project.pbxproj`, with `xcodebuild -showBuildSettings` as a fallback. `ProjectCreator.bumpBuildNumber` increments the build (1 → 2), updates `project.yml` and regenerates the Xcode project with XcodeGen; `bumpMarketingVersion` supports patch and minor bumps. Plain `.xcodeproj` projects without `project.yml` update `project.pbxproj` directly, and a direct `project.pbxproj` patch still runs when XcodeGen is unavailable.
+- **Build wizard Step 2 UI:** shows the detected version and build number (for example `1.4.2 (build 3)`) with a compact **Bump Build (+1)** button and a **⋯** version menu (Patch +0.0.1, Minor +0.1.0). While updating, the wizard shows progress and reports the new version; the Output & Install review repeats it. CLI hooks `--project-version`, `--bump-build` and `--bump-version <folder> patch|minor|major` exercise the same reader/writer.
+- **Tests:** `Tests/quota_tests.swift` covers project.yml/pbxproj/`-showBuildSettings` parsing and patch/minor/major bumps; `Tests/new_project.py` verifies build increments (project.yml + regenerated pbxproj), repeat bumps, plain `.xcodeproj` fallback and patch/minor marketing version updates.
+- **Multi-language Help topic:** new **Help → Multi-language iOS apps** explains how iOS Build Assistant creates localizable apps through the protected built-in `ios-localization` skill: the 10 locales, String Catalog rules, in-app language switching with `LanguageManager`/`@AppStorage("selectedLanguage")`, RTL layout safety, example Create with AI and Edit with AI prompts, and how to confirm the skill in Settings › Skills.
+- **Version/build:** 0.69.0 (108); docs/banner/about/help/build-version screenshots refreshed.
+
 ## 🆕 Version 0.68.0 — fixed built-in iOS Localization skill
 
 - **New protected built-in Agent Skill `ios-localization` — iOS Localization:** permanently bundled in `SkillsStore.builtIns` (enabled = true, builtIn = true, protected = true). It ships enabled, can never be deleted, is restored automatically when its SQLite row is missing (fresh install, upgrade or Reinstall Built-ins) and can still be edited or toggled. It joins iPhone Duo & Adaptive Layout, iPad Layout and Swift & SwiftUI Architecture as the fourth protected built-in.
@@ -674,7 +682,7 @@ The demo app uses five SwiftUI files — `App/ContentView.swift`, `Models/Greeti
 ### 📖 Built-in Help & About
 
 <p align="center">
-  <img src="docs/screenshots/help.png" alt="Built-in Help page showing the Capabilities & Services topic with extra signing and real-device signing repair notes and Version 0.68.0 (107) footer" width="620">
+  <img src="docs/screenshots/help.png" alt="Built-in Help page showing the Capabilities & Services topic with extra signing and real-device signing repair notes and Version 0.69.0 (108) footer" width="620">
   <br>
   <sub>Help → iOS Build Assistant Help (⌘?) opens in the same window and covers new projects, the tool check, destinations, signing, export methods and troubleshooting.</sub>
 </p>
@@ -871,7 +879,7 @@ The built app is at `.build/Build/Products/Release/iOS Build Assistant.app`. You
 The script regenerates the project, builds an Apple Silicon (arm64) Release app (`ARCHS=arm64`, verified arm64-only with `lipo`), verifies the ad-hoc signature, stages the app with an Applications symlink and volume icon, and creates and verifies:
 
 ```text
-dist/iOS-Build-Assistant-0.68.0.dmg
+dist/iOS-Build-Assistant-0.69.0.dmg
 ```
 
 ### Build an Intel (x86_64) or universal version

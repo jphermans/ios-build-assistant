@@ -39,6 +39,10 @@ import UniformTypeIdentifiers
     @State private var scheme = ""
     @State private var configuration = "Release"
     @State private var minimum = "18.0"
+    @State private var projectVersion: ProjectVersionInfo?
+    @State private var bumpingVersion = false
+    @State private var versionMessage: String?
+    @State private var versionError: String?
     @State private var target = Destination.phone
     @State private var signing = Signing.automatic
     @State private var team = ""
@@ -781,6 +785,10 @@ import UniformTypeIdentifiers
         fixOutput = []
         fixTask = nil
         fixingWithAI = false
+        projectVersion = nil
+        bumpingVersion = false
+        versionMessage = nil
+        versionError = nil
         recentlyCreatedProject = nil
         wizardStep = .project
         showingWizard = true
@@ -1715,6 +1723,50 @@ import UniformTypeIdentifiers
         }
     }
 
+    private func bumpBuildNumber() {
+        bumpProjectVersion(nil)
+    }
+
+    private func bumpProjectVersion(_ bump: ProjectVersionBump?) {
+        guard let project, !bumpingVersion, !busy else { return }
+        let folder = projectFolderURL(project)
+        let xcodeProject: URL? = project.pathExtension.lowercased() == "xcodeproj" ? project : nil
+        bumpingVersion = true
+        versionMessage = nil
+        versionError = nil
+        Task {
+            let outcome: Result<(ProjectVersionUpdate, String), Error> = await Task.detached(priority: .userInitiated) { () -> Result<(ProjectVersionUpdate, String), Error> in
+                var bumpLog = ""
+                do {
+                    let update: ProjectVersionUpdate
+                    if let bump {
+                        update = try ProjectCreator.bumpMarketingVersion(in: folder, xcodeProject: xcodeProject, bump: bump, log: { bumpLog += $0 })
+                    } else {
+                        update = try ProjectCreator.bumpBuildNumber(in: folder, xcodeProject: xcodeProject, log: { bumpLog += $0 })
+                    }
+                    _ = try? ProjectFileStore.syncProject(folder: folder)
+                    return .success((update, bumpLog))
+                } catch {
+                    return .failure(error)
+                }
+            }.value
+            bumpingVersion = false
+            switch outcome {
+            case .success(let update, let output):
+                projectVersion = update.updated
+                versionMessage = "\(update.updated.display) — ready to archive."
+                status = "Version updated: \(update.updated.display)"
+                if !output.isEmpty {
+                    if !log.isEmpty, !log.hasSuffix("\n") { log += "\n" }
+                    log += output
+                }
+            case .failure(let error):
+                versionError = error.localizedDescription
+                status = "Could not update version: \(error.localizedDescription)"
+            }
+        }
+    }
+
     private func openPublishSheet(for projectURL: URL) {
         let folder: URL
         let ext = projectURL.pathExtension.lowercased()
@@ -1871,6 +1923,64 @@ import UniformTypeIdentifiers
                 }
             }
             Text("Use Release for a finished app; Debug only when you need extra compiler diagnostics.")
+                .appFont(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+            Divider().opacity(0.4)
+            Text("VERSION & BUILD NUMBER — FOR TESTFLIGHT / APP STORE")
+                .appFont(.caption2, weight: .semibold)
+                .foregroundStyle(.tertiary)
+            row("Version") {
+                HStack(spacing: 8) {
+                    if let projectVersion {
+                        VStack(alignment: .leading, spacing: 1) {
+                            Text("\(projectVersion.marketingVersion) (build \(projectVersion.buildNumber))")
+                                .fontWeight(.semibold)
+                                .accessibilityLabel("App version \(projectVersion.marketingVersion), build \(projectVersion.buildNumber)")
+                            Text("MARKETING_VERSION · CURRENT_PROJECT_VERSION")
+                                .appFont(.caption2)
+                                .foregroundStyle(.secondary)
+                                .lineLimit(1)
+                        }
+                    } else if loadingSchemes {
+                        HStack(spacing: 6) { ProgressView().controlSize(.small); Text("Reading version…").appFont(.caption).foregroundStyle(.secondary) }
+                    } else {
+                        Text("Version not detected").appFont(.caption).foregroundStyle(.secondary)
+                    }
+                    Spacer(minLength: 4)
+                    Button { bumpBuildNumber() } label: {
+                        Label("Bump Build (+1)", systemImage: "plus")
+                    }
+                    .controlSize(.small)
+                    .fixedSize(horizontal: true, vertical: false)
+                    .disabled(project == nil || projectVersion == nil || bumpingVersion || busy)
+                    .help("Increment CURRENT_PROJECT_VERSION (for example 1 → 2), update project.yml and regenerate the Xcode project before archiving or uploading to TestFlight.")
+                    .accessibilityLabel("Bump Build (+1)")
+                    Menu {
+                        Button("Bump Patch Version (+0.0.1)") { bumpProjectVersion(.patch) }
+                        Button("Bump Minor Version (+0.1.0)") { bumpProjectVersion(.minor) }
+                    } label: {
+                        Image(systemName: "ellipsis.circle")
+                    }
+                    .menuStyle(.borderlessButton)
+                    .fixedSize()
+                    .disabled(project == nil || projectVersion == nil || bumpingVersion || busy)
+                    .help("More version bumps: patch (0.1.0 → 0.1.1) or minor (0.1.0 → 0.2.0).")
+                    .accessibilityLabel("More version options")
+                }
+            }
+            if bumpingVersion {
+                HStack(spacing: 6) { ProgressView().controlSize(.small); Text("Updating version and Xcode project…").appFont(.caption).foregroundStyle(.secondary) }
+            } else if let versionError {
+                Text(versionError)
+                    .appFont(.caption)
+                    .foregroundStyle(.orange)
+                    .fixedSize(horizontal: false, vertical: true)
+            } else if let versionMessage {
+                Text(versionMessage)
+                    .appFont(.caption)
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            Text("Increment the build number before each TestFlight or App Store upload, or bump the patch/minor version for a release. The change is written to project.yml and the Xcode project is regenerated before archiving.")
                 .appFont(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
             Divider().opacity(0.4)
             Text("DESTINATION — WHERE WILL THE APP RUN?")
@@ -2064,6 +2174,7 @@ import UniformTypeIdentifiers
 
     private var reviewText: String {
         var lines = [project?.lastPathComponent ?? "", "Scheme: \(scheme) • \(configuration)", "Destination: \(target.title) • iOS \(minimum)+"]
+        if let projectVersion { lines.append(projectVersion.display) }
         if target != .simulator { lines += ["Signing: \(signing.rawValue) • Export: \(export.rawValue)"] }
         if install, let selected = devices.first(where: { $0.id == device }) { lines += ["Install on: \(selected.label)"] }
         if target != .simulator, export == .appStore, uploadAfterExport, ascConfigured { lines += ["TestFlight: upload after export"] }
@@ -2524,6 +2635,7 @@ import UniformTypeIdentifiers
 
     private func loadSchemes(_ url: URL) {
         project = url; schemes = []; scheme = ""; loadingSchemes = true
+        projectVersion = nil; versionMessage = nil; versionError = nil
         status = "Reading schemes…"; failure = false
         let root = url.deletingLastPathComponent()
         loadProjectSigningSettings(root: root)
@@ -2534,10 +2646,12 @@ import UniformTypeIdentifiers
                 _ = try? ProjectCreator.regenerateXcodeProject(in: root, log: { repairLog += $0 })
                 _ = try? ProjectFileStore.syncProject(folder: root)
             }
+            let versionInfo = ProjectVersionResolver.read(in: root, xcodeProject: url)
             let details = Result { try tools().schemes(url) }
             DispatchQueue.main.async {
                 guard project == url else { return }
                 loadingSchemes = false
+                projectVersion = versionInfo
                 if !repairLog.isEmpty { log += "\n" + repairLog + (repairLog.hasSuffix("\n") ? "" : "\n") }
                 switch details {
                 case .success(let list):
