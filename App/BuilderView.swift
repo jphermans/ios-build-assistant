@@ -1312,13 +1312,13 @@ import UniformTypeIdentifiers
                             .foregroundStyle(.secondary)
                         Spacer(minLength: 0)
                     }
-                    LogView(text: log, fontScale: logFontScale)
+                    LogView(text: log, fontScale: logFontScale, followTail: busy)
                         .frame(maxWidth: .infinity)
                         .frame(height: 66)
                         .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
                         .opacity(0.82)
                 } else {
-                    LogView(text: log, fontScale: logFontScale)
+                    LogView(text: log, fontScale: logFontScale, followTail: busy)
                         .frame(maxWidth: .infinity, maxHeight: .infinity)
                 }
             }
@@ -2867,6 +2867,9 @@ import UniformTypeIdentifiers
 private struct LogView: NSViewRepresentable {
     let text: String
     let fontScale: CGFloat
+    /// While a build is running the log follows the tail unconditionally so
+    /// every new line stays at the end of the window.
+    var followTail: Bool = false
 
     func makeNSView(context: Context) -> NSScrollView {
         let view = NSTextView.scrollableTextView()
@@ -2886,8 +2889,19 @@ private struct LogView: NSViewRepresentable {
             field.font = desired
         }
         guard field.string != text else { return }
-        let follow = field.string.isEmpty || view.documentVisibleRect.maxY >= field.bounds.maxY - 30
+        let follow = followTail || field.string.isEmpty || view.documentVisibleRect.maxY >= field.bounds.maxY - 30
         field.string = text
-        if follow { field.scrollToEndOfDocument(nil) }
+        if follow {
+            if let container = field.textContainer {
+                field.layoutManager?.ensureLayout(for: container)
+            }
+            field.scrollToEndOfDocument(nil)
+            if followTail {
+                DispatchQueue.main.async {
+                    guard field.string == text else { return }
+                    field.scrollToEndOfDocument(nil)
+                }
+            }
+        }
     }
 }

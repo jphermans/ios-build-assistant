@@ -67,6 +67,13 @@ That is macOS quarantine, not a corrupted app. After dragging **iOS Build Assist
 
 ---
 
+## 🆕 Version 0.71.0 — live log tail-follow and no empty commit for unchanged Edit with AI
+
+- **Auto-scroll live logs line by line:** while a build is running, the Build Log follows the newest output automatically even if you scrolled elsewhere, keeping the latest lines at the end of the window. The New Project / Edit with AI live agent panel and the Fix with AI console also scroll to the newest line as each event arrives (including after the 240-line ring buffer trims old lines and when enlarged/normalized).
+- **No empty commits from Edit with AI:** `ProjectAdapter.apply` now skips files whose content is byte-for-byte identical, suppresses the task-sized version bump when no files, icon, permissions, capabilities or packages actually changed, avoids creating a backup/XcodeGen pass for a no-op, and raises a clear “No changes were made” message. No local Git commit is created when nothing changed.
+- **Regression coverage:** `Tests/new_project.py` adds `--apply-edit-same` verification on a git-initialized project: unchanged Edit with AI returns a no-change error, leaves `HEAD` unchanged, keeps `MARKETING_VERSION`, and leaves `git status --porcelain` empty. Existing `LocalGitHistory` no-change commit tests remain green.
+- **Help & version:** Help → Build & Install, Edit with AI, Fix with AI and Local Git history document auto-follow and the no-change rule. Version 0.71.0 (110); banner/About/Help refreshed.
+
 ## 🆕 Version 0.70.0 — richer live agent log with click-to-enlarge and click-to-normalize
 
 - **More information in the live agent window:** both the New Project / Edit with AI live output panel and the Fix with AI Build Log console now show a status pill (LIVE / DONE / ISSUES / STOPPED), provider · model (and app name for Fix) context, elapsed time while running or total duration after finishing, event count, live current-activity row, and error/warning badges. Warning lines are highlighted separately from errors and successes.
@@ -689,7 +696,7 @@ The demo app uses five SwiftUI files — `App/ContentView.swift`, `Models/Greeti
 ### 📖 Built-in Help & About
 
 <p align="center">
-  <img src="docs/screenshots/help.png" alt="Built-in Help page showing the Capabilities & Services topic with extra signing and real-device signing repair notes and Version 0.70.0 (109) footer" width="620">
+  <img src="docs/screenshots/help.png" alt="Built-in Help page showing the Capabilities & Services topic with extra signing and real-device signing repair notes and Version 0.71.0 (110) footer" width="620">
   <br>
   <sub>Help → iOS Build Assistant Help (⌘?) opens in the same window and covers new projects, the tool check, destinations, signing, export methods and troubleshooting.</sub>
 </p>
@@ -886,7 +893,7 @@ The built app is at `.build/Build/Products/Release/iOS Build Assistant.app`. You
 The script regenerates the project, builds an Apple Silicon (arm64) Release app (`ARCHS=arm64`, verified arm64-only with `lipo`), verifies the ad-hoc signature, stages the app with an Applications symlink and volume icon, and creates and verifies:
 
 ```text
-dist/iOS-Build-Assistant-0.70.0.dmg
+dist/iOS-Build-Assistant-0.71.0.dmg
 ```
 
 ### Build an Intel (x86_64) or universal version

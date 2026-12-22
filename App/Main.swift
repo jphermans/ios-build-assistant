@@ -100,6 +100,25 @@ import SwiftUI
                 exit(1)
             }
         }
+        if args.count == 4 && args[1] == "--apply-edit-same" {
+            // Regression hook: simulate Edit with AI returning one existing file
+            // byte-for-byte unchanged. It must fail with a no-change message,
+            // leave the version untouched and create no Git commit.
+            let url = URL(fileURLWithPath: args[2], isDirectory: true)
+            let relative = args[3]
+            do {
+                let project = try ProjectAdapter.load(from: url)
+                let target = project.sourceRoot.appendingPathComponent(relative)
+                let existing = try String(contentsOf: target, encoding: .utf8)
+                let result = try ProjectAdapter(project: project, log: { print($0, terminator: "") })
+                    .apply(files: [AgentFile(path: relative, contents: existing)], versionBump: .minor, commitMessage: "Edit with AI: unchanged test")
+                print("APPLIED: \(result.summary) version=\(result.previousVersion)->\(result.version)")
+                exit(0)
+            } catch {
+                print(error.localizedDescription)
+                exit(1)
+            }
+        }
         if args.count >= 2 && args[1] == "--verify-simulator" {
             guard (5...6).contains(args.count) else { exit(64) }
             let tools = BuildTools(log: { print($0, terminator: "") }, stage: { print($0) })

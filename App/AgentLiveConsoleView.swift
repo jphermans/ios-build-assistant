@@ -198,6 +198,7 @@ struct AgentLiveConsoleView: View {
                             }
                             .id(Int.max)
                         }
+                        Color.clear.frame(height: 1).id("bottom")
                     }
                     .padding(.horizontal, 9)
                     .padding(.vertical, 9)
@@ -205,16 +206,22 @@ struct AgentLiveConsoleView: View {
                 .frame(minHeight: minLogHeight, maxHeight: maxLogHeight)
                 .contentShape(Rectangle())
                 .simultaneousGesture(TapGesture().onEnded { toggleSize() })
-                .onChange(of: lines.count) { _, _ in
+                .onAppear {
+                    DispatchQueue.main.async { proxy.scrollTo("bottom", anchor: .bottom) }
+                }
+                .onChange(of: lines) { _, _ in
                     guard !lines.isEmpty else { return }
-                    withAnimation(.easeOut(duration: 0.15)) {
-                        proxy.scrollTo(lines.count - 1, anchor: .bottom)
-                    }
+                    withAnimation(.easeOut(duration: 0.12)) { proxy.scrollTo("bottom", anchor: .bottom) }
                 }
                 .onChange(of: busy) { _, working in
-                    if working {
-                        isEnlarged = false
-                        withAnimation(.easeOut(duration: 0.15)) { proxy.scrollTo(Int.max, anchor: .bottom) }
+                    if working { isEnlarged = false }
+                    DispatchQueue.main.async {
+                        withAnimation(.easeOut(duration: 0.15)) { proxy.scrollTo("bottom", anchor: .bottom) }
+                    }
+                }
+                .onChange(of: isEnlarged) { _, _ in
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.22) {
+                        withAnimation(.easeOut(duration: 0.15)) { proxy.scrollTo("bottom", anchor: .bottom) }
                     }
                 }
             }

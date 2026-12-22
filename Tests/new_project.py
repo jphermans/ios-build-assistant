@@ -254,6 +254,29 @@ with tempfile.TemporaryDirectory(prefix='ios-builder-newproject-') as tmp:
     assert bad_bump.returncode == 64 and 'patch, minor, major' in bad_bump.stdout, bad_bump.stdout + bad_bump.stderr
     print('Version/build bumps (project.yml + xcodegen, plain .xcodeproj fallback, patch/minor marketing version) verified.')
 
+    # Edit with AI returning identical files must not write, bump the version or commit.
+    noop_root = tmp / 'nooped'
+    noop_root.mkdir()
+    subprocess.run([str(exe), '--create-project', 'NoopEdit', 'com.example', '18.0', str(noop_root), 'iPhone'], check=True, capture_output=True, text=True)
+    noop_folder = noop_root / 'NoopEdit'
+    if not (noop_folder / '.git').exists():
+        subprocess.run(['/usr/bin/git', 'init', '-q', '-b', 'main'], cwd=noop_folder, check=True)
+    subprocess.run(['/usr/bin/git', 'config', 'user.name', 'Test User'], cwd=noop_folder, check=True)
+    subprocess.run(['/usr/bin/git', 'config', 'user.email', 'test@example.com'], cwd=noop_folder, check=True)
+    if subprocess.run(['/usr/bin/git', 'rev-parse', '--verify', 'HEAD'], cwd=noop_folder, capture_output=True).returncode != 0:
+        subprocess.run(['/usr/bin/git', 'add', '-A'], cwd=noop_folder, check=True)
+        subprocess.run(['/usr/bin/git', 'commit', '-q', '-m', 'Initial commit'], cwd=noop_folder, check=True)
+    noop_head = subprocess.run(['/usr/bin/git', 'rev-parse', 'HEAD'], cwd=noop_folder, check=True, capture_output=True, text=True).stdout.strip()
+    noop_yml_before = (noop_folder / 'project.yml').read_text()
+    noop_apply = subprocess.run([str(exe), '--apply-edit-same', str(noop_folder / 'NoopEdit.xcodeproj'), 'App/ContentView.swift'], capture_output=True, text=True)
+    assert noop_apply.returncode == 1 and 'No changes were made' in noop_apply.stdout, noop_apply.stdout + noop_apply.stderr
+    noop_head_after = subprocess.run(['/usr/bin/git', 'rev-parse', 'HEAD'], cwd=noop_folder, check=True, capture_output=True, text=True).stdout.strip()
+    assert noop_head_after == noop_head, 'unchanged Edit with AI must not create a new Git commit'
+    assert (noop_folder / 'project.yml').read_text() == noop_yml_before, 'unchanged Edit with AI must not bump MARKETING_VERSION'
+    noop_status = subprocess.run(['/usr/bin/git', 'status', '--porcelain'], cwd=noop_folder, check=True, capture_output=True, text=True).stdout.strip()
+    assert noop_status == '', 'unchanged Edit with AI must leave the working tree clean: ' + noop_status
+    print('Unchanged Edit with AI: no file writes, no version bump and no Git commit verified.')
+
     # Swift Package Manager dependencies (issue 26): curated/custom packages are
     # written to project.yml (packages: + target dependencies:) before XcodeGen
     # and XcodeGen links the package product into the app target.

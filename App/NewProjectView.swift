@@ -3168,6 +3168,7 @@ extension Notification.Name {
                                 }
                                 .id(Int.max)
                             }
+                            Color.clear.frame(height: 1).id("agentBottom")
                         }
                         .padding(.horizontal, 9)
                         .padding(.vertical, 9)
@@ -3175,15 +3176,22 @@ extension Notification.Name {
                     .frame(height: agentOutputEnlarged ? 480 : (busy ? 196 : 138))
                     .contentShape(Rectangle())
                     .simultaneousGesture(TapGesture().onEnded { toggleAgentOutputSize() })
-                    .onChange(of: agentOutput.count) { _, _ in
+                    .onAppear {
+                        DispatchQueue.main.async { proxy.scrollTo("agentBottom", anchor: .bottom) }
+                    }
+                    .onChange(of: agentOutput) { _, _ in
                         guard !agentOutput.isEmpty else { return }
-                        withAnimation(.easeOut(duration: 0.15)) {
-                            proxy.scrollTo(agentOutput.count - 1, anchor: .bottom)
-                        }
+                        withAnimation(.easeOut(duration: 0.12)) { proxy.scrollTo("agentBottom", anchor: .bottom) }
                     }
                     .onChange(of: busy) { _, working in
-                        if working {
-                            withAnimation(.easeOut(duration: 0.15)) { proxy.scrollTo(Int.max, anchor: .bottom) }
+                        let _ = working
+                        DispatchQueue.main.async {
+                            withAnimation(.easeOut(duration: 0.15)) { proxy.scrollTo("agentBottom", anchor: .bottom) }
+                        }
+                    }
+                    .onChange(of: agentOutputEnlarged) { _, _ in
+                        DispatchQueue.main.asyncAfter(deadline: .now() + 0.22) {
+                            withAnimation(.easeOut(duration: 0.15)) { proxy.scrollTo("agentBottom", anchor: .bottom) }
                         }
                     }
                 }

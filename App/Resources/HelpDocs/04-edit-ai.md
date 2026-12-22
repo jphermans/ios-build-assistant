@@ -61,6 +61,10 @@ While Create with AI or Edit with AI works, the right-hand preview shows the liv
 
 Click the live log panel once to enlarge it (taller log area); click it again to normalize the size. You can also use the expand arrow in the header or click the collapsed last-line strip to expand it. **Stop** cancels the request from the header, and **Clear** removes the output after a run finishes.
 
+While the agent is working, the log automatically scrolls to the end of the panel as each new line arrives, both in the normal and enlarged sizes — you do not need to chase the output.
+
+If the AI returns files identical to the current project, Edit with AI writes nothing: the app version is not bumped, no backup is created and no local Git commit is added. You see a clear “No changes were made” message instead.
+
 ## When a run takes a while
 
 - **Stop** is always in the footer while the agent works. It cancels the request right away and applies nothing.

@@ -66,6 +66,8 @@ If a project carries broken entitlements from earlier experiments, the app can r
 
 Each run gets its own timestamped folder inside your build folder. Device builds contain `App.xcarchive` and an `Export` folder with the `.ipa`; simulator builds produce an `.app`. **Show Output** opens the run folder in Finder. The generated `ExportOptions.plist` stays with the run so you can inspect exactly what was exported.
 
+While a build is running, the Build Log automatically follows the newest output line by line and keeps the end of the log visible at the bottom of the window — no scrolling needed. When the build finishes, normal scrolling is restored; new lines still auto-scroll if you are already near the bottom.
+
 When everything succeeds, the Build Log shows a green **Build complete — your app is ready** card with logical next actions: **Test Changes with Edit with AI…**, **Push Update to GitHub…**, **Reveal App / IPA in Finder** and **View Build Log**. Returning to the Project step shows the same completion banner: **New iOS App**, **Edit with AI…**, **Push to GitHub…**, **Show Output** and **View Build Log**. When a build fails you stay on the Build Log with **Change setup** beside you — and **Fix with AI** whenever Xcode reported Swift compiler errors.
 
 ## The header, briefly

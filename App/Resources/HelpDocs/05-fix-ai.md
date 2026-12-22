@@ -19,7 +19,7 @@ While Fix with AI runs (and after it finishes), the Build Log shows a dark live 
 - **Status row:** the current activity (for example “Streaming output from the model…”), the selected model or external agent, and counts of error and warning lines.
 - **Log area:** numbered, timestamped agent events with live auto-scroll, syntax and result color coding, and selectable text.
 
-**Click the console header or the log area once to enlarge it; click it again to normalize the size.** The same works with the arrow button in the header, and the enlarged console is outlined in blue so you can see it is active.
+**Click the console header or the log area once to enlarge it; click it again to normalize the size.** The same works with the arrow button in the header, and the enlarged console is outlined in blue so you can see it is active. While Fix with AI works, the console automatically scrolls to the newest line at the bottom of the window as each event arrives.
 
 ![The live agent console with status, model context, elapsed time, error/warning counts and the click-to-enlarge hint.](help-live-agent)
 

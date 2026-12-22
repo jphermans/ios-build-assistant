@@ -7,6 +7,11 @@ category: Ship & share
 order: 9
 ---
 
+
+## No commit when nothing changed
+
+Edits that change nothing are not committed: if the AI returns files identical to the project, nothing is written, the version is not bumped and no local commit is created.
+
 ## Local history, without asking
 
 Every project the app creates is initialized as a local Git repository with an initial commit once the files and Xcode project have been generated. AI-generated projects use the commit message `Create with AI`; plain starters use `Create Project`.

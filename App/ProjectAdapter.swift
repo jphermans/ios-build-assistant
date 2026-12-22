@@ -223,12 +223,25 @@ struct ProjectAdapter {
 
         let rootPath = project.sourceRoot.standardizedFileURL.path + "/"
         var targets: [(file: AgentFile, url: URL)] = []
+        var skippedUnchanged: [String] = []
         for file in validated {
             let target = project.sourceRoot.appendingPathComponent(file.path).standardizedFileURL
             guard target.path.hasPrefix(rootPath) else {
                 throw BuildError("Refusing to write outside the app source folder: \(file.path).")
             }
+            // Never rewrite a file whose contents are already identical. An AI
+            // response that changes nothing must not create a backup, bump the
+            // version or produce an empty Git commit.
+            if fm.fileExists(atPath: target.path),
+               let existing = try? String(contentsOf: target, encoding: .utf8),
+               existing == file.contents {
+                skippedUnchanged.append(file.path)
+                continue
+            }
             targets.append((file, target))
+        }
+        if !skippedUnchanged.isEmpty {
+            log("Unchanged file\(skippedUnchanged.count == 1 ? "" : "s") skipped: \(skippedUnchanged.joined(separator: ", ")) — no write needed.")
         }
 
         let diffs: [CodeDiffFile] = targets.compactMap { item in
@@ -252,6 +265,7 @@ struct ProjectAdapter {
         var iconReplaced = false
         var xcodegenRan = false
         var appliedVersion = project.version
+        var noChangeDetected = false
 
         func recordExisting(_ url: URL) throws {
             guard fm.fileExists(atPath: url.path) else { return }
@@ -583,9 +597,15 @@ struct ProjectAdapter {
             }
 
             // Automatic task-sized version bump: major for complex tasks,
-            // minor for localized/icon tasks. Written before XcodeGen so the
-            // regenerated Xcode project and saved .iosproject keep the new version.
-            if let versionBump {
+            // minor for localized/icon tasks. Only bump when files, the icon,
+            // permissions, capabilities or packages actually changed — an AI
+            // edit that returns identical files must not create a version-only
+            // change (and therefore must not create an empty commit).
+            let hasEffectiveChange = !changed.isEmpty || iconReplaced
+            if let versionBump, !hasEffectiveChange {
+                log("No file changes detected — keeping version \(project.version); skipping the \(versionBump.label) version bump.")
+            }
+            if let versionBump, hasEffectiveChange {
                 let candidate = ProjectVersionResolver.bump(project.version, by: versionBump)
                 if candidate != project.version {
                     let ymlURL = project.folder.appendingPathComponent("project.yml")
@@ -602,25 +622,37 @@ struct ProjectAdapter {
                 }
             }
 
-            let formatter = DateFormatter()
-            formatter.locale = Locale(identifier: "en_US_POSIX")
-            formatter.dateFormat = "yyyy-MM-dd'T'HH:mm:ssZZZZZ"
-            let manifest = ProjectEditBackup(
-                id: backupDir.lastPathComponent,
-                projectFolder: project.folder.standardizedFileURL.path,
-                createdAt: formatter.string(from: Date()),
-                changedFiles: changed,
-                createdFiles: createdRel,
-                overwrittenFiles: overwrittenRel,
-                summary: changed.isEmpty ? "No changes" : changed.joined(separator: ", ")
-            )
-            try ProjectBackupStore.saveManifest(manifest, in: backupDir)
-            xcodegenRan = try ProjectCreator.regenerateXcodeProject(in: project.folder, log: log)
+            if hasEffectiveChange {
+                let formatter = DateFormatter()
+                formatter.locale = Locale(identifier: "en_US_POSIX")
+                formatter.dateFormat = "yyyy-MM-dd'T'HH:mm:ssZZZZZ"
+                let manifest = ProjectEditBackup(
+                    id: backupDir.lastPathComponent,
+                    projectFolder: project.folder.standardizedFileURL.path,
+                    createdAt: formatter.string(from: Date()),
+                    changedFiles: changed,
+                    createdFiles: createdRel,
+                    overwrittenFiles: overwrittenRel,
+                    summary: changed.joined(separator: ", ")
+                )
+                try ProjectBackupStore.saveManifest(manifest, in: backupDir)
+                xcodegenRan = try ProjectCreator.regenerateXcodeProject(in: project.folder, log: log)
+            } else {
+                noChangeDetected = true
+            }
         } catch {
-            rollback(backups: backups, created: created)
+            if !backups.isEmpty || !created.isEmpty {
+                rollback(backups: backups, created: created)
+                log("Rolled back all file changes because applying them failed.")
+            }
             try? fm.removeItem(at: backupDir)
-            log("Rolled back all file changes because applying them failed.")
             throw error
+        }
+
+        if noChangeDetected {
+            try? fm.removeItem(at: backupDir)
+            log("No changes detected — nothing written, version stays \(project.version), no Git commit created.")
+            throw BuildError("No changes were made — the AI returned files identical to the current project. The app version was not bumped and no Git commit was created.")
         }
 
         for url in backups.keys {
