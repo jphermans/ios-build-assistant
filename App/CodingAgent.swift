@@ -240,6 +240,64 @@ enum CodingAgent {
         throw AgentError.invalidResponse("The agent used too many workspace tool rounds (\(maxRounds)) without finishing. Stop and try a smaller request.")
     }
 
+    private static func runCodexWorkspaceToolLoop(
+        messages: [AgentMessage],
+        settings: AISettings,
+        token: String,
+        session: AgentWorkspaceSession,
+        onOutput: (@MainActor (String) -> Void)?
+    ) async throws -> String {
+        let tools = session.toolSpecs()
+        var conversation = messages
+        let maxRounds = 8
+        let usingOAuth = CodexOAuth.isConnected()
+        for round in 0..<maxRounds {
+            try Task.checkCancellation()
+            if round > 0 {
+                await onOutput?("Workspace tools: asking Codex for the next step (round \(round + 1))…")
+            }
+            let textMessages = textToolMessages(conversation, tools: tools)
+            let text: String
+            if usingOAuth {
+                text = try await CodexOAuth.complete(messages: textMessages, model: settings.trimmedModel, onOutput: onOutput)
+            } else {
+                if round == 0 {
+                    let modelLabel = settings.trimmedModel.isEmpty ? "Codex default" : settings.trimmedModel
+                    await onOutput?("Using Codex CLI (local) — codex exec --sandbox read-only in a temporary folder; workspace tools execute in the app with approval; model: \(modelLabel)…")
+                }
+                let transcript = textMessages.map { message in
+                    "[\(message.role.rawValue.uppercased())]\n\(message.content)"
+                }.joined(separator: "\n\n")
+                text = try await CodexCLI.complete(
+                    prompt: transcript,
+                    model: settings.trimmedModel,
+                    apiKey: token,
+                    onLine: { line in
+                        guard let onOutput else { return }
+                        Task { @MainActor in onOutput("codex: \(line)") }
+                    }
+                )
+            }
+            let calls = parseTextToolCalls(text)
+            if calls.isEmpty {
+                return text
+            }
+            let labels = calls.map { "\($0.name)\(summarizeToolArguments($0.arguments))" }.joined(separator: ", ")
+            await onOutput?("Workspace tools: agent requested \(calls.count) call\(calls.count == 1 ? "" : "s"): \(labels)")
+            conversation.append(AgentMessage(role: .assistant, content: text))
+            var resultLines: [String] = []
+            for (index, call) in calls.enumerated() {
+                let result = await executeToolCall(call, session: session, onOutput: onOutput)
+                resultLines.append("[\(index + 1)] \(call.name): \(result.forModel)")
+            }
+            conversation.append(AgentMessage(
+                role: .user,
+                content: "Workspace tool results:\n\n\(resultLines.joined(separator: "\n\n"))\n\nContinue. When you are finished, return the final answer with the required ===FILE blocks and no <tool_call> blocks."
+            ))
+        }
+        throw AgentError.invalidResponse("The agent used too many workspace tool rounds (\(maxRounds)) without finishing. Stop and try a smaller request.")
+    }
+
     private static func executeToolCall(
         _ call: AgentToolCall,
         session: AgentWorkspaceSession,
@@ -516,7 +574,7 @@ enum CodingAgent {
         }
 
         var workspaceSession: AgentWorkspaceSession?
-        let workspaceEligible = externalAgent == nil && settings.provider != .codex
+        let workspaceEligible = externalAgent == nil
         if let root = workspaceRoot {
             if workspaceEligible, AgentWorkspaceSession.isValidWorkspace(root) {
                 let session = AgentWorkspaceSession(rootURL: root, approval: toolApproval, onOutput: onOutput)
@@ -526,7 +584,7 @@ enum CodingAgent {
             } else if workspaceEligible {
                 await onOutput?("Workspace tools skipped: the workspace folder does not exist (\(root.path)).")
             } else {
-                await onOutput?("Workspace tools skipped: external agents and Codex CLI use their own tools.")
+                await onOutput?("Workspace tools skipped: external agents use their own tools.")
             }
         }
         var messages = [systemMessage, userMessage]
@@ -557,26 +615,16 @@ enum CodingAgent {
                             workingDirectory: adaptContext?.projectFolder,
                             onOutput: onOutput
                         )
-                    } else if activeSettings.provider == .codex {
-                        let transcript = messages.map { message in
-                            "[\(message.role.rawValue.uppercased())]\n\(message.content)"
-                        }.joined(separator: "\n\n")
-                        if CodexOAuth.isConnected() {
-                            rawResult = try await CodexOAuth.complete(messages: messages, model: activeSettings.trimmedModel, onOutput: onOutput)
-                        } else {
-                            await onOutput?("Using Codex CLI (local) — codex exec --sandbox read-only in a temporary folder; model: \(activeSettings.trimmedModel.isEmpty ? "Codex default" : activeSettings.trimmedModel)…")
-                            rawResult = try await CodexCLI.complete(
-                                prompt: transcript,
-                                model: activeSettings.trimmedModel,
-                                apiKey: activeToken,
-                                onLine: { line in
-                                    guard let onOutput else { return }
-                                    Task { @MainActor in onOutput("codex: \(line)") }
-                                }
-                            )
-                        }
                     } else if let workspaceSession {
-                        if slowEligible {
+                        if activeSettings.provider == .codex {
+                            rawResult = try await runCodexWorkspaceToolLoop(
+                                messages: messages,
+                                settings: activeSettings,
+                                token: activeToken,
+                                session: workspaceSession,
+                                onOutput: onOutput
+                            )
+                        } else if slowEligible {
                             let delay = TierSwitchPolicy.slowFreeTierDelay
                             let startedRequest = await startWorkspaceRequest(
                                 client: client,
@@ -627,6 +675,24 @@ enum CodingAgent {
                                 token: activeToken,
                                 session: workspaceSession,
                                 onOutput: onOutput
+                            )
+                        }
+                    } else if activeSettings.provider == .codex {
+                        let transcript = messages.map { message in
+                            "[\(message.role.rawValue.uppercased())]\n\(message.content)"
+                        }.joined(separator: "\n\n")
+                        if CodexOAuth.isConnected() {
+                            rawResult = try await CodexOAuth.complete(messages: messages, model: activeSettings.trimmedModel, onOutput: onOutput)
+                        } else {
+                            await onOutput?("Using Codex CLI (local) — codex exec --sandbox read-only in a temporary folder; model: \(activeSettings.trimmedModel.isEmpty ? "Codex default" : activeSettings.trimmedModel)…")
+                            rawResult = try await CodexCLI.complete(
+                                prompt: transcript,
+                                model: activeSettings.trimmedModel,
+                                apiKey: activeToken,
+                                onLine: { line in
+                                    guard let onOutput else { return }
+                                    Task { @MainActor in onOutput("codex: \(line)") }
+                                }
                             )
                         }
                     } else if slowEligible {
