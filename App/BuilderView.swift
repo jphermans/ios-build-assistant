@@ -65,6 +65,10 @@ import AppKit
     @State private var autoRebuildAfterFix = SettingsDatabase.bool(forKey: "build.autoRebuildAfterFix", default: false)
     @State private var publishTarget: GitHubPublishTarget?
     @State private var showingPullSheet = false
+    @State private var fixDiffs: [CodeDiffFile] = []
+    @State private var showFixDiff = false
+    @State private var localGitAvailable = false
+    @State private var initializingGit = false
 
     private enum WizardStep: Int, CaseIterable, Hashable {
         case project = 0, settings, signing, review
@@ -182,6 +186,7 @@ import AppKit
                 loadXcodeSigning()
                 checkForUpdates()
                 refreshBackupState()
+                refreshLocalGitState()
             }
             .onChange(of: target) {
                 if wizardStep == .signing && target == .simulator { wizardStep = .review }
@@ -194,10 +199,12 @@ import AppKit
             }
             .onReceive(NotificationCenter.default.publisher(for: .aiEditApplied)) { _ in
                 refreshBackupState()
+                refreshLocalGitState()
                 if let project { loadSchemes(project) }
             }
             .onChange(of: project) { _, _ in
                 refreshBackupState()
+                refreshLocalGitState()
             }
             .alert("Start the build?", isPresented: $confirm) {
                 Button("Cancel", role: .cancel) {}
@@ -231,6 +238,9 @@ import AppKit
                     showingPullSheet = false
                     openProjectURL(url)
                 }
+            }
+            .sheet(isPresented: $showFixDiff) {
+                CodeDiffSheet(diffs: fixDiffs)
             }
             .sheet(isPresented: $showingProjectPicker) {
                 ProjectPickerSheet(
@@ -594,6 +604,12 @@ import AppKit
                         .foregroundStyle(.green)
                         .fixedSize(horizontal: false, vertical: true)
                     Spacer(minLength: 8)
+                    if !fixDiffs.isEmpty {
+                        Button("View Diff") { showFixDiff = true }
+                            .controlSize(.small)
+                            .fixedSize(horizontal: true, vertical: false)
+                            .help("Show the line-by-line code diff made by Fix with AI")
+                    }
                     Button("Rebuild Now") { startBuild() }
                         .buttonStyle(.borderedProminent)
                         .controlSize(.small)
@@ -774,6 +790,7 @@ import AppKit
         fixingWithAI = true
         fixError = nil
         fixAppliedSummary = nil
+        fixDiffs = []
         fixOutput = []
         fixStartedAt = Date()
         fixActivity = "Reading the project sources and build failure…"
@@ -828,7 +845,7 @@ import AppKit
                 fixActivity = "Validating and applying \(repaired.count) corrected Swift file\(repaired.count == 1 ? "" : "s")…"
                 let result = try await Task.detached(priority: .userInitiated) {
                     try ProjectAdapter(project: loaded, log: { line in Task { @MainActor in appendFixOutput(line) } })
-                        .apply(files: repaired, appIconPNG: nil, versionBump: .minor)
+                        .apply(files: repaired, appIconPNG: nil, versionBump: .minor, commitMessage: "Fix with AI")
                 }.value
                 AgentMemoryStore().add(
                     appName: loaded.name,
@@ -847,6 +864,7 @@ import AppKit
                 appendFixOutput("AI fix applied: \(result.summary). Existing features and architecture were kept.")
                 if let backup = result.backupFolder { appendFixOutput("Revert backup: \(backup.path)") }
                 fixAppliedSummary = result.summary
+                fixDiffs = result.diffs
                 status = "AI fix applied — \(result.summary)" + (result.version != result.previousVersion ? " · version \(result.version)" : "") + ". Ready to rebuild."
                 refreshBackupState()
                 if autoRebuildAfterFix {
@@ -983,6 +1001,41 @@ import AppKit
         }
     }
 
+    private func projectFolderURL(_ projectURL: URL) -> URL {
+        let ext = projectURL.pathExtension.lowercased()
+        if ext == "xcodeproj" || ext == "xcworkspace" || ext == ProjectDraft.fileExtension {
+            return projectURL.deletingLastPathComponent()
+        }
+        return projectURL
+    }
+
+    private func refreshLocalGitState() {
+        guard let project else { localGitAvailable = false; return }
+        localGitAvailable = LocalGitHistory.hasGitRepository(projectFolderURL(project))
+    }
+
+    private func initializeLocalGitRepository() {
+        guard let project, !initializingGit else { return }
+        let folder = projectFolderURL(project)
+        initializingGit = true
+        Task {
+            let message = await Task.detached(priority: .userInitiated) { () -> String in
+                _ = try? GitHubPublisher.ensureGitignore(in: folder)
+                if LocalGitHistory.initializeAndCommit(folder: folder, message: "Initial commit from iOS Build Assistant") {
+                    return "Initialized local Git repository (branch main) and committed the current project files."
+                }
+                if LocalGitHistory.hasGitRepository(folder) {
+                    return "Local Git repository already exists."
+                }
+                return "Could not initialize a local Git repository (git is unavailable or there are no files to commit)."
+            }.value
+            initializingGit = false
+            localGitAvailable = LocalGitHistory.hasGitRepository(folder)
+            log += "\n" + message + "\n"
+            status = message
+        }
+    }
+
     private func openPublishSheet(for projectURL: URL) {
         let folder: URL
         let ext = projectURL.pathExtension.lowercased()
@@ -1088,6 +1141,18 @@ import AppKit
                     .controlSize(.small)
                     .disabled(materializingProjectFile || busy)
                     .help("Publish this project folder to a new or existing GitHub repository (token stays in settings.sqlite3)")
+                    if !localGitAvailable && !initializingGit {
+                        Button { initializeLocalGitRepository() } label: {
+                            Label("Initialize Git Repository", systemImage: "arrow.triangle.branch")
+                        }
+                        .controlSize(.small)
+                        .fixedSize(horizontal: true, vertical: false)
+                        .disabled(materializingProjectFile || busy)
+                        .help("This project is not a local Git repository yet. Create one (git init -b main), add the standard .gitignore entries and commit the current project files locally — no remote or credentials are added.")
+                    }
+                    if initializingGit {
+                        HStack(spacing: 5) { ProgressView().controlSize(.small); Text("Initializing Git…").appFont(.caption2).foregroundStyle(.secondary) }
+                    }
                     if revertibleBackup != nil {
                         Button { revertLastAIEdit() } label: {
                             Label("Revert Last AI Edit", systemImage: "arrow.uturn.backward.circle")

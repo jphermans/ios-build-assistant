@@ -67,6 +67,13 @@ That is macOS quarantine, not a corrupted app. After dragging **iOS Build Assist
 
 ---
 
+## 🆕 Version 0.58.0 — automatic local Git history + Code Diff viewer for AI edits
+
+- **Automatic local Git history (`App/LocalGitHistory.swift`):** `ProjectCreator` runs `git init -b main`, configures local user.name/user.email only when git has no identity, stages all files and creates the initial commit (`Create with AI` for AI-generated projects, `Create Project` for the plain starter) after verified writes/XcodeGen. `ProjectAdapter.apply` commits verified edits (`Edit with AI: <prompt summary>`, `Fix with AI` for fixes) and initializes existing projects when missing; no empty commits; no remote or credentials ever added.
+- **Code Diff (`App/CodeDiff.swift`, `App/CodeDiffSheet.swift`):** lightweight LCS line-diff engine computes added/removed counts and context-limited rows; `AdaptApplyResult.diffs` captures old/new Swift contents before writes. A Code Diff sheet shows changed files with +/− counts, NEW badges, old/new line numbers, green added, red removed and gray 3-line context with ⋯ gaps. **View Diff** buttons appear in the Edit with AI success banner and the Fix with AI applied banner.
+- **Initialize Git for existing projects:** when a loaded project has no `.git`, Build & Install and the Edit with AI project panel show an **Initialize Git Repository** button that adds standard `.gitignore` entries, runs `git init -b main`, sets a local fallback identity only when needed and commits the current files (`Initial commit from iOS Build Assistant`) — no remote or credentials.
+- **Tests:** quota tests cover diff added/removed counts, identical-file nil, new-file diff, context/added/removed rows, prompt summary commit messages, real local `git init`/`Create with AI`/`Edit with AI: …`/`Fix with AI` commits, no empty commit, and no remote/credentials in `.git/config`. Help/README/banner/screenshots updated for 0.58.0 (95).
+
 ## 🆕 Version 0.57.0 — Push to GitHub (new or existing repository)
 
 - **GitHubPublisher (`App/GitHubPublisher.swift`):** dedicated `URLSession` GitHub REST API client (`https://api.github.com`) + local `/usr/bin/git` workflow. Reuses/saves the existing `mcp.github` PAT in the SQLite `tokens` table; verifies the token via `GET /user` and loads owned organizations via `GET /user/orgs` for the owner picker. Creates repositories with `POST /user/repos` or `POST /orgs/{org}/repos` (name, description, `private`, `auto_init: false`) and maps 401 (invalid token), 403/404 on create/push (actionable repo/public_repo scope error) and 422 name-already-exists. When the repository already exists and the token can access it, the push updates that existing repository.
@@ -582,7 +589,7 @@ The demo app uses five SwiftUI files — `App/ContentView.swift`, `Models/Greeti
 ### 📖 Built-in Help & About
 
 <p align="center">
-  <img src="docs/screenshots/help.png" alt="Built-in Help page showing the Capabilities & Services topic with extra signing and real-device signing repair notes and Version 0.57.0 (94) footer" width="620">
+  <img src="docs/screenshots/help.png" alt="Built-in Help page showing the Capabilities & Services topic with extra signing and real-device signing repair notes and Version 0.58.0 (95) footer" width="620">
   <br>
   <sub>Help → iOS Build Assistant Help (⌘?) opens in the same window and covers new projects, the tool check, destinations, signing, export methods and troubleshooting.</sub>
 </p>
@@ -779,7 +786,7 @@ The built app is at `.build/Build/Products/Release/iOS Build Assistant.app`. You
 The script regenerates the project, builds an Apple Silicon (arm64) Release app (`ARCHS=arm64`, verified arm64-only with `lipo`), verifies the ad-hoc signature, stages the app with an Applications symlink and volume icon, and creates and verifies:
 
 ```text
-dist/iOS-Build-Assistant-0.57.0.dmg
+dist/iOS-Build-Assistant-0.58.0.dmg
 ```
 
 ### Build an Intel (x86_64) or universal version

@@ -47,6 +47,7 @@ struct AdaptApplyResult {
     let version: String
     let previousVersion: String
     let versionBump: ProjectVersionBump?
+    var diffs: [CodeDiffFile] = []
 
     var summary: String {
         var parts: [String] = []
@@ -195,7 +196,7 @@ struct ProjectAdapter {
     /// and optionally replaces AppIcon-1024.png. Existing files are snapshotted
     /// in Application Support/Backups/<project-hash>/<timestamp>/ first so the
     /// whole edit can be reverted with one click.
-    func apply(files: [AgentFile], appIconPNG: Data? = nil, versionBump: ProjectVersionBump? = nil, permissions: [AppPermission] = [], capabilities: [AppleCapability] = [], packages: [SwiftPackageDependency] = []) throws -> AdaptApplyResult {
+    func apply(files: [AgentFile], appIconPNG: Data? = nil, versionBump: ProjectVersionBump? = nil, permissions: [AppPermission] = [], capabilities: [AppleCapability] = [], packages: [SwiftPackageDependency] = [], commitMessage: String = "Edit with AI") throws -> AdaptApplyResult {
         let fm = FileManager.default
         let validated = files.isEmpty ? [] : try ProjectCreator.validateEditFiles(files, appName: project.name, sourceRoot: project.sourceRoot)
         let usableIcon = appIconPNG.flatMap { AppIconGenerator.isUsableIconPNG($0) ? $0 : nil }
@@ -230,6 +231,11 @@ struct ProjectAdapter {
             targets.append((file, target))
         }
 
+        let diffs: [CodeDiffFile] = targets.compactMap { item in
+            let existed = fm.fileExists(atPath: item.url.path)
+            let oldText = existed ? ((try? String(contentsOf: item.url, encoding: .utf8)) ?? "") : ""
+            return CodeDiffEngine.diff(path: item.file.path, oldText: oldText, newText: item.file.contents, isNewFile: !existed)
+        }
         let folderPrefix = project.folder.standardizedFileURL.path + "/"
         func relativePath(_ url: URL) -> String {
             let standardized = url.standardizedFileURL
@@ -621,7 +627,14 @@ struct ProjectAdapter {
             if let backup = backups[url] { log("Backup: \(backup.path)") }
         }
         log("Revert backup: \(backupDir.path)")
-        return AdaptApplyResult(changedFiles: changed, backupFolder: backupDir, iconReplaced: iconReplaced, xcodegenRan: xcodegenRan, version: appliedVersion, previousVersion: project.version, versionBump: versionBump)
+        if LocalGitHistory.gitAvailable && (!changed.isEmpty || iconReplaced || packageChange) {
+            _ = try? GitHubPublisher.ensureGitignore(in: project.folder)
+            let safeMessage = commitMessage.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? "Edit with AI" : commitMessage.trimmingCharacters(in: .whitespacesAndNewlines)
+            if LocalGitHistory.commitIfPossible(folder: project.folder, message: safeMessage) {
+                log("Git: committed local changes — \(safeMessage)")
+            }
+        }
+        return AdaptApplyResult(changedFiles: changed, backupFolder: backupDir, iconReplaced: iconReplaced, xcodegenRan: xcodegenRan, version: appliedVersion, previousVersion: project.version, versionBump: versionBump, diffs: diffs)
     }
 
     /// Restores the latest AI edit for an existing project from the app-managed

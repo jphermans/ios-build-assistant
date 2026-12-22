@@ -231,6 +231,12 @@ struct ProjectCreator {
             if !folderExisted { try? fm.removeItem(at: folder) }
             throw BuildError("XcodeGen finished but \(request.project.lastPathComponent) was not created.")
         }
+        let gitMessage = generatedFiles == nil ? "Create Project" : "Create with AI"
+        if LocalGitHistory.initializeAndCommit(folder: folder, message: gitMessage) {
+            log("Git: initialized local repository and committed — \(gitMessage)\n")
+        } else if LocalGitHistory.gitAvailable && LocalGitHistory.hasGitRepository(folder) {
+            log("Git: local repository already has no new changes to commit.\n")
+        }
         return CreatedProject(folder: folder, project: request.project, scheme: request.name)
     }
 

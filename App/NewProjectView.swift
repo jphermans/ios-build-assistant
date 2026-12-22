@@ -103,6 +103,10 @@ extension Notification.Name {
     @State private var adaptStep: AdaptStep = .project
     @State private var githubRepository: String?
     @State private var publishTarget: GitHubPublishTarget?
+    @State private var lastDiffs: [CodeDiffFile] = []
+    @State private var showDiffSheet = false
+    @State private var adaptHasGit = true
+    @State private var initializingAdaptGit = false
 
     private enum CreateStep: Int, CaseIterable { case app, ai, target, review }
     private enum AdaptStep: Int, CaseIterable { case project, change, icon, apply }
@@ -429,6 +433,9 @@ extension Notification.Name {
                     githubRepository = repo.fullName
                     appendAgentOutput("Pushed to GitHub: \(repo.fullName) — \(repo.htmlURL)")
                 }
+            }
+            .sheet(isPresented: $showDiffSheet) {
+                CodeDiffSheet(diffs: lastDiffs)
             }
     }
 
@@ -1923,6 +1930,14 @@ extension Notification.Name {
         panel("Existing project", icon: "folder.badge.gearshape") {
             VStack(alignment: .leading, spacing: 10) {
                 HStack(spacing: 8) {
+                    if !adaptHasGit && !initializingAdaptGit, let adapted = adaptedProject {
+                        Button { initializeAdaptGit(adapted) } label: {
+                            Label("Initialize Git Repository", systemImage: "arrow.triangle.branch")
+                        }
+                        .controlSize(.small)
+                        .fixedSize(horizontal: true, vertical: false)
+                        .help("This project is not a local Git repository yet. Initialize one locally (no remote or credentials) and commit the current files.")
+                    }
                     Button("Open Project…") { chooseAdaptProject() }
                         .controlSize(.small)
                         .disabled(busy || adaptLoading)
@@ -2146,6 +2161,14 @@ extension Notification.Name {
                                 .fixedSize(horizontal: true, vertical: false)
                                 .disabled(adapted.xcodeProject == nil)
                                 .help("Close this page and load the adapted project in Build & Install so you can build it")
+                            if !lastDiffs.isEmpty {
+                                Button { showDiffSheet = true } label: {
+                                    Label("View Diff", systemImage: "plus.forwardslash.minus")
+                                }
+                                .controlSize(.small)
+                                .fixedSize(horizontal: true, vertical: false)
+                                .help("Show the line-by-line code diff for this AI edit")
+                            }
                             Button { openPublishSheet(for: adapted) } label: {
                                 Label("Push to GitHub…", systemImage: "arrow.up.to.line.circle")
                             }
@@ -3949,6 +3972,7 @@ extension Notification.Name {
                 selectedPermissions = restoredPermissions
                 AppPermissionSelectionStore.save(restoredPermissions)
                 adaptDeclaredCapabilities = declaredCapabilities
+                adaptHasGit = LocalGitHistory.hasGitRepository(loaded.folder)
                 selectedCapabilities = restoredCapabilities
                 let projectYMLText = (try? String(contentsOf: loaded.folder.appendingPathComponent("project.yml"), encoding: .utf8)) ?? ""
                 let existingPackages = SwiftPackageDependency.declared(in: projectYMLText)
@@ -4026,7 +4050,7 @@ extension Notification.Name {
             do {
                 let result = try await Task.detached(priority: .userInitiated) {
                     try ProjectAdapter(project: adapted, log: { line in Task { @MainActor in appendAgentOutput(line) } })
-                        .apply(files: [], appIconPNG: nil, versionBump: nil, permissions: permissions, capabilities: capabilities, packages: packagesForSettingsApply)
+                        .apply(files: [], appIconPNG: nil, versionBump: nil, permissions: permissions, capabilities: capabilities, packages: packagesForSettingsApply, commitMessage: "Edit with AI: update capabilities & settings")
                 }.value
                 try Task.checkCancellation()
                 refreshDeclaredPermissions(for: adapted.folder)
@@ -4081,7 +4105,7 @@ extension Notification.Name {
                 do {
                     let result = try await Task.detached(priority: .userInitiated) {
                         try ProjectAdapter(project: adapted, log: { line in Task { @MainActor in appendAgentOutput(line) } })
-                            .apply(files: [], appIconPNG: iconPNG, versionBump: .minor, permissions: iconPermissions, capabilities: iconCapabilities, packages: packagesForIconApply)
+                            .apply(files: [], appIconPNG: iconPNG, versionBump: .minor, permissions: iconPermissions, capabilities: iconCapabilities, packages: packagesForIconApply, commitMessage: "Edit with AI: replace app icon")
                     }.value
                     try Task.checkCancellation()
                     adaptDeclaredCapabilities = AppleCapability.declaredCapabilities(inProject: adapted.folder)
@@ -4176,7 +4200,7 @@ extension Notification.Name {
                 activity = "Applying \(files.count) file change\(files.count == 1 ? "" : "s") to \(adapted.name)…"
                 let result = try await Task.detached(priority: .userInitiated) {
                     try ProjectAdapter(project: adapted, log: { line in Task { @MainActor in appendAgentOutput(line) } })
-                        .apply(files: files, appIconPNG: iconPNG, versionBump: versionBump, permissions: adaptPermissions, capabilities: adaptCapabilities, packages: packages)
+                        .apply(files: files, appIconPNG: iconPNG, versionBump: versionBump, permissions: adaptPermissions, capabilities: adaptCapabilities, packages: packages, commitMessage: LocalGitHistory.editPromptSummary(idea))
                 }.value
                 let agentProvider = selectedAgent.map { "External Agent · \($0.trimmedName)" } ?? settings.provider.rawValue
                 let agentModel = selectedAgent?.trimmedModelOverride ?? settings.trimmedModel
@@ -4197,6 +4221,8 @@ extension Notification.Name {
     }
 
     private func finishAdapt(_ result: AdaptApplyResult, project: AdaptableProject, iconOnly: Bool, appliedPrompt: String, appliedIconPNG: Data?, appliedIconDescription: String, appliedIconVariation: Int, provider: String, model: String) {
+        lastDiffs = result.diffs
+        adaptHasGit = LocalGitHistory.hasGitRepository(project.folder)
         agentTask = nil
         busy = false
         activity = nil
@@ -4321,6 +4347,7 @@ extension Notification.Name {
                 activity = nil
                 agentStartedAt = nil
                 adaptResultChanged = result.restoredFiles + result.removedFiles.map { "removed \($0)" }
+                lastDiffs = []
                 adaptSuccess = "Reverted last AI edit — restored \(result.restoredFiles.count) file\(result.restoredFiles.count == 1 ? "" : "s") and removed \(result.removedFiles.count) new file\(result.removedFiles.count == 1 ? "" : "s")."
                 NotificationCenter.default.post(name: .aiEditApplied, object: adapted.folder)
                 syncAdaptedProjectToDatabase(folder: adapted.folder)
@@ -4331,6 +4358,24 @@ extension Notification.Name {
                 adaptError = error.localizedDescription
                 appendAgentOutput("Revert failed: \(error.localizedDescription)")
             }
+        }
+    }
+
+    private func initializeAdaptGit(_ project: AdaptableProject) {
+        guard !initializingAdaptGit else { return }
+        let folder = project.folder
+        initializingAdaptGit = true
+        Task {
+            let message = await Task.detached(priority: .userInitiated) { () -> String in
+                _ = try? GitHubPublisher.ensureGitignore(in: folder)
+                if LocalGitHistory.initializeAndCommit(folder: folder, message: "Initial commit from iOS Build Assistant") {
+                    return "Initialized local Git repository (branch main) and committed the current project files."
+                }
+                return "Could not initialize a local Git repository (git is unavailable or there are no files to commit)."
+            }.value
+            initializingAdaptGit = false
+            adaptHasGit = LocalGitHistory.hasGitRepository(folder)
+            appendAgentOutput(message)
         }
     }
 

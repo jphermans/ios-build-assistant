@@ -1656,6 +1656,41 @@ func runTests() async {
         GitHubPublisher.clearToken()
     }
 
+    // Local Git history + code diff viewer (issue 25).
+    do {
+        let old = "let a = 1\nlet b = 2\n"
+        let new = "let a = 1\nlet b = 3\nlet c = 4\n"
+        let diff = CodeDiffEngine.diff(path: "App/Sample.swift", oldText: old, newText: new)
+        check(diff?.added == 2 && diff?.removed == 1, "code diff counts added and removed lines")
+        check(CodeDiffEngine.diff(path: "App/Sample.swift", oldText: old, newText: old) == nil, "code diff returns nil for identical files")
+        let newFileDiff = CodeDiffEngine.diff(path: "App/New.swift", oldText: "", newText: "import SwiftUI\n", isNewFile: true)
+        check(newFileDiff?.isNewFile == true && newFileDiff?.added == 2 && newFileDiff?.removed == 0, "code diff marks new files with added lines")
+        if let diff {
+            let rows = CodeDiffEngine.lines(for: diff)
+            check(rows.contains { $0.kind == .removed && $0.text == "let b = 2" } && rows.contains { $0.kind == .added && $0.text == "let b = 3" } && rows.contains { $0.kind == .context && $0.text == "let a = 1" }, "code diff viewer lines include removed, added and context lines")
+        } else {
+            check(false, "code diff rows should be produced")
+        }
+        check(LocalGitHistory.editPromptSummary("Add a leaderboard with scores\nand a reset button") == "Edit with AI: Add a leaderboard with scores and a reset button", "Edit with AI commit message derives a concise prompt summary")
+        check(LocalGitHistory.editPromptSummary("   ") == "Edit with AI", "Edit with AI commit message falls back when prompt is empty")
+
+        let gitRoot = fm.temporaryDirectory.appendingPathComponent("iosba-local-git-\(UUID().uuidString)", isDirectory: true)
+        try? fm.createDirectory(at: gitRoot, withIntermediateDirectories: true)
+        defer { try? fm.removeItem(at: gitRoot) }
+        try? "import SwiftUI\n".write(to: gitRoot.appendingPathComponent("App.swift"), atomically: true, encoding: .utf8)
+        let created = LocalGitHistory.initializeAndCommit(folder: gitRoot, message: "Create with AI")
+        check(created && LocalGitHistory.hasGitRepository(gitRoot), "new project folder is initialized as a local Git repository with an initial commit")
+        check(LocalGitHistory.headMessage(in: gitRoot) == "Create with AI", "initial project commit uses the Create with AI message")
+        try? "import SwiftUI\n// edited\n".write(to: gitRoot.appendingPathComponent("App.swift"), atomically: true, encoding: .utf8)
+        check(LocalGitHistory.commitIfPossible(folder: gitRoot, message: "Edit with AI: add feature"), "Edit with AI commits after verified file writes")
+        check(LocalGitHistory.headMessage(in: gitRoot) == "Edit with AI: add feature", "Edit with AI commit uses the descriptive prompt summary")
+        check(LocalGitHistory.commitIfPossible(folder: gitRoot, message: "Fix with AI") == false && LocalGitHistory.headMessage(in: gitRoot) == "Edit with AI: add feature", "no commit is created when files did not change")
+        try? "import SwiftUI\n// fixed\n".write(to: gitRoot.appendingPathComponent("App.swift"), atomically: true, encoding: .utf8)
+        check(LocalGitHistory.commitIfPossible(folder: gitRoot, message: "Fix with AI") && LocalGitHistory.headMessage(in: gitRoot) == "Fix with AI", "Fix with AI commits with the Fix with AI message")
+        let gitConfig = (try? String(contentsOf: gitRoot.appendingPathComponent(".git/config"), encoding: .utf8)) ?? ""
+        check(!gitConfig.contains("remote") && !gitConfig.contains("http"), "local automatic Git history never adds a remote or credentials to .git/config")
+    }
+
     // MARK: cleanup
     AIProfileStore.reset()
     ModelCatalogCache.resetAll()
