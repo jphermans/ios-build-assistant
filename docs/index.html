@@ -110,6 +110,7 @@
           <li>Apple Silicon · arm64</li>
           <li>macOS 14+</li>
           <li>Xcode 16+ &amp; iOS SDK</li>
+          <li>Swift Package Manager</li>
           <li>Open source · MIT</li>
         </ul>
       </div>
@@ -289,10 +290,10 @@
     <div class="marquee-band" aria-hidden="true">
       <div class="marquee-track" id="marquee-track">
         <div class="marquee-group">
-          <span>SwiftUI</span><i>·</i><span>Xcode 16+</span><i>·</i><span>iPhone Duo adaptive layout</span><i>·</i><span>iOS 26 app icons</span><i>·</i><span>Swift Testing</span><i>·</i><span>MCP stdio</span><i>·</i><span>App Store Connect</span><i>·</i><span>GitHub push &amp; pull</span><i>·</i><span>Six themes</span><i>·</i><span>Owner-only SQLite</span><i>·</i><span>Apple capabilities</span><i>·</i><span>Devices &amp; Simulators</span><i>·</i>
+          <span>SwiftUI</span><i>·</i><span>Xcode 16+</span><i>·</i><span>Swift Package Manager</span><i>·</i><span>iPhone Duo adaptive layout</span><i>·</i><span>iOS 26 app icons</span><i>·</i><span>Swift Testing</span><i>·</i><span>MCP stdio</span><i>·</i><span>App Store Connect</span><i>·</i><span>GitHub push &amp; pull</span><i>·</i><span>Six themes</span><i>·</i><span>Owner-only SQLite</span><i>·</i><span>Apple capabilities</span><i>·</i><span>Devices &amp; Simulators</span><i>·</i>
         </div>
         <div class="marquee-group">
-          <span>SwiftUI</span><i>·</i><span>Xcode 16+</span><i>·</i><span>iPhone Duo adaptive layout</span><i>·</i><span>iOS 26 app icons</span><i>·</i><span>Swift Testing</span><i>·</i><span>MCP stdio</span><i>·</i><span>App Store Connect</span><i>·</i><span>GitHub push &amp; pull</span><i>·</i><span>Six themes</span><i>·</i><span>Owner-only SQLite</span><i>·</i><span>Apple capabilities</span><i>·</i><span>Devices &amp; Simulators</span><i>·</i>
+          <span>SwiftUI</span><i>·</i><span>Xcode 16+</span><i>·</i><span>Swift Package Manager</span><i>·</i><span>iPhone Duo adaptive layout</span><i>·</i><span>iOS 26 app icons</span><i>·</i><span>Swift Testing</span><i>·</i><span>MCP stdio</span><i>·</i><span>App Store Connect</span><i>·</i><span>GitHub push &amp; pull</span><i>·</i><span>Six themes</span><i>·</i><span>Owner-only SQLite</span><i>·</i><span>Apple capabilities</span><i>·</i><span>Devices &amp; Simulators</span><i>·</i>
         </div>
       </div>
     </div>
@@ -429,6 +430,14 @@
             <p>Settings, tokens, skills, MCP config and project files live in an owner-only local SQLite database. No account, no telemetry and no background service. Free and open source under the MIT license — inspect it, build it, and make it yours.</p>
             <div class="feature-tags"><span>Owner-only SQLite</span><span>No telemetry</span><span>MIT License</span><span>GitHub push &amp; pull</span><span>6 themes</span></div>
           </article>
+
+          <article class="feature-card reveal" style="--delay: 420ms">
+            <div class="feature-icon icon-blue">
+              <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7l8-4 8 4-8 4-8-4Z" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"/><path d="M4 12l8 4 8-4M4 17l8 4 8-4" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"/></svg>
+            </div>
+            <h3>Swift Package Manager, built in</h3>
+            <p>Pick curated SPM packages — Markdown, Lottie, Kingfisher, Alamofire, KeychainAccess and SQLite — or add any HTTPS GitHub package with a semantic version and Swift product. Validated packages are written to <code>project.yml</code> before XcodeGen, passed to the coding agent, and the AI can request packages too with <code>===PACKAGE:</code> declarations.</p>
+          </article>
         </div>
       </div>
     </section>
@@ -512,7 +521,7 @@
         <div class="supported-strip reveal" aria-label="Supported destinations and workflows">
           <span>Also built in</span>
           <div class="supported-chips">
-            <span>iPhone</span><span>iPad</span><span>iPhone Duo</span><span>Simulator</span><span>GitHub push &amp; pull</span><span>App Store Connect</span><span>Apple capabilities</span><span>Swift Testing</span><span>MCP HTTP &amp; stdio</span><span>Six themes</span>
+            <span>iPhone</span><span>iPad</span><span>iPhone Duo</span><span>Simulator</span><span>Swift Package Manager</span><span>GitHub push &amp; pull</span><span>App Store Connect</span><span>Apple capabilities</span><span>Swift Testing</span><span>MCP HTTP &amp; stdio</span><span>Six themes</span>
           </div>
         </div>
       </div>
@@ -529,6 +538,7 @@
               <li>Plans, then writes multi-file SwiftUI apps with iPhone Duo adaptive layout</li>
               <li>Edits existing apps and fixes build errors from real compiler diagnostics</li>
               <li>Shows every step in a live agent console and backs up edits before changing them</li>
+              <li>Adds Swift Package Manager dependencies to <code>project.yml</code> from presets, custom repos or AI requests</li>
               <li>Runs local context tools only while needed — then stops them immediately</li>
             </ul>
             <div class="assistant-actions">
@@ -918,7 +928,7 @@ IOS_BUILD_ASSISTANT_NOTARY_PROFILE="AC_PASSWORD" \
           <article class="good-card reveal" style="--delay: 140ms">
             <span class="good-icon icon-green"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3l8 4.5v9L12 21l-8-4.5v-9L12 3Z" fill="none" stroke="currentColor" stroke-width="1.8"/><path d="M12 12l8-4.5M12 12v9M12 12 4 7.5" fill="none" stroke="currentColor" stroke-width="1.8"/></svg></span>
             <h3>Ready for modern iOS</h3>
-            <p>Generated apps default to iPhone Duo adaptive layouts, SwiftUI <code>@Observable</code>, iOS 26 app icons, localization rules and Apple capabilities like widgets and Live Activities.</p>
+            <p>Generated apps default to iPhone Duo adaptive layouts, SwiftUI <code>@Observable</code>, iOS 26 app icons, localization rules, Apple capabilities like widgets and Live Activities, and validated Swift Package Manager dependencies.</p>
           </article>
           <article class="good-card reveal" style="--delay: 210ms">
             <span class="good-icon icon-amber"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg></span>
@@ -960,6 +970,10 @@ IOS_BUILD_ASSISTANT_NOTARY_PROFILE="AC_PASSWORD" \
           <details class="faq-item">
             <summary>Can I use local MCP servers?<span class="chev" aria-hidden="true"></span></summary>
             <div class="faq-body"><p>Yes. Settings → MCP supports remote Streamable HTTP servers and local <code>stdio</code> commands. One-click presets configure Apple Xcode (<code>xcrun mcpbridge</code>), Filesystem and Git. Local processes start only during an AI context lookup or Test, and are terminated immediately afterward — nothing is left running in the background.</p></div>
+          </details>
+          <details class="faq-item">
+            <summary>Can I add third-party Swift packages?<span class="chev" aria-hidden="true"></span></summary>
+            <div class="faq-body"><p>Yes. New Project includes a collapsible <strong>Swift Packages (SPM)</strong> panel with curated presets — swift-markdown, Lottie, Kingfisher, Alamofire, KeychainAccess and SQLite.swift — plus custom HTTPS GitHub repositories with a semantic version and product name. Packages are validated and written into <code>project.yml</code> before XcodeGen so they link into the app and compile with it. The coding agent can also request packages with validated <code>===PACKAGE: url | version | product===</code> declarations.</p></div>
           </details>
           <details class="faq-item">
             <summary>Can I ship to the App Store or TestFlight?<span class="chev" aria-hidden="true"></span></summary>

@@ -424,6 +424,7 @@
 .assistant-points { margin: 0 0 28px; padding: 0; list-style: none; display: flex; flex-direction: column; gap: 11px; }
 .assistant-points li { position: relative; padding-left: 24px; color: #d2d2d7; font-size: 15px; line-height: 1.5; }
 .assistant-points li::before { content: "✓"; position: absolute; left: 0; top: 0; color: var(--green); font-weight: 700; font-size: 13px; }
+.assistant-points code { padding: 2px 5px; border-radius: 5px; background: rgba(255, 255, 255, 0.1); color: #f5f5f7; font-size: 0.88em; }
 .assistant-actions { display: flex; flex-wrap: wrap; gap: 12px; }
 .assistant-actions .btn-ghost { color: #f5f5f7; border-color: rgba(255, 255, 255, 0.34); background: rgba(255, 255, 255, 0.04); }
 .assistant-actions .btn-ghost:hover { background: rgba(255, 255, 255, 0.12); border-color: rgba(255, 255, 255, 0.52); }
