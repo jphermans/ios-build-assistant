@@ -368,6 +368,18 @@ func runTests() async {
     AIProfileStore.reset()
     SettingsDatabase.resetAll()
 
+    // App themes persist in settings.sqlite3 (app.theme.v1) and survive restart-style reloads.
+    SettingsDatabase.resetAll()
+    check(AppThemeStore.load() == .midnight, "default app theme is Midnight when nothing is stored")
+    AppThemeStore.save(.ocean)
+    check(AppThemeStore.load() == .ocean && SettingsDatabase.string(forKey: AppThemeStore.storageKey) == "Ocean", "selected theme is written to settings.sqlite3 as app.theme.v1")
+    AppThemeStore.save(.sunrise)
+    check(AppThemeStore.load() == .sunrise, "the last selected theme is read back on the next launch")
+    SettingsDatabase.set("NotATheme", forKey: AppThemeStore.storageKey)
+    check(AppThemeStore.load() == .midnight, "unknown stored theme falls back safely to Midnight")
+    check(AppTheme.allCases.count >= 6 && AppTheme.ocean.darkCanvas != AppTheme.forest.darkCanvas && AppTheme.ocean.accentColor != AppTheme.sunrise.accentColor, "multiple distinct themes are available with dark/light canvases and accents")
+    SettingsDatabase.resetAll()
+
     // MARK: Skills in SQLite (migration + CRUD)
     SettingsDatabase.resetAll()
     let skillsStore = SkillsStore()

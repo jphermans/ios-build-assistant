@@ -10,14 +10,19 @@ enum AppWindowMetrics {
 }
 
 enum AppWindows {
-    static let marketingVersion = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "0.64.0"
-    static let buildNumber = Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? "103"
+    static let marketingVersion = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "0.66.0"
+    static let buildNumber = Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? "105"
 
     @MainActor private static func focusMainWindow() {
         NSApp.activate(ignoringOtherApps: true)
         if let window = NSApp.windows.first(where: { $0.title == "iOS Build Assistant" && $0.isVisible }) {
             window.makeKeyAndOrderFront(nil)
         }
+    }
+
+    @MainActor static func showStartScreen() {
+        AppRouter.shared.goToStartScreen()
+        focusMainWindow()
     }
 
     @MainActor static func showHelp() {

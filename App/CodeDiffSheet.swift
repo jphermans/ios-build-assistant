@@ -4,6 +4,7 @@ import AppKit
 @MainActor
 struct CodeDiffSheet: View {
     @Environment(\.colorScheme) private var appearance
+    @Environment(\.appTheme) private var appTheme
     @Environment(\.dismiss) private var dismiss
     let diffs: [CodeDiffFile]
     @State private var selectedPath: String?
@@ -13,7 +14,7 @@ struct CodeDiffSheet: View {
     }
 
     private var canvas: Color {
-        appearance == .dark ? Color(red: 17/255.0, green: 23/255.0, blue: 31/255.0) : Color(red: 235/255.0, green: 240/255.0, blue: 247.0/255.0)
+        appTheme.canvas(for: appearance)
     }
 
     private var totalAdded: Int { diffs.reduce(0) { $0 + $1.added } }

@@ -7,6 +7,7 @@ struct HelpView: View {
     @State private var selectedID: String
     @State private var searchText = ""
     @Environment(\.colorScheme) private var appearance
+    @Environment(\.appTheme) private var appTheme
     @Environment(\.appFontScale) private var appFontScale
 
     init() {
@@ -19,9 +20,7 @@ struct HelpView: View {
     private var docs: [HelpDoc] { HelpView.bundledDocs }
 
     private var canvas: Color {
-        appearance == .dark
-            ? Color(red: 17/255.0, green: 23/255.0, blue: 31/255.0)
-            : Color(red: 235/255.0, green: 240/255.0, blue: 247/255.0)
+        appTheme.canvas(for: appearance)
     }
 
     private var sidebarBackground: Color {
@@ -379,6 +378,12 @@ struct HelpView: View {
                     .appFont(.caption)
                     .foregroundStyle(.secondary)
                 Spacer()
+                Button { AppWindows.showStartScreen() } label: {
+                    Label("Start", systemImage: "house")
+                }
+                .controlSize(.small)
+                .fixedSize(horizontal: true, vertical: false)
+                .help("Close Help and return to the Start Here screen")
                 Button("Close") { AppWindows.closeWindow("help") }
                     .keyboardShortcut(.cancelAction)
             }

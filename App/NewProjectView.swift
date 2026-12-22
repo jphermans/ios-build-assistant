@@ -8,6 +8,7 @@ extension Notification.Name {
 
 @MainActor struct NewProjectView: View {
     @Environment(\.colorScheme) private var appearance
+    @Environment(\.appTheme) private var appTheme
     @Environment(\.logFontScale) private var logFontScale
     @Environment(\.appFontScale) private var appFontScale
     @FocusState private var focusedField: Field?
@@ -368,7 +369,7 @@ extension Notification.Name {
     }
 
     private var canvas: Color {
-        appearance == .dark ? Color(red: 17/255.0, green: 23/255.0, blue: 31/255.0) : Color(red: 235/255.0, green: 240/255.0, blue: 247/255.0)
+        appTheme.canvas(for: appearance)
     }
 
     private var previewName: String {
@@ -598,6 +599,14 @@ extension Notification.Name {
                 Text(adaptMode ? "Refine the loaded app with prompts — keep existing features or change the icon." : "Create a SwiftUI app and an Xcode project without opening Xcode.").foregroundStyle(.secondary)
             }
             Spacer()
+            Button { AppWindows.showStartScreen() } label: {
+                Label("Start", systemImage: "house")
+            }
+            .controlSize(.small)
+            .fixedSize(horizontal: true, vertical: false)
+            .disabled(busy || xcodegenBusy)
+            .help("Close this page and return to the Start Here screen. Your draft is autosaved.")
+            .accessibilityLabel("Start Screen")
             Picker("Mode", selection: $adaptMode) {
                 Text("Create New").tag(false)
                 Text("Edit with AI").tag(true)

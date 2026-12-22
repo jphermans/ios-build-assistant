@@ -127,6 +127,7 @@ extension EnvironmentValues {
 /// behaviour) apply immediately and consistently across the whole app.
 @MainActor struct AppPreferencesHost<Content: View>: View {
     @ObservedObject private var model = AppPreferencesModel.shared
+    @ObservedObject private var themeModel = AppThemeModel.shared
     private let content: Content
 
     init(@ViewBuilder content: () -> Content) {
@@ -140,6 +141,9 @@ extension EnvironmentValues {
             .environment(\.logFontScale, model.prefs.logFontSize.scale)
             .environment(\.confirmBeforeBuild, model.prefs.confirmBeforeBuild)
             .environment(\.autoOpenOutput, model.prefs.autoOpenOutput)
+            .environment(\.appTheme, themeModel.theme)
+            .tint(themeModel.theme.accentColor)
+            .accentColor(themeModel.theme.accentColor)
             .font(.system(size: 13 * model.prefs.fontSize.scale))
     }
 }

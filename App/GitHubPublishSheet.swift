@@ -12,6 +12,7 @@ struct GitHubPublishTarget: Identifiable {
 @MainActor
 struct GitHubPublishSheet: View {
     @Environment(\.colorScheme) private var appearance
+    @Environment(\.appTheme) private var appTheme
     @Environment(\.dismiss) private var dismiss
     let target: GitHubPublishTarget
     var onPublished: (GitHubRepo) -> Void = { _ in }
@@ -47,7 +48,7 @@ struct GitHubPublishSheet: View {
     }
 
     private var canvas: Color {
-        appearance == .dark ? Color(red: 17/255.0, green: 23/255.0, blue: 31/255.0) : Color(red: 235/255.0, green: 240/255.0, blue: 247/255.0)
+        appTheme.canvas(for: appearance)
     }
 
     private var accounts: [GitHubAccount] {

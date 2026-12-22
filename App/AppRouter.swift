@@ -1,6 +1,10 @@
 import SwiftUI
 import AppKit
 
+extension Notification.Name {
+    static let returnToStartScreen = Notification.Name("io.jphsystems.IOSBuildAssistant.returnToStartScreen")
+}
+
 enum AppPage: Equatable {
     case newProject
     case settings
@@ -62,6 +66,16 @@ enum AppPage: Equatable {
         settingsReturnPage = nil
     }
 
+    /// Closes any overlay page and asks Build & Install to unload the current
+    /// project so the Start Here hub is shown again. Project files in SQLite
+    /// and on disk are untouched.
+    func goToStartScreen() {
+        adaptProjectURL = nil
+        settingsReturnPage = nil
+        page = nil
+        NotificationCenter.default.post(name: .returnToStartScreen, object: nil)
+    }
+
     func closeCurrentPage() {
         switch page {
         case .settings: close("settings")
@@ -98,9 +112,10 @@ enum AppPage: Equatable {
 @MainActor struct AppRootView: View {
     @ObservedObject private var router = AppRouter.shared
     @Environment(\.colorScheme) private var appearance
+    @Environment(\.appTheme) private var appTheme
 
     private var canvas: Color {
-        appearance == .dark ? Color(red: 17/255.0, green: 23/255.0, blue: 31/255.0) : Color(red: 235/255.0, green: 240/255.0, blue: 247/255.0)
+        appTheme.canvas(for: appearance)
     }
 
     var body: some View {

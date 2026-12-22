@@ -31,7 +31,11 @@ If you want to remove a key, open AI Settings (or MCP settings for MCP tokens) a
 
 ## Appearance and identity
 
-**App Settings › Appearance** switches the whole app between System, Light and Dark. The single window stays in the same place; pages don't bounce around. Dark uses a deep slate background, Light a soft gray-blue one, both easy on the eyes for long sessions.
+**App Settings › Appearance** switches the whole app between System, Light and Dark. The single window stays in the same place; pages don't bounce around.
+
+**App Settings › Theme** adds six complete colour themes: **Midnight** (deep slate with a calm blue accent, the default), **Ocean** (cool navy-teal with an aqua accent), **Forest** (deep green slate with a sage accent), **Sunrise** (warm charcoal with a terracotta accent), **Lavender** (soft indigo slate with a violet accent) and **Graphite** (neutral graphite with a steel accent). Each theme provides a dark canvas, a light canvas and an accent colour; Appearance above decides whether the light or dark canvas is used. Clicking a theme applies it to every window immediately, writes the choice to `settings.sqlite3` under the `app.theme.v1` key and restores it the next time the app launches. **Reset App Settings** returns the theme to Midnight.
+
+![App Settings Theme panel with Midnight, Ocean, Forest, Sunrise, Lavender and Graphite theme cards, each showing its dark/light swatches and accent colour.](help-themes)
 
 Under App Settings you can also store a **Developer name** and **logo**. When set, New Project offers an About-screen checkbox that adds a simple About screen with your name and logo to the prompt.
 

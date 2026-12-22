@@ -53,4 +53,6 @@ When everything succeeds, the Build Log shows a green **Build complete — your 
 
 ## The header, briefly
 
-**New Project…**, **Pull from GitHub…**, **Edit with AI…** and **Push to GitHub…** are project actions. Secondary tools are grouped in one **Settings & Help** menu (App Settings, AI Settings, Help and any available update) so there are never eight competing buttons at once. **Environment** at the top shows whether Xcode, the iOS SDK and optional tools are ready; open it when you want the details.
+**New Project…**, **Pull from GitHub…**, **Edit with AI…** and **Push to GitHub…** are project actions. When a project is loaded, **Start** (the house button) unloads it and returns to the Start Here screen — the project stays saved in your library and on disk, and your current build is cancelled visually only (it is disabled while a build or AI operation is running). **Start** is also available in the New Project header and in the footer of Settings and Help, so you can always get back to the hub in one click. Secondary tools are grouped in one **Settings & Help** menu (App Settings, AI Settings, Help and any available update) so there are never eight competing buttons at once. **Environment** at the top shows whether Xcode, the iOS SDK and optional tools are ready; open it when you want the details.
+
+![Build & Install with a loaded project: the Start house button sits in the header next to New Project and Pull from GitHub.](help-start-button)

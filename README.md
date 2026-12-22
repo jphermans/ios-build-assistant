@@ -67,6 +67,19 @@ That is macOS quarantine, not a corrupted app. After dragging **iOS Build Assist
 
 ---
 
+## 🆕 Version 0.66.0 — colour themes in App Settings, saved to SQLite and restored on restart
+
+- **Six app themes (`AppTheme`):** Midnight (default deep slate + calm blue), Ocean (navy-teal + aqua), Forest (green slate + sage), Sunrise (warm charcoal + terracotta), Lavender (indigo slate + violet) and Graphite (neutral graphite + steel). Each supplies a dark canvas, a light canvas and an accent colour; the existing System/Light/Dark Appearance control decides which canvas is shown. Theme applies across every window — Builder, New Project, Settings, Help and all sheets/overlays (canvas + accent tint) — immediately on click.
+- **Persisted in settings.sqlite3:** `AppThemeStore` writes the selected theme to key `app.theme.v1` and `AppThemeModel.shared` loads it at launch through `AppPreferencesHost`, so restarting the app restores the last used theme. Unknown stored values fall back to Midnight; Reset App Settings resets theme to Midnight as well.
+- **App Settings › Theme panel:** visual cards with dark/light swatch, accent dot, name, description and selected checkmark; footer shows confirmation (“Theme set to Ocean and saved.”); Start and Close buttons remain in the footer. Help → Settings & Database documents all themes with a new `help-themes.png` screenshot; README/banner/about/help images refreshed for 0.66.0 (105).
+- **Tests:** added `AppThemeStore` coverage for the Midnight default, saving/loading Ocean and Sunrise from SQLite, unknown-value fallback and distinct palettes. Start button changes from 0.65.0 are included in this release.
+
+## 🆕 Version 0.65.0 — one-click Start button to return to the Start Here hub
+
+- **Start button** (house icon) added to the Build & Install header when a project is loaded. It unloads the project from the screen, clears build/fix transient state and shows the Start Here hub again; the project remains saved in `settings.sqlite3` and on disk, and the Recent Projects list is refreshed for one-click resume. Disabled while a build, import or AI operation is running.
+- **Start button in every overlay:** New Project header, Settings footer and Help footer also offer **Start**, which closes the overlay and returns directly to the Start Here hub (New Project autosaves its draft first). Implemented through `AppRouter.goToStartScreen()` + `.returnToStartScreen` notification so Builder remains the single source of truth and all CLI hooks, project storage and workflows are unchanged.
+- **Help/README updated:** Build & Install header section and Welcome first-run guide explain the Start button with a new screenshot `help-start-button.png`; README/banner/about/help images refreshed for 0.65.0 (104).
+
 ## 🆕 Version 0.64.0 — beginner-friendly Start Here hub, progressive disclosure and guided build flow
 
 - **Start Here 3-path hub (BuilderView):** with no project loaded, the main card shows a welcoming hub instead of a dense wizard: (1) highlighted **Create a New iOS App with AI** primary action, (2) **Open an Existing Project** with **Open Project Library…**, **Open File…** and **Import Folder…**, plus a **Recent Projects** list of up to three saved projects for one-click resume, and (3) **Pull from GitHub…**. Header secondary tools (App Settings, AI Settings, Help, Update) are grouped into one **Settings & Help** menu; project actions stay in a clean row.
@@ -647,7 +660,7 @@ The demo app uses five SwiftUI files — `App/ContentView.swift`, `Models/Greeti
 ### 📖 Built-in Help & About
 
 <p align="center">
-  <img src="docs/screenshots/help.png" alt="Built-in Help page showing the Capabilities & Services topic with extra signing and real-device signing repair notes and Version 0.64.0 (103) footer" width="620">
+  <img src="docs/screenshots/help.png" alt="Built-in Help page showing the Capabilities & Services topic with extra signing and real-device signing repair notes and Version 0.66.0 (105) footer" width="620">
   <br>
   <sub>Help → iOS Build Assistant Help (⌘?) opens in the same window and covers new projects, the tool check, destinations, signing, export methods and troubleshooting.</sub>
 </p>
@@ -844,7 +857,7 @@ The built app is at `.build/Build/Products/Release/iOS Build Assistant.app`. You
 The script regenerates the project, builds an Apple Silicon (arm64) Release app (`ARCHS=arm64`, verified arm64-only with `lipo`), verifies the ad-hoc signature, stages the app with an Applications symlink and volume icon, and creates and verifies:
 
 ```text
-dist/iOS-Build-Assistant-0.64.0.dmg
+dist/iOS-Build-Assistant-0.66.0.dmg
 ```
 
 ### Build an Intel (x86_64) or universal version

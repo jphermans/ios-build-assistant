@@ -12,6 +12,7 @@ struct ProjectPickerSheet: View {
     let onClose: () -> Void
 
     @Environment(\.colorScheme) private var appearance
+    @Environment(\.appTheme) private var appTheme
     @Environment(\.appFontScale) private var appFontScale
     @State private var projects: [StoredProject] = []
     @State private var selectedID: String?
@@ -19,7 +20,7 @@ struct ProjectPickerSheet: View {
     @State private var errorMessage: String?
 
     private var canvas: Color {
-        appearance == .dark ? Color(red: 17/255.0, green: 23/255.0, blue: 31/255.0) : Color(red: 235/255.0, green: 240/255.0, blue: 247/255.0)
+        appTheme.canvas(for: appearance)
     }
 
     private var selectedProject: StoredProject? {

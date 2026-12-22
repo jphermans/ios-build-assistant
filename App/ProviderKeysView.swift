@@ -8,6 +8,7 @@ import SwiftUI
 struct ProviderKeysView: View {
     @Environment(\.dismiss) private var dismiss
     @Environment(\.colorScheme) private var appearance
+    @Environment(\.appTheme) private var appTheme
 
     @State private var searchText = ""
     @State private var drafts: [String: String] = [:]
@@ -46,7 +47,7 @@ struct ProviderKeysView: View {
     }
 
     private var canvas: Color {
-        appearance == .dark ? Color(red: 17/255.0, green: 23/255.0, blue: 31/255.0) : Color(red: 235/255.0, green: 240/255.0, blue: 247/255.0)
+        appTheme.canvas(for: appearance)
     }
 
     var body: some View {

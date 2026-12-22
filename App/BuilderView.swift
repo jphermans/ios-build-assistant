@@ -9,6 +9,7 @@ import UniformTypeIdentifiers
     }
 
     @Environment(\.colorScheme) private var appearance
+    @Environment(\.appTheme) private var appTheme
     @Environment(\.confirmBeforeBuild) private var confirmBeforeBuild
     @Environment(\.autoOpenOutput) private var autoOpenOutput
     @Environment(\.logFontScale) private var logFontScale
@@ -136,17 +137,23 @@ import UniformTypeIdentifiers
         (!allowsInstall || !install || (!loadingDevices && !device.isEmpty))
     }
     private var canvas: Color {
-        appearance == .dark ? Color(red: 17/255.0, green: 23/255.0, blue: 31/255.0) : Color(red: 235/255.0, green: 240/255.0, blue: 247/255.0)
+        appTheme.canvas(for: appearance)
     }
 
     private var headerButtonCount: Int {
-        project == nil ? 3 : 5
+        project == nil ? 3 : 6
     }
 
     @ViewBuilder private var projectHeaderButtons: some View {
         Button { AppWindows.showNewProject() } label: { Label("New Project…", systemImage: "plus") }
             .buttonStyle(.bordered)
             .help("Create a new SwiftUI iOS project")
+        if project != nil {
+            Button { returnToStartScreen() } label: { Label("Start", systemImage: "house") }
+                .fixedSize(horizontal: true, vertical: false)
+                .disabled(busy || materializingProjectFile || fixingWithAI)
+                .help("Close the loaded project and return to the Start Here screen. The project stays saved in your library and on disk.")
+        }
         Button { showingPullSheet = true } label: { Label("Pull from GitHub…", systemImage: "arrow.down.to.line.circle") }
             .help("Clone a public repository or pull updates for a public/private repository you can access, then open it in Build & Install")
             .disabled(busy || materializingProjectFile)
@@ -313,6 +320,9 @@ import UniformTypeIdentifiers
             }
             .onChange(of: install) { if install { loadDevices() } }
             .onChange(of: export) { if !allowsInstall { install = false } }
+            .onReceive(NotificationCenter.default.publisher(for: .returnToStartScreen)) { _ in
+                returnToStartScreen()
+            }
             .onReceive(NotificationCenter.default.publisher(for: .openCreatedProject)) { notification in
                 if let url = notification.object as? URL {
                     recentlyCreatedProject = url
@@ -697,6 +707,39 @@ import UniformTypeIdentifiers
 
     private func refreshRecentProjects() {
         recentProjects = Array(ProjectFileStore.projects().sorted { $0.updatedAt > $1.updatedAt }.prefix(3))
+    }
+
+    /// Unloads the current project from the screen (never deletes it) and shows
+    /// the Start Here hub again.
+    private func returnToStartScreen() {
+        guard !busy, !materializingProjectFile, !fixingWithAI else { return }
+        publishTarget = nil
+        showingPullSheet = false
+        showingProjectPicker = false
+        project = nil
+        schemes = []
+        scheme = ""
+        result = nil
+        failure = false
+        output = nil
+        log = ""
+        buildErrors = []
+        buildFailureExcerpt = ""
+        buildFailureSummary = ""
+        fixAppliedSummary = nil
+        fixError = nil
+        fixDiffs = []
+        fixOutput = []
+        fixTask = nil
+        fixingWithAI = false
+        recentlyCreatedProject = nil
+        wizardStep = .project
+        showingWizard = true
+        refreshBackupState()
+        refreshRecentProjects()
+        refreshLocalGitState()
+        setIdleStatus()
+        status = "Ready — choose how to start."
     }
 
     private func openFilePanelForBuilder() {

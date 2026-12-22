@@ -17,8 +17,10 @@ enum SettingsTab: String, CaseIterable, Identifiable {
 
 @MainActor struct SettingsView: View {
     @Environment(\.colorScheme) private var appearance
+    @Environment(\.appTheme) private var appTheme
     @Environment(\.appFontScale) private var appFontScale
     @ObservedObject private var preferences = AppPreferencesModel.shared
+    @ObservedObject private var themeModel = AppThemeModel.shared
     @FocusState private var focusedField: Field?
     @State private var codexOAuthStatus = CodexOAuth.status()
     @State private var codexUsage: CodexUsage? = CodexUsage.cached()
@@ -81,7 +83,7 @@ enum SettingsTab: String, CaseIterable, Identifiable {
     }
 
     private var canvas: Color {
-        appearance == .dark ? Color(red: 17/255.0, green: 23/255.0, blue: 31/255.0) : Color(red: 235/255.0, green: 240/255.0, blue: 247/255.0)
+        appTheme.canvas(for: appearance)
     }
 
     private var currentSettings: AISettings {
@@ -114,6 +116,7 @@ enum SettingsTab: String, CaseIterable, Identifiable {
                     if selectedTab == .ai { aiSettingsGuide }
                     if selectedTab == .app {
                         appearancePanel
+                        themePanel
                         developerPanel
                         behaviorPanel
                         moreOptionsPanel
@@ -467,8 +470,9 @@ enum SettingsTab: String, CaseIterable, Identifiable {
         appearanceMode = .system
         AppearanceStore.save(.system)
         AppearanceStore.apply(.system)
+        themeModel.theme = .midnight
         preferences.update { $0 = AppPreferences() }
-        status = SettingsStatus(message: "App settings reset to defaults.", isError: false)
+        status = SettingsStatus(message: "App settings and theme reset to defaults.", isError: false)
     }
 
     private var developerPanel: some View {
@@ -574,6 +578,62 @@ enum SettingsTab: String, CaseIterable, Identifiable {
                     .foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
                 Spacer(minLength: 0)
+            }
+        }
+    }
+
+    private var themePanel: some View {
+        panel("Theme", icon: "paintpalette.fill") {
+            VStack(alignment: .leading, spacing: 9) {
+                Text("Pick a colour theme for the whole app. Your choice is saved in settings.sqlite3 and restored the next time you open the app. Appearance above still decides whether the light or dark palette is shown.")
+                    .appFont(.caption)
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+                LazyVGrid(columns: [GridItem(.adaptive(minimum: 185), spacing: 9)], alignment: .leading, spacing: 9) {
+                    ForEach(AppTheme.allCases) { theme in
+                        let selected = themeModel.theme == theme
+                        Button {
+                            themeModel.theme = theme
+                            status = SettingsStatus(message: "Theme set to \(theme.title) and saved.", isError: false)
+                        } label: {
+                            HStack(spacing: 9) {
+                                ZStack(alignment: .bottomTrailing) {
+                                    HStack(spacing: 0) {
+                                        Rectangle().fill(theme.darkCanvas)
+                                        Rectangle().fill(theme.lightCanvas)
+                                    }
+                                    Circle()
+                                        .fill(theme.accentColor)
+                                        .frame(width: 9, height: 9)
+                                        .overlay(Circle().strokeBorder(.white.opacity(0.8), lineWidth: 1))
+                                        .padding(4)
+                                }
+                                .frame(width: 38, height: 32)
+                                .clipShape(RoundedRectangle(cornerRadius: 7, style: .continuous))
+                                .overlay(RoundedRectangle(cornerRadius: 7, style: .continuous).strokeBorder(.primary.opacity(0.15)))
+                                VStack(alignment: .leading, spacing: 1) {
+                                    Text(theme.title).appFont(.callout, weight: .semibold)
+                                    Text(theme.subtitle)
+                                        .appFont(.caption2)
+                                        .foregroundStyle(.secondary)
+                                        .lineLimit(2)
+                                }
+                                Spacer(minLength: 2)
+                                if selected {
+                                    Image(systemName: "checkmark.circle.fill")
+                                        .foregroundStyle(Color.accentColor)
+                                }
+                            }
+                            .padding(8)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .background(selected ? Color.accentColor.opacity(0.12) : .primary.opacity(0.035), in: RoundedRectangle(cornerRadius: 9, style: .continuous))
+                            .overlay(RoundedRectangle(cornerRadius: 9, style: .continuous).strokeBorder(selected ? Color.accentColor.opacity(0.55) : .primary.opacity(0.08), lineWidth: selected ? 1.4 : 1))
+                        }
+                        .buttonStyle(.plain)
+                        .help("\(theme.title) — \(theme.subtitle). Saved to settings.sqlite3 and restored on restart.")
+                        .accessibilityLabel("\(theme.title) theme\(selected ? ", selected" : "")")
+                    }
+                }
             }
         }
     }
@@ -1278,6 +1338,12 @@ enum SettingsTab: String, CaseIterable, Identifiable {
         HStack(spacing: 12) {
             footerStatus
             Spacer(minLength: 12)
+            Button { AppWindows.showStartScreen() } label: {
+                Label("Start", systemImage: "house")
+            }
+            .controlSize(.small)
+            .fixedSize(horizontal: true, vertical: false)
+            .help("Close Settings and return to the Start Here screen")
             Button("Close") { AppWindows.closeWindow("settings") }
                 .keyboardShortcut(.cancelAction)
             if selectedTab == .ai {
