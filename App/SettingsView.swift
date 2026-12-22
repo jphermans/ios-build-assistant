@@ -314,7 +314,7 @@ enum SettingsTab: String, CaseIterable, Identifiable {
         switch selectedTab {
         case .app: return "Applied immediately to every window."
         case .ai: return "Save stores this provider/model choice and key; each prompt can pick any saved choice."
-        case .mcp: return "Tokens are stored in the SQLite tokens table (mcp.context7, mcp.github, mcp.<id>); server switches save immediately."
+        case .mcp: return "HTTP tokens stay in SQLite (mcp.<id>); local stdio commands run only during AI runs or Test and stop immediately."
         case .skills: return "SKILL.md files are saved immediately; toggles apply to the next generation."
         case .externalAgents: return "Profiles live in the external_agents table; tokens stay masked under agent.<id>."
         case .publish: return "App Store Connect API credentials live in the protected tokens table and power TestFlight uploads."
@@ -1406,7 +1406,7 @@ enum SettingsTab: String, CaseIterable, Identifiable {
         case .app: return "Changes apply immediately."
         case .skills: return "Skills are saved immediately and injected into Create with AI."
         case .ai: return "Save stores this provider/model choice and key; each prompt can pick any saved choice."
-        case .mcp: return "Tokens stay in the SQLite tokens table."
+        case .mcp: return "HTTP tokens stay in SQLite; local stdio processes start on demand only."
         case .externalAgents: return "Profiles are saved in settings.sqlite3; tokens are protected and masked."
         case .publish: return "App Store Connect key is stored in the protected SQLite tokens table."
         }

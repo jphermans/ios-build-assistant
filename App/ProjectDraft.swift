@@ -74,6 +74,13 @@ struct ProjectDraft: Codable, Equatable {
         var url: String
         var enabled: Bool
         var builtIn: Bool
+        /// Optional transport metadata for local stdio servers. Older drafts
+        /// omit these fields and decode as remote HTTP servers.
+        var transport: String? = nil
+        var command: String? = nil
+        var arguments: [String]? = nil
+        /// Non-secret environment values only; sensitive keys are stripped.
+        var environment: [String: String]? = nil
     }
 
     /// Non-secret metadata for the External Agent selected for this draft.

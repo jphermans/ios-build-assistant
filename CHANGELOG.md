@@ -4,6 +4,13 @@ Complete release history for **iOS Build Assistant**. The latest releases are hi
 
 ---
 
+## 🆕 Version 0.75.0 — Clearly distinct colour themes and readable white-on-colour text
+
+- **Themes are now visibly different:** each of the six themes has its own clearly tinted dark canvas, light canvas and saturated accent instead of nearly identical near-black canvases and muted accents. Midnight stays the default deep slate (`#11171F` dark, `#EBF0F7` light) with an azure accent; Ocean is deep ocean blue with a rich aqua accent; Forest is deep pine green with an emerald accent; Sunrise is warm espresso with a vivid orange accent; Lavender is deep aubergine with a violet accent; Graphite is neutral graphite with a crimson accent.
+- **High-contrast accent fills:** every accent now keeps at least **4.8:1 contrast with white button labels** and at least **3:1 as foreground text/icons on its dark canvas**, so switching theme never leaves white text hard to read on a coloured background. The Push to GitHub status badge also uses deep orange behind white text instead of bright system orange.
+- **Larger theme previews:** App Settings › Theme cards now show a larger dark/light split swatch plus a full-width accent bar (58×38 pt) instead of a 9 pt dot, so the palette difference is obvious before applying it.
+- **Tests & Help:** `Tests/quota_tests.swift` verifies every theme pair differs in dark canvas, light canvas and accent, and that all three colours are unique across the six themes. Help → Settings Database describes the new palettes and contrast guarantee; Theme screenshots refreshed. Version 0.75.0 (116).
+
 ## 🆕 Version 0.74.1 — Physical Devices filter scroll fix
 
 - **Physical Devices list no longer appears blank after scrolling All:** the simulator/device list now resets its scroll offset to the top whenever the filter changes. Previously, scrolling **All** down to the paired physical-device rows and then tapping **Physical Devices** kept the old deep scroll offset in the shorter filtered list, leaving it visually empty even though the devices were present. The matching rows now appear immediately at the top.

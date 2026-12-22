@@ -45,3 +45,7 @@ Each applied fix creates a local Git commit named `Fix with AI` when Git is avai
 - **Stop** cancels a repair in progress and applies nothing.
 - Fix with AI repairs code; it does not add new features. If you want different behaviour rather than a compiler fix, use **Edit with AI…** instead.
 - If the same error survives two attempts, read the diagnostics. Missing `import` statements, deployment target mismatches and removed SwiftUI APIs often need a small prompt change rather than another automated loop.
+
+## MCP context during repairs
+
+**Fix with AI** also uses enabled MCP servers, including local **Local Command (stdio)** servers. A local server is started on demand for the repair context lookup and terminated immediately afterwards — no background process is left running. If a local command is missing, times out or returns no usable tool result, the repair continues without it and the reason is shown in the agent output. File/test changes made by Fix with AI remain backed up and revertible with **Revert Last AI Fix**.

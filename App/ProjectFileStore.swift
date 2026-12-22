@@ -248,7 +248,7 @@ enum ProjectFileStore {
                 throw ProjectFileStoreError.importFailed("could not read \(file.lastPathComponent): \(error.localizedDescription)")
             }
             let parent = file.deletingLastPathComponent()
-            if let candidate = Self.findXcodeProject(in: parent), FileManager.default.fileExists(atPath: parent.appendingPathComponent("project.yml").path) || true {
+            if Self.findXcodeProject(in: parent) != nil {
                 folder = parent
             } else {
                 let destination = (draft.destinationPath?.isEmpty == false ? URL(fileURLWithPath: draft.destinationPath!, isDirectory: true) : parent).standardizedFileURL
@@ -304,7 +304,7 @@ enum ProjectFileStore {
         }
 
         let xcodeProject = findXcodeProject(in: folder)
-        if let xcodeProject {
+        if xcodeProject != nil {
             log("Loaded \(record.name) from settings.sqlite3 (\(files.count) files) into \(folder.path).\n")
         } else {
             log("Loaded \(files.count) files from settings.sqlite3 into \(folder.path); no .xcodeproj was found.\n")

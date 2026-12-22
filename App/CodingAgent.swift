@@ -101,8 +101,18 @@ enum CodingAgent {
     }
 
     private final class CompletionRaceBox: @unchecked Sendable {
-        let lock = NSLock()
-        var finished = false
+        private let lock = NSLock()
+        private var finished = false
+
+        /// Atomically claims the single resume slot. Synchronous so it is safe
+        /// to call from async tasks without NSLock unavailable-from-async warnings.
+        func tryReserve() -> Bool {
+            lock.lock()
+            defer { lock.unlock() }
+            guard !finished else { return false }
+            finished = true
+            return true
+        }
     }
 
     /// Starts the request as an unstructured task and races it against an
@@ -116,19 +126,11 @@ enum CodingAgent {
         let timedOut = await withCheckedContinuation { (continuation: CheckedContinuation<Bool, Never>) in
             Task {
                 _ = await task.result
-                box.lock.lock()
-                let resume = !box.finished
-                if resume { box.finished = true }
-                box.lock.unlock()
-                if resume { continuation.resume(returning: false) }
+                if box.tryReserve() { continuation.resume(returning: false) }
             }
             Task {
                 try? await Task.sleep(nanoseconds: UInt64(timeout * 1_000_000_000))
-                box.lock.lock()
-                let resume = !box.finished
-                if resume { box.finished = true }
-                box.lock.unlock()
-                if resume { continuation.resume(returning: true) }
+                if box.tryReserve() { continuation.resume(returning: true) }
             }
         }
         return (task, timedOut)

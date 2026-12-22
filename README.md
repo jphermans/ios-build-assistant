@@ -69,6 +69,15 @@ That is macOS quarantine, not a corrupted app. After dragging **iOS Build Assist
 
 ## 🆕 What's New
 
+### 🆕 Version 0.78.0 — Local on-demand stdio MCP servers + Xcode / Filesystem / Git presets
+
+- **Local `stdio` MCP transport alongside remote HTTP:** `MCPServerConfig` now has a `transport` (`.http` default for full backward compatibility with existing saved rows) and optional `.stdio` fields — `command`, `arguments` and `environment`. Legacy MCP JSON without the new keys decodes as HTTP. Stdio settings live in SQLite settings (`ai.mcpServers.v1`); `.iosproject` drafts and autosave store stdio metadata but strip secret-looking environment keys/values (`TOKEN`, `KEY`, `SECRET`, `PASSWORD`, `AUTH`, `CREDENTIAL`, `COOKIE`, `BEARER`, `PAT` and `*_KEY`).
+- **On-demand `MCPStdioClient`:** newline-delimited JSON-RPC 2.0 over `Foundation.Process` stdin/stdout with stderr diagnostics, 20-second per-request timeout, and guaranteed cleanup via `defer`/`deinit` + `close()` (terminate, short wait, SIGKILL fallback, reap). Implements `initialize` (`protocolVersion: "2024-11-05"`, capabilities `{}`, clientInfo `iOS Build Assistant`) → `notifications/initialized` → `tools/list` → `tools/call`. Resolves commands through PATH + `/opt/homebrew/bin`, `/usr/local/bin`, `/usr/bin`, `/bin`, `~/.local/bin`, `~/.npm-global/bin`, `~/.bun/bin`, `~/.cargo/bin`; environment values are passed only to the child and never logged.
+- **Smart context retrieval:** `MCPContextProvider` handles both HTTP and stdio (enabled servers when the master toggle is on, or explicit `@mcp:<id>` / `/mcp:<id>` mentions). Apple Xcode (`xcrun mcpbridge`) prefers documentation/symbol/project-search/read tools matching prompt keywords; Filesystem prefers directory tree/list/search; Git prefers read-only log/status/diff/show; mutating/write/build/run/switch tools are skipped. Results go into the existing untrusted 9,000-character system-prompt budget; failures/missing commands are logged in Agent output and never block generation. Processes stop immediately after the query or when Stop is pressed.
+- **Settings → MCP UI:** Transport picker (**Remote HTTP** / **Local Command (stdio)**) in Add server and Edit server, HTTP vs Local stdio badges on server cards, Name/Command/Arguments/Environment fields with one-argument-per-line or quoted space-separated parsing, KEY=VALUE environment editor, and a note that local servers run only during AI runs/Test and close immediately. **1-Click Local Presets:** Apple Xcode (`xcrun mcpbridge`, checks `xcrun --find mcpbridge`), Local Filesystem (`npx -y @modelcontextprotocol/server-filesystem <folder>` + **Choose Folder…**), Local Git (`uvx mcp-server-git --repository <folder>` + **Choose Folder…**). Pencil edit button for custom servers; Test spawns the command, runs initialize + tools/list, shows tool names and reports the process stopped.
+- **Mentions and previous Help updates:** the Mention menu lists stdio servers with a terminal icon; `@mcp:<id>` works in Create with AI, Edit with AI and Fix with AI. Help topic **MCP, Skills & External Agents** now documents local stdio servers, presets, lifecycle, environment safety and smart tool selection; New Project, Edit with AI and Fix with AI cross-reference it. The Settings Database topic now explains Light-mode dark-console readability (bright icon/light text on the fixed dark agent/log consoles) and where unit-test data and stdio MCP settings live; the Unit Tests & Simulator Test Runner topic remains current. Refreshed MCP screenshot in README/Help.
+- **CLI & tests:** `--test-stdio-mcp <command> [args…]`; profile tests cover legacy MCP JSON decode, HTTP/stdio SQLite round-trips, draft snapshot secret stripping, argument/environment parsers, presets, `@mcp`/`/mcp` mention routing, mock stdio handshake + tools/call, process termination (including live PID liveness check), `MCPDiagnostics.test`, context retrieval, environment never logged, and read-only tool selection never calling a mutating tool. Live verified: `xcrun mcpbridge` (54 tools), `npx @modelcontextprotocol/server-filesystem` (18 tools) and `uvx mcp-server-git` (15 tools) all connected and left no process running. Version 0.78.0 (119).
+
 ### 🆕 Version 0.77.0 — Automated Swift Testing generation + one-click Simulator test runner
 
 - **Unit-test target scaffold:** optional `<AppName>Tests` `bundle.unit-test` target in `project.yml` depending on the app target, with a starter `<AppName>Tests.swift` (`import Testing`, `@testable import <AppName>`, `@Suite`, `@Test`, `#expect(...)`) and the shared app scheme's Test action wired to `<AppName>Tests` so `xcodebuild test` works out of the box. New `includeTests` setting (default off for plain starters) and `ProjectCreator.repairOrEnsureTestTarget(in:appName:log:)` / `--repair-test-target <folder>` to add the target cleanly to existing projects later.
@@ -85,13 +94,6 @@ That is macOS quarantine, not a corrupted app. After dragging **iOS Build Assist
 - **Richer, more distinct canvases:** Midnight keeps the preferred deep slate `#11171F` / `#EBF0F7`; Ocean is `#082433` / `#CFE8EF`; Forest `#0E2C1C` / `#D6EDDB`; Sunrise `#34200F` / `#FAE2CC`; Lavender `#21143F` / `#E9DBFA`; Graphite `#2C3036` / `#E1E3E6`. Tinted backgrounds, borders, shadows and progress indicators now use the brighter readable accent at low opacity, so each theme is clearly present on every page.
 - **Theme preview swatch:** now shows the dark/light canvas split plus a three-part accent strip (button fill, dark-page foreground, light-page foreground), making the palette difference obvious before applying.
 - **Tests & Help:** `Tests/quota_tests.swift` verifies unique dark and light accent foregrounds per theme and that foregrounds differ from the button fill. Help → Settings Database explains the fill vs foreground accents and contrast guarantee. Version 0.76.0 (117).
-
-### 🆕 Version 0.75.0 — Clearly distinct colour themes and readable white-on-colour text
-
-- **Themes are now visibly different:** each of the six themes has its own clearly tinted dark canvas, light canvas and saturated accent instead of nearly identical near-black canvases and muted accents. Midnight stays the default deep slate (`#11171F` dark, `#EBF0F7` light) with an azure accent; Ocean is deep ocean blue with a rich aqua accent; Forest is deep pine green with an emerald accent; Sunrise is warm espresso with a vivid orange accent; Lavender is deep aubergine with a violet accent; Graphite is neutral graphite with a crimson accent.
-- **High-contrast accent fills:** every accent now keeps at least **4.8:1 contrast with white button labels** and at least **3:1 as foreground text/icons on its dark canvas**, so switching theme never leaves white text hard to read on a coloured background. The Push to GitHub status badge also uses deep orange behind white text instead of bright system orange.
-- **Larger theme previews:** App Settings › Theme cards now show a larger dark/light split swatch plus a full-width accent bar (58×38 pt) instead of a 9 pt dot, so the palette difference is obvious before applying it.
-- **Tests & Help:** `Tests/quota_tests.swift` verifies every theme pair differs in dark canvas, light canvas and accent, and that all three colours are unique across the six themes. Help → Settings Database describes the new palettes and contrast guarantee; Theme screenshots refreshed. Version 0.75.0 (116).
 
 
 
@@ -269,7 +271,7 @@ The demo app uses five SwiftUI files — `App/ContentView.swift`, `Models/Greeti
 ### 📖 Built-in Help & About
 
 <p align="center">
-  <img src="docs/screenshots/help.png" alt="Built-in Help page showing the Capabilities & Services topic with extra signing and real-device signing repair notes and Version 0.77.0 (118) footer" width="620">
+  <img src="docs/screenshots/help.png" alt="Built-in Help page showing the Capabilities & Services topic with extra signing and real-device signing repair notes and Version 0.78.0 (119) footer" width="620">
   <br>
   <sub>Help → iOS Build Assistant Help (⌘?) opens in the same window and covers new projects, the tool check, destinations, signing, export methods and troubleshooting.</sub>
 </p>
@@ -466,7 +468,7 @@ The built app is at `.build/Build/Products/Release/iOS Build Assistant.app`. You
 The script regenerates the project, builds an Apple Silicon (arm64) Release app (`ARCHS=arm64`, verified arm64-only with `lipo`), verifies the ad-hoc signature, stages the app with an Applications symlink and volume icon, and creates and verifies:
 
 ```text
-dist/iOS-Build-Assistant-0.77.0.dmg
+dist/iOS-Build-Assistant-0.78.0.dmg
 ```
 
 ### Build an Intel (x86_64) or universal version

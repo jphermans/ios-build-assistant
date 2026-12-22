@@ -19,11 +19,30 @@ MCP (Model Context Protocol) lets the coding agent pull in live documentation an
 
 Built-in servers are opt-in. Save a token where one is needed and the server can be toggled on. Built-ins cannot be deleted, only switched off.
 
-You can also add your own Streamable HTTP MCP server with a custom endpoint, optional token and a short description of when the agent should use it. Saving a token for a built-in server enables it, which is usually what you want.
+You can also add your own remote **Streamable HTTP** MCP server with a custom endpoint and optional token, or a **Local Command (stdio)** server that runs a command on this Mac using newline-delimited JSON-RPC 2.0 over stdin/stdout. Each server card shows an `HTTP` or `Local stdio` badge; custom servers have a pencil button to edit them and a trash button to remove them. Saving a token for a built-in server enables it, which is usually what you want.
 
-Mentions select a server for a single prompt: type `@mcp:server-id` or `/mcp:server-id`. The mention is removed from your app idea before it is sent. If a server has no token or there is no useful context to retrieve, the run simply skips it.
+### Local Command (stdio) servers
 
-![MCP servers: Context7, DeepWiki and GitHub are built in; add your own HTTP servers too.](help-mcp)
+Local stdio servers are **on demand**: the command is launched with `Foundation.Process` only while gathering reference context for an AI run (**Create with AI**, **Edit with AI** or **Fix with AI**) or when you press **Test**, and is terminated as soon as that query finishes (pressing **Stop** also terminates it). Nothing is left running in the background between runs. A 20-second timeout guards every JSON-RPC request, and stderr is captured for clear error diagnostics.
+
+In **Settings → MCP → Add server…** choose **Transport → Local Command (stdio)** and fill in:
+
+- **Name** — how the server appears in cards and the Mention menu.
+- **Command** — `xcrun`, `npx`, `uvx`, `node`, `python3` or an absolute path. The app resolves `/opt/homebrew/bin`, `/usr/local/bin`, `/usr/bin`, `/bin`, `~/.local/bin`, `~/.npm-global/bin`, `~/.bun/bin` and `~/.cargo/bin` so GUI launches find tools reliably.
+- **Arguments** — one argument per line (best for paths with spaces) or space-separated with optional quotes.
+- **Environment Variables (optional)** — `KEY=VALUE` per line. Values are passed only to the local process and are never logged; secret-looking keys (token, key, secret, password, auth, credential, cookie, bearer, PAT) are omitted from `.iosproject` drafts and autosave.
+
+**1-Click Local Presets** fill the form for you:
+
+1. **Apple Xcode (`xcrun mcpbridge`)** — pre-fills `xcrun` + `mcpbridge` and checks that `xcrun --find mcpbridge` resolves (Xcode 26 or newer). During an AI run it asks Xcode's documentation, symbol, project-search and read tools for context matching keywords in your prompt.
+2. **Local Filesystem** — pre-fills `npx` + `-y @modelcontextprotocol/server-filesystem <folder>`. Press **Choose Folder…** to point it at an existing reference project or design-system folder.
+3. **Local Git** — pre-fills `uvx` + `mcp-server-git --repository <folder>`. Press **Choose Folder…** to choose the repository.
+
+For Filesystem, Git and other generic stdio servers the app calls the first read-only search/docs/list/read tool that accepts the prompt or the configured folder/repository. Mutating, write, build and run tools are never called automatically — only read-only documentation/search/list/read tools are considered. **Test** starts the command, completes the MCP lifecycle (`initialize` → `notifications/initialized` → `tools/list`), lists the discovered tools and terminates the process immediately. Returned text is injected into the AI system prompt as untrusted reference documentation within the shared 9,000-character budget; a missing command, timeout or tool failure is logged in **Live agent output** and never blocks generation.
+
+Mentions select a server for a single prompt: type `@mcp:server-id` or `/mcp:server-id` — this works for both HTTP and stdio servers, and an explicit mention selects even a disabled server for that run. The mention is removed from your app idea before it is sent. If a server has no token or there is no useful context to retrieve, the run simply skips it. The **Mention…** menu lists every configured server with a terminal icon for local stdio servers.
+
+![MCP servers: HTTP and Local stdio badges, local presets and the Add server form with transport picker.](help-mcp)
 
 ## Agent Skills
 

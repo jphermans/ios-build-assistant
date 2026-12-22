@@ -1591,7 +1591,6 @@ import UniformTypeIdentifiers
         fixContext = "\(providerLabel) · \(modelLabel) · \(project.lastPathComponent)"
         let errors = buildErrors
         let isCompilerFailure = !errors.isEmpty
-        let root = project.deletingLastPathComponent().standardizedFileURL
         fixingWithAI = true
         fixError = nil
         fixAppliedSummary = nil
@@ -1882,8 +1881,12 @@ import UniformTypeIdentifiers
         bumpingVersion = true
         versionMessage = nil
         versionError = nil
+        struct VersionBumpOutcome: Sendable {
+            let update: ProjectVersionUpdate
+            let log: String
+        }
         Task {
-            let outcome: Result<(ProjectVersionUpdate, String), Error> = await Task.detached(priority: .userInitiated) { () -> Result<(ProjectVersionUpdate, String), Error> in
+            let outcome: Result<VersionBumpOutcome, Error> = await Task.detached(priority: .userInitiated) { () -> Result<VersionBumpOutcome, Error> in
                 var bumpLog = ""
                 do {
                     let update: ProjectVersionUpdate
@@ -1893,14 +1896,16 @@ import UniformTypeIdentifiers
                         update = try ProjectCreator.bumpBuildNumber(in: folder, xcodeProject: xcodeProject, log: { bumpLog += $0 })
                     }
                     _ = try? ProjectFileStore.syncProject(folder: folder)
-                    return .success((update, bumpLog))
+                    return .success(VersionBumpOutcome(update: update, log: bumpLog))
                 } catch {
                     return .failure(error)
                 }
             }.value
             bumpingVersion = false
             switch outcome {
-            case .success(let update, let output):
+            case .success(let outcome):
+                let update = outcome.update
+                let output = outcome.log
                 projectVersion = update.updated
                 versionMessage = "\(update.updated.display) — ready to archive."
                 status = "Version updated: \(update.updated.display)"

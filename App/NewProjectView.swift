@@ -948,7 +948,7 @@ extension Notification.Name {
                                     Button {
                                         insertMention("@mcp:\(server.id)")
                                     } label: {
-                                        Label("\(server.name) (@mcp:\(server.id))", systemImage: server.enabled ? "network" : "network.slash")
+                                        Label("\(server.name) (@mcp:\(server.id))", systemImage: server.enabled ? (server.isStdio ? "terminal" : "network") : (server.isStdio ? "terminal.fill" : "network.slash"))
                                     }
                                 }
                             }
@@ -1418,7 +1418,20 @@ extension Notification.Name {
         for mentioned in MCPStore.mentionedServers(in: trimmedPrompt).servers where !servers.contains(where: { $0.id == mentioned.id }) {
             servers.append(mentioned)
         }
-        return servers.map { ProjectDraft.MCPServerSnapshot(id: $0.id, name: $0.name, url: $0.url, enabled: $0.enabled, builtIn: $0.builtIn) }
+        return servers.map { server in
+            let safeEnv = server.draftSafeEnvironment
+            return ProjectDraft.MCPServerSnapshot(
+                id: server.id,
+                name: server.name,
+                url: server.url,
+                enabled: server.enabled,
+                builtIn: server.builtIn,
+                transport: server.transport.rawValue,
+                command: server.isStdio ? server.command : nil,
+                arguments: server.isStdio ? server.arguments : nil,
+                environment: safeEnv.isEmpty ? nil : safeEnv
+            )
+        }
     }
 
     private var activeMCPSummary: String {
@@ -3061,7 +3074,7 @@ extension Notification.Name {
                         .padding(.vertical, 2)
                         .background(Color(red: 0.36, green: 0.95, blue: 0.60).opacity(0.12), in: Capsule())
                         .overlay(Capsule().strokeBorder(Color(red: 0.36, green: 0.95, blue: 0.60).opacity(0.28)))
-                    } else if let last = agentOutput.last {
+                    } else if !agentOutput.isEmpty {
                         Text(agentOutputStopped ? "STOPPED" : (agentOutputErrorCount > 0 ? "ISSUES" : "DONE"))
                             .font(.system(size: 8.5 * appFontScale, weight: .heavy, design: .monospaced))
                             .foregroundStyle(agentOutputStatusColor)
@@ -4277,7 +4290,18 @@ extension Notification.Name {
         if let mcpSnapshots = draft.usedMCPServers {
             var servers = MCPStore.load()
             for snapshot in mcpSnapshots {
-                let config = MCPServerConfig(id: snapshot.id, name: snapshot.name, url: snapshot.url, enabled: snapshot.enabled, builtIn: snapshot.builtIn)
+                let restoredTransport = snapshot.transport.flatMap { MCPTransport(rawValue: $0) } ?? .http
+                let config = MCPServerConfig(
+                    id: snapshot.id,
+                    name: snapshot.name,
+                    url: snapshot.url,
+                    enabled: snapshot.enabled,
+                    builtIn: snapshot.builtIn,
+                    transport: restoredTransport,
+                    command: snapshot.command ?? "",
+                    arguments: snapshot.arguments ?? [],
+                    environment: snapshot.environment ?? [:]
+                )
                 if let index = servers.firstIndex(where: { $0.id == snapshot.id }) {
                     servers[index] = config
                 } else {
@@ -5076,7 +5100,7 @@ extension Notification.Name {
         agentStartedAt = Date()
         appendAgentOutput("Starting coding agent for \(previewName)…")
         appendAgentOutput("Target folder: \(request.folder.path)")
-        if let iconPNG = iconPNG {
+        if iconPNG != nil {
             appendAgentOutput("Using the accepted app icon preview (AppIcon-1024.png).")
         } else {
             appendAgentOutput("No custom app icon selected — the bundled default app icon will be used.")

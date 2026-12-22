@@ -78,7 +78,7 @@ struct BuildRequest {
     var extraSigning = false
 }
 
-struct BuildTools {
+struct BuildTools: @unchecked Sendable {
     var log: (String) -> Void = { _ in }
     var stage: (String) -> Void = { _ in }
     private let fm = FileManager.default
@@ -375,7 +375,7 @@ struct BuildTools {
         guard !simulatorUDID.isEmpty else {
             throw BuildError("Choose an iOS Simulator in the Build step before running unit tests.")
         }
-        let projectArgs = try projectArgs(project)
+        _ = try projectArgs(project)
         let cwd = project.deletingLastPathComponent()
         stage("Booting simulator for tests…")
         log("\nUnit tests: booting Simulator \(simulatorUDID)…\n")

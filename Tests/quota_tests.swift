@@ -1555,6 +1555,166 @@ func runTests() async {
     SettingsDatabase.remove(forKey: MCPStore.storageKey)
     SettingsDatabase.remove(forKey: MCPStore.seededGitHubKey)
 
+    // MARK: Local stdio MCP servers (transport, persistence, JSON-RPC handshake, mentions)
+    do {
+        // Backward compatibility: legacy rows without transport decode as HTTP.
+        let legacyJSON = #"[{"id":"legacy","name":"Legacy HTTP","url":"https://example.com/mcp","enabled":true,"builtIn":false}]"#
+        let legacyDecoded = try JSONDecoder().decode([MCPServerConfig].self, from: Data(legacyJSON.utf8))
+        check(legacyDecoded.first?.transport == .http && legacyDecoded.first?.command == "" && legacyDecoded.first?.arguments == [], "legacy MCP JSON decodes as HTTP transport with empty stdio fields")
+
+        // Persistence round-trip for both transports in settings.sqlite3.
+        SettingsDatabase.remove(forKey: MCPStore.storageKey)
+        SettingsDatabase.remove(forKey: MCPStore.seededGitHubKey)
+        var stored = MCPStore.load()
+        let httpCustom = MCPStore.makeCustomServer(name: "Remote Docs", url: "https://docs.example.com/mcp")!
+        let stdioCustom = MCPStore.makeCustomStdioServer(name: "Local Mock", command: "npx", arguments: ["-y", "@modelcontextprotocol/server-filesystem", "/tmp/example folder"], environment: ["MODE": "readonly", "API_TOKEN": "secret-never-in-draft", "GITHUB_TOKEN": "ghp_secret"])!
+        check(httpCustom.transport == .http && httpCustom.url == "https://docs.example.com/mcp", "custom HTTP MCP server creation keeps the HTTP transport and endpoint")
+        check(stdioCustom.transport == .stdio && stdioCustom.command == "npx" && stdioCustom.arguments.count == 3 && stdioCustom.environment["MODE"] == "readonly", "custom stdio MCP server creation stores command, arguments and environment")
+        stored.append(httpCustom)
+        stored.append(stdioCustom)
+        MCPStore.save(stored)
+        let reloaded = MCPStore.load()
+        let reloadedHTTP = reloaded.first { $0.id == httpCustom.id }
+        let reloadedStdio = reloaded.first { $0.id == stdioCustom.id }
+        check(reloadedHTTP?.transport == .http && reloadedHTTP?.url == "https://docs.example.com/mcp", "HTTP MCP server persists and round-trips through settings.sqlite3")
+        check(reloadedStdio?.transport == .stdio && reloadedStdio?.command == "npx" && reloadedStdio?.arguments == ["-y", "@modelcontextprotocol/server-filesystem", "/tmp/example folder"] && reloadedStdio?.environment["MODE"] == "readonly", "stdio MCP server command, arguments and environment persist and round-trip through settings.sqlite3")
+        check(reloadedStdio?.hasEndpoint == true && MCPStore.enabledServers().contains { $0.id == stdioCustom.id }, "enabled local stdio servers are included in enabledServers")
+        check(reloadedStdio?.draftSafeEnvironment["MODE"] == "readonly" && reloadedStdio?.draftSafeEnvironment["API_TOKEN"] == nil && reloadedStdio?.draftSafeEnvironment["GITHUB_TOKEN"] == nil, "draft-safe environment keeps harmless values and excludes secret-looking environment keys/values")
+        let snapshot = ProjectDraft.MCPServerSnapshot(id: stdioCustom.id, name: stdioCustom.name, url: stdioCustom.url, enabled: stdioCustom.enabled, builtIn: stdioCustom.builtIn, transport: stdioCustom.transport.rawValue, command: stdioCustom.command, arguments: stdioCustom.arguments, environment: stdioCustom.draftSafeEnvironment)
+        let snapshotDecoded = try JSONDecoder().decode(ProjectDraft.MCPServerSnapshot.self, from: JSONEncoder().encode(snapshot))
+        check(snapshotDecoded.transport == "stdio" && snapshotDecoded.command == "npx" && snapshotDecoded.environment?["MODE"] == "readonly" && snapshotDecoded.environment?["API_TOKEN"] == nil, "project draft MCP snapshot round-trips stdio metadata without secret environment values")
+        check(MCPStore.parseArguments("  -y   \"@modelcontextprotocol/server-filesystem\"   \"/tmp/My Project\" ") == ["-y", "@modelcontextprotocol/server-filesystem", "/tmp/My Project"], "stdio argument parser supports space-separated arguments with quotes")
+        check(MCPStore.parseArguments("mcp-server-git\n--repository\n/tmp/my repo") == ["mcp-server-git", "--repository", "/tmp/my repo"], "stdio argument parser supports one argument per line")
+        let parsedEnv = MCPStore.parseEnvironment("MODE=readonly\nEMPTY=\n# comment\nQUOTED=\"hello world\"")
+        check(parsedEnv["MODE"] == "readonly" && parsedEnv["QUOTED"] == "hello world" && parsedEnv["EMPTY"] == "" && parsedEnv["# comment"] == nil, "stdio environment parser reads KEY=VALUE lines and ignores comments")
+        check(MCPLocalPreset.appleXcode.command == "xcrun" && MCPLocalPreset.appleXcode.arguments(folder: nil) == ["mcpbridge"], "Apple Xcode preset pre-fills xcrun mcpbridge")
+        check(MCPLocalPreset.filesystem.command == "npx" && MCPLocalPreset.filesystem.arguments(folder: "/tmp/ref") == ["-y", "@modelcontextprotocol/server-filesystem", "/tmp/ref"], "Local Filesystem preset pre-fills npx filesystem server with chosen folder")
+        check(MCPLocalPreset.git.command == "uvx" && MCPLocalPreset.git.arguments(folder: "/tmp/repo") == ["mcp-server-git", "--repository", "/tmp/repo"], "Local Git preset pre-fills uvx mcp-server-git with chosen repository")
+
+        // Mention routing for stdio servers (explicit mention selects even if disabled).
+        let mentioned = MCPStore.mentionedServers(in: "Use @mcp:\(stdioCustom.id) to inspect this SwiftUI app")
+        check(mentioned.servers.count == 1 && mentioned.servers.first?.id == stdioCustom.id && mentioned.servers.first?.isStdio == true, "explicit @mcp:<id> mention routes to a stdio server")
+        check(!mentioned.strippedPrompt.contains("@mcp:"), "stdio mention token is stripped before sending the prompt")
+        check(MCPStore.mentionTokens(in: "/mcp:\(stdioCustom.id) explain").first == stdioCustom.id.lowercased(), "/mcp:<id> token is recognized for stdio servers")
+
+        // Mock stdio MCP server: initialize -> notifications/initialized -> tools/list -> tools/call, then termination.
+        let mockDir = fm.temporaryDirectory.appendingPathComponent("iosba-stdio-mcp-\(UUID().uuidString)", isDirectory: true)
+        try fm.createDirectory(at: mockDir, withIntermediateDirectories: true)
+        defer { try? fm.removeItem(at: mockDir) }
+        let scriptURL = mockDir.appendingPathComponent("mock_mcp.py")
+        let serverScript = #"""
+        #!/usr/bin/python3
+        import sys, json, os
+        pidfile = os.environ.get("MOCK_MCP_PID_FILE")
+        if pidfile:
+            open(pidfile, "w").write(str(os.getpid()))
+        logfile = os.environ.get("MOCK_MCP_LOG_FILE")
+        def log(obj):
+            if logfile:
+                with open(logfile, "a") as f:
+                    f.write(json.dumps(obj) + "\n")
+        for line in sys.stdin:
+            try:
+                req = json.loads(line)
+            except Exception:
+                continue
+            log(req)
+            method = req.get("method")
+            rid = req.get("id")
+            if method == "initialize":
+                resp = {"jsonrpc": "2.0", "id": rid, "result": {"protocolVersion": "2024-11-05", "capabilities": {}, "serverInfo": {"name": "Mock stdio MCP", "version": "1.0"}}}
+            elif method == "notifications/initialized":
+                continue
+            elif method == "tools/list":
+                resp = {"jsonrpc": "2.0", "id": rid, "result": {"tools": [
+                    {"name": "mock_search", "description": "Search mock documentation for keywords", "inputSchema": {"type": "object", "properties": {"query": {"type": "string"}}, "required": ["query"]}},
+                    {"name": "mock_write", "description": "Write a file (must never be called automatically)", "inputSchema": {"type": "object", "properties": {"path": {"type": "string"}, "content": {"type": "string"}}}}
+                ]}}
+            elif method == "tools/call":
+                params = req.get("params", {})
+                name = params.get("name", "")
+                args = params.get("arguments", {})
+                text = "Mock " + str(name) + " result: " + json.dumps(args, sort_keys=True)
+                resp = {"jsonrpc": "2.0", "id": rid, "result": {"content": [{"type": "text", "text": text}]}}
+            else:
+                resp = {"jsonrpc": "2.0", "id": rid, "error": {"code": -32601, "message": "Method not found"}}
+            if rid is not None:
+                sys.stdout.write(json.dumps(resp) + "\n")
+                sys.stdout.flush()
+        """#
+        try serverScript.write(to: scriptURL, atomically: true, encoding: .utf8)
+        try fm.setAttributes([.posixPermissions: 0o755], ofItemAtPath: scriptURL.path)
+
+        let pidFile = mockDir.appendingPathComponent("pid.txt")
+        let callLog = mockDir.appendingPathComponent("calls.jsonl")
+        let mockServer = MCPServerConfig(
+            id: "mock-stdio",
+            name: "Mock stdio",
+            enabled: true,
+            builtIn: false,
+            transport: .stdio,
+            command: scriptURL.path,
+            arguments: ["--mock"],
+            environment: ["MOCK_MCP_PID_FILE": pidFile.path, "MOCK_MCP_LOG_FILE": callLog.path, "MOCK_SECRET_TOKEN": "super-secret-env-value"]
+        )
+        let client = try MCPStdioClient(server: mockServer, timeout: 5)
+        let tools = try await client.connect()
+        check(tools.map(\.name) == ["mock_search", "mock_write"], "stdio client completes initialize + notifications/initialized + tools/list handshake and returns tools")
+        let livePID = client.runningProcessIdentifier
+        check(livePID != nil, "stdio child process is running during the handshake")
+        let callResult = try await client.callTool("mock_search", arguments: ["query": "swiftui"])
+        check(callResult.contains("Mock mock_search result") && callResult.contains("swiftui"), "stdio client calls tools/call and returns text content")
+        client.close()
+        check(client.runningProcessIdentifier == nil, "stdio client close() terminates the child process")
+        let pidText = (try? String(contentsOf: pidFile, encoding: .utf8))?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        if let pid = Int32(pidText), pid > 0 {
+            check(kill(pid, 0) != 0, "mock stdio process is no longer alive after client close()")
+        } else {
+            check(false, "mock stdio process wrote its PID for termination verification")
+        }
+        let callsText = (try? String(contentsOf: callLog, encoding: .utf8)) ?? ""
+        check(callsText.contains("\"method\": \"initialize\"") || callsText.contains("\"method\":\"initialize\""), "mock stdio server received initialize over stdin")
+        check(callsText.contains("notifications/initialized"), "mock stdio server received notifications/initialized over stdin")
+        check(callsText.contains("tools/list") && callsText.contains("tools/call") && callsText.contains("mock_search"), "mock stdio server received tools/list and tools/call")
+
+        // Test button flow (MCPDiagnostics.test) and context retrieval terminate the process.
+        let testMessage = try await MCPDiagnostics.test(server: mockServer, token: nil)
+        check(testMessage.contains("Connected (local stdio)") && testMessage.contains("mock_search") && testMessage.contains("Process stopped"), "MCPDiagnostics.test works for stdio servers and reports tools + stopped process")
+        try? fm.removeItem(at: callLog)
+        let mentionID = MCPStore.makeCustomStdioServer(name: "Mock Retriever", command: scriptURL.path, arguments: ["--mock"], environment: mockServer.environment)!.id
+        var mentionServer = mockServer
+        mentionServer.id = mentionID
+        mentionServer.name = "Mock Retriever"
+        mentionServer.enabled = false
+        var savedServers = MCPStore.load()
+        savedServers.append(mentionServer)
+        MCPStore.save(savedServers)
+        let outputLines = LogCollector()
+        let context = await MCPContextProvider.gather(
+            prompt: "@mcp:\(mentionID) Build a SwiftUI dashboard with a chart and a clean list",
+            requestName: "StdioProbe",
+            onOutput: { line in outputLines.append(line) },
+            session: nil
+        )
+        check(context.contains("### Mock Retriever") && context.contains("Tool mock_search:") && context.contains("Mock mock_search result"), "stdio MCP context retrieval injects returned text under the server section")
+        let gatheredLog = outputLines.joined()
+        check(gatheredLog.contains("local stdio process stopped"), "stdio context retrieval logs that the on-demand process stopped")
+        check(!gatheredLog.contains("super-secret-env-value"), "stdio environment values are never written to Agent output")
+        let gatherCalls = (try? String(contentsOf: callLog, encoding: .utf8)) ?? ""
+        check(gatherCalls.contains("mock_search") && !gatherCalls.contains("\"name\": \"mock_write\"") && !gatherCalls.contains("\"name\":\"mock_write\""), "stdio smart tool selection calls the read-only search tool and never the mutating write tool")
+        let lastPID = (try? String(contentsOf: pidFile, encoding: .utf8))?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        if let pid = Int32(lastPID), pid > 0 {
+            check(kill(pid, 0) != 0, "stdio context retrieval terminates the process immediately after the query")
+        }
+        let draftSnapshot = ProjectDraft.MCPServerSnapshot(id: mentionServer.id, name: mentionServer.name, url: mentionServer.url, enabled: mentionServer.enabled, builtIn: mentionServer.builtIn, transport: mentionServer.transport.rawValue, command: mentionServer.command, arguments: mentionServer.arguments, environment: mentionServer.draftSafeEnvironment)
+        check(draftSnapshot.environment?["MOCK_SECRET_TOKEN"] == nil && draftSnapshot.environment?["MOCK_MCP_PID_FILE"] != nil, "draft snapshot excludes secret environment values for stdio MCP servers")
+
+        SettingsDatabase.remove(forKey: MCPStore.storageKey)
+        SettingsDatabase.remove(forKey: MCPStore.seededGitHubKey)
+    } catch {
+        check(false, "stdio MCP test fixture error: \(error)")
+    }
+
     // Swift Package Manager dependencies (issue 26): curated presets, validation,
     // AI ===PACKAGE:=== declarations, project.yml generation/merge and draft persistence.
     do {
@@ -2228,6 +2388,18 @@ func runTests() async {
         exit(1)
     }
     print("\nAll profile, model cache and settings tests passed.")
+}
+
+final class LogCollector: @unchecked Sendable {
+    private let lock = NSLock()
+    private var lines: [String] = []
+    func append(_ line: String) {
+        lock.lock(); lines.append(line); lock.unlock()
+    }
+    func joined() -> String {
+        lock.lock(); defer { lock.unlock() }
+        return lines.joined(separator: "\n")
+    }
 }
 
 @main

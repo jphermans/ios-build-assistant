@@ -57,3 +57,9 @@ Two levels of cleanup are available:
 - Deleting a project from the database picker removes its `projects` and `project_files` rows. The working folder on disk is left untouched.
 
 If you ever need a completely clean slate, quit the app and remove `settings.sqlite3` from Application Support. You will be asked for keys again and existing project folders remain where they are.
+
+## Light mode, dark consoles and unit-test data
+
+Appearance and Theme are independent: **Appearance** chooses Light, Dark or System for the whole app, while **Theme** chooses the tinted canvases (Midnight, Ocean, Forest, Sunrise, Lavender, Graphite), button fill accent and readable accent foreground colours. In Light mode the fixed dark agent **Live agent output** and **Fix with AI** consoles and the Devices **live log** keep light text and a bright sparkles icon (they never inherit dark theme accent text on the dark console), while all normal pages use the light canvas with dark text. Theme-aware accent text uses a brighter variant on dark pages and a deeper variant on light pages, so both appearances stay readable.
+
+Unit-test generation and the simulator test runner add optional `<AppName>Tests/` data to the project: `project.yml` gets a `bundle.unit-test` target and scheme Test action, and the generated Swift Testing files live in the SQLite `project_files` table like every other project source. Those test files are included in **Revert Last AI Edit** backups. Per-server MCP configuration (including local stdio command/arguments/environment) is stored in the `settings` table under `ai.mcpServers.v1`; `.iosproject` drafts and autosave keep only non-secret stdio metadata and omit secret-looking environment values. HTTP MCP tokens stay in the SQLite `tokens` table under `mcp.<id>`.

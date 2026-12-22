@@ -208,6 +208,22 @@ import SwiftUI
                 exit(1)
             }
         }
+        if args.count >= 3 && args[1] == "--test-stdio-mcp" {
+            let command = args[2]
+            let mcpArgs = Array(args.dropFirst(3))
+            let config = MCPServerConfig(id: "cli-stdio-test", name: "CLI stdio test", enabled: true, builtIn: false, transport: .stdio, command: command, arguments: mcpArgs)
+            Task { @MainActor in
+                do {
+                    let message = try await MCPDiagnostics.test(server: config, token: nil)
+                    print(message)
+                    exit(0)
+                } catch {
+                    print(error.localizedDescription)
+                    exit(1)
+                }
+            }
+            dispatchMain()
+        }
         if args.count == 3 && args[1] == "--repair-test-target" {
             do {
                 let folder = URL(fileURLWithPath: args[2], isDirectory: true)

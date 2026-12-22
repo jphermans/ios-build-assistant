@@ -35,6 +35,10 @@ Change the name or logo in **App Settings › App**; every later app uses the ne
 
 Write what you want in the app idea field — it is the main focus of the AI step. If you attach a screenshot, you can leave the prompt empty and the app will ask for a faithful SwiftUI recreation of the image.
 
+### MCP mentions (HTTP and local stdio)
+
+The **Mention…** menu lists every configured MCP server. Use `@mcp:server-id` (or insert it from the menu) to pull reference context for one run from either a remote HTTP server or an on-demand local stdio server such as Apple Xcode (`xcrun mcpbridge`), Local Filesystem or Local Git. Local commands start only while gathering that prompt's context and stop immediately afterwards; see **MCP, Skills & External Agents**.
+
 ### Generate unit tests (Swift Testing)
 
 Tick **Generate unit tests (Swift Testing)** in the AI step to include an optional `<AppName>Tests` unit-test target. With an AI prompt the agent returns 1–3 focused Swift Testing files (`import Testing`, `@Suite`, `@Test`, `#expect(...)`) testing models, `@Observable` store mutations, edge cases and data transformations; they are checked with `swiftc -parse` and saved inside `<AppName>Tests/`. With an empty prompt (plain starter) the project gets a starter `<AppName>Tests/<AppName>Tests.swift` and the XcodeGen target plus shared-scheme Test action, ready for **Run Tests** in Build & Install. The checkbox is off by default and turns on automatically when the agent returns test files. See **Unit Tests & Simulator Test Runner**.

@@ -29,6 +29,10 @@ A few things that make edits go well:
 - The agent is told to keep the existing concept, screens and features intact and to return only new or changed complete files.
 - The provider and model come from **Provider & model for this prompt**. If you switch the picker for one request, it does not change your saved defaults.
 
+### Edit with AI and local MCP context
+
+**Edit with AI** uses the same MCP context pipeline as Create with AI. Enabled **Local Command (stdio)** servers — Apple Xcode (`xcrun mcpbridge`), Local Filesystem, Local Git — are started only while gathering context for the edit, then terminated immediately. Mention a specific server with `@mcp:<server-id>` to use it for one edit even if it is disabled, or @mention it from the **Mention…** menu. Local tool errors or a missing command are logged and never block the edit.
+
 ### Generating or updating unit tests
 
 Tick **Generate / update unit tests (Swift Testing)** on the Change step to have the agent add or update 1–3 Swift Testing files inside `<AppName>Tests/` alongside the requested change. Swift Testing conventions are enforced (`import Testing`, `@testable import <AppName>`, `@Suite`, `@Test`, `#expect(...)`, `@MainActor` for `@MainActor` stores; never XCTest or UI automation tests). With an empty change request the agent generates unit tests only; existing `<AppName>Tests/` files are loaded into the project context and remain editable and revertible through **Revert Last AI Edit**. The app also ensures the `bundle.unit-test` target and scheme Test action exist in `project.yml` when tests are added. See **Unit Tests & Simulator Test Runner**.

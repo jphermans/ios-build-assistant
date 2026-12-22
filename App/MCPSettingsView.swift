@@ -1,8 +1,10 @@
 import SwiftUI
+import AppKit
 
 /// MCP Servers settings tab: built-in Context7 (optional API key), DeepWiki
 /// (keyless) and GitHub (Personal Access Token required) presets, plus
-/// user-added remote Streamable HTTP servers.
+/// user-added remote Streamable HTTP servers and on-demand local stdio
+/// command servers (spawned only for Test or an AI run, then terminated).
 @MainActor struct MCPSettingsView: View {
     @Environment(\.appFontScale) private var appFontScale
     @Environment(\.appAccent) private var appAccent
@@ -15,13 +17,20 @@ import SwiftUI
     @State private var statusMessage: String?
     @State private var statusIsError = false
     @State private var showingAdd = false
+    @State private var editingServerID: String?
+    @State private var newTransport: MCPTransport = .http
     @State private var newName = ""
     @State private var newURL = ""
+    @State private var newCommand = ""
+    @State private var newArguments = ""
+    @State private var newEnvironment = ""
     @State private var newToken = ""
     @State private var showNewToken = false
+    @State private var selectedPreset: MCPLocalPreset?
+    @State private var selectedFolderPath = ""
+    @State private var xcodePresetAvailable: Bool?
+    @State private var xcodePresetNote = ""
     @State private var showMCPHelp = false
-
-    private var canvas: Color { .clear }
 
     var body: some View {
         ScrollView {
@@ -35,15 +44,28 @@ import SwiftUI
             .frame(maxWidth: 1000, alignment: .leading)
             .frame(maxWidth: .infinity)
         }
-        .task { loadTokens() }
+        .task {
+            loadTokens()
+            await checkXcodePresetAvailability()
+            if ProcessInfo.processInfo.environment["IOSBA_DEMO_MCP_STDIO"] == "1" {
+                if !servers.contains(where: { $0.id == "demo-local-xcode" }) {
+                    servers.append(MCPServerConfig(id: "demo-local-xcode", name: "Apple Xcode", enabled: true, builtIn: false, transport: .stdio, command: "xcrun", arguments: ["mcpbridge"]))
+                }
+                beginAdd()
+                applyPreset(.filesystem)
+                selectedFolderPath = "/Users/Shared/ReferenceDesign"
+                newArguments = MCPLocalPreset.filesystem.arguments(folder: selectedFolderPath).joined(separator: "\n")
+            }
+        }
         .onChange(of: useMCP) { _, value in
             MCPStore.setUseDuringGeneration(value)
-            statusMessage = value ? "MCP servers will be used during Create with AI." : "MCP servers are turned off for Create with AI."
+            statusMessage = value ? "MCP servers will be used during AI runs." : "MCP servers are turned off for AI runs."
             statusIsError = false
         }
     }
 
     private var mcpEnabledCount: Int { servers.filter(\.enabled).count }
+    private var stdioCount: Int { servers.filter(\.isStdio).count }
 
     private var mcpGuide: some View {
         VStack(alignment: .leading, spacing: 9) {
@@ -56,7 +78,7 @@ import SwiftUI
                 VStack(alignment: .leading, spacing: 3) {
                     Text("Optional up-to-date context for the AI")
                         .appFont(.callout, weight: .semibold)
-                    Text("MCP lets the coding agent look up fresh framework docs and code for one prompt. Leave it off if you want a simple setup — nothing here is required to build apps.")
+                    Text("MCP lets the coding agent look up fresh framework docs, project files and code for one prompt. Use remote HTTP servers or local command (stdio) servers — local commands start only during an AI run or Test and are stopped immediately afterwards.")
                         .appFont(.caption)
                         .foregroundStyle(.secondary)
                         .fixedSize(horizontal: false, vertical: true)
@@ -65,15 +87,21 @@ import SwiftUI
             }
             HStack(spacing: 8) {
                 mcpPill(icon: "checkmark.circle", text: "\(mcpEnabledCount) of \(servers.count) servers enabled")
+                if stdioCount > 0 {
+                    mcpPill(icon: "terminal", text: "\(stdioCount) local stdio on demand")
+                }
                 mcpPill(icon: "sparkles", text: useMCP ? "Used in prompts: On" : "Used in prompts: Off")
                 Spacer(minLength: 0)
             }
             DisclosureGroup(isExpanded: $showMCPHelp) {
-                Text("MCP (Model Context Protocol) servers give the coding agent up-to-date documentation. Enabled servers are queried automatically during Create with AI when useful — Context7 resolves the framework (SwiftUI, SwiftData, Charts, MapKit…), DeepWiki answers questions about a GitHub repository mentioned as owner/repo, and GitHub (with a Personal Access Token) searches code/repositories or reads file contents from GitHub. Each server can be enabled or disabled independently. Tokens are stored in the protected owner-only SQLite tokens table, never in UserDefaults, project files, drafts or logs.")
-                    .appFont(.caption)
-                    .foregroundStyle(.secondary)
-                    .fixedSize(horizontal: false, vertical: true)
-                    .padding(.top, 5)
+                VStack(alignment: .leading, spacing: 6) {
+                    Text("MCP (Model Context Protocol) servers give the coding agent up-to-date documentation and context. Enabled servers are queried automatically during Create with AI, Edit with AI and Fix with AI when useful — Context7 resolves the framework (SwiftUI, SwiftData, Charts, MapKit…), DeepWiki answers questions about a GitHub repository mentioned as owner/repo, and GitHub (with a Personal Access Token) searches code/repositories or reads file contents from GitHub. Each server can be enabled or disabled independently. Tokens are stored in the protected owner-only SQLite tokens table, never in UserDefaults, project files, drafts or logs.")
+                    Text("Local Command (stdio) servers run a command on this Mac — Apple Xcode (xcrun mcpbridge), Local Filesystem, Local Git or any custom command — using JSON-RPC over stdin/stdout. They are launched only for Test or while gathering context for one AI run and are terminated immediately when that query finishes, so no background MCP service is left running. Environment variable values are passed only to the child process and are never logged; project drafts omit secret-looking environment keys and values.")
+                }
+                .appFont(.caption)
+                .foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+                .padding(.top, 5)
             } label: {
                 Label("How MCP servers work", systemImage: "questionmark.circle")
                     .appFont(.caption, weight: .semibold)
@@ -98,7 +126,7 @@ import SwiftUI
     private var serversPanel: some View {
         panel("MCP servers", icon: "puzzlepiece.extension.fill") {
             VStack(alignment: .leading, spacing: 11) {
-                Toggle("Use enabled MCP servers during Create with AI", isOn: $useMCP)
+                Toggle("Use enabled MCP servers during AI runs", isOn: $useMCP)
                     .toggleStyle(.switch)
                     .controlSize(.small)
                 ForEach(servers) { server in
@@ -122,7 +150,7 @@ import SwiftUI
                 guard let index = servers.firstIndex(where: { $0.id == server.id }) else { return }
                 servers[index].enabled = newValue
                 MCPStore.save(servers)
-                statusMessage = newValue ? "\(server.name) enabled for Create with AI." : "\(server.name) disabled."
+                statusMessage = newValue ? "\(server.name) enabled for AI runs." : "\(server.name) disabled."
                 statusIsError = false
             }
         )
@@ -136,6 +164,12 @@ import SwiftUI
                 VStack(alignment: .leading, spacing: 2) {
                     HStack(spacing: 6) {
                         Text(server.name).appFont(.callout, weight: .semibold)
+                        Text(server.transport.badge)
+                            .appFont(.caption2, weight: .semibold)
+                            .foregroundStyle(.secondary)
+                            .padding(.horizontal, 6)
+                            .padding(.vertical, 2)
+                            .background(.primary.opacity(0.07), in: Capsule())
                         if server.builtIn {
                             Text("Built-in")
                                 .appFont(.caption2, weight: .semibold)
@@ -145,19 +179,34 @@ import SwiftUI
                                 .background(appAccent.opacity(0.12), in: Capsule())
                         }
                     }
-                    Text(server.url)
+                    Text(server.endpointSummary)
                         .font(.system(size: 10.5 * appFontScale, design: .monospaced))
                         .foregroundStyle(.secondary)
-                        .lineLimit(1)
+                        .lineLimit(2)
                         .truncationMode(.middle)
                         .textSelection(.enabled)
+                    if server.isStdio {
+                        Text("On demand — starts for an AI run or Test and stops immediately afterwards. No background process stays running.")
+                            .appFont(.caption2)
+                            .foregroundStyle(.secondary)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
                 }
                 Spacer(minLength: 4)
                 Button(testing.contains(server.id) ? "Testing…" : "Test") { testServer(server) }
                     .controlSize(.small)
                     .disabled(testing.contains(server.id))
-                    .help("Connect with MCP initialize + tools/list and report the server's tools")
+                    .help(server.isStdio
+                          ? "Start this local command, run MCP initialize + tools/list, report its tools, then terminate the process immediately"
+                          : "Connect with MCP initialize + tools/list and report the server's tools")
                 if !server.builtIn {
+                    Button { beginEdit(server) } label: {
+                        Image(systemName: "pencil")
+                    }
+                    .buttonStyle(.borderless)
+                    .controlSize(.small)
+                    .help("Edit \(server.name) settings")
+                    .accessibilityLabel("Edit \(server.name)")
                     Button(role: .destructive) { removeServer(server) } label: {
                         Image(systemName: "trash")
                     }
@@ -167,7 +216,7 @@ import SwiftUI
                     .accessibilityLabel("Remove \(server.name)")
                 }
             }
-            if !server.isDeepWiki {
+            if !server.isDeepWiki && !server.isStdio {
                 HStack(spacing: 6) {
                     if showTokens.contains(server.id) {
                         TextField(tokenPlaceholder(server), text: tokenBinding(for: server))
@@ -241,49 +290,112 @@ import SwiftUI
     private var addPanel: some View {
         panel("Add MCP server", icon: "plus.circle") {
             VStack(alignment: .leading, spacing: 10) {
-                Text("Add any remote MCP server that uses the Streamable HTTP transport (JSON-RPC over HTTP/SSE), for example a documentation or search server.")
+                Text("Add a remote Streamable HTTP MCP server, or a local command (stdio) server that runs only during an AI run or Test and closes immediately afterwards.")
                     .appFont(.caption)
                     .foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
                 if showingAdd {
-                    fieldLabel("Server name")
-                    TextField("My MCP server", text: $newName)
-                        .textFieldStyle(.roundedBorder)
-                        .accessibilityLabel("New MCP server name")
-                    fieldLabel("Endpoint URL")
-                    TextField("https://example.com/mcp", text: $newURL)
-                        .textFieldStyle(.roundedBorder)
-                        .font(.system(size: 11 * appFontScale, design: .monospaced))
-                        .accessibilityLabel("New MCP server endpoint URL")
-                    fieldLabel("Token / API key (optional)")
-                    HStack(spacing: 6) {
-                        if showNewToken {
-                            TextField("Token", text: $newToken).textFieldStyle(.roundedBorder)
+                    Text(editingServerID == nil ? "Add server" : "Edit server")
+                        .appFont(.callout, weight: .semibold)
+                    fieldLabel("Transport")
+                    Picker("Transport", selection: $newTransport) {
+                        ForEach(MCPTransport.allCases) { transport in
+                            Text(transport.title).tag(transport)
+                        }
+                    }
+                    .pickerStyle(.segmented)
+                    .tint(Color.accentColor)
+                    .labelsHidden()
+                    .accessibilityLabel("MCP server transport")
+                    if newTransport == .stdio {
+                        stdioPresetsRow
+                        fieldLabel("Server name")
+                        TextField("Local Filesystem", text: $newName)
+                            .textFieldStyle(.roundedBorder)
+                            .accessibilityLabel("New local MCP server name")
+                        fieldLabel("Command")
+                        TextField("npx", text: $newCommand)
+                            .textFieldStyle(.roundedBorder)
+                            .font(.system(size: 11 * appFontScale, design: .monospaced))
+                            .accessibilityLabel("Local MCP server command")
+                        Text("Use a command such as xcrun, npx, uvx or an absolute path. The app resolves /opt/homebrew/bin, /usr/local/bin, /usr/bin, /bin and ~/.local/bin even when launched from Finder.")
+                            .appFont(.caption2)
+                            .foregroundStyle(.secondary)
+                            .fixedSize(horizontal: false, vertical: true)
+                        fieldLabel("Arguments")
+                        TextEditor(text: $newArguments)
+                            .font(.system(size: 11 * appFontScale, design: .monospaced))
+                            .frame(minHeight: 58, maxHeight: 86)
+                            .overlay(RoundedRectangle(cornerRadius: 6, style: .continuous).strokeBorder(.primary.opacity(0.12)))
+                            .accessibilityLabel("Local MCP server arguments")
+                        Text("One argument per line (recommended for paths with spaces), or space-separated with optional quotes.")
+                            .appFont(.caption2)
+                            .foregroundStyle(.secondary)
+                            .fixedSize(horizontal: false, vertical: true)
+                        fieldLabel("Environment Variables (optional)")
+                        TextEditor(text: $newEnvironment)
+                            .font(.system(size: 11 * appFontScale, design: .monospaced))
+                            .frame(minHeight: 46, maxHeight: 72)
+                            .overlay(RoundedRectangle(cornerRadius: 6, style: .continuous).strokeBorder(.primary.opacity(0.12)))
+                            .accessibilityLabel("Local MCP server environment variables")
+                        Text("One KEY=VALUE per line. Values are passed only to the local process, never logged, and secret-looking keys are omitted from project drafts and autosave.")
+                            .appFont(.caption2)
+                            .foregroundStyle(.secondary)
+                            .fixedSize(horizontal: false, vertical: true)
+                        HStack(alignment: .top, spacing: 7) {
+                            Image(systemName: "bolt.horizontal.circle")
+                                .foregroundStyle(appAccent)
+                                .appFont(.caption)
+                            Text("Local servers run on demand only: the command is started for Test or while gathering reference context for an AI run and is terminated immediately afterwards. No background service is left running.")
+                                .appFont(.caption)
+                                .foregroundStyle(.secondary)
+                                .fixedSize(horizontal: false, vertical: true)
+                        }
+                        .padding(8)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .background(appAccent.opacity(0.06), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+                        .overlay(RoundedRectangle(cornerRadius: 8, style: .continuous).strokeBorder(appAccent.opacity(0.16)))
+                    } else {
+                        fieldLabel("Server name")
+                        TextField("My MCP server", text: $newName)
+                            .textFieldStyle(.roundedBorder)
+                            .accessibilityLabel(editingServerID == nil ? "New MCP server name" : "Edit MCP server name")
+                        fieldLabel("Endpoint URL")
+                        TextField("https://example.com/mcp", text: $newURL)
+                            .textFieldStyle(.roundedBorder)
+                            .font(.system(size: 11 * appFontScale, design: .monospaced))
+                            .accessibilityLabel(editingServerID == nil ? "New MCP server endpoint URL" : "Edit MCP server endpoint URL")
+                        if editingServerID == nil {
+                            fieldLabel("Token / API key (optional)")
+                            HStack(spacing: 6) {
+                                if showNewToken {
+                                    TextField("Token", text: $newToken).textFieldStyle(.roundedBorder)
+                                } else {
+                                    SecureField("Token", text: $newToken).textFieldStyle(.roundedBorder)
+                                }
+                                Button { showNewToken.toggle() } label: {
+                                    Image(systemName: showNewToken ? "eye.slash" : "eye")
+                                }
+                                .buttonStyle(.borderless)
+                                .controlSize(.small)
+                                .accessibilityLabel(showNewToken ? "Hide new server token" : "Show new server token")
+                            }
                         } else {
-                            SecureField("Token", text: $newToken).textFieldStyle(.roundedBorder)
+                            Text("Token changes are saved from the server card above after editing.")
+                                .appFont(.caption2)
+                                .foregroundStyle(.secondary)
                         }
-                        Button { showNewToken.toggle() } label: {
-                            Image(systemName: showNewToken ? "eye.slash" : "eye")
-                        }
-                        .buttonStyle(.borderless)
-                        .controlSize(.small)
-                        .accessibilityLabel(showNewToken ? "Hide new server token" : "Show new server token")
                     }
                     HStack(spacing: 8) {
-                        Button("Add server") { addServer() }
+                        Button(editingServerID == nil ? "Add server" : "Save changes") { saveAddForm() }
                             .buttonStyle(.borderedProminent)
                             .tint(Color.accentColor)
                             .controlSize(.small)
-                        Button("Cancel") {
-                            showingAdd = false
-                            newName = ""
-                            newURL = ""
-                            newToken = ""
-                        }
-                        .controlSize(.small)
+                        Button("Cancel") { cancelAddForm() }
+                            .controlSize(.small)
                     }
                 } else {
-                    Button { showingAdd = true } label: {
+                    Button { beginAdd() } label: {
                         Label("Add server…", systemImage: "plus")
                     }
                     .controlSize(.small)
@@ -292,14 +404,70 @@ import SwiftUI
         }
     }
 
+    private var stdioPresetsRow: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            fieldLabel("1-Click Local Presets")
+            HStack(spacing: 6) {
+                presetButton(.appleXcode)
+                presetButton(.filesystem)
+                presetButton(.git)
+            }
+            if let preset = selectedPreset, preset.needsFolder {
+                HStack(spacing: 6) {
+                    Text(selectedFolderPath.isEmpty ? "No folder chosen" : selectedFolderPath)
+                        .appFont(.caption2)
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                        .truncationMode(.middle)
+                        .textSelection(.enabled)
+                    Spacer(minLength: 4)
+                    Button("Choose Folder…") { choosePresetFolder(for: preset) }
+                        .controlSize(.small)
+                        .help(preset == .git ? "Choose the Git repository folder for mcp-server-git" : "Choose an existing reference project or design-system folder for the filesystem server")
+                }
+            }
+            if selectedPreset == .appleXcode || (newCommand.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() == "xcrun" && newArguments.lowercased().contains("mcpbridge")) {
+                HStack(alignment: .top, spacing: 6) {
+                    Image(systemName: xcodePresetAvailable == false ? "exclamationmark.triangle.fill" : "checkmark.circle.fill")
+                        .foregroundStyle(xcodePresetAvailable == false ? Color.orange : Color.green)
+                        .appFont(.caption2)
+                    Text(xcodePresetNote.isEmpty ? "Checking Xcode 26+ MCP bridge availability…" : xcodePresetNote)
+                        .appFont(.caption2)
+                        .foregroundStyle(xcodePresetAvailable == false ? Color.orange : Color.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+            }
+            if let preset = selectedPreset {
+                Text(preset.note)
+                    .appFont(.caption2)
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+        }
+    }
+
+    private func presetButton(_ preset: MCPLocalPreset) -> some View {
+        Button {
+            applyPreset(preset)
+        } label: {
+            Label(preset.title, systemImage: preset == .appleXcode ? "hammer" : (preset == .filesystem ? "folder" : "arrow.triangle.branch"))
+                .lineLimit(1)
+                .minimumScaleFactor(0.8)
+        }
+        .controlSize(.small)
+        .help(preset.note)
+    }
+
     private var usagePanel: some View {
         panel("How MCP is used", icon: "wand.and.stars") {
             VStack(alignment: .leading, spacing: 6) {
                 bullet("When every enabled server is disabled, no MCP server is contacted.")
-                bullet("During Create with AI the app connects with MCP initialize, calls tools/list and asks the server for relevant docs. Context7 uses resolve-library-id followed by query-docs (or the older get-library-docs tool) for the framework mentioned in your prompt, defaulting to SwiftUI. DeepWiki uses ask_wiki_question (or read_wiki_contents as fallback) for a GitHub owner/repo mentioned in your prompt. GitHub (with a saved Personal Access Token) sends Authorization: Bearer and X-MCP-Readonly: true on every request: with a repo reference it uses search_code scoped to repo:owner/repo and/or get_file_contents; without one it derives technical keywords and searches public Swift/iOS code with language:swift via search_code or search_repositories.")
-                bullet("Other servers are queried through the first search/docs/context/query tool that accepts a prompt; servers without such a tool are initialized and listed but not called automatically.")
+                bullet("During Create with AI, Edit with AI and Fix with AI the app connects with MCP initialize, sends notifications/initialized, calls tools/list and asks the server for relevant context. Context7 uses resolve-library-id followed by query-docs (or the older get-library-docs tool) for the framework mentioned in your prompt, defaulting to SwiftUI. DeepWiki uses ask_wiki_question (or read_wiki_contents as fallback) for a GitHub owner/repo mentioned in your prompt. GitHub (with a saved Personal Access Token) sends Authorization: Bearer and X-MCP-Readonly: true on every request: with a repo reference it uses search_code scoped to repo:owner/repo and/or get_file_contents; without one it derives technical keywords and searches public Swift/iOS code with language:swift via search_code or search_repositories.")
+                bullet("Local stdio servers run on demand only. Apple Xcode (xcrun mcpbridge) queries documentation, symbol, project search and read tools matching keywords from your prompt; Filesystem, Git and generic servers call the first read-only search/docs/list/read tool that accepts the prompt or their configured folder/repository. Mutating, build and write tools are never called automatically.")
+                bullet("The local process is launched only for Test or one context query, with a 20-second per-request timeout, and is terminated immediately afterwards (including when you press Stop). stderr is captured only for error diagnostics; environment values are never logged and secret-looking environment keys are omitted from project drafts and autosave.")
+                bullet("Other remote servers are queried through the first search/docs/context/query tool that accepts a prompt; servers without such a tool are initialized and listed but not called automatically.")
                 bullet("MCP context is added to the system prompt as untrusted reference documentation within the shared 9,000-character budget. Failures are logged in Agent output and never block generation; tokens are sent only to the server they belong to. GitHub without a saved PAT is skipped with a short note; DeepWiki/GitHub without relevant context are skipped quietly.")
-                bullet("Use Test to verify a server and see its tool list. Remove custom servers with the trash button; the built-in Context7, DeepWiki and GitHub entries can each be enabled or disabled but not removed.")
+                bullet("Use Test to verify a server and see its tool list — for stdio servers Test starts the command, runs initialize + tools/list, shows the tools and stops the process. Remove custom servers with the trash button and edit custom HTTP/stdio servers with the pencil button. The built-in Context7, DeepWiki and GitHub entries can each be enabled or disabled but not removed.")
             }
         }
     }
@@ -400,8 +568,149 @@ import SwiftUI
         }
     }
 
-    private func addServer() {
-        guard let server = MCPStore.makeCustomServer(name: newName, url: newURL) else {
+    // MARK: Add / edit form
+
+    private func beginAdd() {
+        editingServerID = nil
+        newTransport = .http
+        newName = ""
+        newURL = ""
+        newCommand = ""
+        newArguments = ""
+        newEnvironment = ""
+        newToken = ""
+        selectedPreset = nil
+        selectedFolderPath = ""
+        showingAdd = true
+        statusMessage = nil
+    }
+
+    private func beginEdit(_ server: MCPServerConfig) {
+        guard !server.builtIn else { return }
+        editingServerID = server.id
+        newTransport = server.transport
+        newName = server.name
+        newURL = server.url
+        newCommand = server.command
+        newArguments = server.arguments.joined(separator: "\n")
+        newEnvironment = server.environment.keys.sorted().map { "\($0)=\(server.environment[$0] ?? "")" }.joined(separator: "\n")
+        newToken = ""
+        selectedPreset = nil
+        selectedFolderPath = ""
+        showingAdd = true
+        statusMessage = nil
+    }
+
+    private func cancelAddForm() {
+        showingAdd = false
+        editingServerID = nil
+        newTransport = .http
+        newName = ""
+        newURL = ""
+        newCommand = ""
+        newArguments = ""
+        newEnvironment = ""
+        newToken = ""
+        selectedPreset = nil
+        selectedFolderPath = ""
+    }
+
+    private func applyPreset(_ preset: MCPLocalPreset) {
+        selectedPreset = preset
+        newTransport = .stdio
+        newName = preset.defaultName
+        newCommand = preset.command
+        selectedFolderPath = ""
+        newArguments = preset.arguments(folder: nil).joined(separator: "\n")
+        newEnvironment = ""
+        if preset == .appleXcode {
+            Task { await checkXcodePresetAvailability() }
+        }
+    }
+
+    private func choosePresetFolder(for preset: MCPLocalPreset) {
+        let panel = NSOpenPanel()
+        panel.title = preset == .git ? "Choose Git Repository Folder" : "Choose Filesystem Root Folder"
+        panel.message = preset == .git ? "Choose the repository mcp-server-git should expose" : "Choose an existing reference project or design-system folder"
+        panel.prompt = "Choose"
+        panel.canChooseDirectories = true
+        panel.canChooseFiles = false
+        panel.allowsMultipleSelection = false
+        panel.canCreateDirectories = false
+        guard panel.runModal() == .OK, let url = panel.url else { return }
+        selectedFolderPath = url.path
+        newArguments = preset.arguments(folder: url.path).joined(separator: "\n")
+    }
+
+    private func checkXcodePresetAvailability() async {
+        let result = await Task.detached(priority: .utility) { MCPLocalPreset.appleXcodeAvailability() }.value
+        xcodePresetAvailable = result.available
+        xcodePresetNote = result.message
+    }
+
+    private func saveAddForm() {
+        let trimmedName = newName.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmedName.isEmpty else {
+            statusMessage = "Enter a server name."
+            statusIsError = true
+            return
+        }
+        if newTransport == .stdio {
+            if let preset = selectedPreset, preset.needsFolder, selectedFolderPath.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                statusMessage = "Choose a folder for \(preset.title) before adding the server."
+                statusIsError = true
+                return
+            }
+            let command = newCommand.trimmingCharacters(in: .whitespacesAndNewlines)
+            let arguments = MCPStore.parseArguments(newArguments)
+            guard !command.isEmpty else {
+                statusMessage = "Enter the command to run for this local stdio server (for example xcrun, npx or uvx)."
+                statusIsError = true
+                return
+            }
+            let environment = MCPStore.parseEnvironment(newEnvironment)
+            if let editingID = editingServerID, let index = servers.firstIndex(where: { $0.id == editingID }) {
+                servers[index].name = trimmedName
+                servers[index].transport = .stdio
+                servers[index].command = command
+                servers[index].arguments = arguments
+                servers[index].environment = environment
+                servers[index].url = ""
+                MCPStore.save(servers)
+                statusMessage = "Updated \(trimmedName) (local stdio). The command runs only during an AI run or Test."
+                statusIsError = false
+            } else {
+                guard let server = MCPStore.makeCustomStdioServer(name: trimmedName, command: command, arguments: arguments, environment: environment) else {
+                    statusMessage = "Enter a valid server name and command."
+                    statusIsError = true
+                    return
+                }
+                servers.append(server)
+                MCPStore.save(servers)
+                statusMessage = "Added \(server.name) (local stdio). It starts on demand during an AI run or Test and stops immediately afterwards."
+                statusIsError = false
+            }
+            cancelAddForm()
+            return
+        }
+        let trimmedURL = newURL.trimmingCharacters(in: .whitespacesAndNewlines)
+        if let editingID = editingServerID, let index = servers.firstIndex(where: { $0.id == editingID }) {
+            guard let parsed = URL(string: trimmedURL), let scheme = parsed.scheme?.lowercased(),
+                  ["http", "https"].contains(scheme), let host = parsed.host, !host.isEmpty else {
+                statusMessage = "Enter a valid http(s) endpoint URL."
+                statusIsError = true
+                return
+            }
+            servers[index].name = trimmedName
+            servers[index].url = trimmedURL
+            servers[index].transport = .http
+            MCPStore.save(servers)
+            statusMessage = "Updated \(trimmedName)."
+            statusIsError = false
+            cancelAddForm()
+            return
+        }
+        guard let server = MCPStore.makeCustomServer(name: trimmedName, url: trimmedURL) else {
             statusMessage = "Enter a server name and a valid http(s) endpoint URL."
             statusIsError = true
             return
@@ -413,10 +722,7 @@ import SwiftUI
         tokens[server.id] = token.isEmpty ? "" : token
         statusMessage = "Added \(server.name)."
         statusIsError = false
-        newName = ""
-        newURL = ""
-        newToken = ""
-        showingAdd = false
+        cancelAddForm()
     }
 
     private func removeServer(_ server: MCPServerConfig) {

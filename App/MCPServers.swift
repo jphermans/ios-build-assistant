@@ -2,24 +2,214 @@ import Foundation
 
 // MARK: - Configuration store
 
+enum MCPTransport: String, Codable, CaseIterable, Identifiable {
+    case http
+    case stdio
+
+    var id: String { rawValue }
+
+    var title: String {
+        switch self {
+        case .http: return "Remote HTTP"
+        case .stdio: return "Local Command (stdio)"
+        }
+    }
+
+    var badge: String {
+        switch self {
+        case .http: return "HTTP"
+        case .stdio: return "Local stdio"
+        }
+    }
+}
+
 struct MCPServerConfig: Codable, Equatable, Identifiable {
     var id: String
     var name: String
     var url: String
     var enabled: Bool
     var builtIn: Bool
+    var transport: MCPTransport = .http
+    /// Local stdio transport fields. The command is resolved through common
+    /// macOS binary paths; environment values stay in SQLite settings and are
+    /// never logged or copied into project drafts.
+    var command: String = ""
+    var arguments: [String] = []
+    var environment: [String: String] = [:]
+
+    init(id: String, name: String, url: String = "", enabled: Bool, builtIn: Bool, transport: MCPTransport = .http, command: String = "", arguments: [String] = [], environment: [String: String] = [:]) {
+        self.id = id
+        self.name = name
+        self.url = url
+        self.enabled = enabled
+        self.builtIn = builtIn
+        self.transport = transport
+        self.command = command
+        self.arguments = arguments
+        self.environment = environment
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case id, name, url, enabled, builtIn, transport, command, arguments, environment
+    }
+
+    init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        id = try container.decode(String.self, forKey: .id)
+        name = try container.decode(String.self, forKey: .name)
+        url = try container.decodeIfPresent(String.self, forKey: .url) ?? ""
+        enabled = try container.decodeIfPresent(Bool.self, forKey: .enabled) ?? false
+        builtIn = try container.decodeIfPresent(Bool.self, forKey: .builtIn) ?? false
+        transport = try container.decodeIfPresent(MCPTransport.self, forKey: .transport) ?? .http
+        command = try container.decodeIfPresent(String.self, forKey: .command) ?? ""
+        arguments = try container.decodeIfPresent([String].self, forKey: .arguments) ?? []
+        environment = try container.decodeIfPresent([String: String].self, forKey: .environment) ?? [:]
+    }
+
+    func encode(to encoder: Encoder) throws {
+        var container = encoder.container(keyedBy: CodingKeys.self)
+        try container.encode(id, forKey: .id)
+        try container.encode(name, forKey: .name)
+        try container.encode(url, forKey: .url)
+        try container.encode(enabled, forKey: .enabled)
+        try container.encode(builtIn, forKey: .builtIn)
+        try container.encode(transport, forKey: .transport)
+        if !command.isEmpty { try container.encode(command, forKey: .command) }
+        if !arguments.isEmpty { try container.encode(arguments, forKey: .arguments) }
+        if !environment.isEmpty { try container.encode(environment, forKey: .environment) }
+    }
 
     var isContext7: Bool { id == MCPStore.context7ID }
     var isDeepWiki: Bool { id == MCPStore.deepWikiID }
     var isGitHub: Bool { id == MCPStore.gitHubID }
+    var isStdio: Bool { transport == .stdio }
     var tokenAccount: String { "mcp.\(id)" }
+
+    var hasEndpoint: Bool {
+        if isStdio {
+            return !command.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        }
+        let trimmed = url.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard let parsed = URL(string: trimmed), let scheme = parsed.scheme?.lowercased(),
+              ["http", "https"].contains(scheme), let host = parsed.host, !host.isEmpty else { return false }
+        return true
+    }
+
+    /// Display summary for cards/logs. Environment values are never shown.
+    var endpointSummary: String {
+        if isStdio {
+            return ([command] + arguments).joined(separator: " ")
+        }
+        return url
+    }
+
+    /// Environment safe to persist in `.iosproject` and autosave snapshots:
+    /// keys that look like credentials/secrets are omitted entirely.
+    var draftSafeEnvironment: [String: String] {
+        environment.filter { key, _ in !MCPServerConfig.isSensitiveEnvironmentKey(key) }
+    }
+
+    static func isSensitiveEnvironmentKey(_ key: String) -> Bool {
+        let lowered = key.lowercased()
+        let markers = ["token", "secret", "password", "passwd", "credential", "cookie", "bearer", "api_key", "apikey", "api-key", "auth", "private_key", "privatekey", "pat"]
+        if markers.contains(where: { lowered.contains($0) }) { return true }
+        // A bare KEY/KEY_ID is usually an API key rather than a harmless setting.
+        return lowered == "key" || lowered.hasSuffix("_key") || lowered.hasPrefix("key_")
+    }
+
+    func matchesLegacyDraftSnapshot() -> Bool { !builtIn && transport == .http }
 }
 
-/// MCP servers configured by the user. Only remote Streamable HTTP endpoints
-/// are needed for the built-in Context7, DeepWiki and GitHub servers and
-/// typical docs/tool servers. Non-secret settings live in the SQLite settings
-/// database as JSON Data; each server's API token lives in the protected
-/// AITokenStore under `mcp.<id>` (for example `mcp.github`).
+/// One-click local stdio MCP presets shown in Add MCP server.
+enum MCPLocalPreset: String, CaseIterable, Identifiable {
+    case appleXcode
+    case filesystem
+    case git
+
+    var id: String { rawValue }
+
+    var title: String {
+        switch self {
+        case .appleXcode: return "Apple Xcode (xcrun mcpbridge)"
+        case .filesystem: return "Local Filesystem"
+        case .git: return "Local Git"
+        }
+    }
+
+    var defaultName: String {
+        switch self {
+        case .appleXcode: return "Apple Xcode"
+        case .filesystem: return "Local Filesystem"
+        case .git: return "Local Git"
+        }
+    }
+
+    var command: String {
+        switch self {
+        case .appleXcode: return "xcrun"
+        case .filesystem: return "npx"
+        case .git: return "uvx"
+        }
+    }
+
+    var needsFolder: Bool { self != .appleXcode }
+
+    func arguments(folder: String?) -> [String] {
+        switch self {
+        case .appleXcode:
+            return ["mcpbridge"]
+        case .filesystem:
+            let path = (folder ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+            return ["-y", "@modelcontextprotocol/server-filesystem"] + (path.isEmpty ? [] : [path])
+        case .git:
+            let path = (folder ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+            return ["mcp-server-git", "--repository"] + (path.isEmpty ? [] : [path])
+        }
+    }
+
+    var note: String {
+        switch self {
+        case .appleXcode:
+            return "Uses Xcode's built-in MCP bridge (Xcode 26 or newer). The process starts only during an AI run or Test and exits immediately afterwards."
+        case .filesystem:
+            return "Runs @modelcontextprotocol/server-filesystem via npx, scoped to the folder you choose. It starts only during an AI run or Test and exits afterwards."
+        case .git:
+            return "Runs the mcp-server-git Python server via uvx, scoped to the repository you choose. It starts only during an AI run or Test and exits afterwards."
+        }
+    }
+
+    /// Checks whether `xcrun --find mcpbridge` resolves. Never launches mcpbridge itself.
+    static func appleXcodeAvailability() -> (available: Bool, message: String) {
+        guard let xcrun = ExternalAgentRunner.resolveExecutable("xcrun") else {
+            return (false, "xcrun was not found on this Mac. Install full Xcode 26 or newer.")
+        }
+        let process = Process()
+        process.executableURL = URL(fileURLWithPath: xcrun)
+        process.arguments = ["--find", "mcpbridge"]
+        let pipe = Pipe()
+        process.standardOutput = pipe
+        process.standardError = pipe
+        process.standardInput = FileHandle.nullDevice
+        do {
+            try process.run()
+        } catch {
+            return (false, "Could not check Xcode's MCP bridge: \(error.localizedDescription)")
+        }
+        let data = pipe.fileHandleForReading.readDataToEndOfFile()
+        process.waitUntilExit()
+        let text = String(decoding: data, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines)
+        if process.terminationStatus == 0 {
+            return (true, "Available — \(text.isEmpty ? "mcpbridge" : text)")
+        }
+        return (false, "Xcode 26 or newer is required for xcrun mcpbridge. \(text)")
+    }
+}
+
+/// MCP servers configured by the user. Supports remote Streamable HTTP
+/// endpoints and on-demand local stdio commands (spawned only for Test or an
+/// AI run and terminated immediately afterwards). Non-secret settings live in
+/// the SQLite settings database as JSON Data; each HTTP server's API token
+/// lives in the protected AITokenStore under `mcp.<id>`.
 enum MCPStore {
     static let storageKey = "ai.mcpServers.v1"
     static let useKey = "ai.useMCPServers.v1"
@@ -61,22 +251,14 @@ enum MCPStore {
         if migrateLegacyGitHubURLIfNeeded(&servers) {
             save(servers)
         }
-        // Keep Context7 and DeepWiki in their canonical order even for older
-        // saved lists that predate DeepWiki; user-enabled state is preserved.
-        // GitHub is seeded once via seededGitHubKey and is intentionally not
-        // force-reinserted here (the marker remembers it was seeded).
         for (index, builtIn) in defaultServers.enumerated() where builtIn.id != gitHubID && !servers.contains(where: { $0.id == builtIn.id }) {
             servers.insert(builtIn, at: min(index, servers.count))
         }
         return servers
     }
 
-    /// Previous builds seeded the GitHub preset with a bare host
-    /// (https://githubcopilot.com) that does not serve GitHub's MCP TLS
-    /// endpoint. Normalize that built-in row to the real remote MCP URL while
-    /// preserving its enabled state and all other rows.
     private static func migrateLegacyGitHubURLIfNeeded(_ servers: inout [MCPServerConfig]) -> Bool {
-        guard let index = servers.firstIndex(where: { $0.id == gitHubID && $0.builtIn }) else { return false }
+        guard let index = servers.firstIndex(where: { $0.id == gitHubID && $0.builtIn && $0.transport == .http }) else { return false }
         let trimmed = servers[index].url.trimmingCharacters(in: .whitespacesAndNewlines)
         let host = URL(string: trimmed)?.host?.lowercased() ?? ""
         let legacy = host == "githubcopilot.com"
@@ -88,7 +270,6 @@ enum MCPStore {
         return true
     }
 
-    /// Raw stored list without seeding or canonical inserts.
     private static func storedServers() -> [MCPServerConfig] {
         if let data = SettingsDatabase.data(forKey: storageKey),
            let decoded = try? JSONDecoder().decode([MCPServerConfig].self, from: data) {
@@ -97,15 +278,10 @@ enum MCPStore {
         return defaultServers
     }
 
-    /// Prepends the built-in GitHub MCP preset once on upgrades. Existing
-    /// server rows keep their order, enabled state and custom fields; tokens
-    /// live in the separate tokens table and are never touched here.
     static func seedGitHubIfNeeded() {
         guard !SettingsDatabase.bool(forKey: seededGitHubKey, default: false) else { return }
         var servers = storedServers()
         if !servers.contains(where: { $0.id == gitHubID }) {
-            // Insert after the last existing built-in so Context7, DeepWiki,
-            // GitHub stay together before custom servers.
             let builtInIDs = [context7ID, deepWikiID]
             let lastBuiltInIndex = servers.indices.filter { builtInIDs.contains(servers[$0].id) }.max()
             let insertIndex = min((lastBuiltInIndex ?? -1) + 1, servers.count)
@@ -121,12 +297,9 @@ enum MCPStore {
     }
 
     static func enabledServers() -> [MCPServerConfig] {
-        load().filter { $0.enabled && !$0.url.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
+        load().filter { $0.enabled && $0.hasEndpoint }
     }
 
-    /// Mention tokens such as `@mcp:context7` or `/mcp:docs-server` in a prompt.
-    /// Tokens are matched case-insensitively against the server id or a slug of
-    /// the server name.
     static func mentionTokens(in prompt: String) -> [String] {
         var tokens: [String] = []
         for raw in prompt.split(whereSeparator: { $0.isWhitespace }) {
@@ -141,7 +314,6 @@ enum MCPStore {
         return tokens
     }
 
-    /// Removes valid `@mcp:<id>` / `/mcp:<id>` mention tokens from the prompt.
     static func strippingMentions(from prompt: String) -> String {
         var parts: [String] = []
         for raw in prompt.split(whereSeparator: { $0.isWhitespace }) {
@@ -156,9 +328,6 @@ enum MCPStore {
         return parts.joined(separator: " ").trimmingCharacters(in: .whitespacesAndNewlines)
     }
 
-    /// Resolves mentions from a prompt to configured servers (including disabled
-    /// servers: an explicit mention selects a server for this run even if its
-    /// toggle is off). Returns unknown mention ids and the prompt without them.
     static func mentionedServers(in prompt: String) -> (servers: [MCPServerConfig], unknown: [String], strippedPrompt: String) {
         let tokens = mentionTokens(in: prompt)
         guard !tokens.isEmpty else { return ([], [], prompt) }
@@ -199,7 +368,6 @@ enum MCPStore {
         AITokenStore.read(account: server.tokenAccount)
     }
 
-    /// Masked token label showing only the last four characters, never the raw key.
     static func maskedToken(for server: MCPServerConfig) -> String? {
         guard let token = token(for: server)?.trimmingCharacters(in: .whitespacesAndNewlines),
               !token.isEmpty,
@@ -216,17 +384,80 @@ enum MCPStore {
         AITokenStore.delete(account: server.tokenAccount)
     }
 
+    private static func customID(name: String) -> String {
+        let slug = name.lowercased().unicodeScalars.map { CharacterSet.alphanumerics.contains($0) ? Character($0) : "-" }
+        let base = String(slug).trimmingCharacters(in: CharacterSet(charactersIn: "-"))
+        let suffix = UUID().uuidString.prefix(6).lowercased()
+        return "custom-" + (base.isEmpty ? "server" : base) + "-" + suffix
+    }
+
     static func makeCustomServer(name: String, url: String) -> MCPServerConfig? {
         let trimmedName = name.trimmingCharacters(in: .whitespacesAndNewlines)
         let trimmedURL = url.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmedName.isEmpty, let parsed = URL(string: trimmedURL),
               let scheme = parsed.scheme?.lowercased(), ["http", "https"].contains(scheme),
               let host = parsed.host, !host.isEmpty else { return nil }
-        let slug = trimmedName.lowercased().unicodeScalars.map { CharacterSet.alphanumerics.contains($0) ? Character($0) : "-" }
-        let base = String(slug).trimmingCharacters(in: CharacterSet(charactersIn: "-"))
-        let suffix = UUID().uuidString.prefix(6).lowercased()
-        let id = "custom-" + (base.isEmpty ? "server" : base) + "-" + suffix
-        return MCPServerConfig(id: id, name: trimmedName, url: trimmedURL, enabled: true, builtIn: false)
+        return MCPServerConfig(id: customID(name: trimmedName), name: trimmedName, url: trimmedURL, enabled: true, builtIn: false, transport: .http)
+    }
+
+    static func makeCustomStdioServer(name: String, command: String, arguments: [String], environment: [String: String]) -> MCPServerConfig? {
+        let trimmedName = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        let trimmedCommand = command.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmedName.isEmpty, !trimmedCommand.isEmpty, !trimmedCommand.contains(where: { $0.isNewline }) else { return nil }
+        let cleanArgs = arguments.map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }.filter { !$0.isEmpty }
+        var cleanEnv: [String: String] = [:]
+        for (key, value) in environment {
+            let k = key.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !k.isEmpty, !k.contains("="), !k.contains(where: { $0.isNewline }) else { continue }
+            cleanEnv[k] = value
+        }
+        return MCPServerConfig(id: customID(name: trimmedName), name: trimmedName, url: "", enabled: true, builtIn: false, transport: .stdio, command: trimmedCommand, arguments: cleanArgs, environment: cleanEnv)
+    }
+
+    /// Parses one argument per line, or space-separated arguments with optional quotes.
+    static func parseArguments(_ text: String) -> [String] {
+        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return [] }
+        if trimmed.contains(where: { $0.isNewline }) {
+            return trimmed.components(separatedBy: .newlines).map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }.filter { !$0.isEmpty }
+        }
+        var result: [String] = []
+        var current = ""
+        var quote: Character?
+        var escaping = false
+        for ch in trimmed {
+            if escaping { current.append(ch); escaping = false; continue }
+            if ch == "\\" { escaping = true; continue }
+            if let q = quote {
+                if ch == q { quote = nil } else { current.append(ch) }
+                continue
+            }
+            if ch == "\"" || ch == "'" { quote = ch; continue }
+            if ch.isWhitespace {
+                if !current.isEmpty { result.append(current); current = "" }
+            } else {
+                current.append(ch)
+            }
+        }
+        if !current.isEmpty { result.append(current) }
+        return result
+    }
+
+    /// Parses KEY=VALUE lines for the environment editor. Blank lines and lines without = are ignored.
+    static func parseEnvironment(_ text: String) -> [String: String] {
+        var env: [String: String] = [:]
+        for rawLine in text.components(separatedBy: .newlines) {
+            let line = rawLine.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !line.isEmpty, let eq = line.firstIndex(of: "=") else { continue }
+            let key = line[..<eq].trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !key.isEmpty, !key.contains(where: { $0.isWhitespace }) else { continue }
+            var value = String(line[line.index(after: eq)...]).trimmingCharacters(in: .whitespaces)
+            if value.count >= 2, (value.hasPrefix("\"") && value.hasSuffix("\"")) || (value.hasPrefix("'") && value.hasSuffix("'")) {
+                value = String(value.dropFirst().dropLast())
+            }
+            env[key] = value
+        }
+        return env
     }
 }
 
@@ -256,8 +487,16 @@ struct MCPClientError: LocalizedError {
     var errorDescription: String? { message }
 }
 
+/// Common interface for remote HTTP and local stdio MCP clients so context
+/// retrieval can use the same smart tool selection for both transports.
+protocol MCPToolCalling: AnyObject {
+    var server: MCPServerConfig { get }
+    func connect() async throws -> [MCPToolInfo]
+    func callTool(_ name: String, arguments: [String: Any]) async throws -> String
+}
+
 /// Minimal JSON-RPC 2.0 MCP client over Streamable HTTP (JSON or SSE replies).
-final class MCPHTTPClient {
+final class MCPHTTPClient: MCPToolCalling {
     let server: MCPServerConfig
     let token: String?
     private let session: URLSession
@@ -498,12 +737,386 @@ final class MCPHTTPClient {
     }
 }
 
+// MARK: - Local stdio MCP client
+
+/// On-demand JSON-RPC 2.0 MCP client over newline-delimited stdio. The child
+/// process is started only when connect/test is called and is always
+/// terminated by close() / deinit; callers must use defer { client.close() }.
+final class MCPStdioClient: MCPToolCalling {
+    let server: MCPServerConfig
+    private let resolvedExecutable: String
+    private let requestTimeout: TimeInterval
+    private let process = Process()
+    private let stdinPipe = Pipe()
+    private let stdoutPipe = Pipe()
+    private let stderrPipe = Pipe()
+    private let lock = NSLock()
+    private var nextID = 0
+    private var pending: [Int: CheckedContinuation<[String: Any], Error>] = [:]
+    private var timeouts: [Int: DispatchWorkItem] = [:]
+    private var stdoutBuffer = Data()
+    private var stderrText = ""
+    private var started = false
+    private var closed = false
+    private var processFailed = false
+
+    init(server: MCPServerConfig, timeout: TimeInterval = 20) throws {
+        guard server.isStdio else {
+            throw MCPClientError("\(server.name) is not configured as a local stdio server.")
+        }
+        let trimmedCommand = server.command.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmedCommand.isEmpty, !trimmedCommand.contains(where: { $0.isNewline }) else {
+            throw MCPClientError("Enter a local command for \(server.name) (for example xcrun, npx or uvx).")
+        }
+        guard let executable = ExternalAgentRunner.resolveExecutable(trimmedCommand) else {
+            throw MCPClientError("\(server.name): command ‘\(trimmedCommand)’ was not found in PATH. Install it or enter an absolute path in Settings → MCP.")
+        }
+        self.server = server
+        self.resolvedExecutable = executable
+        self.requestTimeout = timeout
+    }
+
+    deinit {
+        close()
+    }
+
+    /// Process identifier while the child is alive; nil before launch and after
+    /// close() has terminated it. Used by tests to verify cleanup.
+    var runningProcessIdentifier: Int32? {
+        process.isRunning ? process.processIdentifier : nil
+    }
+
+    // MARK: Lifecycle
+
+    private func startIfNeeded() throws {
+        lock.lock()
+        if started {
+            let isClosed = closed
+            lock.unlock()
+            if isClosed { throw MCPClientError("\(server.name) stdio process is closed.") }
+            return
+        }
+        closed = false
+        processFailed = false
+        started = true
+        lock.unlock()
+
+        var environment = ProcessInfo.processInfo.environment
+        let home = FileManager.default.homeDirectoryForCurrentUser.path
+        var pathParts = [
+            "/opt/homebrew/bin", "/usr/local/bin", "/usr/bin", "/bin", "/usr/sbin", "/sbin",
+            "\(home)/.local/bin", "\(home)/.npm-global/bin", "\(home)/.bun/bin", "\(home)/.cargo/bin",
+        ]
+        if let existing = environment["PATH"], !existing.isEmpty {
+            pathParts.append(contentsOf: existing.split(separator: ":").map(String.init))
+        }
+        var seen = Set<String>()
+        environment["PATH"] = pathParts.filter { !$0.isEmpty && seen.insert($0).inserted }.joined(separator: ":")
+        environment["NO_COLOR"] = "1"
+        environment["TERM"] = "dumb"
+        // Environment values are passed to the child only; never log them.
+        for (key, value) in server.environment where !key.isEmpty {
+            environment[key] = value
+        }
+
+        process.executableURL = URL(fileURLWithPath: resolvedExecutable)
+        process.arguments = server.arguments
+        process.currentDirectoryURL = FileManager.default.homeDirectoryForCurrentUser
+        process.environment = environment
+        process.standardInput = stdinPipe
+        process.standardOutput = stdoutPipe
+        process.standardError = stderrPipe
+        process.standardInput = stdinPipe
+        process.terminationHandler = { [weak self] _ in
+            self?.handleUnexpectedTermination()
+        }
+        stdoutPipe.fileHandleForReading.readabilityHandler = { [weak self] handle in
+            let data = handle.availableData
+            if data.isEmpty {
+                self?.handleUnexpectedTermination()
+            } else {
+                self?.consumeStdout(data)
+            }
+        }
+        stderrPipe.fileHandleForReading.readabilityHandler = { [weak self] handle in
+            let data = handle.availableData
+            if !data.isEmpty { self?.consumeStderr(data) }
+        }
+
+        do {
+            try process.run()
+        } catch {
+            cleanupHandlers()
+            lock.lock()
+            started = false
+            closed = true
+            lock.unlock()
+            throw MCPClientError("Could not start \(server.name): \(error.localizedDescription)")
+        }
+    }
+
+    /// Sends the MCP initialize handshake, notifications/initialized and
+    /// tools/list, returning the advertised tools. Caller must close().
+    func connect() async throws -> [MCPToolInfo] {
+        try Task.checkCancellation()
+        try startIfNeeded()
+        let version = (Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String) ?? "1.0"
+        let initParams: [String: Any] = [
+            "protocolVersion": "2024-11-05",
+            "capabilities": [String: Any](),
+            "clientInfo": ["name": "iOS Build Assistant", "version": version],
+        ]
+        _ = try await request(method: "initialize", params: initParams)
+        try await notification(method: "notifications/initialized")
+        return try await listTools()
+    }
+
+    func listTools() async throws -> [MCPToolInfo] {
+        let object = try await request(method: "tools/list", params: [:])
+        let result = object["result"] as? [String: Any]
+        let tools = result?["tools"] as? [[String: Any]] ?? []
+        return tools.compactMap { item in
+            guard let name = item["name"] as? String, !name.isEmpty else { return nil }
+            let description = (item["description"] as? String) ?? ""
+            let schema = (item["inputSchema"] as? [String: Any]) ?? (item["input_schema"] as? [String: Any])
+            return MCPToolInfo(name: name, description: description, inputSchema: schema)
+        }
+    }
+
+    func callTool(_ name: String, arguments: [String: Any]) async throws -> String {
+        let object = try await request(method: "tools/call", params: ["name": name, "arguments": arguments])
+        if let result = object["result"] as? [String: Any] {
+            if (result["isError"] as? Bool) == true {
+                let text = text(from: result)
+                throw MCPClientError("\(server.name) tool \(name) failed: \(text.isEmpty ? "unknown error" : text)")
+            }
+            return text(from: result)
+        }
+        if let error = object["error"] as? [String: Any] {
+            throw MCPClientError("\(server.name) error: \((error["message"] as? String) ?? "unknown MCP error")")
+        }
+        return text(from: object)
+    }
+
+    /// Terminates the child process and fails any pending request. Safe to
+    /// call multiple times; guaranteed to run from defer and deinit.
+    func close() {
+        lock.lock()
+        let alreadyClosed = closed
+        closed = true
+        let pendingItems = pending
+        pending.removeAll()
+        let timers = timeouts
+        timeouts.removeAll()
+        let didStart = started
+        lock.unlock()
+
+        timers.values.forEach { $0.cancel() }
+        for (_, continuation) in pendingItems {
+            continuation.resume(throwing: MCPClientError("\(server.name) closed."))
+        }
+        cleanupHandlers()
+        try? stdinPipe.fileHandleForWriting.close()
+        guard didStart else { return }
+        if process.isRunning {
+            process.terminate()
+            let deadline = Date().addingTimeInterval(0.5)
+            while process.isRunning && Date() < deadline {
+                usleep(10_000)
+            }
+            if process.isRunning {
+                kill(process.processIdentifier, SIGKILL)
+            }
+        }
+        if !process.isRunning && !alreadyClosed {
+            // Reap the child so no zombie remains after Test/context retrieval.
+            process.waitUntilExit()
+        }
+        process.terminationHandler = nil
+    }
+
+    // MARK: JSON-RPC I/O
+
+    private func request(method: String, params: [String: Any], timeout: TimeInterval? = nil) async throws -> [String: Any] {
+        try Task.checkCancellation()
+        try startIfNeeded()
+        let id: Int = {
+            lock.lock()
+            defer { lock.unlock() }
+            nextID += 1
+            return nextID
+        }()
+        var body: [String: Any] = ["jsonrpc": "2.0", "id": id, "method": method]
+        if !params.isEmpty { body["params"] = params }
+        var data = try JSONSerialization.data(withJSONObject: body)
+        data.append(10)
+        let seconds = timeout ?? requestTimeout
+        return try await withTaskCancellationHandler {
+            try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<[String: Any], Error>) in
+                lock.lock()
+                if closed || processFailed {
+                    let detail = errorDiagnostics()
+                    lock.unlock()
+                    continuation.resume(throwing: MCPClientError("\(server.name) is not running.\(detail.isEmpty ? "" : " \(detail)")"))
+                    return
+                }
+                if Task.isCancelled {
+                    lock.unlock()
+                    continuation.resume(throwing: CancellationError())
+                    return
+                }
+                pending[id] = continuation
+                let timer = DispatchWorkItem { [weak self] in
+                    guard let self else { return }
+                    self.failPending(id: id, error: MCPClientError("\(self.server.name) timed out after \(Int(seconds))s waiting for \(method)."))
+                }
+                timeouts[id] = timer
+                lock.unlock()
+                DispatchQueue.global(qos: .userInitiated).asyncAfter(deadline: .now() + seconds, execute: timer)
+                do {
+                    try stdinPipe.fileHandleForWriting.write(contentsOf: data)
+                } catch {
+                    failPending(id: id, error: MCPClientError("Could not send \(method) to \(server.name): \(error.localizedDescription)"))
+                }
+            }
+        } onCancel: {
+            self.failPending(id: id, error: CancellationError())
+            self.close()
+        }
+    }
+
+    private func notification(method: String) async throws {
+        try Task.checkCancellation()
+        try startIfNeeded()
+        var data = try JSONSerialization.data(withJSONObject: ["jsonrpc": "2.0", "method": method])
+        data.append(10)
+        do {
+            try stdinPipe.fileHandleForWriting.write(contentsOf: data)
+        } catch {
+            throw MCPClientError("Could not send \(method) to \(server.name): \(error.localizedDescription)")
+        }
+    }
+
+    private func consumeStdout(_ data: Data) {
+        var lines: [Data] = []
+        lock.lock()
+        stdoutBuffer.append(data)
+        while let newline = stdoutBuffer.firstIndex(of: 10) {
+            let line = stdoutBuffer.subdata(in: 0..<newline)
+            stdoutBuffer.removeSubrange(0...newline)
+            if !line.isEmpty { lines.append(line) }
+        }
+        lock.unlock()
+        for line in lines {
+            guard let object = try? JSONSerialization.jsonObject(with: line) as? [String: Any],
+                  let rawID = object["id"] else { continue }
+            let id = (rawID as? Int) ?? (rawID as? NSNumber)?.intValue
+            guard let id else { continue }
+            lock.lock()
+            let continuation = pending.removeValue(forKey: id)
+            let timer = timeouts.removeValue(forKey: id)
+            lock.unlock()
+            timer?.cancel()
+            guard let continuation else { continue }
+            if let error = object["error"] as? [String: Any] {
+                let message = (error["message"] as? String) ?? "MCP request failed"
+                continuation.resume(throwing: MCPClientError("\(server.name): \(message)"))
+            } else {
+                continuation.resume(returning: object)
+            }
+        }
+    }
+
+    private func consumeStderr(_ data: Data) {
+        let text = String(decoding: data, as: UTF8.self)
+        lock.lock()
+        stderrText += text
+        if stderrText.count > 4000 { stderrText = String(stderrText.suffix(4000)) }
+        lock.unlock()
+    }
+
+    private func errorDiagnostics() -> String {
+        lock.lock()
+        let stderr = stderrText.trimmingCharacters(in: .whitespacesAndNewlines)
+        lock.unlock()
+        let clipped = stderr.count > 600 ? String(stderr.suffix(600)) : stderr
+        return clipped.isEmpty ? "" : "stderr: \(clipped)"
+    }
+
+    private func handleUnexpectedTermination() {
+        lock.lock()
+        if closed {
+            lock.unlock()
+            return
+        }
+        processFailed = true
+        let items = pending
+        pending.removeAll()
+        let timers = timeouts
+        timeouts.removeAll()
+        let stderr = stderrText.trimmingCharacters(in: .whitespacesAndNewlines)
+        closed = true
+        lock.unlock()
+        timers.values.forEach { $0.cancel() }
+        let status = process.isRunning ? "stopped reading" : "exited with status \(process.terminationStatus)"
+        let clipped = stderr.count > 600 ? String(stderr.suffix(600)) : stderr
+        let message = "\(server.name) \(status)\(clipped.isEmpty ? "" : ": \(clipped)")"
+        for (_, continuation) in items {
+            continuation.resume(throwing: MCPClientError(message))
+        }
+        cleanupHandlers()
+    }
+
+    private func failPending(id: Int, error: Error) {
+        lock.lock()
+        let continuation = pending.removeValue(forKey: id)
+        let timer = timeouts.removeValue(forKey: id)
+        lock.unlock()
+        timer?.cancel()
+        continuation?.resume(throwing: error)
+    }
+
+    private func cleanupHandlers() {
+        stdoutPipe.fileHandleForReading.readabilityHandler = nil
+        stderrPipe.fileHandleForReading.readabilityHandler = nil
+    }
+
+    private func text(from object: [String: Any]) -> String {
+        if let content = object["content"] as? [[String: Any]] {
+            let parts = content.compactMap { item -> String? in
+                if (item["type"] as? String) == "text" { return item["text"] as? String }
+                if let text = item["text"] as? String { return text }
+                return nil
+            }
+            if !parts.isEmpty { return parts.joined(separator: "\n") }
+        }
+        if let structured = object["structuredContent"] as? [String: Any],
+           let data = try? JSONSerialization.data(withJSONObject: structured, options: [.sortedKeys]),
+           let string = String(data: data, encoding: .utf8) {
+            return string
+        }
+        if let text = object["text"] as? String { return text }
+        return ""
+    }
+}
+
 // MARK: - Automatic context retrieval for the coding agent
 
 enum MCPDiagnostics {
     /// Connects to a server, initializes MCP, lists its tools and returns a
     /// human-readable status. Used by the MCP Servers settings Test button.
     static func test(server: MCPServerConfig, token: String?, session: URLSession? = nil) async throws -> String {
+        if server.isStdio {
+            guard server.hasEndpoint else {
+                throw MCPClientError("Enter a local command for \(server.name) (for example xcrun, npx or uvx).")
+            }
+            let client = try MCPStdioClient(server: server)
+            defer { client.close() }
+            let tools = try await client.connect()
+            client.close()
+            if tools.isEmpty { return "Connected (local stdio) — 0 tools reported. Process stopped." }
+            return "Connected (local stdio) — \(tools.count) tool\(tools.count == 1 ? "" : "s"): \(tools.map(\.name).joined(separator: ", ")). Process stopped."
+        }
         if server.isGitHub {
             let trimmed = token?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
             guard !trimmed.isEmpty else {
@@ -563,7 +1176,7 @@ enum MCPContextProvider {
         let isMentionRun = !mentioned.servers.isEmpty || !mentioned.unknown.isEmpty
         let servers: [MCPServerConfig]
         if isMentionRun {
-            let usable = mentioned.servers.filter { !$0.url.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
+            let usable = mentioned.servers.filter { $0.hasEndpoint }
             for unknownID in mentioned.unknown {
                 await onOutput?("MCP: unknown server mention @mcp:\(unknownID) — skipped.")
             }
@@ -590,6 +1203,12 @@ enum MCPContextProvider {
             await onOutput?("MCP: GitHub skipped — no GitHub Personal Access Token saved.")
         }
         let activeServers = servers.filter { server in
+            if server.isStdio {
+                if !server.hasEndpoint {
+                    return false
+                }
+                return true
+            }
             if server.isDeepWiki && deepWikiRepo == nil { return false }
             if server.isGitHub {
                 let trimmedToken = MCPStore.token(for: server)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
@@ -611,23 +1230,32 @@ enum MCPContextProvider {
             if totalChars >= maxTotal { break }
             let token = MCPStore.token(for: server)
             do {
-                let client = try MCPHTTPClient(server: server, token: token, session: session)
-                let tools = try await client.connect()
-                if tools.isEmpty {
-                    await onOutput?("MCP: \(server.name) connected but reported no tools.")
-                    continue
-                }
-                let toolNames = tools.map(\.name).joined(separator: ", ")
-                await onOutput?("MCP: \(server.name) connected — \(tools.count) tool\(tools.count == 1 ? "" : "s"): \(toolNames).")
                 let text: String
-                if server.isContext7 {
-                    text = try await context7Docs(client: client, tools: tools, prompt: queryPrompt, requestName: requestName, onOutput: onOutput)
-                } else if server.isDeepWiki {
-                    text = try await deepWikiContext(client: client, tools: tools, prompt: queryPrompt, requestName: requestName, onOutput: onOutput)
-                } else if server.isGitHub {
-                    text = try await gitHubContext(client: client, tools: tools, prompt: queryPrompt, requestName: requestName, onOutput: onOutput)
+                if server.isStdio {
+                    let client = try MCPStdioClient(server: server)
+                    defer { client.close() }
+                    await onOutput?("MCP: \(server.name) starting local stdio process on demand — \(server.command) \(server.arguments.joined(separator: " "))")
+                    let tools = try await client.connect()
+                    if tools.isEmpty {
+                        await onOutput?("MCP: \(server.name) local stdio server connected but reported no tools.")
+                        continue
+                    }
+                    let toolNames = tools.map(\.name).joined(separator: ", ")
+                    await onOutput?("MCP: \(server.name) connected (local stdio) — \(tools.count) tool\(tools.count == 1 ? "" : "s"): \(toolNames).")
+                    let result = try await serverContext(client: client, server: server, tools: tools, prompt: queryPrompt, requestName: requestName, onOutput: onOutput)
+                    client.close()
+                    await onOutput?("MCP: \(server.name) local stdio process stopped.")
+                    text = result
                 } else {
-                    text = try await genericContext(client: client, tools: tools, prompt: queryPrompt, serverName: server.name, onOutput: onOutput)
+                    let client = try MCPHTTPClient(server: server, token: token, session: session)
+                    let tools = try await client.connect()
+                    if tools.isEmpty {
+                        await onOutput?("MCP: \(server.name) connected but reported no tools.")
+                        continue
+                    }
+                    let toolNames = tools.map(\.name).joined(separator: ", ")
+                    await onOutput?("MCP: \(server.name) connected — \(tools.count) tool\(tools.count == 1 ? "" : "s"): \(toolNames).")
+                    text = try await serverContext(client: client, server: server, tools: tools, prompt: queryPrompt, requestName: requestName, onOutput: onOutput)
                 }
                 let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
                 guard !trimmed.isEmpty else {
@@ -646,8 +1274,263 @@ enum MCPContextProvider {
         return sections.joined(separator: "\n\n")
     }
 
+    private static func serverContext(
+        client: any MCPToolCalling,
+        server: MCPServerConfig,
+        tools: [MCPToolInfo],
+        prompt: String,
+        requestName: String,
+        onOutput: (@MainActor (String) -> Void)? = nil
+    ) async throws -> String {
+        if server.isContext7 {
+            return try await context7Docs(client: client, tools: tools, prompt: prompt, requestName: requestName, onOutput: onOutput)
+        }
+        if server.isDeepWiki {
+            return try await deepWikiContext(client: client, tools: tools, prompt: prompt, requestName: requestName, onOutput: onOutput)
+        }
+        if server.isGitHub {
+            return try await gitHubContext(client: client, tools: tools, prompt: prompt, requestName: requestName, onOutput: onOutput)
+        }
+        if server.isStdio {
+            return try await stdioContext(client: client, server: server, tools: tools, prompt: prompt, requestName: requestName, onOutput: onOutput)
+        }
+        return try await genericContext(client: client, tools: tools, prompt: prompt, serverName: server.name, onOutput: onOutput)
+    }
+
+    // MARK: Local stdio smart tool selection
+
+    private static let stdioMutatingMarkers: [String] = [
+        "write", "edit", "create", "delete", "remove", "move", "rename", "commit", "reset",
+        "checkout", "push", "merge", "rebase", "init", "clone", "install", "update", "upload",
+        "drop", "build", "test", "launch", "kill", "apply", "replace", "patch", "entitlement",
+        "infoplist", "synthesize", "installandrun",
+    ]
+    private static let stdioMutatingWords: Set<String> = [
+        "add", "set", "run", "stop", "execute", "exec", "put", "start", "open", "close",
+        "select", "refresh", "delete", "remove", "move", "rename", "mv", "rm", "cp", "mkdir",
+        "make", "new", "switch", "invoke", "touch", "save", "render",
+    ]
+    private static let stdioPreferredMarkers: [String] = [
+        "documentation", "docs", "doc", "symbol", "search", "grep", "glob", "lookup",
+        "list", "read", "get", "show", "log", "diff", "status", "tree", "find", "project",
+        "issue", "navigator", "context", "fetch",
+    ]
+
+    private static func isAppleXcodeBridge(_ server: MCPServerConfig, tools: [MCPToolInfo]) -> Bool {
+        let command = server.command.lowercased()
+        let args = server.arguments.map { $0.lowercased() }
+        let name = server.name.lowercased()
+        if (command.hasSuffix("xcrun") || command.contains("mcpbridge")) && args.contains(where: { $0.contains("mcpbridge") }) { return true }
+        if name.contains("xcode") || name.contains("mcpbridge") { return true }
+        let xcodeToolCount = tools.filter { $0.name.lowercased().contains("xcode") }.count
+        return !tools.isEmpty && xcodeToolCount >= max(1, tools.count / 2)
+    }
+
+    private static func wordTokens(_ value: String) -> [String] {
+        var spaced = value
+        for (pattern, replacement) in [("([a-z0-9])([A-Z])", "$1 $2"), ("[_./-]", " ")] {
+            if let regex = try? NSRegularExpression(pattern: pattern) {
+                spaced = regex.stringByReplacingMatches(in: spaced, range: NSRange(spaced.startIndex..., in: spaced), withTemplate: replacement)
+            }
+        }
+        return spaced.lowercased().split(whereSeparator: { !$0.isLetter && !$0.isNumber }).map(String.init)
+    }
+
+    private static func isReadOnlyStdioTool(_ tool: MCPToolInfo) -> Bool {
+        let lower = tool.name.lowercased()
+        if stdioMutatingMarkers.contains(where: { lower.contains($0) }) { return false }
+        let words = Set(wordTokens(tool.name))
+        if words.contains(where: { stdioMutatingWords.contains($0) }) { return false }
+        return true
+    }
+
+    private static func mcpSearchKeywords(from prompt: String) -> [String] {
+        let words = prompt.lowercased().split(whereSeparator: { !($0.isLetter || $0.isNumber) }).map(String.init)
+        var seen = Set<String>()
+        var result: [String] = []
+        for word in words where word.count >= 3 && !gitHubStopWords.contains(word) {
+            if seen.insert(word).inserted { result.append(word) }
+            if result.count >= 8 { break }
+        }
+        return result
+    }
+
+    private static func configuredDirectory(for server: MCPServerConfig) -> String? {
+        let args = server.arguments
+        if let idx = args.firstIndex(of: "--repository"), idx + 1 < args.count {
+            let value = args[idx + 1].trimmingCharacters(in: .whitespacesAndNewlines)
+            if !value.isEmpty { return (value as NSString).expandingTildeInPath }
+        }
+        for arg in args.reversed() {
+            let trimmed = arg.trimmingCharacters(in: .whitespacesAndNewlines)
+            if trimmed.hasPrefix("/") || trimmed.hasPrefix("~") {
+                return (trimmed as NSString).expandingTildeInPath
+            }
+        }
+        return nil
+    }
+
+    private static func stdioToolScore(_ tool: MCPToolInfo, query: String, server: MCPServerConfig, isXcode: Bool) -> Int {
+        let name = tool.name.lowercased()
+        let description = tool.description.lowercased()
+        let words = Set(wordTokens(tool.name))
+        let queryWords = query.lowercased().split(whereSeparator: { !$0.isLetter && !$0.isNumber }).map(String.init).filter { $0.count >= 3 }
+        var score = 0
+        if isXcode {
+            if name.contains("doc") || description.contains("documentation") { score += 120 }
+            if name.contains("symbol") || description.contains("symbol") { score += 100 }
+            if name.contains("search") || description.contains("search") { score += 90 }
+            if name.contains("grep") || name.contains("glob") || description.contains("grep") { score += 75 }
+            if name.contains("project") { score += 65 }
+            if words.contains("read") || name.contains("read") { score += 55 }
+            if name.contains("issue") || name.contains("navigator") { score += 45 }
+            if name.contains("list") { score += 30 }
+        } else if name.contains("git_") {
+            if words.contains("log") || words.contains("status") || words.contains("diff") || words.contains("show") { score += 110 }
+            if words.contains("branch") { score += 60 }
+            if words.contains("search") { score += 90 }
+        } else if server.arguments.contains(where: { $0.lowercased().contains("server-filesystem") }) || server.name.lowercased().contains("filesystem") {
+            if name.contains("directory_tree") { score += 130 }
+            if name.contains("list_directory") { score += 120 }
+            if name.contains("search") { score += 95 }
+            if name.contains("read") { score += 60 }
+            if name.contains("file_info") { score += 50 }
+            if name.contains("allowed_directories") { score += 35 }
+        } else {
+            if name.contains("search") || description.contains("search") { score += 100 }
+            if name.contains("docs") || name.contains("documentation") { score += 95 }
+            if name.contains("query") { score += 85 }
+            if name.contains("list") { score += 80 }
+            if name.contains("tree") { score += 70 }
+            if name.contains("read") { score += 60 }
+            if name.contains("context") || name.contains("fetch") || name.contains("lookup") { score += 55 }
+        }
+        for marker in stdioPreferredMarkers where name.contains(marker) || description.contains(marker) {
+            score += 8
+        }
+        for word in queryWords where name.contains(word) || description.contains(word) { score += 12 }
+        let hasPromptInput = tool.properties.keys.contains { key in
+            ["query", "q", "search", "search_query", "term", "text", "prompt", "pattern", "glob", "keywords"].contains(key.lowercased())
+        }
+        if hasPromptInput { score += 25 }
+        return score
+    }
+
+    private static func stdioArguments(for tool: MCPToolInfo, query: String, keywords: [String], configuredDirectory: String?) -> [String: Any] {
+        let properties = tool.properties
+        if properties.isEmpty { return [:] }
+        let phrase = keywords.isEmpty ? String(query.prefix(500)) : keywords.joined(separator: " ")
+        let compactKeywords = keywords.isEmpty ? phrase : keywords.joined(separator: "|")
+        func value(for key: String) -> Any? {
+            let lower = key.lowercased()
+            switch lower {
+            case "query", "q", "search", "search_query", "searchquery", "term", "text", "keywords", "prompt", "question", "input", "message", "description":
+                return String(phrase.prefix(500))
+            case "pattern", "glob", "include", "filter":
+                if let first = keywords.first { return "*\(first)*" }
+                return "*"
+            case "regex":
+                return compactKeywords
+            case "path", "paths", "file", "files", "file_path", "filepath", "filename", "directory", "directories", "dir", "root", "folder", "workspace", "repo", "repository", "repo_path", "repository_path", "project_path", "projectpath":
+                return configuredDirectory ?? "."
+            case "libraryname", "library_name", "name", "topic", "subject", "symbol", "symbol_name":
+                return keywords.first ?? String(phrase.prefix(120))
+            case "recursive":
+                return true
+            case "include_hidden", "hidden":
+                return false
+            case "limit", "max_results", "maxresults", "per_page", "perpage", "count", "head", "tail", "max_count", "maxcount":
+                return 20
+            case "offset":
+                return 0
+            case "minimal_output", "minimal":
+                return true
+            default:
+                return nil
+            }
+        }
+        var args: [String: Any] = [:]
+        for key in properties.keys {
+            if let v = value(for: key) { args[key] = v }
+        }
+        for key in tool.requiredKeys where args[key] == nil {
+            if let v = value(for: key) {
+                args[key] = v
+            } else if let type = (properties[key] as? [String: Any])?["type"] as? String {
+                switch type {
+                case "string": args[key] = configuredDirectory ?? phrase
+                case "boolean": args[key] = false
+                case "array": args[key] = [String]()
+                case "number", "integer": args[key] = 0
+                case "object": args[key] = [String: Any]()
+                default: args[key] = ""
+                }
+            }
+        }
+        return args
+    }
+
+    private static func stdioContext(
+        client: any MCPToolCalling,
+        server: MCPServerConfig,
+        tools: [MCPToolInfo],
+        prompt: String,
+        requestName: String,
+        onOutput: (@MainActor (String) -> Void)? = nil
+    ) async throws -> String {
+        let keywords = mcpSearchKeywords(from: prompt)
+        let isXcode = isAppleXcodeBridge(server, tools: tools)
+        let directory = configuredDirectory(for: server)
+        let query = "For an iOS SwiftUI app named \(requestName): \(String(prompt.prefix(800)))"
+        let readOnlyTools = tools.filter { isReadOnlyStdioTool($0) }
+        let ranked = readOnlyTools
+            .map { (tool: $0, score: stdioToolScore($0, query: query, server: server, isXcode: isXcode)) }
+            .sorted { lhs, rhs in
+                if lhs.score != rhs.score { return lhs.score > rhs.score }
+                return lhs.tool.name.localizedStandardCompare(rhs.tool.name) == .orderedAscending
+            }
+            .map(\.tool)
+        guard !ranked.isEmpty else {
+            await onOutput?("MCP: \(server.name) local stdio server exposed no read-only search/docs/list/read tool.")
+            return ""
+        }
+        let chosen: [MCPToolInfo]
+        if isXcode {
+            // Prefer documentation, symbol, project search and read tools; only
+            // fall back to another read-only tool when no search/doc tool exists.
+            let specific = ranked.filter { tool in
+                let lower = tool.name.lowercased()
+                return lower.contains("doc") || lower.contains("symbol") || lower.contains("search") || lower.contains("grep") || lower.contains("glob") || lower.contains("project") || lower.contains("read") || lower.contains("issue") || lower.contains("navigator")
+            }
+            chosen = Array((specific.isEmpty ? ranked : specific).prefix(3))
+        } else if server.command.lowercased() == "uvx" || server.name.lowercased().contains("git") {
+            let preferred = ranked.filter { tool in
+                let lower = tool.name.lowercased()
+                return lower.contains("search") || lower.contains("log") || lower.contains("diff") || lower.contains("status") || lower.contains("show") || lower.contains("branch") || lower.contains("ls") || lower.contains("list") || lower.contains("read")
+            }
+            chosen = Array((preferred.isEmpty ? ranked : preferred).prefix(3))
+        } else {
+            chosen = Array(ranked.prefix(3))
+        }
+        for tool in chosen {
+            let args = stdioArguments(for: tool, query: prompt.isEmpty ? query : prompt, keywords: keywords, configuredDirectory: directory)
+            if tool.requiredKeys.contains(where: { args[$0] == nil }) { continue }
+            do {
+                let answer = try await client.callTool(tool.name, arguments: args)
+                let cleaned = answer.trimmingCharacters(in: .whitespacesAndNewlines)
+                guard !cleaned.isEmpty else { continue }
+                await onOutput?("MCP: \(server.name) called \(tool.name) — \(min(cleaned.count, 3_500)) characters.")
+                return "Tool \(tool.name):\n" + String(cleaned.prefix(3_500))
+            } catch {
+                await onOutput?("MCP: \(server.name) tool \(tool.name) failed — \(error.localizedDescription); trying next tool.")
+            }
+        }
+        await onOutput?("MCP: \(server.name) local stdio tools returned no usable context.")
+        return ""
+    }
+
     private static func context7Docs(
-        client: MCPHTTPClient,
+        client: any MCPToolCalling,
         tools: [MCPToolInfo],
         prompt: String,
         requestName: String,
@@ -693,7 +1576,7 @@ enum MCPContextProvider {
     /// owner/repo mention (or github.com URL) in the prompt; otherwise it is
     /// skipped without blocking other servers or generation.
     private static func deepWikiContext(
-        client: MCPHTTPClient,
+        client: any MCPToolCalling,
         tools: [MCPToolInfo],
         prompt: String,
         requestName: String,
@@ -749,7 +1632,7 @@ enum MCPContextProvider {
     /// (with a repo:owner/repo qualifier when known), search_repositories, or
     /// get_file_contents when a repository is referenced.
     private static func gitHubContext(
-        client: MCPHTTPClient,
+        client: any MCPToolCalling,
         tools: [MCPToolInfo],
         prompt: String,
         requestName: String,
@@ -923,7 +1806,7 @@ enum MCPContextProvider {
     }
 
     private static func genericContext(
-        client: MCPHTTPClient,
+        client: any MCPToolCalling,
         tools: [MCPToolInfo],
         prompt: String,
         serverName: String,
