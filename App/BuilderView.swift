@@ -208,6 +208,29 @@ import AppKit
                 checkForUpdates()
                 refreshBackupState()
                 refreshLocalGitState()
+                if CommandLine.arguments.contains("--show-pull-sheet") {
+                    try? await Task.sleep(nanoseconds: 700_000_000)
+                    showingPullSheet = true
+                }
+                if CommandLine.arguments.contains("--show-push-sheet") {
+                    try? await Task.sleep(nanoseconds: 700_000_000)
+                    let fm = FileManager.default
+                    let folder: URL
+                    if let demo = ProcessInfo.processInfo.environment["IOSBA_DEMO_PROJECT"], !demo.isEmpty {
+                        folder = URL(fileURLWithPath: demo, isDirectory: true)
+                    } else {
+                        folder = URL(fileURLWithPath: NSTemporaryDirectory(), isDirectory: true).appendingPathComponent("IOSBA-Demo/PulseNotes", isDirectory: true)
+                    }
+                    try? fm.createDirectory(at: folder, withIntermediateDirectories: true)
+                    let yml = folder.appendingPathComponent("project.yml")
+                    if !fm.fileExists(atPath: yml.path) {
+                        let sample = "name: PulseNotes\noptions:\n  bundleIdPrefix: com.example\ntargets:\n  PulseNotes:\n    type: application\n    platform: iOS\n    deploymentTarget: 18.0\n"
+                        try? sample.write(to: yml, atomically: true, encoding: .utf8)
+                    }
+                    let info = GitHubPublisher.projectInfo(in: folder)
+                    let suggested = GitHubPublisher.suggestedDescription(in: folder)
+                    publishTarget = GitHubPublishTarget(folder: folder, appName: info.appName, initialDescription: suggested.isEmpty ? "Offline notes app with tags and search." : suggested, linkedRepo: nil)
+                }
             }
             .onChange(of: target) {
                 if wizardStep == .signing && target == .simulator { wizardStep = .review }

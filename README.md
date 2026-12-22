@@ -67,6 +67,13 @@ That is macOS quarantine, not a corrupted app. After dragging **iOS Build Assist
 
 ---
 
+## 🆕 Version 0.59.0 — Help search + illustrated GitHub Push & Pull guide
+
+- **Help search:** the Help sidebar now has a search field (magnifying glass, clear button) that filters topics by title, section heading or paragraph text (case-insensitive). Selecting a result shows the full topic; when no topics match, a clear empty-state with Clear search is shown. A search that matches the currently selected topic keeps it; otherwise the first matching topic opens.
+- **GitHub Push & Pull help topic with images:** new Help topic **GitHub: Push & Pull** explains in plain language what Push to GitHub and Pull from GitHub do, what each step means (authentication/token scopes, owner/repository, privacy, GIT_ASKPASS safety, clean remotes, auto-close, opening the project), plus a typical workflow and requirements. Two embedded screenshots illustrate the Push sheet and Pull sheet; Help recaptures show the new search and topic.
+- **Screenshot demo hooks:** `--show-push-sheet` and `--show-pull-sheet` launch Build & Install with the respective GitHub sheet open for documentation captures (no real token or network request needed).
+- Docs/README/banner/screenshots updated for 0.59.0 (97); version guard, smoke and OCR checks pass.
+
 ## 🆕 Version 0.58.1 — auto-close Push/Pull sheets + grouped two-row Build & Install header
 
 - **Auto-close on success:** GitHubPublishSheet dismisses itself after a successful push (after opening the repository URL and updating Build & Install status); GitHubPullSheet dismisses itself after a successful clone/pull and opens the project in Build & Install. Errors still stay in the sheet with progress.
@@ -595,7 +602,7 @@ The demo app uses five SwiftUI files — `App/ContentView.swift`, `Models/Greeti
 ### 📖 Built-in Help & About
 
 <p align="center">
-  <img src="docs/screenshots/help.png" alt="Built-in Help page showing the Capabilities & Services topic with extra signing and real-device signing repair notes and Version 0.58.1 (96) footer" width="620">
+  <img src="docs/screenshots/help.png" alt="Built-in Help page showing the Capabilities & Services topic with extra signing and real-device signing repair notes and Version 0.59.0 (97) footer" width="620">
   <br>
   <sub>Help → iOS Build Assistant Help (⌘?) opens in the same window and covers new projects, the tool check, destinations, signing, export methods and troubleshooting.</sub>
 </p>
@@ -792,7 +799,7 @@ The built app is at `.build/Build/Products/Release/iOS Build Assistant.app`. You
 The script regenerates the project, builds an Apple Silicon (arm64) Release app (`ARCHS=arm64`, verified arm64-only with `lipo`), verifies the ad-hoc signature, stages the app with an Applications symlink and volume icon, and creates and verifies:
 
 ```text
-dist/iOS-Build-Assistant-0.58.1.dmg
+dist/iOS-Build-Assistant-0.59.0.dmg
 ```
 
 ### Build an Intel (x86_64) or universal version

@@ -62,10 +62,10 @@ private let topics: [HelpTopic] = [
             "Token and account: the sheet reuses the GitHub Personal Access Token already stored in the SQLite tokens table under mcp.github (the same token as the built-in GitHub MCP server). If none is saved, or you press Change Token…, enter a classic PAT with repo scope (public_repo is enough for public repositories only) and press Save & Connect; the PAT is stored strictly in settings.sqlite3's tokens table and never in project files, .iosproject drafts, .git/config, remotes or logs. The sheet verifies the token with GitHub (GET /user) and loads your owned organizations (GET /user/orgs) so you can choose your personal account or an organization in the Owner picker. A missing repo/public_repo scope (HTTP 403/404 when creating/pushing) shows an actionable message pointing to github.com/settings/tokens. Links open github.com and github.com/settings/tokens directly.",
             "Repository fields: Repository name is prefilled from the app name and sanitized (lowercase letters, digits, dots, underscores, hyphens); Description is prefilled from the app prompt/summary; Visibility defaults to Private and can be switched to Public; Commit Message defaults to Initial commit from iOS Build Assistant (or Update from iOS Build Assistant when .git already has commits and you reopen the sheet). If a repository with that name already exists and your token can access it, Push updates that existing repository instead of failing; otherwise the 422 error explains the name conflict.",
             "Clean project preparation: before committing, the app ensures .gitignore exists and contains build/, .build/, DerivedData/, *.ipa, *.xcarchive, .DS_Store, xcuserdata/, .iosbuildassistant/, .iosbuildassistant-backups/ and .swiftpm/ (keeping any existing custom entries), and generates README.md with the app name, summary, bundle ID, minimum iOS, devices, capabilities and SPM dependencies when no non-empty README exists (an existing README is never overwritten).",
-            "Safe Git and authentication: git init -b main runs when .git is missing, local user.name/user.email fall back to iOS Build Assistant only when git has no global identity, files are staged with git add -A and committed with your commit message. The origin remote is always set to the clean URL https://github.com/<owner>/<repo>.git — the PAT is never embedded in the remote URL or .git/config. Authentication is supplied transiently during git push through a short-lived GIT_ASKPASS helper in a private temporary directory that is deleted immediately; the token is passed through the git process environment, never written to the helper script or logs. Progress lines are streamed to the sheet's live log and token text is masked (***). On success the repository URL opens in the browser and an Open on GitHub button is shown.",
+            "Safe Git and authentication: git init -b main runs when .git is missing, local user.name/user.email fall back to iOS Build Assistant only when git has no global identity, files are staged with git add -A and committed with your commit message. The origin remote is always set to the clean URL https://github.com/<owner>/<repo>.git — the PAT is never embedded in the remote URL or .git/config. Authentication is supplied transiently during git push through a short-lived GIT_ASKPASS helper in a private temporary directory that is deleted immediately; the token is passed through the git process environment, never written to the helper script or logs. Progress lines are streamed to the sheet's live log and token text is masked (***). On success the repository URL opens in the browser and the sheet closes automatically (Open on GitHub is available in the repo; failures stay in the sheet with the error).",
             "Linked repository: after a successful push the owner/repo is saved in the project's .iosproject draft (created beside the app when missing) and in the settings SQLite link map (github.linkedRepos.v1) — only owner/repo is stored, never a token. Subsequent pushes prefill the linked owner and repository and default to updating it.",
             "After Push to GitHub finishes successfully the publish sheet closes automatically (the repository URL opens in the browser and Build & Install status shows the pushed repo); after Pull/Clone finishes the pull sheet also closes automatically and opens the project in Build & Install. Failures keep the sheet open with the error and progress log. Build & Install places its header buttons in two rows grouped by category (project actions: New Project, Pull, Edit with AI, Push; app/help: App Settings, AI Settings, Help, Update) whenever there are more than five buttons.",
-            "Pull from GitHub… in the Build & Install header clones public repositories without a token and clones/pulls public or private repositories you can access using the saved mcp.github PAT (the Use saved GitHub token checkbox can be turned off for public repositories). Enter owner, repository, optional branch and a parent folder: <parent>/<repo> is cloned when missing (a new folder is required; unrelated existing files are refused), or pulled with git pull --ff-only when that folder is already a Git checkout. The origin remote is kept as the clean https://github.com/<owner>/<repo>.git URL (authentication uses the same temporary GIT_ASKPASS helper, never stored in remote/config/logs). After success Open Project loads the cloned repository in Build & Install; private repositories show an actionable token/scope message when access is missing."
+            "Pull from GitHub… in the Build & Install header clones public repositories without a token and clones/pulls public or private repositories you can access using the saved mcp.github PAT (the Use saved GitHub token checkbox can be turned off for public repositories). Enter owner, repository, optional branch and a parent folder: <parent>/<repo> is cloned when missing (a new folder is required; unrelated existing files are refused), or pulled with git pull --ff-only when that folder is already a Git checkout. The origin remote is kept as the clean https://github.com/<owner>/<repo>.git URL (authentication uses the same temporary GIT_ASKPASS helper, never stored in remote/config/logs). After success the sheet closes automatically and the cloned repository opens in Build & Install; private repositories show an actionable token/scope message when access is missing."
         ]),
         ("Local Git history and Code Diff", [
             "Every project created in the app is initialized as a local Git repository (git init -b main) with an initial commit after the files and Xcode project are verified: the commit message is Create with AI for AI-generated projects or Create Project for the plain starter. A local user.name/user.email fallback is configured only when git has no global identity. Existing projects are initialized the same way on their next verified AI edit. Automatic commits never add a remote or credentials.",
@@ -297,6 +297,25 @@ private let topics: [HelpTopic] = [
             "Fix with AI only edits Swift source files, so it cannot repair a provisioning-profile / entitlements mismatch (for example a real-device archive failing because the profile does not match com.apple.developer.icloud-container-identifiers while the simulator succeeds without signing). The build pipeline handles that case deterministically before AI is involved: it reads the conflicting entitlement key from the xcodebuild error, removes it from the project's source .entitlements files, backs them up under <build output>/SigningBackups/, syncs the project database and retries the archive up to 8 times for distinct keys. If an earlier Fix with AI removed iCloud/Push code but the entitlements plist still requests the capability, the next real-device build now removes the stale entitlement automatically and completes."
         ])
     ]),
+    .init(id: "github", icon: "arrow.up.arrow.down.circle", title: "GitHub: Push & Pull", sections: [
+        ("Push to GitHub — what it does and what it means", [
+            "What it does: Push to GitHub… takes your local iOS project folder (Swift sources, project.yml, Assets, README/.gitignore) and publishes it as a Git repository on your GitHub account or organization. It can create a brand-new repository (Private by default, or Public) or update a repository that already exists and that your token can access.",
+            "What it means: the app prepares a clean project (.gitignore entries for build/, .build/, DerivedData/, *.ipa, *.xcarchive, .DS_Store, xcuserdata/, .iosbuildassistant/ and .swiftpm/; a README.md only when one is missing), runs git init -b main if needed, stages and commits your files (Initial commit from iOS Build Assistant or Update from iOS Build Assistant), sets the clean remote https://github.com/<owner>/<repo>.git and pushes the branch to GitHub. No PAT is ever placed in the remote URL, .git/config, commit history or logs — authentication happens through a temporary GIT_ASKPASS helper that is deleted right after the push.",
+            "Token and privacy: the sheet reuses the GitHub Personal Access Token stored in settings.sqlite3 under mcp.github (the same token as the built-in GitHub MCP server), or lets you enter and save a classic PAT with repo scope (public_repo is enough for public repositories only). Only the token's last 4 characters are shown. The token is verified with GET /user, your organizations are loaded for the Owner picker, and missing permissions show an actionable 401/403/404 message. The repository URL opens in your browser after a successful push; the sheet then closes automatically, Build & Install status shows the pushed owner/repo, and the linked repository is remembered for later pushes (owner/repo only — never a token).",
+            "What you see in the sheet: Authentication (saved/masked token, Change Token…, links to github.com and Create a PAT…), Repository fields (Owner picker, sanitized Repository name, Description, Private/Public visibility, Commit Message), a live redacted Progress log and Clone/Cancel-style controls. Failures stay open with the error and log so you can fix the token or repository name."
+        ]),
+        ("Pull from GitHub — what it does and what it means", [
+            "What it does: Pull from GitHub… clones a repository you can access into a local project folder, or pulls updates when that folder is already a Git checkout. Public repositories can be cloned without any token; private repositories use the saved mcp.github PAT (the Use saved GitHub PAT checkbox can be turned off for public repos).",
+            "What it means: enter Owner, Repository, an optional Branch (empty uses the default branch for a clone, or the current branch for an existing checkout) and a Parent folder. If <parent>/<repo> does not exist, the app runs git clone --branch <branch> --single-branch into that new folder and refuses to overwrite unrelated existing files; if <parent>/<repo> is already a Git checkout, it verifies the clean origin URL and runs git pull --ff-only so your working history is never force-merged or rewritten. The origin remote always stays the clean https://github.com/<owner>/<repo>.git URL; authentication uses the same short-lived GIT_ASKPASS helper and is never stored in remote URLs, .git/config or logs.",
+            "After a successful clone or pull the sheet closes automatically and the repository opens in Build & Install (an .xcworkspace is preferred, otherwise .xcodeproj). Private repositories with a missing or insufficient token show an actionable message explaining which PAT scope or account access is needed; the sheet stays open with the error and progress log.",
+            "What you see in the sheet: Authentication (Use saved GitHub PAT for private repositories, masked token status, Save Token, links to github.com/Create a PAT…), Repository fields (Owner, Repository, Branch, Parent folder with Choose… and a live Destination preview), a redacted Progress log, and Clone / Pull + Cancel buttons."
+        ]),
+        ("Tokens, safety and typical workflow", [
+            "Typical workflow: create or open a project in Build & Install → Push to GitHub… to publish it (private by default) → later edit the app with AI → Push to GitHub… again to update the same repository. On another Mac, open Pull from GitHub…, enter owner/repo and a parent folder, and the project opens in Build & Install ready to build. Pulling again on that Mac updates it with a fast-forward pull.",
+            "Safe by design: the PAT lives only in the protected SQLite settings database (settings.sqlite3, tokens table, mcp.github). It is never written to project files, .iosproject drafts, README, commit messages, .git/config, remote URLs or logs. Push/Pull use local /usr/bin/git and the GitHub REST API (api.github.com); the GitHub CLI (gh) is optional and only shown in the Environment check for other GitHub workflows.",
+            "Requirements: Xcode command-line git (/usr/bin/git, installed with Xcode) and network access to github.com/api.github.com. For private repositories create a classic PAT at github.com/settings/tokens with repo scope; for public-only work a token is optional."
+        ])
+    ]),
     .init(id: "privacy", icon: "lock.shield", title: "Privacy & shortcuts", sections: [
         ("Local tools and files", [
             "The app runs local Xcode command-line tools (xcodebuild, simctl, devicectl and security). It has no account or analytics. When you load models, use the AI builder or press Test Token, it contacts only the provider and base URL configured in AI Settings, using your token from the protected SQLite settings database (tokens table).",
@@ -323,11 +342,14 @@ private let helpScreenshots: [String: HelpScreenshot] = [
     "icons:0": HelpScreenshot(resource: "help-saved-icons", caption: "App icon preview and Saved icons: accept a preview, reuse it later or keep the standard icon."),
     "mcp:0": HelpScreenshot(resource: "help-mcp", caption: "MCP servers: built-in Context7, DeepWiki and GitHub (PAT) plus your own Streamable HTTP servers."),
     "skills:0": HelpScreenshot(resource: "help-skills", caption: "Agent Skills: reusable SKILL.md instructions invoked automatically or with /skill-id."),
-    "signing:0": HelpScreenshot(resource: "help-signing", caption: "Signing & export: Automatic signing with a team read from Xcode, or Manual with provisioning profiles.")
+    "signing:0": HelpScreenshot(resource: "help-signing", caption: "Signing & export: Automatic signing with a team read from Xcode, or Manual with provisioning profiles."),
+    "github:0": HelpScreenshot(resource: "help-github-push", caption: "Push to GitHub: token/account authentication, owner and repository fields, Private/Public visibility and live progress — closes automatically when the push succeeds."),
+    "github:1": HelpScreenshot(resource: "help-github-pull", caption: "Pull from GitHub: clone a public repo without a token or use the saved PAT for private repos, pick a parent folder, then the project opens in Build & Install.")
 ]
 
 struct HelpView: View {
-    @State private var topic = topics[0].id
+    @State private var topic = ProcessInfo.processInfo.environment["IOSBA_HELP_TOPIC"] ?? topics[0].id
+    @State private var searchText = ""
     @Environment(\.colorScheme) private var appearance
     @Environment(\.appFontScale) private var appFontScale
 
@@ -336,11 +358,50 @@ struct HelpView: View {
         // the fixed main window size identical on Help: NavigationSplitView adds
         // a resizable window toolbar that would make this page 20 pt taller.
         HStack(spacing: 0) {
-            List(topics, selection: $topic) { item in
-                Label(item.title, systemImage: item.icon).tag(item.id)
+            VStack(spacing: 0) {
+                HStack(spacing: 6) {
+                    Image(systemName: "magnifyingglass").foregroundStyle(.secondary)
+                    TextField("Search help", text: $searchText)
+                        .textFieldStyle(.plain)
+                        .accessibilityLabel("Search help")
+                        .help("Search help topics and their text")
+                    if !searchText.isEmpty {
+                        Button { searchText = "" } label: {
+                            Image(systemName: "xmark.circle.fill").foregroundStyle(.secondary)
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityLabel("Clear help search")
+                    }
+                }
+                .appFont(.callout)
+                .padding(.horizontal, 9)
+                .padding(.vertical, 7)
+                .background(.primary.opacity(0.06), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+                .overlay(RoundedRectangle(cornerRadius: 8, style: .continuous).strokeBorder(.primary.opacity(0.09)))
+                .padding(.horizontal, 12)
+                .padding(.top, 10)
+                .padding(.bottom, 8)
+                if filteredTopics.isEmpty {
+                    VStack(spacing: 6) {
+                        Image(systemName: "magnifyingglass").appFont(.title3).foregroundStyle(.secondary)
+                        Text("No help topics match “\(searchText)”").appFont(.caption).foregroundStyle(.secondary).multilineTextAlignment(.center)
+                        Button("Clear search") { searchText = "" }.controlSize(.small)
+                    }
+                    .padding(18)
+                    Spacer()
+                } else {
+                    List(filteredTopics, selection: $topic) { item in
+                        Label(item.title, systemImage: item.icon).tag(item.id)
+                    }
+                    .listStyle(.sidebar)
+                }
             }
-            .listStyle(.sidebar)
             .frame(width: 336)
+            .onChange(of: searchText) { _, _ in
+                if !filteredTopics.contains(where: { $0.id == topic }) {
+                    topic = filteredTopics.first?.id ?? topic
+                }
+            }
             Divider()
             ScrollView {
                 let selected = topics.first { $0.id == topic } ?? topics[0]
@@ -410,6 +471,17 @@ struct HelpView: View {
             return Text(attributed)
         }
         return Text(paragraph)
+    }
+
+    private var filteredTopics: [HelpTopic] {
+        let query = searchText.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !query.isEmpty else { return topics }
+        return topics.filter { item in
+            if item.title.localizedCaseInsensitiveContains(query) { return true }
+            return item.sections.contains { section in
+                section.0.localizedCaseInsensitiveContains(query) || section.1.contains { $0.localizedCaseInsensitiveContains(query) }
+            }
+        }
     }
 
     private func helpScreenshot(topic: String, section: Int) -> HelpScreenshot? {
