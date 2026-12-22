@@ -594,6 +594,18 @@ struct IOSBuildAssistant: App {
                 AppWindows.showDevicesSimulators()
             }
         }
+        if let demoImage = ProcessInfo.processInfo.environment["IOSBA_DEMO_EDIT_SCREENSHOT"],
+           let demoProject = ProcessInfo.processInfo.environment["IOSBA_DEMO_PROJECT"],
+           !demoImage.isEmpty, !demoProject.isEmpty {
+            Task { @MainActor in
+                try? await Task.sleep(nanoseconds: 1_500_000_000)
+                AppWindows.showAdaptProject(
+                    url: URL(fileURLWithPath: demoProject),
+                    referenceImageURL: URL(fileURLWithPath: demoImage),
+                    focusPrompt: true
+                )
+            }
+        }
     }
 
     var body: some Scene {

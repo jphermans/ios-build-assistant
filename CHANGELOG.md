@@ -4,6 +4,14 @@ Complete release history for **iOS Build Assistant**. The latest releases are hi
 
 ---
 
+## 🆕 Version 0.72.0 — developer identity always bundled (exact JPHsystems name + saved logo)
+
+- **Developer identity is included automatically in every created app:** removed the opt-in checkbox flow. New Project now always passes the saved **Developer name** and **logo** from App Settings into the AI prompt and the generated project.
+- **Correct credentials, no space:** `DeveloperIdentityStore.canonicalName` normalizes the known spelling typo `JPH systems` / `JPH Systems` to the exact brand **JPHsystems** on load, save, draft restore and project creation; arbitrary other names are preserved exactly.
+- **Actual logo bundled:** `ProjectCreator` writes the saved logo PNG as `Resources/Assets.xcassets/DeveloperLogo.imageset` (with `Contents.json`) and generates `Components/DeveloperAboutView.swift` showing the exact developer name and `Image("DeveloperLogo")`. OAuth-independent of what the model writes: this file is always created (and overwritten deterministically if returned by AI).
+- **AI and starter integration:** the creation system prompt requires an About screen presenting `DeveloperAboutView()` and forbids changing the spelling or using another developer; plain SwiftUI starters get an **About** button/sheet showing the same view.
+- **CLI/test support:** `--developer-name` and `--developer-logo <png>` options for create hooks; `Tests/new_project.py` verifies `JPH systems` canonicalizes to `JPHsystems`, the saved logo bytes are bundled unchanged, `DeveloperAboutView`/starter About sheet are generated and the generated app builds. Help/README copy updated; version 0.72.0 (111).
+
 ## 🆕 Version 0.71.0 — live log tail-follow and no empty commit for unchanged Edit with AI
 
 - **Auto-scroll live logs line by line:** while a build is running, the Build Log follows the newest output automatically even if you scrolled elsewhere, keeping the latest lines at the end of the window. The New Project / Edit with AI live agent panel and the Fix with AI console also scroll to the newest line as each event arrives (including after the 240-line ring buffer trims old lines and when enlarged/normalized).

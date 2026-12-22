@@ -59,6 +59,7 @@ import UniformTypeIdentifiers
     @State private var testFlightUploadMessage: String?
     @State private var testFlightUploadError: String?
     @State private var simulatorActionBusy = false
+    @State private var lastSimulatorScreenshotURL: URL?
     @State private var lastBuild: LastBuildInfo?
     @State private var install = false
     @State private var devices: [TargetDevice] = []
@@ -1085,7 +1086,7 @@ import UniformTypeIdentifiers
             return "What next? Upload the IPA to TestFlight for App Store Connect, submit it for review there when ready, change the app with AI, share the update on GitHub, or read the full log below."
         }
         if lastBuild?.hasSimulatorApp == true {
-            return "What next? Capture a Simulator screenshot or open the app data container in the Build Log header, change the app with AI, share the update on GitHub, or read the full log below."
+            return "What next? Capture a Simulator screenshot (or send it straight to Edit with AI to refine the visual design), open the app data container in the Build Log header, change the app with AI, share the update on GitHub, or read the full log below."
         }
         return "What next? Change the app with AI, share the update on GitHub, open the output in Finder, or read the full log below."
     }
@@ -1098,6 +1099,13 @@ import UniformTypeIdentifiers
                     .disabled(simulatorActionBusy)
                     .help("Capture a clean PNG screenshot of the running Simulator app into this build's output folder and reveal it in Finder (xcrun simctl io <udid> screenshot)")
                     .accessibilityLabel("Capture Simulator Screenshot")
+                Button { sendSimulatorScreenshotToEditWithAI() } label: {
+                    Label("Edit with AI from Screenshot…", systemImage: "pencil.and.sparkles")
+                }
+                .controlSize(.small)
+                .disabled(simulatorActionBusy || materializingProjectFile)
+                .help("Capture a fresh Simulator screenshot and open it as the Reference Image in Edit with AI, focused on the AI change request. Reuses the last captured screenshot if the simulator was just shut down.")
+                .accessibilityLabel("Edit with AI from Screenshot")
                 Button { openSimulatorAppData() } label: { Label("App Data", systemImage: "folder.badge.gearshape") }
                     .controlSize(.small)
                     .disabled(simulatorActionBusy)
@@ -1219,6 +1227,14 @@ import UniformTypeIdentifiers
                                 .controlSize(.small)
                                 .disabled(materializingProjectFile)
                                 .help("Open this app in Edit with AI to change features or the icon, then build again")
+                            }
+                            if lastBuild?.hasSimulatorApp == true {
+                                Button { sendSimulatorScreenshotToEditWithAI() } label: {
+                                    Label("Edit with AI from Screenshot…", systemImage: "pencil.and.sparkles")
+                                }
+                                .controlSize(.small)
+                                .disabled(materializingProjectFile || simulatorActionBusy)
+                                .help("Capture a fresh Simulator screenshot and open it as the Reference Image in Edit with AI, focused on the AI change request. Reuses the last captured screenshot if the simulator was just shut down.")
                             }
                             Button { openPublishSheet(for: project) } label: {
                                 pushButtonLabel(badgeFontSize: 9)
@@ -2758,6 +2774,7 @@ import UniformTypeIdentifiers
                 simulatorActionBusy = false
                 switch outcome {
                 case .success(let url):
+                    lastSimulatorScreenshotURL = url
                     log += "\nSimulator screenshot saved: \(url.path)\n"
                     status = "Screenshot saved to the build folder"
                     NSWorkspace.shared.activateFileViewerSelecting([url])
@@ -2767,6 +2784,57 @@ import UniformTypeIdentifiers
                 }
             }
         }
+    }
+
+    /// Captures a fresh Simulator screenshot and opens Edit with AI for the
+    /// loaded project with that PNG attached as the Reference Image on the
+    /// Change step. Falls back to the most recent screenshot if the simulator
+    /// was stopped since the build.
+    private func sendSimulatorScreenshotToEditWithAI() {
+        guard let project else {
+            status = "Load a project first to edit it from a screenshot"
+            return
+        }
+        guard let info = lastBuild, info.hasSimulatorApp, let udid = info.simulatorUDID, !simulatorActionBusy else { return }
+        simulatorActionBusy = true
+        status = "Capturing Simulator screenshot for Edit with AI…"
+        let folder = info.folder
+        DispatchQueue.global(qos: .userInitiated).async {
+            let outcome = Result { try SimulatorQuickActions.captureScreenshotFile(udid: udid, outputDirectory: folder) }
+            DispatchQueue.main.async {
+                simulatorActionBusy = false
+                switch outcome {
+                case .success(let url):
+                    lastSimulatorScreenshotURL = url
+                    log += "\nSimulator screenshot for Edit with AI: \(url.path)\n"
+                    status = "Opening Edit with AI with the Simulator screenshot…"
+                    AppWindows.showAdaptProject(url: project, referenceImageURL: url, focusPrompt: true)
+                case .failure(let error):
+                    let fallback = lastSimulatorScreenshotURL ?? newestSimulatorScreenshot(in: folder)
+                    if let fallback, FileManager.default.fileExists(atPath: fallback.path) {
+                        log += "\nFresh Simulator screenshot failed (\(error.localizedDescription)); reusing the last captured screenshot: \(fallback.path)\n"
+                        status = "Simulator unavailable — reusing the last screenshot in Edit with AI"
+                        AppWindows.showAdaptProject(url: project, referenceImageURL: fallback, focusPrompt: true)
+                    } else {
+                        log += "\nCould not capture a screenshot for Edit with AI: \(error.localizedDescription)\n"
+                        status = "Screenshot failed: \(error.localizedDescription)"
+                    }
+                }
+            }
+        }
+    }
+
+    private func newestSimulatorScreenshot(in folder: URL) -> URL? {
+        let fm = FileManager.default
+        let files = (try? fm.contentsOfDirectory(at: folder, includingPropertiesForKeys: [.contentModificationDateKey], options: [.skipsHiddenFiles])) ?? []
+        return files
+            .filter { $0.pathExtension.lowercased() == "png" && $0.lastPathComponent.hasPrefix("Screenshot-") }
+            .sorted { lhs, rhs in
+                let l = (try? lhs.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate) ?? .distantPast
+                let r = (try? rhs.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate) ?? .distantPast
+                return l > r
+            }
+            .first
     }
 
     private func openSimulatorAppData() {
@@ -2837,7 +2905,7 @@ import UniformTypeIdentifiers
         buildRequest.extraSigning = target != .simulator && extraSigning
         let request = buildRequest
         busy = true; failure = false; result = nil; log = ""; status = "Checking build tools…"
-        lastBuild = nil; uploadingToTestFlight = false; testFlightUploadMessage = nil; testFlightUploadError = nil
+        lastBuild = nil; lastSimulatorScreenshotURL = nil; uploadingToTestFlight = false; testFlightUploadMessage = nil; testFlightUploadError = nil
         buildErrors = []; buildFailureExcerpt = ""; buildFailureSummary = ""; fixOutput = []; fixAppliedSummary = nil; fixError = nil; fixingWithAI = false; fixActivity = nil; fixStartedAt = nil; fixContext = nil
         DispatchQueue.global(qos: .userInitiated).async {
             let details = Result { try tools().build(request) }

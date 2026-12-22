@@ -69,6 +69,15 @@ That is macOS quarantine, not a corrupted app. After dragging **iOS Build Assist
 
 ## 🆕 What's New
 
+### 🆕 Version 0.74.0 — Send Simulator screenshots straight to Edit with AI + remove unavailable paired devices
+
+- **Reference screenshot in Edit with AI:** the Reference image panel now appears on the **Change** step in Edit with AI as well as Create New — **Attach Screenshot…**, drag & drop, ⌘V paste, normalized thumbnail (max 1568 px, dimensions/format/size), **Change Image…** and **Remove**. Attached screenshots are sent as multimodal image input using the same OpenAI/Anthropic/Gemini payload builders as Create New.
+- **Edit with AI screenshot instructions:** Edit with AI adds the current-app screenshot section to the system prompt and a current-screenshot note to the user message, telling the agent to compare the screenshot with the existing SwiftUI source, preserve all existing screens, data, navigation and functionality, and return only the files that change.
+- **Default visual-polish prompt:** leaving the change request empty with a screenshot attached resolves to *“Review the attached screenshot of the current app and improve layout alignment, spacing, contrast, and visual polish while keeping all existing features.”* Apply Changes, Continue, Review & apply and the footer all recognise this prompt (typed prompts still win; no screenshot + empty prompt still does icon/settings-only updates).
+- **One-click Edit with AI from Screenshot…:** added next to **Screenshot** in the Build Log header/bottom bar and in the **Build complete — your app is ready** card for Simulator builds. It captures a fresh PNG with `SimulatorQuickActions.captureScreenshotFile(udid:outputDirectory:)` (existing `--display=primary` fallback), opens Edit with AI for the loaded project, lands on the **Change** step with the screenshot loaded as the Reference screenshot and focuses **AI change request**; if the Simulator was shut down it reuses the last captured screenshot in the build folder.
+- **Remove paired devices that are no longer available:** the **Paired Physical Devices** rows in Devices & Simulators now have **Remove…** with a confirmation. It runs `xcrun devicectl manage unpair --device <udid>` to forget the pairing record from this Mac's CoreDevice list without erasing the device; reconnect and trust to pair again. Stale/unavailable entries no longer have to stay in device pickers. Help explains the command and what to do if CoreDevice reports automatic pairing.
+- **Service layer, tests & Help:** `ReferenceImageAttachment.resolvedPrompt` / `attachedMessages` + adapt prompt section are shared by the UI and `CodingAgent` (including NEED_FILES retries preserving the image). `Tests/quota_tests.swift` verifies Edit with AI normalization, default prompt fallback, adapt system/user instructions, OpenAI/Anthropic/Gemini multimodal payloads and `devicectl manage unpair` argument construction. Help → Edit with AI and Build & Install document the screenshot workflow; Devices & Simulators documents stale-device removal; Help images refreshed. Version 0.74.0 (114).
+
 ### 🆕 Version 0.73.1 — Booted filter refreshes simulator list automatically
 
 - **Booted list fixed:** switching between **All**, **Booted** and **Physical Devices** now re-reads the simulator and paired-device lists before filtering, and returning to iOS Build Assistant from Simulator or Device Hub refreshes them automatically. A simulator booted or stopped outside the Devices & Simulators window now appears immediately under **Booted** without pressing **Refresh** first.
@@ -83,14 +92,6 @@ That is macOS quarantine, not a corrupted app. After dragging **iOS Build Assist
 - **Installed apps & icon-cache cleanup:** the Installed Apps card reads each simulator's app containers and lists user apps with name, bundle ID and version, pre-selecting the loaded project's bundle ID (or last Simulator build) with a **PROJECT** badge when installed. **Uninstall** asks for confirmation, runs `xcrun simctl uninstall <udid> <bundleID>` and refreshes the list — ideal for clearing stale SwiftData/UserDefaults or a cached SpringBoard icon before reinstalling.
 - **Live Log Stream:** select a booted simulator and press **Start Stream** to run `xcrun simctl spawn <udid> log stream --style compact`. The dark monospaced console streams lines in batches with **Start / Stop Stream**, **Clear**, **Copy**, and **Follow** tail auto-scroll; an optional Process / Bundle ID field adds a server-side unified-log predicate and a Search text field filters lines client-side (case-insensitive, all words must match). The stream process is terminated when you stop, switch simulators, erase, or close the view.
 - **Service layer, tests & Help:** new `App/DeviceManager.swift` contains pure JSON/runtime parsers, installed-app Info.plist scanning, `simctl` argument builders, the log stream wrapper and shared Simulator/Device Hub opening (Build & Install device listing reuses it). `Tests/quota_tests.swift` covers `simctl list -j` parsing, command arguments, devicectl statuses, log predicate escaping, log filter matching and installed-app parsing. New Help topic **Devices & Simulators** explains booting, shutting down, erasing, uninstalling for icon cache resets, App Data, live log filtering and what to do with paired devices; Environment/Welcome/Build & Install Help cross-link to it. Version 0.73.0 (112).
-
-### 🆕 Version 0.72.0 — developer identity always bundled (exact JPHsystems name + saved logo)
-
-- **Developer identity is included automatically in every created app:** removed the opt-in checkbox flow. New Project now always passes the saved **Developer name** and **logo** from App Settings into the AI prompt and the generated project.
-- **Correct credentials, no space:** `DeveloperIdentityStore.canonicalName` normalizes the known spelling typo `JPH systems` / `JPH Systems` to the exact brand **JPHsystems** on load, save, draft restore and project creation; arbitrary other names are preserved exactly.
-- **Actual logo bundled:** `ProjectCreator` writes the saved logo PNG as `Resources/Assets.xcassets/DeveloperLogo.imageset` (with `Contents.json`) and generates `Components/DeveloperAboutView.swift` showing the exact developer name and `Image("DeveloperLogo")`. OAuth-independent of what the model writes: this file is always created (and overwritten deterministically if returned by AI).
-- **AI and starter integration:** the creation system prompt requires an About screen presenting `DeveloperAboutView()` and forbids changing the spelling or using another developer; plain SwiftUI starters get an **About** button/sheet showing the same view.
-- **CLI/test support:** `--developer-name` and `--developer-logo <png>` options for create hooks; `Tests/new_project.py` verifies `JPH systems` canonicalizes to `JPHsystems`, the saved logo bytes are bundled unchanged, `DeveloperAboutView`/starter About sheet are generated and the generated app builds. Help/README copy updated; version 0.72.0 (111).
 
 
 
@@ -268,7 +269,7 @@ The demo app uses five SwiftUI files — `App/ContentView.swift`, `Models/Greeti
 ### 📖 Built-in Help & About
 
 <p align="center">
-  <img src="docs/screenshots/help.png" alt="Built-in Help page showing the Capabilities & Services topic with extra signing and real-device signing repair notes and Version 0.73.1 (113) footer" width="620">
+  <img src="docs/screenshots/help.png" alt="Built-in Help page showing the Capabilities & Services topic with extra signing and real-device signing repair notes and Version 0.74.0 (114) footer" width="620">
   <br>
   <sub>Help → iOS Build Assistant Help (⌘?) opens in the same window and covers new projects, the tool check, destinations, signing, export methods and troubleshooting.</sub>
 </p>
@@ -465,7 +466,7 @@ The built app is at `.build/Build/Products/Release/iOS Build Assistant.app`. You
 The script regenerates the project, builds an Apple Silicon (arm64) Release app (`ARCHS=arm64`, verified arm64-only with `lipo`), verifies the ad-hoc signature, stages the app with an Applications symlink and volume icon, and creates and verifies:
 
 ```text
-dist/iOS-Build-Assistant-0.73.1.dmg
+dist/iOS-Build-Assistant-0.74.0.dmg
 ```
 
 ### Build an Intel (x86_64) or universal version

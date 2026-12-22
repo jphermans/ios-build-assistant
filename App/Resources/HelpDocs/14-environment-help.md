@@ -37,6 +37,7 @@ Press **Devices & Simulators…** in the Environment bar to open the simulator a
 - **Uninstall one app:** select the simulator, pick the app in Installed Apps and press **Uninstall**. This clears stale SwiftData/UserDefaults or a cached SpringBoard icon without wiping the rest of the simulator.
 - **Open app data or take a screenshot:** use **App Data** to open the app's sandbox in Finder, or **Screenshot** to save a PNG to `~/Downloads/iOS Build Assistant/Screenshots`.
 - **Read live logs:** start a unified log stream from the selected booted simulator, filter by Process / Bundle ID or search text, then Copy the lines you need.
+- **Remove a stale paired device:** press **Remove…** on a physical device that is unavailable or no longer used to forget its pairing record on this Mac (`xcrun devicectl manage unpair`) without erasing the device.
 
 For step-by-step scenarios — fixing a stale Home Screen icon, resetting a simulator, reading crash logs and what each destructive action affects — see **Devices & Simulators** in the Help sidebar.
 

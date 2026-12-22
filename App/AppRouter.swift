@@ -23,6 +23,10 @@ enum AppPage: Equatable {
     @Published var page: AppPage?
     /// Existing project handed to New Project's Adapt mode (from Build & Install or New Project).
     @Published var adaptProjectURL: URL?
+    /// Optional Simulator screenshot handed to Edit with AI as its Reference Image.
+    @Published var adaptReferenceImageURL: URL?
+    /// True when the hand-off should land on the Change step with the AI change request focused.
+    @Published var adaptFocusPrompt = false
     /// When AI/App Settings is opened from New Project, closing Settings returns
     /// to the still-mounted New Project draft.
     @Published var settingsReturnPage: AppPage?
@@ -39,12 +43,16 @@ enum AppPage: Equatable {
 
     func showNewProject() {
         adaptProjectURL = nil
+        adaptReferenceImageURL = nil
+        adaptFocusPrompt = false
         page = .newProject
         settingsReturnPage = nil
     }
 
-    func showAdaptProject(url: URL) {
+    func showAdaptProject(url: URL, referenceImageURL: URL? = nil, focusPrompt: Bool = false) {
         adaptProjectURL = url
+        adaptReferenceImageURL = referenceImageURL
+        adaptFocusPrompt = focusPrompt
         page = .newProject
         settingsReturnPage = nil
     }
@@ -82,6 +90,8 @@ enum AppPage: Equatable {
     /// and on disk are untouched.
     func goToStartScreen() {
         adaptProjectURL = nil
+        adaptReferenceImageURL = nil
+        adaptFocusPrompt = false
         settingsReturnPage = nil
         page = nil
         NotificationCenter.default.post(name: .returnToStartScreen, object: nil)
@@ -110,6 +120,8 @@ enum AppPage: Equatable {
         case "newProject":
             settingsReturnPage = nil
             adaptProjectURL = nil
+            adaptReferenceImageURL = nil
+            adaptFocusPrompt = false
             if page == .newProject { page = nil }
         case "help":
             if page == .help { page = nil }

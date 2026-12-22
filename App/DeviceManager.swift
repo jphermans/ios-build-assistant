@@ -96,6 +96,12 @@ enum DeviceManager {
         ["simctl", "listapps", udid]
     }
 
+    /// `xcrun devicectl manage unpair` removes the pairing record for a paired
+    /// physical device from this Mac without erasing the device.
+    static func unpairArguments(udid: String) -> [String] {
+        ["devicectl", "manage", "unpair", "--device", udid]
+    }
+
     /// Builds the `log stream` command. A non-empty Process / Bundle ID filter
     /// becomes a log predicate matching the process name, its image path or its
     /// subsystem (which is where reverse-DNS bundle identifiers usually appear).
@@ -385,6 +391,11 @@ enum DeviceManager {
 
     static func uninstall(udid: String, bundleID: String) throws {
         _ = try runSimctl(uninstallArguments(udid: udid, bundleID: bundleID))
+    }
+
+    /// Forgets a paired physical device that is stale or unavailable.
+    static func removePhysicalDevice(udid: String) throws {
+        _ = try runSimctl(unpairArguments(udid: udid))
     }
 
     /// Opens Simulator.app (Xcode 26-) or Device Hub (Xcode 27+) focused on the

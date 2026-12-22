@@ -116,6 +116,10 @@ The **Paired Physical Devices** section shows physical devices reported by `xcru
 
 Physical devices are listed for inspection here. Building, signing and installing to them stays in **Build & Install**; this window does not erase or uninstall apps on a real iPhone/iPad. If a device is missing, unlock it, make sure it is trusted on this Mac, enable Developer Mode (Settings › Privacy & Security on iOS 16 and later), connect it by USB or the same Wi-Fi network, then press **Refresh**.
 
+### Removing a paired device that is no longer available
+
+If a phone or iPad you no longer use still appears as **Paired · not connected**, **Paired · offline**, or **Paired · Wi-Fi**, press **Remove…** on its row and confirm **Remove Device**. This runs `xcrun devicectl manage unpair --device <udid>` to remove the pairing record from this Mac's CoreDevice list. It does **not** erase the device itself, and reconnecting and trusting the device later pairs it again. Use this to clean up stale entries that would otherwise keep appearing in device pickers. If CoreDevice reports that the device was paired automatically rather than manually, reconnect the device once and remove it again, or remove the pairing from Xcode's Devices and Simulators window.
+
 ## Safety and limitations
 
 - **Erase** and **Uninstall** are destructive and cannot be undone. Erase affects every app, setting and file on that simulator; Uninstall affects one app and its data container.

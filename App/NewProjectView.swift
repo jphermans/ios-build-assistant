@@ -214,11 +214,7 @@ extension Notification.Name {
     }
     /// The app idea / reference fallback without the developer identity text.
     private var generationBasePrompt: String {
-        var base = trimmedPrompt
-        if let referenceImage, base.isEmpty {
-            base = ReferenceImageAttachment.fallbackPrompt
-        }
-        return base
+        ReferenceImageAttachment.resolvedPrompt(trimmedPrompt, referenceImage: referenceImage, adapting: adaptMode)
     }
     /// App idea plus the attached reference image fallback and the automatic
     /// About-screen instruction for every created app.
@@ -323,7 +319,7 @@ extension Notification.Name {
 
     private var adaptCanApply: Bool {
         guard adaptedProject != nil, !busy, !iconGenerating, iconIssue == nil else { return false }
-        if trimmedPrompt.isEmpty {
+        if trimmedPrompt.isEmpty && referenceImage == nil {
             return approvedIconPNG != nil || hasPendingPermissionChanges || hasPendingCapabilityChanges
         }
         return effectivePrompt.count >= 4 && aiReady
@@ -361,7 +357,7 @@ extension Notification.Name {
         switch adaptStep {
         case .project: return adaptedProject != nil && !adaptLoading
         case .change:
-            if trimmedPrompt.isEmpty { return true }
+            if trimmedPrompt.isEmpty && referenceImage == nil { return true }
             return effectivePrompt.count >= 4 && aiReady
         case .icon: return true
         case .apply: return adaptCanApply
@@ -528,17 +524,25 @@ extension Notification.Name {
             refreshSigningTeams()
             refreshSavedIcons()
             refreshDeveloperIdentity()
+            var focusPromptAfterAdaptLoad = false
             if let pending = AppRouter.shared.adaptProjectURL {
+                let pendingReference = AppRouter.shared.adaptReferenceImageURL
+                focusPromptAfterAdaptLoad = AppRouter.shared.adaptFocusPrompt
                 AppRouter.shared.adaptProjectURL = nil
+                AppRouter.shared.adaptReferenceImageURL = nil
+                AppRouter.shared.adaptFocusPrompt = false
                 adaptMode = true
                 adaptStep = .project
-                loadAdaptProject(url: pending)
+                if let pendingReference {
+                    loadReferenceImage(from: pendingReference)
+                }
+                loadAdaptProject(url: pending, focusPromptOnLoad: focusPromptAfterAdaptLoad)
             } else {
                 restoreAutosavedDraftIfAny()
                 createStep = .app
             }
             if ProcessInfo.processInfo.environment["IOSBA_DEMO_AGENT_LOG"] == "1" { seedDemoAgentLog() }
-            focusedField = .name
+            if !focusPromptAfterAdaptLoad { focusedField = .name }
         }
         .onChange(of: extraSigningEnabled) { _, isOn in
             errorMessage = nil
@@ -1021,7 +1025,7 @@ extension Notification.Name {
                     .help("When on, Apply Changes keeps this change request in the prompt after the edit is applied, so the Apply Changes button stays ready and the agent can run the same request again immediately. When off (default), the prompt is cleared after applying and you must enter or change the request before the agent can work again.")
                 }
 
-                if !adaptMode { referenceImageSection }
+                referenceImageSection
                 promptProfilePickerRow
                 PermissionPickerView(selected: $selectedPermissions, autoDetected: autoDetectedPermissions)
                 HStack(alignment: .top, spacing: 7) {
@@ -1149,17 +1153,19 @@ extension Notification.Name {
                 Image(systemName: "photo.on.rectangle.angled")
                     .appFont(.caption2, weight: .semibold)
                     .foregroundStyle(.secondary)
-                Text("Reference image (optional)")
+                Text(adaptMode ? "Reference screenshot (optional)" : "Reference image (optional)")
                     .appFont(.caption, weight: .semibold)
                 Spacer(minLength: 4)
                 Button {
                     chooseReferenceImage()
                 } label: {
-                    Label(referenceImage == nil ? "Attach Reference Image…" : "Change Image…", systemImage: "photo.badge.plus")
+                    Label(referenceImage == nil ? (adaptMode ? "Attach Screenshot…" : "Attach Reference Image…") : "Change Image…", systemImage: "photo.badge.plus")
                 }
                 .controlSize(.small)
                 .disabled(busy || referenceImageLoading)
-                .help("Attach a screenshot, wireframe or UI mockup (PNG, JPEG, HEIC or WebP). It is resized to max 1568 px and sent to the vision-capable AI as visual reference. You can also drag & drop or press ⌘V.")
+                .help(adaptMode
+                      ? "Attach a screenshot of the running app (PNG, JPEG, HEIC or WebP). It is resized to max 1568 px and sent with your change request so the AI can improve the visual design. You can also drag & drop or press ⌘V."
+                      : "Attach a screenshot, wireframe or UI mockup (PNG, JPEG, HEIC or WebP). It is resized to max 1568 px and sent to the vision-capable AI as visual reference. You can also drag & drop or press ⌘V.")
                 if referenceImage != nil {
                     Button("Remove") { removeReferenceImage() }
                         .controlSize(.small)
@@ -1199,7 +1205,9 @@ extension Notification.Name {
                                 .foregroundStyle(.orange)
                                 .fixedSize(horizontal: false, vertical: true)
                         } else {
-                            Text("Sent to the AI as visual reference with your prompt\(referenceAnalysisSummary == nil ? "" : " and the reference app analysis") — drag & drop or ⌘V also works.")
+                            Text(adaptMode
+                                 ? "Sent to the AI with your change request to review the current app and apply visual or layout changes — drag & drop or ⌘V also works."
+                                 : "Sent to the AI as visual reference with your prompt\(referenceAnalysisSummary == nil ? "" : " and the reference app analysis") — drag & drop or ⌘V also works.")
                                 .appFont(.caption2)
                                 .foregroundStyle(.secondary)
                                 .fixedSize(horizontal: false, vertical: true)
@@ -1210,7 +1218,9 @@ extension Notification.Name {
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .background(.primary.opacity(0.03), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
             } else {
-                Text("Drag & drop a screenshot or mockup here, or press ⌘V. PNG, JPEG, HEIC and WebP are supported; images are resized to max 1568 px before sending. Works together with Inspect Reference App below.")
+                Text(adaptMode
+                     ? "Drag & drop a screenshot of the current app here, or press ⌘V. PNG, JPEG, HEIC and WebP are supported; images are resized to max 1568 px before sending. Leave the change request empty to apply the default visual-polish prompt, or type exactly what to adjust (for example “Make the cards more compact and improve contrast in dark mode”)."
+                     : "Drag & drop a screenshot or mockup here, or press ⌘V. PNG, JPEG, HEIC and WebP are supported; images are resized to max 1568 px before sending. Works together with Inspect Reference App below.")
                     .appFont(.caption2)
                     .foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
@@ -1242,7 +1252,9 @@ extension Notification.Name {
         .onPasteCommand(of: [UTType.image, UTType.fileURL]) { providers in
             handleReferenceProviders(providers)
         }
-        .help("Reference image for Vision-to-SwiftUI: attach, drag & drop or paste a screenshot so the AI can analyze its layout, palette, typography and components and generate a similar SwiftUI app. It can be combined with Inspect Reference App binary analysis.")
+        .help(adaptMode
+              ? "Reference screenshot for Edit with AI: attach, drag & drop or paste a screenshot of the running app so the AI can inspect it and apply your requested layout and visual changes while keeping existing features."
+              : "Reference image for Vision-to-SwiftUI: attach, drag & drop or paste a screenshot so the AI can analyze its layout, palette, typography and components and generate a similar SwiftUI app. It can be combined with Inspect Reference App binary analysis.")
     }
 
     private func choosePromptFile() {
@@ -1282,8 +1294,8 @@ extension Notification.Name {
 
     private func chooseReferenceImage() {
         let panel = NSOpenPanel()
-        panel.title = "Attach Reference Image"
-        panel.message = "Choose a screenshot, UI mockup or wireframe (PNG, JPEG, HEIC or WebP)"
+        panel.title = adaptMode ? "Attach Current App Screenshot" : "Attach Reference Image"
+        panel.message = adaptMode ? "Choose a screenshot of the running app (PNG, JPEG, HEIC or WebP)" : "Choose a screenshot, UI mockup or wireframe (PNG, JPEG, HEIC or WebP)"
         panel.prompt = "Attach"
         panel.allowedContentTypes = [.image]
         panel.allowsMultipleSelection = false
@@ -2181,8 +2193,17 @@ extension Notification.Name {
                         if hasPendingCapabilityChanges { parts.append("capabilities: \(pendingCapabilities.map(\.displayName).joined(separator: ", "))") }
                         return parts.joined(separator: "; ")
                     }()
-                    reviewRow("Change", trimmedPrompt.isEmpty ? (approvedIconPNG != nil ? "Icon-only update (no source changes)" : (hasPendingPermissionChanges || hasPendingCapabilityChanges ? "Settings update: \(settingsSummary)" : "No change selected")) : trimmedPrompt, help: trimmedPrompt.isEmpty ? "Only the app icon, capabilities and/or missing Info.plist permissions will be updated." : trimmedPrompt)
-                    reviewRow("AI", trimmedPrompt.isEmpty ? (approvedIconPNG != nil ? "Not needed for an icon-only update" : (hasPendingPermissionChanges || hasPendingCapabilityChanges ? "Not needed for a settings update" : "Not needed")) : "\(aiSettings.provider.rawValue) · \(aiSettings.trimmedModel)", help: "The provider and model that will apply the change")
+                    reviewRow("Change",
+                              trimmedPrompt.isEmpty
+                                ? (referenceImage != nil
+                                    ? ReferenceImageAttachment.adaptFallbackPrompt
+                                    : (approvedIconPNG != nil ? "Icon-only update (no source changes)" : (hasPendingPermissionChanges || hasPendingCapabilityChanges ? "Settings update: \(settingsSummary)" : "No change selected")))
+                                : trimmedPrompt,
+                              help: trimmedPrompt.isEmpty && referenceImage == nil ? "Only the app icon, capabilities and/or missing Info.plist permissions will be updated." : trimmedPrompt)
+                    if referenceImage != nil {
+                        reviewRow("Reference", referenceImageSummaryText, help: "The attached screenshot is sent to the AI as multimodal image input together with the change request so it can inspect the current app and apply visual or layout changes while preserving existing features.")
+                    }
+                    reviewRow("AI", trimmedPrompt.isEmpty && referenceImage == nil ? (approvedIconPNG != nil ? "Not needed for an icon-only update" : (hasPendingPermissionChanges || hasPendingCapabilityChanges ? "Not needed for a settings update" : "Not needed")) : "\(aiSettings.provider.rawValue) · \(aiSettings.trimmedModel)", help: "The provider and model that will apply the change")
                     reviewRow("New icon", approvedIconPNG != nil ? "Replace the app icon with iOS 26 Light, Dark and Tinted variants (AppIcon-1024*.png + Contents.json)" : "Keep the current app icon", help: "The icon that will be used after applying")
                     reviewRow("Project file", "Overwritten automatically: \(displayPath(adapted.projectFileURL))", help: "After Apply Changes this .iosproject file is overwritten automatically. The original prompt, all earlier adaptation prompts and the new settings are kept.")
                     reviewRow("Safety", "Only new or changed Swift files are written. Overwritten files and the old icon are backed up under .iosbuildassistant-backups/<timestamp>/; XcodeGen refreshes the project or the change is rolled back.", help: "Backup and rollback behaviour")
@@ -3470,7 +3491,7 @@ extension Notification.Name {
             if adaptStep == .icon && trimmedPrompt.isEmpty && approvedIconPNG == nil && !hasPendingPermissionChanges && !hasPendingCapabilityChanges {
                 return ("circle", .secondary, "Choose a replacement icon", "Turn on the generator and press Preview icon, or press Upload Icon Image…, then press Continue/Apply Changes. Press Back or Cancel to keep the current icon.")
             }
-            if trimmedPrompt.isEmpty {
+            if trimmedPrompt.isEmpty && referenceImage == nil {
                 if approvedIconPNG != nil {
                     return ("checkmark.circle.fill", .green, "Ready to replace the app icon", "Only AppIcon-1024.png will change; source files stay untouched.")
                 }
@@ -3484,13 +3505,16 @@ extension Notification.Name {
                     }
                     return ("checkmark.circle.fill", .green, "Ready to update settings", "Adds or updates \(parts.joined(separator: "; ")). No AI prompt needed.")
                 }
-                return ("circle", .secondary, "Describe what to add or change", "For \(adapted.name): e.g. “Add a Leaderboard screen with local high scores.” Or select missing permissions/capabilities in the AI panel, or click Change App Icon… on the Project step (or Icon in the step bar) to open the replacement icon panel.")
+                return ("circle", .secondary, "Describe what to add or change", "For \(adapted.name): e.g. “Add a Leaderboard screen with local high scores.” Attach a screenshot to ask for visual changes, select missing permissions/capabilities in the AI panel, or click Change App Icon… on the Project step (or Icon in the step bar) to open the replacement icon panel.")
             }
             if effectivePrompt.count < 4 {
-                return ("circle", .secondary, "Describe the change a bit more", "A few words are enough — for example “Add a Leaderboard”.")
+                return ("circle", .secondary, "Describe the change a bit more", "A few words are enough — for example “Make the cards more compact”.")
             }
             if !aiReady {
                 return ("exclamationmark.triangle.fill", .orange, "AI provider not ready", aiSettings.validationError(token: aiKey) ?? "Open AI Settings to configure it.")
+            }
+            if referenceImage != nil && trimmedPrompt.isEmpty {
+                return ("checkmark.circle.fill", .green, "Ready to edit \(adapted.name) from the screenshot", "\(aiSettings.provider.rawValue) · \(aiSettings.trimmedModel) uses the default visual-polish prompt and the attached screenshot; existing features are preserved.")
             }
             return ("checkmark.circle.fill", .green, "Ready to apply changes to \(adapted.name)", "\(aiSettings.provider.rawValue) · \(aiSettings.trimmedModel) updates only the files that change; originals are backed up first.")
         }
@@ -4397,7 +4421,7 @@ extension Notification.Name {
         }
     }
 
-    private func loadAdaptProject(url: URL) {
+    private func loadAdaptProject(url: URL, focusPromptOnLoad: Bool = false) {
         adaptLoading = true
         adaptError = nil
         adaptSuccess = nil
@@ -4514,6 +4538,10 @@ extension Notification.Name {
                 appendAgentOutput("Source folder: \(loaded.sourceRoot.path)")
                 appendAgentOutput("Project file: \(loaded.projectFileURL.path) — \(fileExists ? "existing prompts and settings will be kept and overwritten automatically after each adaptation" : "will be created and saved automatically after each adaptation").")
                 syncAdaptedProjectToDatabase(folder: loaded.folder)
+                if focusPromptOnLoad {
+                    adaptStep = .change
+                    focusedField = .prompt
+                }
             } catch {
                 adaptLoading = false
                 adaptError = error.localizedDescription
@@ -4602,7 +4630,7 @@ extension Notification.Name {
             return
         }
         let iconPNG = approvedIconPNG
-        if trimmedPrompt.isEmpty {
+        if trimmedPrompt.isEmpty && referenceImage == nil {
             if iconPNG == nil {
                 guard hasPendingPermissionChanges || hasPendingCapabilityChanges else {
                     errorMessage = "Describe the change you want, select missing permissions or capabilities, or turn on a replacement icon and choose Use icon."
@@ -4643,8 +4671,9 @@ extension Notification.Name {
             }
             return
         }
-        guard effectivePrompt.count >= 4 else {
-            errorMessage = "Describe the change in a few words — for example “Add a Leaderboard”."
+        let idea = ReferenceImageAttachment.resolvedPrompt(trimmedPrompt, referenceImage: referenceImage, adapting: true)
+        guard idea.count >= 4 else {
+            errorMessage = "Describe the change in a few words — for example “Add a Leaderboard” — or attach a screenshot."
             return
         }
         guard aiReady else {
@@ -4654,7 +4683,6 @@ extension Notification.Name {
         let settings = aiSettings
         let key = aiKey
         let selectedAgent = selectedExternalAgent
-        let idea = trimmedPrompt
         let active = activeSkills
         let adaptPermissions = effectivePermissions
         let adaptCapabilities = Array(selectedCapabilities)
@@ -4684,6 +4712,9 @@ extension Notification.Name {
         agentStartedAt = Date()
         appendAgentOutput("Starting adaptation of \(adapted.name)…")
         appendAgentOutput("Request: \(idea)")
+        if trimmedPrompt.isEmpty, referenceImage != nil {
+            appendAgentOutput("Using the default visual-polish prompt for the attached screenshot (empty change request).")
+        }
         appendAgentOutput("Task size: \(versionBump.label) — project version will update from \(adapted.version) to \(projectedVersion) when applied.")
         if iconPNG != nil {
             appendAgentOutput("A replacement app icon will be applied too.")
@@ -4708,6 +4739,7 @@ extension Notification.Name {
                     selectedPermissions: adaptPermissions,
                     selectedCapabilities: adaptCapabilities,
                     selectedPackages: selectedPackages,
+                    referenceImage: referenceImage,
                     externalAgent: selectedAgent,
                     onOutput: { line in
                         appendAgentOutput(line)

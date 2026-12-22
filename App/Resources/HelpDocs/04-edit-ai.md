@@ -29,6 +29,25 @@ A few things that make edits go well:
 - The agent is told to keep the existing concept, screens and features intact and to return only new or changed complete files.
 - The provider and model come from **Provider & model for this prompt**. If you switch the picker for one request, it does not change your saved defaults.
 
+### Editing from a Simulator screenshot
+
+Edit with AI can take a screenshot of the currently running app as a **visual reference**. This is the fastest way to fix layout, spacing, contrast or polish without describing every pixel in words.
+
+There are two ways to attach a screenshot on the **Change** step:
+
+1. **One-click from Build & Install:** run the app on a Simulator. In the Build Log header or bottom bar, press **Edit with AI from Screenshot…** next to **Screenshot** (the same button is in the **Build complete** card). The app captures a fresh PNG from the active Simulator, opens Edit with AI for the same project on the **Change** step, loads the screenshot into the **Reference screenshot** slot and places the cursor in **AI change request** so you can type what to adjust. If the simulator was just shut down, the last captured screenshot in the build folder is reused automatically.
+2. **Manually on the Change step:** use **Attach Screenshot…** in the **Reference image** panel, drag & drop a PNG/JPEG/HEIC/WebP image, or press ⌘V. The thumbnail shows the dimensions and format; **Remove** detaches it.
+
+Type the visual change you want, for example:
+
+> Make the cards more compact and improve contrast in dark mode.
+
+If you leave the change request empty while a screenshot is attached, Edit with AI uses this default prompt: *“Review the attached screenshot of the current app and improve layout alignment, spacing, contrast, and visual polish while keeping all existing features.”* Press **Continue**, check the summary on the Review & apply step (it shows the change prompt and the attached reference), then press **Apply Changes**.
+
+The screenshot is normalized to at most 1568 px on its longest edge and sent as multimodal image input using the same OpenAI, Anthropic and Gemini request format as Create New. The agent is instructed to compare the screenshot with the existing SwiftUI source, preserve all existing screens, data, navigation and behavior, and return only the files that visually change. Choose a vision-capable model in AI Settings (for example GPT-4o/4.1/5, Claude or Gemini); text-only providers and External Agents do not receive the image binary and the app warns you when the selected model may not support images.
+
+![Simulator build log with the Edit with AI from Screenshot quick action next to Screenshot and App Data.](help-simulator-actions)
+
 ### Changing only the icon
 
 Turn on **Generate a replacement icon with the free image generator** and describe the new icon, or press **Upload Icon Image…** and pick a PNG, JPEG, HEIC, WebP or TIFF file. Preview it, choose **Use icon**, then press **Apply Changes** with an empty prompt. **Keep current** leaves the icon alone.

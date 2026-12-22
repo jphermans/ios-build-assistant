@@ -166,7 +166,8 @@ enum CodingAgent {
     ) async throws -> AgentGenerationResult {
         ScreenAwake.begin(reason: "iOS Build Assistant is creating or editing an iOS app")
         defer { ScreenAwake.end() }
-        let trimmedPrompt = prompt.trimmingCharacters(in: .whitespacesAndNewlines)
+        let trimmedPrompt = ReferenceImageAttachment.resolvedPrompt(prompt, referenceImage: referenceImage, adapting: adaptContext != nil)
+            .trimmingCharacters(in: .whitespacesAndNewlines)
         let skillsStore = SkillsStore()
         let allSkills = skillsStore.load()
         let skillProvider: AIProviderKind? = externalAgent == nil ? settings.provider : nil
@@ -302,18 +303,14 @@ enum CodingAgent {
             userMessage = AgentMessage(role: .user, content: "App idea:\n\(effectivePromptWithPermissions)")
         }
         if let referenceImage {
-            systemMessage = AgentMessage(role: .system, content: systemMessage.content + ReferenceImageAttachment.promptSection)
-            let image = AgentImage(
-                mimeType: referenceImage.mediaType,
-                base64: referenceImage.base64,
-                pixelWidth: referenceImage.pixelWidth,
-                pixelHeight: referenceImage.pixelHeight
+            let attached = ReferenceImageAttachment.attachedMessages(
+                system: systemMessage.content,
+                user: userMessage.content,
+                referenceImage: referenceImage,
+                adapting: adaptContext != nil
             )
-            userMessage = AgentMessage(
-                role: .user,
-                content: userMessage.content + ReferenceImageAttachment.userPromptNote,
-                images: [image]
-            )
+            systemMessage = AgentMessage(role: .system, content: attached.system)
+            userMessage = AgentMessage(role: .user, content: attached.user, images: attached.images)
         }
         await onOutput?("Using your selected provider and model: \(settings.provider.rawValue) · \(settings.trimmedModel) — no automatic routing or fallback.")
         if let referenceImage {
@@ -458,7 +455,16 @@ enum CodingAgent {
                     let selectedText = ProjectContextCache.sourcesText(adaptSelected)
                     let omittedList = adaptOmitted.joined(separator: ", ")
                     adaptSourceText = "Project context digest (from \(ProjectContextCache.relativePath)):\n\(adaptDigest)\n\nFull contents of \(adaptSelected.count) of \(adaptContextFiles.count) existing Swift files:\n\(selectedText)\n\nOmitted existing files (full contents not included; request with NEED_FILES if needed): \(omittedList)"
-                    userMessage = AgentMessage(role: .user, content: "Existing app source files (relative to the app source root):\n\(adaptSourceText)\n\nChange request for the existing \(adaptAppName) app:\n\(effectivePromptWithPermissions)")
+                    let rebuiltUserContent = "Existing app source files (relative to the app source root):\n\(adaptSourceText)\n\nChange request for the existing \(adaptAppName) app:\n\(effectivePromptWithPermissions)"
+                    if let referenceImage {
+                        userMessage = AgentMessage(
+                            role: .user,
+                            content: rebuiltUserContent + ReferenceImageAttachment.adaptUserPromptNote,
+                            images: [ReferenceImageAttachment.agentImage(from: referenceImage)]
+                        )
+                    } else {
+                        userMessage = AgentMessage(role: .user, content: rebuiltUserContent)
+                    }
                     messages = [systemMessage, userMessage]
                     await onOutput?("Agent requested \(uniqueMatched.count) additional Swift file\(uniqueMatched.count == 1 ? "" : "s"): \(uniqueMatched.map(\.path).joined(separator: ", ")) — including them and retrying.")
                     rawResult = nil

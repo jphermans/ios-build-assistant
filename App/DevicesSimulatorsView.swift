@@ -17,11 +17,13 @@ struct DevicesSimulatorsView: View {
     private enum Confirmation: Identifiable {
         case erase(ManagedSimulator)
         case uninstall(InstalledSimulatorApp, ManagedSimulator)
+        case removePhysical(ManagedPhysicalDevice)
 
         var id: String {
             switch self {
             case .erase(let sim): return "erase-\(sim.udid)"
             case .uninstall(let app, let sim): return "uninstall-\(sim.udid)-\(app.bundleID)"
+            case .removePhysical(let device): return "remove-\(device.udid)"
             }
         }
     }
@@ -150,6 +152,13 @@ struct DevicesSimulatorsView: View {
                     title: Text("Uninstall \(app.name)?"),
                     message: Text("This removes \(app.name) (\(app.bundleID)) from \(sim.name) and deletes its app data. Reinstall it to get a clean app state and refresh SpringBoard icon caches. This cannot be undone."),
                     primaryButton: .destructive(Text("Uninstall")) { uninstallApp(app, from: sim) },
+                    secondaryButton: .cancel()
+                )
+            case .removePhysical(let device):
+                return Alert(
+                    title: Text("Remove \(device.name)?"),
+                    message: Text("This removes the pairing record for \(device.name) from this Mac using xcrun devicectl manage unpair. It does not erase the device itself. Reconnect and trust it to pair again later. Use this when a stale or unavailable device keeps appearing in the list."),
+                    primaryButton: .destructive(Text("Remove Device")) { removePhysicalDevice(device) },
                     secondaryButton: .cancel()
                 )
             }
@@ -416,6 +425,11 @@ struct DevicesSimulatorsView: View {
                 .padding(.vertical, 2)
                 .background((device.isConnected ? Color.green : Color.orange).opacity(0.12), in: Capsule())
                 .fixedSize(horizontal: true, vertical: false)
+            Button("Remove…") { confirmation = .removePhysical(device) }
+                .buttonStyle(.bordered)
+                .controlSize(.small)
+                .disabled(busyAction != nil)
+                .help("Remove the pairing record for this device from this Mac (xcrun devicectl manage unpair). It does not erase the device. Use this for a stale or unavailable device.")
         }
         .padding(.horizontal, 9)
         .padding(.vertical, 6)
@@ -814,6 +828,25 @@ struct DevicesSimulatorsView: View {
                 await reloadDevices()
             } catch {
                 errorMessage = "Could not erase \(sim.name): \(error.localizedDescription)"
+            }
+            busyAction = nil
+        }
+    }
+
+    private func removePhysicalDevice(_ device: ManagedPhysicalDevice) {
+        guard busyAction == nil else { return }
+        busyAction = "unpair-\(device.udid)"
+        errorMessage = nil
+        statusMessage = "Removing \(device.name) from paired devices…"
+        Task {
+            do {
+                try await Task.detached(priority: .userInitiated) {
+                    try DeviceManager.removePhysicalDevice(udid: device.udid)
+                }.value
+                statusMessage = "Removed \(device.name) from this Mac's paired devices. It was not erased."
+                await reloadDevices()
+            } catch {
+                errorMessage = "Could not remove \(device.name): \(error.localizedDescription)"
             }
             busyAction = nil
         }

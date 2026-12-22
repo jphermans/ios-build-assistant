@@ -178,6 +178,62 @@ struct ReferenceImageAttachment: Equatable {
     /// Used when a reference image is attached but the prompt field is empty.
     static let fallbackPrompt = "Recreate the attached reference screenshot as a working SwiftUI app that matches its layout, colors, typography, components and navigation."
 
+    /// Used when a screenshot is attached in Edit with AI and the change prompt is empty.
+    static let adaptFallbackPrompt = "Review the attached screenshot of the current app and improve layout alignment, spacing, contrast, and visual polish while keeping all existing features."
+
+    /// Resolves the effective prompt for Create New or Edit with AI. A typed
+    /// prompt always wins; an attached image with an empty prompt receives the
+    /// mode-appropriate default prompt; otherwise the prompt stays empty.
+    static func resolvedPrompt(_ typed: String, referenceImage: ReferenceImageAttachment?, adapting: Bool) -> String {
+        let trimmed = typed.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !trimmed.isEmpty { return trimmed }
+        guard referenceImage != nil else { return "" }
+        return adapting ? adaptFallbackPrompt : fallbackPrompt
+    }
+
+    static func agentImage(from attachment: ReferenceImageAttachment) -> AgentImage {
+        AgentImage(
+            mimeType: attachment.mediaType,
+            base64: attachment.base64,
+            pixelWidth: attachment.pixelWidth,
+            pixelHeight: attachment.pixelHeight
+        )
+    }
+
+    /// Builds the system/user text and multimodal image attachment for either
+    /// Create New (`adapting: false`) or Edit with AI (`adapting: true`). Used
+    /// by CodingAgent and directly testable for all provider payload formats.
+    static func attachedMessages(system: String, user: String, referenceImage: ReferenceImageAttachment, adapting: Bool) -> (system: String, user: String, images: [AgentImage]) {
+        let section = adapting ? adaptPromptSection : promptSection
+        let note = adapting ? adaptUserPromptNote : userPromptNote
+        return (
+            system: system + section,
+            user: user + note,
+            images: [agentImage(from: referenceImage)]
+        )
+    }
+
+    /// Short note appended to the user message when editing an existing app
+    /// from its running screenshot.
+    static let adaptUserPromptNote = "\n\nA screenshot of the current running app is attached to this message. Follow the CURRENT APP SCREENSHOT instructions in the system prompt, inspect the screenshot against the existing app, and apply the requested visual and layout changes while preserving existing functionality."
+
+    /// Detailed instructions for Edit with AI: treat the screenshot as the
+    /// current app state and make targeted visual/layout improvements without
+    /// breaking existing screens, data, navigation or behavior.
+    static let adaptPromptSection = """
+
+
+    === CURRENT APP SCREENSHOT (VISUAL REFERENCE FOR EDITING) ===
+    A screenshot of the current running app is attached to the user message. It shows the existing app; it is not a new design to recreate from scratch.
+    Inspect it carefully together with the existing SwiftUI source files and change request:
+    - Compare the screenshot with the current SwiftUI layout and views. Identify concrete visual issues the user asked about (alignment, spacing, hierarchy, truncation, crowding, contrast, dark/light mode readability, card density, typography, controls) and apply targeted SwiftUI fixes scoped to the files that need them.
+    - Preserve all existing screens, navigation, models, persistence, data and interactive behavior. Never remove features, rename public types, or replace the app with a static mockup.
+    - Use the existing design language, colors, spacing conventions and reusable components where possible, and keep adaptive layouts working for iPhone, iPhone Duo (compact and regular widths) and iPad. Do not hard-code one device size or embed the screenshot as an image asset.
+    - Keep the existing app name, bundle identifier, tab structure, accessibility identifiers/labels and user-visible copy unless the user explicitly asked to change them. Update previews or sample data only when needed.
+    - If the screenshot is combined with the user's typed change request, satisfy that request first; if the change request is the default review instruction, focus on layout alignment, spacing, contrast, dark-mode readability and visual polish.
+    Return only the new or changed complete Swift files in the normal ===FILE=== format.
+    """
+
     /// Short note appended to the user message that carries the image.
     static let userPromptNote = "\n\nA reference UI image is attached to this message. Follow the REFERENCE IMAGE instructions in the system prompt and build a working SwiftUI app that resembles the reference design."
 

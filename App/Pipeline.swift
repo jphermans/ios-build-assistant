@@ -405,6 +405,13 @@ enum SimulatorQuickActions {
         return text
     }
 
+    /// Captures a PNG from the simulator into `outputDirectory` and returns its
+    /// URL without revealing it in Finder. Used both by the Screenshot quick
+    /// action and the one-click Send Screenshot to Edit with AI hand-off.
+    static func captureScreenshotFile(udid: String, outputDirectory: URL, date: Date = Date()) throws -> URL {
+        try screenshot(udid: udid, outputFolder: outputDirectory, date: date)
+    }
+
     /// Saves a timestamped PNG into the current run's Build-… output folder and
     /// returns its URL so the caller can reveal it in Finder.
     static func screenshot(udid: String, outputFolder: URL, date: Date = Date()) throws -> URL {

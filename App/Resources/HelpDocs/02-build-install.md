@@ -7,13 +7,14 @@ category: Getting started
 order: 2
 ---
 
-## Start Here — three paths from the first screen
+## Start Here — clear paths from the first screen
 
 When no project is loaded, Build & Install shows a welcoming **Start Here** hub instead of an empty wizard:
 
 1. **Create a New iOS App with AI** — the highlighted action. Opens the New Project wizard with the AI builder.
 2. **Open an Existing Project** — **Open Project Library…** lists projects saved in `settings.sqlite3`; **Open File…** opens an `.iosproject`, `.xcodeproj` or `.xcworkspace`; **Import Folder…** adds a folder or project from disk. The **Recent Projects** list below shows up to three recently used apps for one-click resume.
 3. **Pull from GitHub** — clone a public repository or pull a private one you can access, then open it in Build & Install.
+4. **Devices & Simulators** — inspect simulators and paired devices, boot or erase a Simulator, uninstall an app or stream live logs.
 
 The header stays small too: **New Project…**, **Pull from GitHub…** and a single **Settings & Help** menu (App Settings, AI Settings, Help, and an update when one is available). With a project loaded, **Edit with AI…** and **Push to GitHub…** join the project row.
 
@@ -21,11 +22,21 @@ The working folder is only materialized on disk when XcodeGen or xcodebuild need
 
 ## Shipping a build
 
-When the destination is a real device and the export method is **App Store Connect**, the Output & Install step offers **Upload to TestFlight after export** (once your App Store Connect API key is saved in Settings › Publish). After a successful Simulator install, the Build Log header and bottom bar show **Screenshot** and **App Data** quick actions next to **Show Output**. See **Publish to TestFlight & App Store** for the full walkthrough.
+When the destination is a real device and the export method is **App Store Connect**, the Output & Install step offers **Upload to TestFlight after export** (once your App Store Connect API key is saved in Settings › Publish). After a successful Simulator install, the Build Log header and bottom bar show **Screenshot**, **Edit with AI from Screenshot…** and **App Data** quick actions next to **Show Output**. See **Publish to TestFlight & App Store** for the full walkthrough.
+
+### Send a Simulator screenshot to Edit with AI
+
+After a Simulator build, press **Edit with AI from Screenshot…** next to **Screenshot** in the Build Log header or bottom bar — or in the **Build complete — your app is ready** card. The app:
+
+1. Captures a fresh PNG from the active Simulator into the build's output folder (with the existing multi-display `--display=primary` fallback). If the simulator was shut down, it reuses the last captured screenshot in that folder.
+2. Opens **Edit with AI** for the loaded project.
+3. Loads the normalized screenshot (max 1568 px) into the **Reference screenshot** slot on the **Change** step and focuses the **AI change request** field so you can type the visual adjustment — for example “Make the cards more compact and improve contrast in dark mode”.
+
+Leave the prompt empty to use the default visual-polish instruction, or edit/remove the screenshot in the Change step. The screenshot is sent to a vision-capable model as multimodal input together with the existing Swift source files; existing features are preserved and only changed files are written. See **Edit with AI** for the full screenshot workflow and model requirements.
 
 Need to boot, shut down or erase a Simulator, uninstall an app to clear its icon cache or follow live Simulator logs? Press **Devices & Simulators…** in the **Environment** bar. See **Devices & Simulators** for the full guide.
 
-![Simulator build log: Screenshot and App Data quick actions next to Show Output.](help-simulator-actions)
+![Simulator build log: Screenshot, Edit with AI from Screenshot… and App Data quick actions next to Show Output.](help-simulator-actions)
 
 ## The four steps
 
@@ -70,7 +81,7 @@ Each run gets its own timestamped folder inside your build folder. Device builds
 
 While a build is running, the Build Log automatically follows the newest output line by line and keeps the end of the log visible at the bottom of the window — no scrolling needed. When the build finishes, normal scrolling is restored; new lines still auto-scroll if you are already near the bottom.
 
-When everything succeeds, the Build Log shows a green **Build complete — your app is ready** card with logical next actions: **Test Changes with Edit with AI…**, **Push Update to GitHub…**, **Reveal App / IPA in Finder** and **View Build Log**. Returning to the Project step shows the same completion banner: **New iOS App**, **Edit with AI…**, **Push to GitHub…**, **Show Output** and **View Build Log**. When a build fails you stay on the Build Log with **Change setup** beside you — and **Fix with AI** whenever Xcode reported Swift compiler errors.
+When everything succeeds, the Build Log shows a green **Build complete — your app is ready** card with logical next actions: **Test Changes with Edit with AI…**, **Edit with AI from Screenshot…** (Simulator builds), **Push Update to GitHub…**, **Reveal App / IPA in Finder** and **View Build Log**. Returning to the Project step shows the same completion banner: **New iOS App**, **Edit with AI…**, **Push to GitHub…**, **Show Output** and **View Build Log**. When a build fails you stay on the Build Log with **Change setup** beside you — and **Fix with AI** whenever Xcode reported Swift compiler errors.
 
 ## The header, briefly
 

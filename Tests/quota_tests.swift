@@ -1163,6 +1163,43 @@ func runTests() async {
             check(normalized.summary.contains("512×512") && normalized.summary.contains("reference-shot.png") && !normalized.summary.contains(normalized.base64), "reference image summary logs dimensions/format/name without base64")
             check(ReferenceImageAttachment.promptSection.contains("REFERENCE IMAGE") && ReferenceImageAttachment.promptSection.contains("REFERENCE BINARY ANALYSIS"), "reference image prompt section explains visual extraction and cooperation with binary analysis")
             check(!ReferenceImageAttachment.fallbackPrompt.isEmpty && !ReferenceImageAttachment.userPromptNote.isEmpty, "reference image supplies fallback prompt and user note")
+            // Edit with AI reference screenshot: default prompt and multimodal payload.
+            check(ReferenceImageAttachment.resolvedPrompt("   ", referenceImage: normalized, adapting: true) == ReferenceImageAttachment.adaptFallbackPrompt, "Edit with AI with a screenshot and an empty prompt uses the default visual-polish prompt")
+            check(ReferenceImageAttachment.adaptFallbackPrompt.contains("screenshot") && ReferenceImageAttachment.adaptFallbackPrompt.contains("keeping all existing features"), "Edit with AI screenshot default prompt asks for visual polish while keeping existing features")
+            check(ReferenceImageAttachment.resolvedPrompt("Make the cards more compact", referenceImage: normalized, adapting: true) == "Make the cards more compact", "Edit with AI keeps a typed change request when a screenshot is attached")
+            check(ReferenceImageAttachment.resolvedPrompt("", referenceImage: nil, adapting: true).isEmpty, "Edit with AI without a screenshot and an empty prompt stays empty")
+            check(ReferenceImageAttachment.adaptPromptSection.contains("CURRENT APP SCREENSHOT") && ReferenceImageAttachment.adaptPromptSection.contains("Preserve all existing screens") && ReferenceImageAttachment.adaptPromptSection.contains("visual"), "Edit with AI prompt section instructs the model to inspect the screenshot and preserve existing functionality")
+            check(!ReferenceImageAttachment.adaptPromptSection.contains("build a working SwiftUI app that resembles the reference design"), "Edit with AI prompt section differs from the create-from-screenshot instructions")
+            let adaptAttached = ReferenceImageAttachment.attachedMessages(system: "Existing system prompt", user: "Existing app source files", referenceImage: normalized, adapting: true)
+            check(adaptAttached.system.contains("Existing system prompt") && adaptAttached.system.contains("CURRENT APP SCREENSHOT") && !adaptAttached.system.contains("REFERENCE IMAGE (VISUAL REFERENCE)"), "Edit with AI attaches the current-app screenshot section to the system message")
+            check(adaptAttached.user.contains("Existing app source files") && adaptAttached.user.contains(ReferenceImageAttachment.adaptUserPromptNote), "Edit with AI appends the current-screenshot note to the change request")
+            check(adaptAttached.images.count == 1 && adaptAttached.images.first?.base64 == normalized.base64 && adaptAttached.images.first?.mimeType == normalized.mediaType && adaptAttached.images.first?.pixelWidth == normalized.pixelWidth, "Edit with AI attaches the normalized image as multimodal image input")
+            let adaptMessages = [
+                AgentMessage(role: .system, content: adaptAttached.system),
+                AgentMessage(role: .user, content: adaptAttached.user, images: adaptAttached.images),
+            ]
+            let adaptOpenAI = AgentClient.openAIMessages(adaptMessages)
+            if let content = adaptOpenAI.last?["content"] as? [[String: Any]],
+               let imageURL = content.last?["image_url"] as? [String: Any] {
+                check(content.last?["type"] as? String == "image_url" && imageURL["url"] as? String == "data:\(normalized.mediaType);base64,\(normalized.base64)", "Edit with AI OpenAI payload carries the screenshot data URI")
+                check(JSONSerialization.isValidJSONObject(adaptOpenAI), "Edit with AI OpenAI multimodal messages are valid JSON")
+            } else {
+                check(false, "Edit with AI OpenAI payload uses text + image_url content parts")
+            }
+            let adaptAnthropic = AgentClient.anthropicTurns(adaptMessages)
+            if let content = adaptAnthropic.first?["content"] as? [[String: Any]],
+               let source = content.last?["source"] as? [String: Any] {
+                check(content.last?["type"] as? String == "image" && source["media_type"] as? String == normalized.mediaType && source["data"] as? String == normalized.base64, "Edit with AI Anthropic payload carries the screenshot base64 image block")
+            } else {
+                check(false, "Edit with AI Anthropic payload uses image source blocks")
+            }
+            let adaptGoogle = AgentClient.googleContents(adaptMessages)
+            if let parts = adaptGoogle.first?["parts"] as? [[String: Any]],
+               let inline = parts.last?["inlineData"] as? [String: Any] {
+                check(inline["mimeType"] as? String == normalized.mediaType && inline["data"] as? String == normalized.base64, "Edit with AI Gemini payload carries the screenshot inlineData part")
+            } else {
+                check(false, "Edit with AI Gemini payload uses inlineData image parts")
+            }
             let restored = try ReferenceImageAttachment(storedData: normalized.data, mediaType: normalized.mediaType, originalName: normalized.originalName)
             check(restored == normalized, "reference image round-trips through stored draft fields")
             do {
@@ -2018,6 +2055,7 @@ func runTests() async {
         check(DeviceManager.eraseArguments(udid: "UDID-1") == ["simctl", "erase", "UDID-1"], "simctl erase argument construction")
         check(DeviceManager.uninstallArguments(udid: "UDID-1", bundleID: "com.example.Demo") == ["simctl", "uninstall", "UDID-1", "com.example.Demo"], "simctl uninstall argument construction")
         check(DeviceManager.listAppsArguments(udid: "UDID-1") == ["simctl", "listapps", "UDID-1"], "simctl listapps argument construction")
+        check(DeviceManager.unpairArguments(udid: "DEVICE-1") == ["devicectl", "manage", "unpair", "--device", "DEVICE-1"], "devicectl manage unpair argument construction forgets a stale paired physical device")
         let plainLog = DeviceManager.logStreamArguments(udid: "UDID-1")
         check(plainLog.prefix(8) == ["simctl", "spawn", "UDID-1", "log", "stream", "--style", "compact"] && !plainLog.contains("--predicate"), "log stream command uses simctl spawn log stream --style compact")
         let filteredLog = DeviceManager.logStreamArguments(udid: "UDID-1", processFilter: "Pulse\"Notes")
