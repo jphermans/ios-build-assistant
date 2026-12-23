@@ -69,6 +69,7 @@ import UniformTypeIdentifiers
     @State private var uiVerificationError: String?
     @State private var uiVerificationTask: Task<Void, Never>?
     @State private var fastSimulatorDebugBuild = SettingsDatabase.bool(forKey: "build.fastSimulatorDebug", default: true)
+    @State private var runDerivedDataBytes: Int64 = 0
     @State private var lastBuild: LastBuildInfo?
     @State private var projectHasTests = false
     @State private var runningTests = false
@@ -479,7 +480,8 @@ import UniformTypeIdentifiers
                         udid: udid,
                         bundleID: bundleID,
                         associatedDomains: SimulatorQuickActions.associatedDomains(inProjectFolder: projectFolder),
-                        suggestedURL: SimulatorQuickActions.suggestedEventURL(projectFolder: projectFolder, bundleID: bundleID)
+                        suggestedURL: SimulatorQuickActions.suggestedEventURL(projectFolder: projectFolder, bundleID: bundleID),
+                        projectFolder: projectFolder
                     ) { message, isError in
                         log += "\nSimulator event: \(message)\n"
                         status = isError ? message : "Simulator event sent: \(message)"
@@ -1371,6 +1373,27 @@ import UniformTypeIdentifiers
                         .fixedSize(horizontal: true, vertical: false)
                         .help("Keep the build log open for this build")
                     }
+                    if runDerivedDataBytes > 0 {
+                        Divider().opacity(0.4)
+                        HStack(spacing: 8) {
+                            Image(systemName: "internaldrive")
+                                .foregroundStyle(.secondary)
+                            Text("Run DerivedData: \(AgentVerificationCache.format(bytes: runDerivedDataBytes))")
+                                .appFont(.caption)
+                                .foregroundStyle(.secondary)
+                            Spacer(minLength: 4)
+                            Button("Clear Run DerivedData") {
+                                let derived = outputFolder.appendingPathComponent("DerivedData", isDirectory: true)
+                                let freed = AgentVerificationCache.clearEntry(at: derived)
+                                runDerivedDataBytes = AgentVerificationCache.directorySizeBytes(at: derived)
+                                if !log.isEmpty, !log.hasSuffix("\n") { log += "\n" }
+                                log += "Cleared run DerivedData (\(AgentVerificationCache.format(bytes: freed)) freed).\n"
+                                status = "Cleared run DerivedData (\(AgentVerificationCache.format(bytes: freed)) freed)"
+                            }
+                            .controlSize(.small)
+                            .help("Delete this run's DerivedData folder (the installed app and archive/IPA stay in the run folder)")
+                        }
+                    }
                     if let info = lastBuild, info.appStoreIPA != nil {
                         Divider().opacity(0.4)
                         HStack(spacing: 8) {
@@ -1478,7 +1501,7 @@ import UniformTypeIdentifiers
                         Spacer(minLength: 8)
                         Button("Copy Report") {
                             NSPasteboard.general.clearContents()
-                            NSPasteboard.general.setString(report.logText, forType: .string)
+                            NSPasteboard.general.setString(SecretRedactor.redactAppText(report.logText), forType: .string)
                         }
                         .controlSize(.small)
                         .help("Copy the UI verification summary, issues and numbered snapshot.")
@@ -1588,13 +1611,13 @@ import UniformTypeIdentifiers
                             .foregroundStyle(.secondary)
                         Spacer(minLength: 0)
                     }
-                    LogView(text: log, fontScale: logFontScale, followTail: busy)
+                    LogView(text: SecretRedactor.redactAppText(log), fontScale: logFontScale, followTail: busy)
                         .frame(maxWidth: .infinity)
                         .frame(height: 66)
                         .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
                         .opacity(0.82)
                 } else {
-                    LogView(text: log, fontScale: logFontScale, followTail: busy)
+                    LogView(text: SecretRedactor.redactAppText(log), fontScale: logFontScale, followTail: busy)
                         .frame(maxWidth: .infinity, maxHeight: .infinity)
                 }
             }
@@ -1673,7 +1696,7 @@ import UniformTypeIdentifiers
         let start = fixStartedAt ?? Date()
         let elapsed = String(format: "%5.1fs", max(0, Date().timeIntervalSince(start)))
         for part in raw.components(separatedBy: .newlines) {
-            let line = part.trimmingCharacters(in: .whitespacesAndNewlines)
+            let line = SecretRedactor.redactAppText(part.trimmingCharacters(in: .whitespacesAndNewlines))
             guard !line.isEmpty else { continue }
             fixOutput.append("\(elapsed)  \(line)")
         }
@@ -3556,6 +3579,7 @@ import UniformTypeIdentifiers
         busy = true; failure = false; result = nil; log = ""; status = "Checking build tools…"
         lastBuild = nil; lastSimulatorScreenshotURL = nil; uploadingToTestFlight = false; testFlightUploadMessage = nil; testFlightUploadError = nil; testSummary = nil; uiVerificationReport = nil; uiVerificationError = nil; verifyingUI = false
         buildErrors = []; buildFailureExcerpt = ""; buildFailureSummary = ""; fixOutput = []; fixAppliedSummary = nil; fixError = nil; fixingWithAI = false; fixActivity = nil; fixStartedAt = nil; fixContext = nil
+        runDerivedDataBytes = 0
         DispatchQueue.global(qos: .userInitiated).async {
             let details = Result { try tools().build(request) }
             DispatchQueue.main.async {
@@ -3563,6 +3587,8 @@ import UniformTypeIdentifiers
                 switch details {
                 case .success(let folder):
                     result = folder
+                    let derived = folder.appendingPathComponent("DerivedData", isDirectory: true)
+                    runDerivedDataBytes = AgentVerificationCache.directorySizeBytes(at: derived)
                     buildFailureExcerpt = ""
                     buildFailureSummary = ""
                     let ipa = SimulatorQuickActions.ipaURL(inBuildFolder: folder)
@@ -3626,7 +3652,7 @@ import UniformTypeIdentifiers
         let panel = NSSavePanel()
         panel.nameFieldStringValue = "build.log"
         if panel.runModal() == .OK, let url = panel.url {
-            do { try log.write(to: url, atomically: true, encoding: .utf8) }
+            do { try SecretRedactor.redactAppText(log).write(to: url, atomically: true, encoding: .utf8) }
             catch { setError(error.localizedDescription) }
         }
     }

@@ -88,6 +88,12 @@ enum AgentVerificationWorkflow {
             return Completion(isSuccess: false, message: config.emptyTargetsMessage, statusMessage: "")
         }
 
+        if config.verifySyntax == nil, config.verifyBuild == nil,
+           !AgentVerificationSettings.isSyntaxEnabled(), !AgentVerificationSettings.isBuildEnabled() {
+            let message = "Verify with Terminal is turned off — enable Syntax check or Full build check in Settings → Terminal."
+            config.onOutput(message)
+            return Completion(isSuccess: false, message: message, statusMessage: "Verification is turned off in Settings → Terminal.")
+        }
         let verifySyntax: @MainActor (URL, [String]) async -> AgentVerificationResult = config.verifySyntax ?? { folder, files in
             await AgentTerminalVerification.run(
                 folder: folder,
@@ -133,14 +139,18 @@ enum AgentVerificationWorkflow {
             config.onOutput(syntax.summary)
             var failure: AgentVerificationResult?
             if syntax.isSuccess {
-                config.onOutput("Syntax check passed — starting the full build check with xcodebuild (iOS Simulator, no signing)…")
+                if syntax.skipped {
+                    config.onOutput(syntax.summary)
+                } else {
+                    config.onOutput("Syntax check passed — starting the full build check with xcodebuild (iOS Simulator, no signing)…")
+                }
                 config.onActivity("Running full build check with xcodebuild…")
                 let build = await verifyBuild(config.folder, config.scheme)
                 try Task.checkCancellation()
                 config.onOutput(build.summary)
                 if build.isSuccess {
                     let message = syntax.summary + " " + build.summary
-                    return Completion(isSuccess: true, message: message, statusMessage: message)
+                    return Completion(isSuccess: true, message: message, statusMessage: build.skipped ? "Verification finished — \(build.summary)" : message)
                 }
                 failure = build
             } else if syntax.errorCount > 0 {

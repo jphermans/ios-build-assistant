@@ -212,6 +212,25 @@ enum SettingsDatabase {
 
     // MARK: - Tokens API (SQLite tokens table)
 
+    /// All stored token values, used only for in-memory secret redaction.
+    /// Never log, print or return these values to build/AI output.
+    static func tokenValues() -> [String] {
+        lock.lock(); defer { lock.unlock() }
+        guard let db = openIfNeeded() else { return [] }
+        var values: [String] = []
+        let sql = "SELECT value FROM tokens;"
+        var statement: OpaquePointer?
+        guard sqlite3_prepare_v2(db, sql, -1, &statement, nil) == SQLITE_OK, let statement else { return [] }
+        defer { sqlite3_finalize(statement) }
+        while sqlite3_step(statement) == SQLITE_ROW {
+            if let value = sqlite3_column_text(statement, 0) {
+                let text = String(cString: value).trimmingCharacters(in: .whitespacesAndNewlines)
+                if text.count >= 4 { values.append(text) }
+            }
+        }
+        return values
+    }
+
     static func token(account: String) -> String? {
         lock.lock(); defer { lock.unlock() }
         guard let db = openIfNeeded() else { return nil }

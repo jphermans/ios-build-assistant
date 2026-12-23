@@ -1,5 +1,6 @@
 import Foundation
 import AppKit
+import CryptoKit
 import Darwin
 import CoreGraphics
 import ImageIO
@@ -3547,6 +3548,206 @@ func runTests() async {
         check(false, "simulator event/UI verification test fixture error: \(error)")
     }
 
+    // MARK: Secret redaction, verification settings/cache, simulator presets and App Store listing upload
+
+    // 1. Secret redaction
+    do {
+        let pem = "-----BEGIN PRIVATE KEY-----\nMIIEvQIBADANBgkqhkiG9w0BAQEFAASC\n-----END PRIVATE KEY-----"
+        let raw = """
+        Authorization: Bearer super-secret-token-12345
+        OPENAI_API_KEY=sk-proj-abcdefghijklmnopqrstuvwxyz123456
+        password = "hunter2"
+        github ghp_abcdefghijklmnopqrstuvwxyz1234567890
+        url https://user:pass@example.com/path
+        jwt eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxMjM0NTY3ODkwIn0.abcdefghijklmnop
+        known-secret-value
+        \(pem)
+        """
+        let redacted = SecretRedactor.redact(raw, extraSecrets: ["known-secret-value"])
+        check(!redacted.contains("super-secret-token-12345") && redacted.contains("Authorization: Bearer [REDACTED]"), "secret redactor scrubs Bearer authorization tokens while keeping the header")
+        check(!redacted.contains("sk-proj-abcdefghijklmnopqrstuvwxyz123456") && redacted.contains("[REDACTED]"), "secret redactor scrubs OpenAI-style API keys")
+        check(!redacted.contains("hunter2") && redacted.contains("password = \"[REDACTED]\""), "secret redactor scrubs quoted password/key assignments")
+        check(!redacted.contains("ghp_abcdefghijklmnopqrstuvwxyz1234567890"), "secret redactor scrubs GitHub tokens")
+        check(!redacted.contains("pass@example.com") && redacted.contains("https://user:[REDACTED]@example.com/path"), "secret redactor scrubs credentials embedded in URLs")
+        check(!redacted.contains("eyJhbGciOiJIUzI1NiJ9") && !redacted.contains("MIIEvQIBADANBgkqhkiG9w0BAQEFAASC") && !redacted.contains("-----BEGIN PRIVATE KEY-----"), "secret redactor scrubs JWTs and PEM private key blocks")
+        check(!redacted.contains("known-secret-value"), "secret redactor scrubs caller-supplied known token values")
+        let event = AgentTerminalEvent(kind: .commandFinished, title: "curl", command: "curl -H 'Authorization: Bearer event-secret-token'", detail: "api_key=event-api-key-value", output: "token sk-ant-abcdefghijklmnopqrstuvwxyz123456")
+        let safeEvent = SecretRedactor.redact(event)
+        check(!safeEvent.command!.contains("event-secret-token") && !safeEvent.detail!.contains("event-api-key-value") && !safeEvent.output!.contains("sk-ant-abcdefghijklmnopqrstuvwxyz123456"), "secret redactor redacts all transcript event text fields")
+        check(safeEvent.id == event.id && safeEvent.kind == event.kind && safeEvent.exitCode == event.exitCode, "secret redactor preserves transcript event identity and metadata")
+    }
+
+    // 4. Verification settings and cache management
+    do {
+        AgentVerificationSettings.reset()
+        check(AgentVerificationSettings.isSyntaxEnabled() && AgentVerificationSettings.isBuildEnabled() && AgentVerificationSettings.buildTimeout() == 300, "verification settings default to both stages on with a 300 second build timeout")
+        AgentVerificationSettings.setSyntaxEnabled(false)
+        AgentVerificationSettings.setBuildEnabled(false)
+        AgentVerificationSettings.setBuildTimeout(15)
+        check(!AgentVerificationSettings.isSyntaxEnabled() && !AgentVerificationSettings.isBuildEnabled(), "verification stage toggles persist in SQLite")
+        check(AgentVerificationSettings.buildTimeout() == 60, "verification build timeout clamps values below the 60 second minimum")
+        AgentVerificationSettings.setBuildTimeout(99999)
+        check(AgentVerificationSettings.buildTimeout() == 1200, "verification build timeout clamps values above the 1200 second maximum")
+        AgentVerificationSettings.setBuildTimeout(600)
+        check(AgentVerificationSettings.buildTimeout() == 600, "verification build timeout persists a valid value")
+        AgentVerificationSettings.reset()
+        check(AgentVerificationSettings.isSyntaxEnabled() && AgentVerificationSettings.isBuildEnabled() && AgentVerificationSettings.buildTimeout() == 300, "verification settings reset restores defaults")
+
+        let cacheRoot = fm.temporaryDirectory.appendingPathComponent("iosba-verify-cache-\(UUID().uuidString)", isDirectory: true)
+        let entryA = cacheRoot.appendingPathComponent("project-a", isDirectory: true)
+        let entryB = cacheRoot.appendingPathComponent("project-b", isDirectory: true)
+        try fm.createDirectory(at: entryA, withIntermediateDirectories: true)
+        try fm.createDirectory(at: entryB, withIntermediateDirectories: true)
+        try Data(repeating: 0x41, count: 2_000).write(to: entryA.appendingPathComponent("cache.bin"))
+        try Data(repeating: 0x42, count: 4_000).write(to: entryB.appendingPathComponent("cache.bin"))
+        defer { try? fm.removeItem(at: cacheRoot) }
+        let entries = AgentVerificationCache.entries(root: cacheRoot)
+        let total = AgentVerificationCache.totalSizeBytes(root: cacheRoot)
+        check(entries.count == 2 && total >= 6_000 && AgentVerificationCache.directorySizeBytes(at: entryB) >= 4_000, "verification cache reports per-project entries and directory sizes")
+        let clearedA = AgentVerificationCache.clearEntry(at: entryA)
+        check(clearedA >= 2_000 && !fm.fileExists(atPath: entryA.path), "verification cache clears one project entry and reports freed bytes")
+        check(AgentVerificationCache.clearAll(root: cacheRoot) >= 4_000 && !fm.fileExists(atPath: cacheRoot.path), "verification cache Clear All removes the whole VerifyDerivedData root")
+
+        let verifyRoot = fm.temporaryDirectory.appendingPathComponent("iosba-verify-off-\(UUID().uuidString)", isDirectory: true)
+        try fm.createDirectory(at: verifyRoot, withIntermediateDirectories: true)
+        try "struct Demo {}".write(to: verifyRoot.appendingPathComponent("Demo.swift"), atomically: true, encoding: .utf8)
+        defer {
+            AgentVerificationSettings.reset()
+            try? fm.removeItem(at: verifyRoot)
+        }
+        AgentVerificationSettings.setSyntaxEnabled(false)
+        let skippedSyntax = await AgentTerminalVerification.run(folder: verifyRoot, files: ["Demo.swift"])
+        check(skippedSyntax.isSuccess && skippedSyntax.skipped && skippedSyntax.output.contains("turned off"), "syntax verification stage can be disabled and reports a skipped success")
+        AgentVerificationSettings.setBuildEnabled(false)
+        let skippedBuild = await AgentTerminalVerification.runBuildCheck(folder: verifyRoot)
+        check(skippedBuild.isSuccess && skippedBuild.skipped && skippedBuild.output.contains("turned off"), "full build verification stage can be disabled and reports a skipped success")
+        AgentVerificationSettings.reset()
+    } catch {
+        check(false, "verification settings/cache test error: \(error)")
+    }
+
+    // 5. Saved Simulator event presets and recent history
+    do {
+        let storeRoot = fm.temporaryDirectory.appendingPathComponent("iosba-sim-presets-\(UUID().uuidString)", isDirectory: true)
+        try fm.createDirectory(at: storeRoot, withIntermediateDirectories: true)
+        let otherRoot = fm.temporaryDirectory.appendingPathComponent("iosba-sim-presets-other-\(UUID().uuidString)", isDirectory: true)
+        try fm.createDirectory(at: otherRoot, withIntermediateDirectories: true)
+        defer {
+            SimulatorEventStore.clearAll(folder: storeRoot)
+            SimulatorEventStore.clearAll(folder: otherRoot)
+            try? fm.removeItem(at: storeRoot)
+            try? fm.removeItem(at: otherRoot)
+        }
+        let welcome = SimulatorEventPreset(name: "Welcome push", kind: .push, pushTitle: "Welcome", pushBody: "Tap to open home", badge: 2, customJSON: "{\"route\":\"home\"}")
+        let profile = SimulatorEventPreset(name: "Profile link", kind: .link, url: "demoapp://profile?id=42")
+        var presets = SimulatorEventStore.addPreset(welcome, folder: storeRoot)
+        presets = SimulatorEventStore.addPreset(profile, folder: storeRoot)
+        check(presets.map(\.name) == ["Profile link", "Welcome push"], "Simulator presets save newest first per project")
+        check(SimulatorEventStore.loadPresets(folder: storeRoot) == presets, "Simulator presets round-trip through settings.sqlite3")
+        check(SimulatorEventStore.loadPresets(folder: otherRoot).isEmpty, "Simulator presets are isolated per project folder")
+        for index in 0..<25 {
+            _ = SimulatorEventStore.addPreset(SimulatorEventPreset(name: "Preset \(index)", kind: .link, url: "demo://\(index)"), folder: storeRoot)
+        }
+        let capped = SimulatorEventStore.loadPresets(folder: storeRoot)
+        check(capped.count == SimulatorEventStore.maxPresets, "Simulator presets are capped at the maximum per project")
+        let afterDelete = SimulatorEventStore.deletePreset(id: profile.id, folder: storeRoot)
+        check(!afterDelete.contains(where: { $0.id == profile.id }), "a Simulator preset can be deleted")
+        for index in 0..<15 {
+            _ = SimulatorEventStore.recordHistory(SimulatorEventHistoryEntry(kind: .push, summary: "event-\(index)", success: true), folder: storeRoot)
+        }
+        let history = SimulatorEventStore.loadHistory(folder: storeRoot)
+        check(history.count == SimulatorEventStore.maxHistory && history.first?.summary == "event-14", "Simulator event history is newest-first and capped at the maximum")
+        _ = SimulatorEventStore.recordHistory(SimulatorEventHistoryEntry(kind: .link, summary: "Authorization: Bearer history-secret-token", success: false), folder: storeRoot)
+        let safeHistory = SimulatorEventStore.loadHistory(folder: storeRoot)
+        check(!safeHistory.first!.summary.contains("history-secret-token") && safeHistory.first!.summary.contains("[REDACTED]"), "Simulator event history redacts secrets before display/load")
+        SimulatorEventStore.clearHistory(folder: storeRoot)
+        check(SimulatorEventStore.loadHistory(folder: storeRoot).isEmpty, "Simulator event history can be cleared")
+    } catch {
+        check(false, "Simulator event preset/history test error: \(error)")
+    }
+
+    // 2. App Store listing package validation, JWT signing and upload requests
+    do {
+        let packageURL = URL(fileURLWithPath: "docs/app-store", isDirectory: true)
+        if fm.fileExists(atPath: packageURL.appendingPathComponent("metadata.json").path) {
+            let package = try AppStoreListingPackage.load(from: packageURL)
+            check(package.validationIssues.isEmpty, "App Store listing package in docs/app-store passes metadata and asset validation")
+            check(package.bundleID == "io.jphsystems.IOSBuildAssistant" && package.locales.count == 2 && package.screenshotFiles.count == 6, "App Store listing package loads bundle ID, locales and screenshot list")
+
+            let badLocale = AppStoreListingLocale(
+                name: String(repeating: "x", count: 31),
+                subtitle: String(repeating: "y", count: 31),
+                promotionalText: String(repeating: "p", count: 171),
+                keywords: "has space",
+                description: "A description",
+                whatsNew: "Notes"
+            )
+            let badPackage = AppStoreListingPackage(
+                rootURL: packageURL,
+                bundleID: "",
+                primaryLanguage: "fr-FR",
+                appStoreIcon: package.appStoreIcon,
+                locales: ["en-US": badLocale],
+                screenshotFiles: package.screenshotFiles,
+                screenshotSize: package.screenshotSize
+            )
+            let issues = badPackage.validationIssues
+            check(issues.contains(where: { $0.contains("bundle_id") }) && issues.contains(where: { $0.contains("name is 31 chars") }) && issues.contains(where: { $0.contains("subtitle is 31 chars") }) && issues.contains(where: { $0.contains("promotional text is 171 chars") }) && issues.contains(where: { $0.contains("keywords contain spaces") }) && issues.contains(where: { $0.contains("Primary language") }), "App Store listing validation enforces Apple character limits, keyword spaces and primary locale")
+
+            let signingKey = P256.Signing.PrivateKey()
+            let credentials = AppStoreConnectCredentials(
+                issuerID: "12345678-1234-1234-1234-123456789012",
+                keyID: "ABCDE12345",
+                privateKey: signingKey.pemRepresentation
+            )
+            let issuedAt = Date(timeIntervalSince1970: 1_700_000_000)
+            let jwt = try AppStoreConnectJWT.make(credentials: credentials, now: issuedAt)
+            let parts = jwt.split(separator: ".").map(String.init)
+            func decodeSegment(_ segment: String) -> Data {
+                var base64 = segment.replacingOccurrences(of: "-", with: "+").replacingOccurrences(of: "_", with: "/")
+                while base64.count % 4 != 0 { base64 += "=" }
+                return Data(base64Encoded: base64) ?? Data()
+            }
+            let header = try JSONSerialization.jsonObject(with: decodeSegment(parts[0])) as? [String: Any] ?? [:]
+            let payload = try JSONSerialization.jsonObject(with: decodeSegment(parts[1])) as? [String: Any] ?? [:]
+            let signature = try P256.Signing.ECDSASignature(rawRepresentation: decodeSegment(parts[2]))
+            let signatureValid = signingKey.publicKey.isValidSignature(signature, for: Data((parts[0] + "." + parts[1]).utf8))
+            check(parts.count == 3 && header["alg"] as? String == "ES256" && header["kid"] as? String == "ABCDE12345" && header["typ"] as? String == "JWT", "App Store Connect JWT has the ES256 header with the key ID")
+            check(payload["iss"] as? String == credentials.issuerID && payload["aud"] as? String == "appstoreconnect-v1" && (payload["exp"] as? Int ?? 0) - (payload["iat"] as? Int ?? 0) == 1200 && payload["iat"] as? Int == 1_700_000_000, "App Store Connect JWT payload has issuer, audience and a 20 minute lifetime")
+            check(signatureValid, "App Store Connect JWT signature verifies with the matching P-256 public key")
+
+            let transport = ListingMockTransport()
+            let uploader = AppStoreListingUploader(credentials: credentials, transport: transport)
+            let summary = try await uploader.upload(package: package)
+            check(summary.appID == "app1" && summary.appName == "Demo App" && summary.versionID == "ver1" && summary.versionString == "1.0" && summary.versionState == "PREPARE_FOR_SUBMISSION", "App Store listing uploader finds the app and editable version")
+            check(summary.localesUpdated == ["en-US"] && summary.localesCreated == ["nl-NL"], "App Store listing uploader updates existing locales and creates missing locales")
+            check(summary.screenshotsDeleted == 2 && summary.screenshotsUploaded == 12, "App Store listing uploader replaces existing screenshots and uploads all screenshots for each locale")
+            check(transport.uploadBodies.count == 12 && transport.uploadBodies.allSatisfy { !$0.isEmpty }, "App Store listing uploader transfers screenshot data to the upload URLs")
+            let authorizationHeaders = transport.requests.compactMap { $0.value(forHTTPHeaderField: "Authorization") }
+            check(!authorizationHeaders.isEmpty && authorizationHeaders.allSatisfy { $0.hasPrefix("Bearer ") }, "App Store listing API requests carry the Bearer JWT")
+            let patchInfo = transport.requests.first { $0.httpMethod == "PATCH" && $0.url?.path == "/v1/appInfoLocalizations/infoLocEn" }
+            let patchBody = patchInfo?.httpBody.flatMap { try? JSONSerialization.jsonObject(with: $0) as? [String: Any] } ?? [:]
+            let patchAttrs = ((patchBody["data"] as? [String: Any])?["attributes"] as? [String: Any]) ?? [:]
+            check(patchAttrs["name"] as? String == "iOS Build Assistant" && patchAttrs["subtitle"] as? String == "Build iOS apps without Xcode", "App Store listing uploader PATCHes existing app info name and subtitle")
+            let createVersion = transport.requests.first { $0.httpMethod == "POST" && $0.url?.path == "/v1/appStoreVersionLocalizations" }
+            let createBody = createVersion?.httpBody.flatMap { try? JSONSerialization.jsonObject(with: $0) as? [String: Any] } ?? [:]
+            let createAttrs = ((createBody["data"] as? [String: Any])?["attributes"] as? [String: Any]) ?? [:]
+            check(createAttrs["locale"] as? String == "nl-NL" && (createAttrs["description"] as? String)?.isEmpty == false && (createAttrs["keywords"] as? String)?.isEmpty == false, "App Store listing uploader POSTs new version localizations with copy fields")
+            let commitShots = transport.requests.filter { $0.httpMethod == "PATCH" && ($0.url?.path.hasPrefix("/v1/appScreenshots/") == true) }
+            check(commitShots.count == 12, "App Store listing uploader commits every uploaded screenshot")
+            let firstCommit = commitShots.first?.httpBody.flatMap { try? JSONSerialization.jsonObject(with: $0) as? [String: Any] } ?? [:]
+            let commitAttrs = ((firstCommit["data"] as? [String: Any])?["attributes"] as? [String: Any]) ?? [:]
+            let expectedMD5 = Insecure.MD5.hash(data: try Data(contentsOf: package.screenshotURLs()[0])).map { String(format: "%02x", $0) }.joined()
+            check(commitAttrs["uploaded"] as? Bool == true && commitAttrs["sourceFileChecksum"] as? String == expectedMD5, "App Store listing uploader commits screenshots with uploaded=true and the MD5 checksum")
+            let uploadRequests = transport.requests.filter { $0.url?.host == "upload.example" }
+            check(uploadRequests.count == 12 && uploadRequests.allSatisfy { $0.value(forHTTPHeaderField: "Authorization") == nil }, "screenshot upload operations do not leak the App Store Connect Bearer token")
+        } else {
+            check(false, "docs/app-store package is missing for App Store listing tests")
+        }
+    } catch {
+        check(false, "App Store listing uploader test error: \(error)")
+    }
+
     // MARK: cleanup
     AIProfileStore.reset()
     ModelCatalogCache.resetAll()
@@ -3571,6 +3772,81 @@ final class LogCollector: @unchecked Sendable {
     func joined() -> String {
         lock.lock(); defer { lock.unlock() }
         return lines.joined(separator: "\n")
+    }
+}
+
+final class ListingMockTransport: AppStoreConnectTransport {
+    private(set) var requests: [URLRequest] = []
+    private(set) var uploadBodies: [Data] = []
+    private var screenshotCounter = 0
+
+    private func reply(_ request: URLRequest, status: Int = 200, object: Any? = nil) -> (Data, HTTPURLResponse) {
+        let url = request.url ?? URL(string: "https://api.appstoreconnect.apple.com/")!
+        let data: Data
+        if let object {
+            data = (try? JSONSerialization.data(withJSONObject: object)) ?? Data()
+        } else {
+            data = Data()
+        }
+        let response = HTTPURLResponse(url: url, statusCode: status, httpVersion: nil, headerFields: nil)!
+        return (data, response)
+    }
+
+    func send(_ request: URLRequest) async throws -> (Data, HTTPURLResponse) {
+        requests.append(request)
+        let url = request.url!
+        let path = url.path
+        let method = request.httpMethod ?? "GET"
+        if url.host == "upload.example" {
+            uploadBodies.append(request.httpBody ?? Data())
+            return reply(request, status: 200)
+        }
+        switch (method, path) {
+        case ("GET", "/v1/apps"):
+            return reply(request, object: ["data": [["id": "app1", "attributes": ["name": "Demo App"]]]])
+        case ("GET", "/v1/apps/app1/appStoreVersions"):
+            return reply(request, object: ["data": [["id": "ver1", "attributes": ["versionString": "1.0", "appStoreState": "PREPARE_FOR_SUBMISSION"]]]])
+        case ("GET", "/v1/apps/app1/appInfos"):
+            return reply(request, object: ["data": [["id": "info1"]]])
+        case ("GET", "/v1/appInfos/info1/appInfoLocalizations"):
+            return reply(request, object: ["data": [["id": "infoLocEn", "attributes": ["locale": "en-US"]]]])
+        case ("GET", "/v1/appStoreVersions/ver1/appStoreVersionLocalizations"):
+            return reply(request, object: ["data": [["id": "verLocEn", "attributes": ["locale": "en-US"]]]])
+        case ("PATCH", "/v1/appInfoLocalizations/infoLocEn"):
+            return reply(request, object: ["data": ["id": "infoLocEn"]])
+        case ("POST", "/v1/appInfoLocalizations"):
+            return reply(request, object: ["data": ["id": "infoLocNew"]])
+        case ("PATCH", "/v1/appStoreVersionLocalizations/verLocEn"):
+            return reply(request, object: ["data": ["id": "verLocEn"]])
+        case ("POST", "/v1/appStoreVersionLocalizations"):
+            return reply(request, object: ["data": ["id": "verLocNew"]])
+        case ("GET", "/v1/appStoreVersionLocalizations/verLocEn/appScreenshotSets"):
+            return reply(request, object: ["data": [["id": "setEn", "attributes": ["screenshotDisplayType": "APP_DESKTOP"]], ["id": "setIphone", "attributes": ["screenshotDisplayType": "APP_IPHONE_67"]]]])
+        case ("GET", "/v1/appStoreVersionLocalizations/verLocNew/appScreenshotSets"):
+            return reply(request, object: ["data": []])
+        case ("POST", "/v1/appScreenshotSets"):
+            return reply(request, object: ["data": ["id": "setNew"]])
+        case ("GET", "/v1/appScreenshotSets/setEn/appScreenshots"):
+            return reply(request, object: ["data": [["id": "oldShot1"], ["id": "oldShot2"]]])
+        case ("GET", "/v1/appScreenshotSets/setNew/appScreenshots"):
+            return reply(request, object: ["data": []])
+        case ("DELETE", "/v1/appScreenshots/oldShot1"), ("DELETE", "/v1/appScreenshots/oldShot2"):
+            return reply(request, status: 204)
+        case ("POST", "/v1/appScreenshots"):
+            screenshotCounter += 1
+            let body = request.httpBody.flatMap { try? JSONSerialization.jsonObject(with: $0) as? [String: Any] } ?? [:]
+            let attrs = ((body["data"] as? [String: Any])?["attributes"] as? [String: Any]) ?? [:]
+            let fileSize = (attrs["fileSize"] as? Int) ?? 0
+            let id = "shot\(screenshotCounter)"
+            return reply(request, object: ["data": ["id": id, "attributes": ["uploadOperations": [["method": "PUT", "url": "https://upload.example/\(screenshotCounter)", "offset": 0, "length": fileSize, "requestHeaders": [["name": "Content-Type", "value": "image/png"]]]]]]])
+        case ("PATCH", _):
+            if path.hasPrefix("/v1/appScreenshots/") {
+                return reply(request, object: ["data": ["id": String(path.split(separator: "/").last ?? "")]])
+            }
+            return reply(request, object: ["data": ["id": "ok"]])
+        default:
+            return reply(request, object: ["data": []])
+        }
     }
 }
 

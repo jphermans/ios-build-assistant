@@ -88,7 +88,8 @@ enum AgentTerminalTranscriptHistory {
                   let events = try? JSONDecoder().decode([AgentTerminalEvent].self, from: data) else {
                 return []
             }
-            return events
+            let secrets = SettingsDatabase.tokenValues()
+            return events.map { SecretRedactor.redact($0, extraSecrets: secrets) }
         }
     }
 
@@ -120,20 +121,22 @@ enum AgentTerminalTranscriptHistory {
     }
 
     private static func persistNow(_ events: [AgentTerminalEvent], folder: URL) {
+        let secrets = SettingsDatabase.tokenValues()
         let clipped = events.suffix(maxEvents).map { event -> AgentTerminalEvent in
-            AgentTerminalEvent(
-                id: event.id,
-                timestamp: event.timestamp,
-                kind: event.kind,
-                title: clip(event.title),
-                command: event.command.map(clip),
-                detail: event.detail.map(clip),
-                output: event.output.map(clip),
-                exitCode: event.exitCode,
-                duration: event.duration,
-                sessionID: event.sessionID,
-                folder: event.folder,
-                isError: event.isError
+            let safe = SecretRedactor.redact(event, extraSecrets: secrets)
+            return AgentTerminalEvent(
+                id: safe.id,
+                timestamp: safe.timestamp,
+                kind: safe.kind,
+                title: clip(safe.title),
+                command: safe.command.map(clip),
+                detail: safe.detail.map(clip),
+                output: safe.output.map(clip),
+                exitCode: safe.exitCode,
+                duration: safe.duration,
+                sessionID: safe.sessionID,
+                folder: safe.folder,
+                isError: safe.isError
             )
         }
         guard let data = try? JSONEncoder().encode(clipped),
@@ -199,7 +202,7 @@ enum AgentTerminalTranscriptHistory {
             }
             lines.append("")
         }
-        return lines.joined(separator: "\n")
+        return SecretRedactor.redactAppText(lines.joined(separator: "\n"))
     }
 }
 
@@ -233,7 +236,8 @@ enum AgentTerminalTranscriptHistory {
     }
 
     func append(_ event: AgentTerminalEvent) {
-        events.append(event)
+        let safe = SecretRedactor.redact(event, extraSecrets: SettingsDatabase.tokenValues())
+        events.append(safe)
         if events.count > 160 {
             events.removeFirst(events.count - 160)
         }

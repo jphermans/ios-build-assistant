@@ -3363,7 +3363,7 @@ extension Notification.Name {
         let start = agentStartedAt ?? Date()
         let elapsed = String(format: "%5.1fs", max(0, Date().timeIntervalSince(start)))
         for part in raw.components(separatedBy: .newlines) {
-            let line = part.trimmingCharacters(in: .whitespacesAndNewlines)
+            let line = SecretRedactor.redactAppText(part.trimmingCharacters(in: .whitespacesAndNewlines))
             guard !line.isEmpty else { continue }
             agentOutput.append("\(elapsed)  \(line)")
         }

@@ -99,7 +99,7 @@ enum AgentTerminalVerification {
     /// `swiftc -parse` runs in batches of this size so large edits are fully
     /// verified without exceeding shell argument limits.
     static let syntaxBatchSize = 24
-    static let buildTimeout: TimeInterval = 300
+    static var buildTimeout: TimeInterval { AgentVerificationSettings.buildTimeout() }
 
     private struct XcodeContainer {
         let url: URL
@@ -383,6 +383,17 @@ enum AgentTerminalVerification {
                 errorCount: 0
             )
         }
+        if !AgentVerificationSettings.isSyntaxEnabled() {
+            return AgentVerificationResult(
+                command: "swiftc -parse",
+                files: targets,
+                output: "Syntax verification is turned off in Settings → Terminal.",
+                isSuccess: true,
+                errorCount: 0,
+                stage: .syntax,
+                skipped: true
+            )
+        }
         let batches = syntaxBatches(targets)
         guard let firstCommand = batches.first.flatMap({ command(for: $0) }) else {
             return AgentVerificationResult(command: "swiftc -parse", files: targets, output: "Could not build the verification command.", isSuccess: false, errorCount: 0)
@@ -474,6 +485,17 @@ enum AgentTerminalVerification {
         approval: (@MainActor (AgentToolApprovalRequest) async -> AgentToolApprovalDecision)? = nil,
         onOutput: (@MainActor (String) -> Void)? = nil
     ) async -> AgentVerificationResult {
+        if !AgentVerificationSettings.isBuildEnabled() {
+            return AgentVerificationResult(
+                command: "xcodebuild build",
+                files: [],
+                output: "Full build verification is turned off in Settings → Terminal.",
+                isSuccess: true,
+                errorCount: 0,
+                stage: .build,
+                skipped: true
+            )
+        }
         guard let build = await resolvedBuildCommand(folder: folder, scheme: scheme) else {
             return AgentVerificationResult(
                 command: "xcodebuild build",

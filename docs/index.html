@@ -84,7 +84,7 @@
       <div class="container-wide hero-content">
         <div class="eyebrow reveal">
           <span class="pulse-dot" aria-hidden="true"></span>
-          Native macOS <span class="sep">·</span> Apple Silicon <span class="sep">·</span> <span data-release-version>v0.84.0</span>
+          Native macOS <span class="sep">·</span> Apple Silicon <span class="sep">·</span> <span data-release-version>v0.85.0</span>
         </div>
         <h1 class="hero-title">
           <span class="line"><span>Build iOS apps.</span></span>
@@ -99,7 +99,7 @@
           <a class="btn btn-primary btn-lg shine" data-download href="https://github.com/jphermans/ios-build-assistant/releases/latest" target="_blank" rel="noopener">
             <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3v12m0 0 5-5m-5 5-5-5M5 20h14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>
             Download for macOS
-            <span class="btn-note" data-release-version>v0.84.0</span>
+            <span class="btn-note" data-release-version>v0.85.0</span>
           </a>
           <a class="btn btn-ghost btn-lg" href="#features">
             Explore features
@@ -383,7 +383,7 @@
             </div>
             <h3>Edit &amp; Fix with AI</h3>
             <p>Keep your existing app and ask for changes in place. Approval-gated <strong>workspace and MCP tools</strong> plus an optional persistent <strong>Agent Terminal</strong> run behind folder trust, per-command prompts and a visible transcript. Originals are backed up before writing, and <strong>Revert Last AI Edit</strong> restores workspace-tool and terminal changes alike.</p>
-            <div class="feature-tags"><span>Workspace tools</span><span>MCP agent tools</span><span>Agent Terminal</span><span>Verify with Terminal</span><span>Verify UI</span><span>Native Codex tools</span></div>
+            <div class="feature-tags"><span>Workspace tools</span><span>MCP agent tools</span><span>Agent Terminal</span><span>Verify with Terminal</span><span>Verify UI</span><span>Secret redaction</span><span>Listing upload</span><span>Native Codex tools</span></div>
           </article>
 
           <article class="feature-card reveal" style="--delay: 170ms">
@@ -541,7 +541,9 @@
               <li>Shows every step in a live agent console and backs up edits before changing them</li>
               <li>Uses approval-gated workspace, MCP and optional terminal tools with a visible Agent Terminal transcript</li>
               <li>Runs the shared two-stage Verify with Terminal workflow (batched swiftc -parse + scheme-aware xcodebuild compile) with AI correction, setup-failure safety and bounded saved transcripts</li>
-              <li>Adds Simulator quick actions: fast Debug builds, Reset App, test push / deep links and optional AI Verify UI against the last plan</li>
+              <li>Adds Simulator quick actions: fast Debug builds, Reset App, test push / deep links with saved presets and optional AI Verify UI against the last plan</li>
+              <li>Redacts secrets in transcripts, Agent output and Build Logs; configures Verify stages/timeout and clears verification caches</li>
+              <li>Uploads validated App Store listing copy and screenshots to App Store Connect from Settings › Publish or CLI</li>
               <li>Asks before deleting a project folder from disk</li>
               <li>Adds Swift Package Manager dependencies to <code>project.yml</code> from presets, custom repos or AI requests</li>
               <li>Runs local context tools only while needed — then stops them immediately</li>
@@ -567,7 +569,7 @@
       <div class="container">
         <div class="section-head reveal">
           <span class="kicker">Release notes</span>
-          <h2>What’s new in <span class="grad-text" data-release-version>v0.84.0</span></h2>
+          <h2>What’s new in <span class="grad-text" data-release-version>v0.85.0</span></h2>
           <p>Every release is published on GitHub with a DMG and full notes. The latest release details below stay in sync with GitHub.</p>
         </div>
 
@@ -576,15 +578,15 @@
             <div class="release-glow" aria-hidden="true"></div>
             <div class="release-head">
               <span class="release-badge">Latest release</span>
-              <span class="release-version" data-release-version>v0.84.0</span>
+              <span class="release-version" data-release-version>v0.85.0</span>
             </div>
-            <h3 id="latest-release-title">Fast Simulator loop, test events and AI Verify UI</h3>
-            <p class="release-date" id="latest-release-date">December 2026 · iOS Build Assistant 0.84.0 (125)</p>
+            <h3 id="latest-release-title">Secret redaction, verification controls and listing upload</h3>
+            <p class="release-date" id="latest-release-date">December 2026 · iOS Build Assistant 0.85.0 (126)</p>
             <ul class="release-list" id="latest-release-highlights">
-              <li><strong>Fast Simulator Debug builds</strong> — skip archive/export packaging with a direct <code>xcodebuild build</code> into per-run DerivedData and <code>simctl install</code>; toggle it in the Build step for Simulator Debug.</li>
-              <li><strong>Reset App + Simulate Event…</strong> — reinstall a clean sandbox, send test push notifications with custom JSON payloads, and open deep links or Universal Links from a guided sheet with detected URL suggestions.</li>
-              <li><strong>Optional Verify UI</strong> — local Vision OCR turns the Simulator screen into a compact numbered snapshot (screenshot never uploaded), checks crash logs and asks the AI to verify screens against the project’s last <code>&lt;plan&gt;</code>, with a report card, Copy Report and Stop.</li>
-              <li><strong>App Store package</strong> — ready en-US/nl-NL ASO copy, six 2880×1800 RGB screenshots, a 1024×1024 icon and a validator script under <code>docs/app-store/</code>; previous release 0.83.0 hardened Verify with Terminal.</li>
+              <li><strong>Secret redaction everywhere</strong> — transcripts, Agent output, Build Logs, Copy/Export and Save Log scrub Authorization headers, PEM keys, provider tokens, JWTs, URL credentials and stored token values before display or storage.</li>
+              <li><strong>Verify with Terminal settings + cache manager</strong> — toggle syntax/build stages, set the 60–1200 s build timeout, inspect per-project VerifyDerivedData sizes and clear one or all caches; completion cards show and clear run DerivedData.</li>
+              <li><strong>Saved Simulator event presets</strong> — store push payloads and deep links per project in SQLite with Use, one-click Send, Delete and recent success/failure history.</li>
+              <li><strong>App Store listing upload</strong> — push validated en-US/nl-NL metadata (name, subtitle, description, keywords, promotional text, What’s New) and macOS screenshots to an existing App Store Connect version from Settings › Publish or Terminal; previous release 0.84.0 added Verify UI and Simulator quick actions.</li>
             </ul>
             <div class="release-actions">
               <a class="btn btn-primary" data-download href="https://github.com/jphermans/ios-build-assistant/releases/latest" target="_blank" rel="noopener">
@@ -619,8 +621,8 @@
                 <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 4h9l4 4v12H6z" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"/><path d="M9 11h7M9 15h5" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg>
               </span>
               <div>
-                <h3>Simulator quick actions</h3>
-                <p>Fast Debug builds, Reset App, test push notifications, deep links and optional AI Verify UI right from the Build Log.</p>
+                <h3>Safe, tunable, reusable</h3>
+                <p>Secret redaction in every transcript and log, Verify stage/timeout controls with cache cleanup, saved Simulator event presets and App Store listing upload.</p>
               </div>
             </article>
             <div class="update-links reveal" style="--delay: 260ms">
@@ -790,7 +792,7 @@ keeping the existing game and screens unchanged.</pre>
               <div class="download-top">
                 <div>
                   <span class="mini-label">Latest release</span>
-                  <h3>iOS Build Assistant <span class="version-chip" data-release-version>v0.84.0</span></h3>
+                  <h3>iOS Build Assistant <span class="version-chip" data-release-version>v0.85.0</span></h3>
                   <p>Apple Silicon (arm64) · macOS 14+ · Free &amp; open source</p>
                 </div>
                 <a class="btn btn-primary btn-lg shine" data-download href="https://github.com/jphermans/ios-build-assistant/releases/latest" target="_blank" rel="noopener">
@@ -1010,7 +1012,7 @@ IOS_BUILD_ASSISTANT_NOTARY_PROFILE="AC_PASSWORD" \
           <a class="btn btn-primary btn-lg shine" data-download href="https://github.com/jphermans/ios-build-assistant/releases/latest" target="_blank" rel="noopener">
             <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3v12m0 0 5-5m-5 5-5-5M5 20h14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>
             Download for macOS
-            <span class="btn-note" data-release-version>v0.84.0</span>
+            <span class="btn-note" data-release-version>v0.85.0</span>
           </a>
           <a class="btn btn-ghost btn-lg" href="https://github.com/jphermans/ios-build-assistant" target="_blank" rel="noopener">
             <svg viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M12 .6a11.4 11.4 0 0 0-3.6 22.2c.6.1.8-.2.8-.6v-2c-3.3.7-4-1.4-4-1.4-.5-1.3-1.2-1.7-1.2-1.7-1-.7.1-.7.1-.7 1.1.1 1.7 1.2 1.7 1.2 1 1.7 2.7 1.2 3.3.9.1-.7.4-1.2.7-1.5-2.6-.3-5.4-1.3-5.4-5.8 0-1.3.5-2.3 1.2-3.2-.1-.3-.5-1.5.1-3.1 0 0 1-.3 3.3 1.2a11 11 0 0 1 6 0c2.3-1.5 3.3-1.2 3.3-1.2.6 1.6.2 2.8.1 3.1.7.9 1.2 1.9 1.2 3.2 0 4.5-2.8 5.5-5.4 5.8.4.4.8 1.1.8 2.2v3.3c0 .4.2.7.8.6A11.4 11.4 0 0 0 12 .6Z"/></svg>
@@ -1068,7 +1070,7 @@ IOS_BUILD_ASSISTANT_NOTARY_PROFILE="AC_PASSWORD" \
     </div>
     <div class="container-wide footer-bottom">
       <span>© <span id="year">2026</span> JPHsystems · Built with SwiftUI · MIT License</span>
-      <span class="footer-status"><span class="pulse-dot tiny" aria-hidden="true"></span> Latest release: <span data-release-version>v0.84.0</span></span>
+      <span class="footer-status"><span class="pulse-dot tiny" aria-hidden="true"></span> Latest release: <span data-release-version>v0.85.0</span></span>
     </div>
   </footer>
 

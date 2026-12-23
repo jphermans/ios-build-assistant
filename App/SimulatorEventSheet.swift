@@ -3,12 +3,14 @@ import AppKit
 
 /// Simulate a push notification or open a deep link / Universal Link in the
 /// booted Simulator for the app installed by the last Build & Install run.
+/// Reusable presets and recent history are stored per project in SQLite.
 @MainActor
 struct SimulatorEventSheet: View {
     let udid: String
     let bundleID: String
     let associatedDomains: [String]
     let suggestedURL: String
+    let projectFolder: URL?
     let onEvent: (String, Bool) -> Void
 
     @Environment(\.dismiss) private var dismiss
@@ -24,12 +26,18 @@ struct SimulatorEventSheet: View {
     @State private var openingURL = false
     @State private var statusMessage: String?
     @State private var statusIsError = false
+    @State private var presets: [SimulatorEventPreset] = []
+    @State private var history: [SimulatorEventHistoryEntry] = []
+    @State private var savingKind: SimulatorEventKind?
+    @State private var presetName = ""
+    @State private var storeMessage: String?
 
-    init(udid: String, bundleID: String, associatedDomains: [String], suggestedURL: String, onEvent: @escaping (String, Bool) -> Void) {
+    init(udid: String, bundleID: String, associatedDomains: [String], suggestedURL: String, projectFolder: URL? = nil, onEvent: @escaping (String, Bool) -> Void) {
         self.udid = udid
         self.bundleID = bundleID
         self.associatedDomains = associatedDomains
         self.suggestedURL = suggestedURL
+        self.projectFolder = projectFolder
         self.onEvent = onEvent
         _urlString = State(initialValue: suggestedURL)
     }
@@ -74,6 +82,8 @@ struct SimulatorEventSheet: View {
                         }
                     }
                 }
+
+                savedPresetsPanel
 
                 panel("Push notification", icon: "bell.badge") {
                     VStack(alignment: .leading, spacing: 8) {
@@ -120,6 +130,14 @@ struct SimulatorEventSheet: View {
                             .controlSize(.small)
                             .disabled(sendingPush || openingURL)
                             .help("Write a temporary .apns payload and run xcrun simctl push <udid> <bundleID> <payload>.")
+                            Button {
+                                beginSavePreset(.push)
+                            } label: {
+                                Label("Save Preset…", systemImage: "bookmark")
+                            }
+                            .controlSize(.small)
+                            .disabled(projectFolder == nil || sendingPush || openingURL)
+                            .help(projectFolder == nil ? "Presets are saved per loaded project." : "Save the current push title, body, badge and custom JSON as a reusable preset for this project.")
                         }
                     }
                 }
@@ -145,6 +163,14 @@ struct SimulatorEventSheet: View {
                             .controlSize(.small)
                             .disabled(openingURL || sendingPush)
                             .help("Open this URL or deep link in the booted Simulator with xcrun simctl openurl <udid> <url>.")
+                            Button {
+                                beginSavePreset(.link)
+                            } label: {
+                                Label("Save Preset…", systemImage: "bookmark")
+                            }
+                            .controlSize(.small)
+                            .disabled(projectFolder == nil || openingURL || sendingPush)
+                            .help(projectFolder == nil ? "Presets are saved per loaded project." : "Save this deep link or Universal Link as a reusable preset for this project.")
                             if suggestedURL != urlString, !suggestedURL.isEmpty {
                                 Button("Use Suggested") { urlString = suggestedURL }
                                     .controlSize(.small)
@@ -154,12 +180,22 @@ struct SimulatorEventSheet: View {
                     }
                 }
 
+                if !history.isEmpty {
+                    recentHistoryPanel
+                }
+
                 if let statusMessage {
                     Label(statusMessage, systemImage: statusIsError ? "exclamationmark.triangle.fill" : "checkmark.circle.fill")
                         .appFont(.caption)
                         .foregroundStyle(statusIsError ? Color.orange : Color.green)
                         .fixedSize(horizontal: false, vertical: true)
                         .textSelection(.enabled)
+                }
+                if let storeMessage {
+                    Label(storeMessage, systemImage: "checkmark.circle.fill")
+                        .appFont(.caption)
+                        .foregroundStyle(Color.green)
+                        .fixedSize(horizontal: false, vertical: true)
                 }
 
                 HStack {
@@ -171,7 +207,103 @@ struct SimulatorEventSheet: View {
             .padding(18)
             .frame(maxWidth: 620, alignment: .leading)
         }
-        .frame(minWidth: 560, idealWidth: 600, minHeight: 480, idealHeight: 620)
+        .frame(minWidth: 560, idealWidth: 620, minHeight: 480, idealHeight: 680)
+        .onAppear { reloadStore() }
+        .alert(savingKind == .link ? "Save Link Preset" : "Save Push Preset", isPresented: Binding(
+            get: { savingKind != nil },
+            set: { if !$0 { savingKind = nil } }
+        )) {
+            TextField("Preset name", text: $presetName)
+            Button("Save") { savePresetFromAlert() }
+            Button("Cancel", role: .cancel) { savingKind = nil }
+        } message: {
+            Text("Saved per project in settings.sqlite3 so you can reuse it with one click.")
+        }
+    }
+
+    private var savedPresetsPanel: some View {
+        panel("Saved presets", icon: "bookmark") {
+            VStack(alignment: .leading, spacing: 8) {
+                if projectFolder == nil {
+                    Text("Load a project in Build & Install to save push and deep-link presets per project.")
+                        .appFont(.caption)
+                        .foregroundStyle(.secondary)
+                } else if presets.isEmpty {
+                    Text("No presets yet. Use Save Preset… in the Push or Deep Link section to store one for this project.")
+                        .appFont(.caption)
+                        .foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                } else {
+                    ForEach(presets) { preset in
+                        HStack(alignment: .center, spacing: 8) {
+                            Image(systemName: preset.kind == .push ? "bell.badge" : "link")
+                                .font(.system(size: 11, weight: .semibold))
+                                .foregroundStyle(appAccent)
+                                .frame(width: 18)
+                            VStack(alignment: .leading, spacing: 1) {
+                                Text(preset.name)
+                                    .appFont(.caption, weight: .semibold)
+                                Text("\(preset.kind.label) · \(preset.summary)")
+                                    .appFont(.caption2)
+                                    .foregroundStyle(.secondary)
+                                    .lineLimit(1)
+                                    .truncationMode(.middle)
+                            }
+                            Spacer(minLength: 4)
+                            Button("Use") { applyPreset(preset) }
+                                .controlSize(.small)
+                                .help("Load this preset's values into the fields for editing")
+                            Button("Send") {
+                                sendPreset(preset)
+                            }
+                            .buttonStyle(.borderedProminent)
+                            .tint(appAccent)
+                            .controlSize(.small)
+                            .disabled(sendingPush || openingURL)
+                            .help("Send this preset to the booted Simulator with one click")
+                            Button {
+                                deletePreset(preset)
+                            } label: {
+                                Image(systemName: "trash")
+                            }
+                            .controlSize(.small)
+                            .help("Delete this preset from this project")
+                        }
+                        .padding(7)
+                        .background(.primary.opacity(0.03), in: RoundedRectangle(cornerRadius: 7, style: .continuous))
+                    }
+                }
+            }
+        }
+    }
+
+    private var recentHistoryPanel: some View {
+        panel("Recent events", icon: "clock.arrow.circlepath") {
+            VStack(alignment: .leading, spacing: 6) {
+                ForEach(history.prefix(6)) { entry in
+                    HStack(spacing: 8) {
+                        Image(systemName: entry.success ? "checkmark.circle.fill" : "exclamationmark.triangle.fill")
+                            .font(.system(size: 10, weight: .semibold))
+                            .foregroundStyle(entry.success ? Color.green : Color.orange)
+                        Text("\(entry.kind.label) · \(entry.summary)")
+                            .appFont(.caption2)
+                            .lineLimit(1)
+                            .truncationMode(.middle)
+                        Spacer(minLength: 4)
+                        Text(entry.timestamp.formatted(date: .omitted, time: .shortened))
+                            .appFont(.caption2)
+                            .foregroundStyle(.secondary)
+                    }
+                }
+                Button("Clear History") {
+                    guard let folder = projectFolder else { return }
+                    SimulatorEventStore.clearHistory(folder: folder)
+                    history = []
+                    storeMessage = "Cleared recent Simulator event history for this project."
+                }
+                .controlSize(.small)
+            }
+        }
     }
 
     private func keyValue(_ key: String, _ value: String, mono: Bool) -> some View {
@@ -201,15 +333,135 @@ struct SimulatorEventSheet: View {
         .overlay(RoundedRectangle(cornerRadius: 11, style: .continuous).strokeBorder(.primary.opacity(0.08)))
     }
 
-    private func sendPush() {
-        guard !sendingPush else { return }
-        let badge: Int?
+    private func reloadStore() {
+        guard let folder = projectFolder else {
+            presets = []
+            history = []
+            return
+        }
+        presets = SimulatorEventStore.loadPresets(folder: folder)
+        history = SimulatorEventStore.loadHistory(folder: folder)
+    }
+
+    private func beginSavePreset(_ kind: SimulatorEventKind) {
+        guard projectFolder != nil else {
+            statusIsError = true
+            statusMessage = "Load a project before saving Simulator event presets."
+            return
+        }
+        switch kind {
+        case .push:
+            let title = pushTitle.trimmingCharacters(in: .whitespacesAndNewlines)
+            presetName = title.isEmpty ? "Push preset" : title
+        case .link:
+            presetName = urlString.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? "Link preset" : urlString
+        }
+        savingKind = kind
+    }
+
+    private func savePresetFromAlert() {
+        guard let kind = savingKind else { return }
+        savingKind = nil
+        savePreset(kind: kind)
+    }
+
+    private func savePreset(kind: SimulatorEventKind) {
+        guard let folder = projectFolder else { return }
+        let trimmedName = presetName.trimmingCharacters(in: .whitespacesAndNewlines)
+        let fallbackName = kind == .push ? "Push preset" : "Link preset"
+        let name = trimmedName.isEmpty ? fallbackName : String(trimmedName.prefix(80))
+        let preset: SimulatorEventPreset
+        switch kind {
+        case .push:
+            let badge: Int?
+            let trimmedBadge = badgeText.trimmingCharacters(in: .whitespacesAndNewlines)
+            if trimmedBadge.isEmpty {
+                badge = nil
+            } else if let parsed = Int(trimmedBadge), parsed >= 0 {
+                badge = parsed
+            } else {
+                statusIsError = true
+                statusMessage = "Badge must be a non-negative whole number (or leave it empty)."
+                return
+            }
+            do {
+                _ = try SimulatorQuickActions.pushPayload(title: pushTitle, body: pushBody, badge: badge, customJSON: customJSON)
+            } catch {
+                statusIsError = true
+                statusMessage = "Cannot save push preset: \(error.localizedDescription)"
+                return
+            }
+            preset = SimulatorEventPreset(
+                name: name,
+                kind: .push,
+                pushTitle: pushTitle,
+                pushBody: pushBody,
+                badge: badge,
+                customJSON: customJSON
+            )
+        case .link:
+            let validated: String
+            do {
+                validated = try SimulatorQuickActions.validateEventURL(urlString)
+            } catch {
+                statusIsError = true
+                statusMessage = "Cannot save link preset: \(error.localizedDescription)"
+                return
+            }
+            preset = SimulatorEventPreset(name: name, kind: .link, url: validated)
+        }
+        presets = SimulatorEventStore.addPreset(preset, folder: folder)
+        statusIsError = false
+        statusMessage = "Saved preset: \(name)"
+        storeMessage = nil
+    }
+
+    private func applyPreset(_ preset: SimulatorEventPreset) {
+        switch preset.kind {
+        case .push:
+            pushTitle = preset.pushTitle
+            pushBody = preset.pushBody
+            badgeText = preset.badge.map(String.init) ?? ""
+            customJSON = preset.customJSON
+        case .link:
+            urlString = preset.url
+        }
+        statusIsError = false
+        statusMessage = "Loaded preset: \(preset.name)"
+        storeMessage = nil
+    }
+
+    private func sendPreset(_ preset: SimulatorEventPreset) {
+        applyPreset(preset)
+        switch preset.kind {
+        case .push:
+            sendPush(title: preset.pushTitle, body: preset.pushBody, badgeText: preset.badge.map(String.init) ?? "", customJSON: preset.customJSON, sourceName: preset.name)
+        case .link:
+            sendOpenURL(preset.url, sourceName: preset.name)
+        }
+    }
+
+    private func deletePreset(_ preset: SimulatorEventPreset) {
+        guard let folder = projectFolder else { return }
+        presets = SimulatorEventStore.deletePreset(id: preset.id, folder: folder)
+        statusIsError = false
+        statusMessage = "Deleted preset: \(preset.name)"
+    }
+
+    private func parseBadge(_ badgeText: String) -> Int?? {
         let trimmedBadge = badgeText.trimmingCharacters(in: .whitespacesAndNewlines)
-        if trimmedBadge.isEmpty {
-            badge = nil
-        } else if let parsed = Int(trimmedBadge), parsed >= 0 {
-            badge = parsed
-        } else {
+        if trimmedBadge.isEmpty { return .some(nil) }
+        if let parsed = Int(trimmedBadge), parsed >= 0 { return .some(parsed) }
+        return nil
+    }
+
+    private func sendPush() {
+        sendPush(title: pushTitle, body: pushBody, badgeText: badgeText, customJSON: customJSON, sourceName: nil)
+    }
+
+    private func sendPush(title: String, body: String, badgeText: String, customJSON: String, sourceName: String?) {
+        guard !sendingPush else { return }
+        guard let badge = parseBadge(badgeText) else {
             statusIsError = true
             statusMessage = "Badge must be a non-negative whole number (or leave it empty)."
             return
@@ -217,13 +469,15 @@ struct SimulatorEventSheet: View {
         sendingPush = true
         statusMessage = nil
         statusIsError = false
-        let title = pushTitle
-        let body = pushBody
-        let custom = customJSON
         let targetUDID = udid
         let targetBundle = bundleID
+        let folder = projectFolder
+        let pushTitle = title
+        let pushBody = body
+        let pushCustom = customJSON
+        let label = sourceName ?? pushTitle
         DispatchQueue.global(qos: .userInitiated).async {
-            let outcome = Result { try SimulatorQuickActions.sendPushNotification(udid: targetUDID, bundleID: targetBundle, title: title, body: body, badge: badge, customJSON: custom) }
+            let outcome = Result { try SimulatorQuickActions.sendPushNotification(udid: targetUDID, bundleID: targetBundle, title: pushTitle, body: pushBody, badge: badge, customJSON: pushCustom) }
             DispatchQueue.main.async {
                 sendingPush = false
                 switch outcome {
@@ -231,22 +485,39 @@ struct SimulatorEventSheet: View {
                     statusIsError = false
                     statusMessage = message
                     onEvent(message, false)
+                    if let folder {
+                        history = SimulatorEventStore.recordHistory(
+                            SimulatorEventHistoryEntry(kind: .push, summary: "\(label) — \(pushBody)", success: true),
+                            folder: folder
+                        )
+                    }
                 case .failure(let error):
                     statusIsError = true
                     statusMessage = error.localizedDescription
                     onEvent("Push notification failed: \(error.localizedDescription)", true)
+                    if let folder {
+                        history = SimulatorEventStore.recordHistory(
+                            SimulatorEventHistoryEntry(kind: .push, summary: "\(label) — failed: \(error.localizedDescription)", success: false),
+                            folder: folder
+                        )
+                    }
                 }
             }
         }
     }
 
     private func openURL() {
+        sendOpenURL(urlString, sourceName: nil)
+    }
+
+    private func sendOpenURL(_ targetURL: String, sourceName: String?) {
         guard !openingURL else { return }
         openingURL = true
         statusMessage = nil
         statusIsError = false
-        let targetURL = urlString
         let targetUDID = udid
+        let folder = projectFolder
+        let label = sourceName ?? targetURL
         DispatchQueue.global(qos: .userInitiated).async {
             let outcome = Result { try SimulatorQuickActions.openURL(udid: targetUDID, urlString: targetURL) }
             DispatchQueue.main.async {
@@ -256,10 +527,22 @@ struct SimulatorEventSheet: View {
                     statusIsError = false
                     statusMessage = message
                     onEvent(message, false)
+                    if let folder {
+                        history = SimulatorEventStore.recordHistory(
+                            SimulatorEventHistoryEntry(kind: .link, summary: label, success: true),
+                            folder: folder
+                        )
+                    }
                 case .failure(let error):
                     statusIsError = true
                     statusMessage = error.localizedDescription
                     onEvent("Open URL failed: \(error.localizedDescription)", true)
+                    if let folder {
+                        history = SimulatorEventStore.recordHistory(
+                            SimulatorEventHistoryEntry(kind: .link, summary: "\(label) — failed: \(error.localizedDescription)", success: false),
+                            folder: folder
+                        )
+                    }
                 }
             }
         }

@@ -38,6 +38,10 @@ Leave the prompt empty to use the default visual-polish instruction, or edit/rem
 
 When **Destination** is **Simulator** and **Configuration** is **Debug**, the Build step shows **Fast Simulator Debug build (skip archive)** (on by default, saved in SQLite as `build.fastSimulatorDebug`). It runs `xcodebuild build -destination 'generic/platform=iOS Simulator' -derivedDataPath <run>/DerivedData CODE_SIGNING_ALLOWED=NO`, finds the built `.app` in `DerivedData/Build/Products/*-iphonesimulator`, then boots/installs/launches it with `simctl` — skipping `.xcarchive` creation and IPA/export packaging. Turn it off when you need an `.xcarchive` for inspection; the normal **Release** simulator path still archives as before.
 
+### Clear run DerivedData
+
+After a successful build, the completion card shows **Run DerivedData: …** with **Clear Run DerivedData** when that run created a `DerivedData` folder. Clearing it frees disk space without removing the installed app, `.xcarchive` or `.ipa` in the run folder; the next build recompiles. Verify with Terminal caches are managed separately in **Settings → Terminal → Verification cache**.
+
 ### Reset App
 
 After a Simulator install, press **Reset App** in the Build Log header/bottom bar. It terminates the running app, uninstalls it (`simctl uninstall`), reinstalls the built `.app` from the last build folder, and launches it — a clean sandbox for testing onboarding, first-run screens, UserDefaults, SwiftData stores and permission prompts.
@@ -49,6 +53,7 @@ Press **Simulate Event…** after a Simulator install to open a sheet with the i
 - **Push notification** — enter a title and body, optional badge (non-negative whole number) and optional custom top-level JSON fields (for example `{"route":"home"}`; an `aps` key is not allowed). The sheet writes a temporary `.apns` file (validated as JSON and ≤ 4096 bytes) and runs `xcrun simctl push <udid> <bundleID> <payload>`.
 - **Deep Link / Universal Link** — enter a custom URL scheme such as `myapp://home` or an associated `https://example.com/path` link and press **Open URL**; it runs `xcrun simctl openurl <udid> <url>`. The URL field is pre-filled from the project's `CFBundleURLSchemes` when found, otherwise from the first Associated Domain, otherwise `<app-name>://`.
 - Custom URL schemes are detected from `Info.plist`/`project.yml` (`CFBundleURLSchemes`) and domains from entitlements (`applinks:`, `webcredentials:`, `activitycontinuation:`). Use **Use Suggested** to restore the detected URL. Results and errors are shown in the sheet and appended to the Build Log.
+- **Saved presets and recent history:** with a project loaded, use **Save Preset…** in either section to store the current push payload (title, body, badge, custom JSON) or URL for that project in SQLite (up to 20 presets). The **Saved presets** panel lists them newest-first with **Use** (load into the fields), **Send** (one-click resend to the booted Simulator) and delete. Each successful or failed send is added to **Recent events** (newest first, capped at 12) with a timestamp and status; **Clear History** removes it. Presets need a loaded project; the demo window explains that and disables saving.
 
 ### Verify UI in Simulator (optional AI check)
 

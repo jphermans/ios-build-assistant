@@ -18,8 +18,8 @@ targets:
         INFOPLIST_KEY_NSHumanReadableCopyright: © 2026 JPHsystems
         PRODUCT_NAME: iOS Build Assistant
         GENERATE_INFOPLIST_FILE: YES
-        MARKETING_VERSION: 0.84.0
-        CURRENT_PROJECT_VERSION: 125
+        MARKETING_VERSION: 0.85.0
+        CURRENT_PROJECT_VERSION: 126
         SWIFT_VERSION: 5.0
         ARCHS: arm64
         ENABLE_APP_SANDBOX: NO

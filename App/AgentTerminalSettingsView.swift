@@ -14,12 +14,20 @@ import AppKit
     @State private var testRunning = false
     @State private var allowedCommandGroups: [AgentTerminalAllowedCommandGroup] = []
     @State private var savedTranscriptCount = 0
+    @State private var verifySyntaxEnabled = AgentVerificationSettings.isSyntaxEnabled()
+    @State private var verifyBuildEnabled = AgentVerificationSettings.isBuildEnabled()
+    @State private var verifyTimeoutSeconds = Int(AgentVerificationSettings.buildTimeout())
+    @State private var verifyCacheEntries: [VerificationCacheEntry] = []
+    @State private var verifyCacheBytes: Int64 = 0
+    @State private var verifyCacheMessage: String?
 
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 14) {
                 guide
                 controlsPanel
+                verificationPanel
+                verifyCachePanel
                 trustedPanel
                 allowedCommandsPanel
                 transcriptHistoryPanel
@@ -88,6 +96,129 @@ import AppKit
                     Label("No trusted folders yet. Edit/Fix will ask Trust This Folder on the first terminal command; Create with AI needs at least one trusted folder below.", systemImage: "exclamationmark.triangle.fill")
                         .appFont(.caption)
                         .foregroundStyle(.orange)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+            }
+        }
+    }
+
+    private var verificationPanel: some View {
+        panel("Verify with Terminal settings", icon: "checkmark.shield") {
+            VStack(alignment: .leading, spacing: 9) {
+                Text("Choose which verification stages run after Edit/Fix and when you press Verify with Terminal. Both stages are on by default; turning one off skips it, and turning both off reports that verification is disabled in Settings without running anything.")
+                    .appFont(.caption)
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+                Toggle("Syntax check with swiftc -parse (batched at \(AgentTerminalVerification.syntaxBatchSize) files)", isOn: Binding(
+                    get: { verifySyntaxEnabled },
+                    set: { value in
+                        verifySyntaxEnabled = value
+                        AgentVerificationSettings.setSyntaxEnabled(value)
+                        statusMessage = value ? "Syntax verification enabled." : "Syntax verification disabled — the full build stage can still run."
+                        statusIsError = false
+                    }
+                ))
+                .toggleStyle(.switch)
+                .controlSize(.small)
+                Toggle("Full xcodebuild iOS Simulator build check", isOn: Binding(
+                    get: { verifyBuildEnabled },
+                    set: { value in
+                        verifyBuildEnabled = value
+                        AgentVerificationSettings.setBuildEnabled(value)
+                        statusMessage = value ? "Full build verification enabled." : "Full build verification disabled — only syntax checks run."
+                        statusIsError = false
+                    }
+                ))
+                .toggleStyle(.switch)
+                .controlSize(.small)
+                HStack(spacing: 8) {
+                    Text("Build check timeout")
+                        .appFont(.caption, weight: .semibold)
+                    Stepper(value: Binding(
+                        get: { verifyTimeoutSeconds },
+                        set: { value in
+                            verifyTimeoutSeconds = min(max(value, Int(AgentVerificationSettings.minimumBuildTimeout)), Int(AgentVerificationSettings.maximumBuildTimeout))
+                            AgentVerificationSettings.setBuildTimeout(TimeInterval(verifyTimeoutSeconds))
+                        }
+                    ), in: Int(AgentVerificationSettings.minimumBuildTimeout)...Int(AgentVerificationSettings.maximumBuildTimeout), step: 30) {
+                        Text("\(verifyTimeoutSeconds) seconds")
+                            .font(.system(size: 12 * appFontScale, design: .monospaced))
+                    }
+                    .controlSize(.small)
+                    Spacer(minLength: 4)
+                    Button("Reset Verification Settings") {
+                        AgentVerificationSettings.reset()
+                        reload()
+                        statusMessage = "Verify with Terminal settings reset to defaults (both stages on, 300s timeout)."
+                        statusIsError = false
+                    }
+                    .controlSize(.small)
+                }
+                Text("Timeout is clamped to \(Int(AgentVerificationSettings.minimumBuildTimeout))–\(Int(AgentVerificationSettings.maximumBuildTimeout)) seconds. Syntax checks and the build check still use folder trust and command approval; timeout, missing scheme/Xcode or denied approval are reported as setup failures without AI code repair.")
+                    .appFont(.caption2)
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+        }
+    }
+
+    private var verifyCachePanel: some View {
+        panel("Verification cache", icon: "internaldrive") {
+            VStack(alignment: .leading, spacing: 9) {
+                Text("Verify with Terminal uses an isolated DerivedData cache per project at \(AgentVerificationCache.rootURL().path). Clearing it frees disk space; the next verification build recompiles from scratch.")
+                    .appFont(.caption)
+                    .foregroundStyle(.secondary)
+                    .textSelection(.enabled)
+                    .fixedSize(horizontal: false, vertical: true)
+                HStack(spacing: 8) {
+                    Text("\(AgentVerificationCache.format(bytes: verifyCacheBytes)) in \(verifyCacheEntries.count) project cache\(verifyCacheEntries.count == 1 ? "" : "s").")
+                        .appFont(.caption, weight: .semibold)
+                    Spacer(minLength: 4)
+                    Button("Refresh") { reloadVerifyCache() }
+                        .controlSize(.small)
+                    Button("Clear All Verify Caches") {
+                        let freed = AgentVerificationCache.clearAll()
+                        reloadVerifyCache()
+                        verifyCacheMessage = "Cleared the VerifyDerivedData cache (\(AgentVerificationCache.format(bytes: freed)) freed)."
+                    }
+                    .controlSize(.small)
+                    .disabled(verifyCacheEntries.isEmpty)
+                    .help("Remove every project's VerifyDerivedData cache. Project sources and build outputs are not touched.")
+                }
+                if verifyCacheEntries.isEmpty {
+                    Text("No verification cache entries yet.")
+                        .appFont(.caption2)
+                        .foregroundStyle(.secondary)
+                } else {
+                    ForEach(verifyCacheEntries) { entry in
+                        HStack(spacing: 8) {
+                            Image(systemName: "shippingbox.fill")
+                                .font(.system(size: 10, weight: .semibold))
+                                .foregroundStyle(appAccent)
+                            Text(entry.name)
+                                .font(.system(size: 11 * appFontScale, design: .monospaced))
+                                .lineLimit(1)
+                                .truncationMode(.middle)
+                            Spacer(minLength: 4)
+                            Text(AgentVerificationCache.format(bytes: entry.bytes))
+                                .appFont(.caption2)
+                                .foregroundStyle(.secondary)
+                            Button("Clear") {
+                                let freed = AgentVerificationCache.clearEntry(at: entry.url)
+                                reloadVerifyCache()
+                                verifyCacheMessage = "Cleared cache entry (\(AgentVerificationCache.format(bytes: freed)) freed)."
+                            }
+                            .controlSize(.small)
+                            .help("Remove this project's VerifyDerivedData cache")
+                        }
+                        .padding(6)
+                        .background(.primary.opacity(0.03), in: RoundedRectangle(cornerRadius: 7, style: .continuous))
+                    }
+                }
+                if let verifyCacheMessage {
+                    Label(verifyCacheMessage, systemImage: "checkmark.circle.fill")
+                        .appFont(.caption)
+                        .foregroundStyle(.green)
                         .fixedSize(horizontal: false, vertical: true)
                 }
             }
@@ -288,7 +419,7 @@ import AppKit
                 bullet("Terminal output is capped at 20,000 characters. Logs show the command summary, duration and result; tokens/keys in arguments are never sent to the shell environment.")
                 bullet("Create/Edit/Fix show an Agent Terminal transcript panel with commands, output, exit codes, approval waits and background Stop buttons. Non-read-only commands snapshot the workspace and merge terminal file changes into the same Revert Last AI Edit / Revert AI Fix backup.")
                 bullet("Codex OAuth uses native Responses API tool calling with automatic fallback to the text tool protocol; the agent is guided to verify changed Swift files with swiftc -parse before finishing.")
-                bullet("Always Allow This Command entries are listed per trusted folder above so you can remove one command or a whole folder's list. After Edit/Fix, Verify with Terminal runs swiftc -parse on the changed Swift files in batches, then an approved quiet xcodebuild build for the resolved project scheme on iOS Simulator with an isolated DerivedData cache; Swift syntax or compiler diagnostics are sent back to the AI for one correction turn, and verified again. Build setup failures (scheme, destination, Xcode, project, timeout or denied approval) are reported without AI code repair. It is also available for any loaded project from the Build & Install header and the project-ready card. Background rows show RUNNING/EXITED with live output and Stop All. The latest transcript is saved per project in SQLite with Copy, Export, Restore Last Run and Clear in the transcript … menu; only the 20 most recent project transcripts are kept and records untouched for 30 days are pruned automatically. Use Clear All Saved Transcripts above to remove them immediately.")
+                bullet("Always Allow This Command entries are listed per trusted folder above so you can remove one command or a whole folder's list. After Edit/Fix, Verify with Terminal runs swiftc -parse on the changed Swift files in batches, then an approved quiet xcodebuild build for the resolved project scheme on iOS Simulator with an isolated, clearable DerivedData cache; both stages and the build timeout are configurable in Verify with Terminal settings above; Swift syntax or compiler diagnostics are sent back to the AI for one correction turn, and verified again. Build setup failures (scheme, destination, Xcode, project, timeout or denied approval) are reported without AI code repair. It is also available for any loaded project from the Build & Install header and the project-ready card. Background rows show RUNNING/EXITED with live output and Stop All. The latest transcript is saved per project in SQLite with Copy, Export, Restore Last Run and Clear in the transcript … menu; only the 20 most recent project transcripts are kept and records untouched for 30 days are pruned automatically. Use Clear All Saved Transcripts above to remove them immediately.")
             }
         }
     }
@@ -332,6 +463,15 @@ import AppKit
         trustedFolders = AgentTerminalSettings.trustedFolders()
         allowedCommandGroups = AgentTerminalSettings.allowedCommandGroups()
         savedTranscriptCount = AgentTerminalTranscriptHistory.savedCount()
+        verifySyntaxEnabled = AgentVerificationSettings.isSyntaxEnabled()
+        verifyBuildEnabled = AgentVerificationSettings.isBuildEnabled()
+        verifyTimeoutSeconds = Int(AgentVerificationSettings.buildTimeout())
+        reloadVerifyCache()
+    }
+
+    private func reloadVerifyCache() {
+        verifyCacheEntries = AgentVerificationCache.entries()
+        verifyCacheBytes = AgentVerificationCache.totalSizeBytes()
     }
 
     private func panel<Content: View>(_ title: String, icon: String, @ViewBuilder content: () -> Content) -> some View {

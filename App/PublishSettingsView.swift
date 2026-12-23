@@ -18,6 +18,14 @@ import UniformTypeIdentifiers
     @State private var statusIsError = false
     @State private var showPublishHelp = false
     @State private var confirmRemove = false
+    @State private var listingFolder: URL?
+    @State private var listingPackage: AppStoreListingPackage?
+    @State private var listingIssues: [String] = []
+    @State private var listingLog: [String] = []
+    @State private var listingStatus: String?
+    @State private var listingStatusIsError = false
+    @State private var uploadingListing = false
+    @State private var listingTask: Task<Void, Never>?
 
     private var canvas: Color { .clear }
     private var configured: Bool { AppStoreConnectTokenStore.isConfigured() }
@@ -27,6 +35,7 @@ import UniformTypeIdentifiers
             VStack(alignment: .leading, spacing: 14) {
                 publishGuide
                 credentialsPanel
+                listingUploadPanel
                 afterUploadPanel
             }
             .padding(18)
@@ -175,6 +184,105 @@ import UniformTypeIdentifiers
         }
     }
 
+    private var listingUploadPanel: some View {
+        panel("App Store listing (ASO) upload", icon: "text.badge.checkmark") {
+            VStack(alignment: .leading, spacing: 10) {
+                Text("Push a metadata.json + screenshots package (for example docs/app-store) to an existing App Store Connect app version: app name, subtitle, description, keywords, promotional text, What's New and macOS APP_DESKTOP screenshots. The API cannot create a new app record — create the app in App Store Connect first.")
+                    .appFont(.caption)
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+                HStack(spacing: 8) {
+                    Image(systemName: listingPackage == nil ? "folder" : "folder.fill")
+                        .foregroundStyle(listingPackage == nil ? .secondary : appAccent)
+                    Text(listingFolder?.path ?? "No listing package selected")
+                        .font(.system(size: 11 * appFontScale, design: .monospaced))
+                        .lineLimit(2)
+                        .truncationMode(.middle)
+                        .textSelection(.enabled)
+                    Spacer(minLength: 4)
+                    Button("Choose Package Folder…") { chooseListingFolder() }
+                        .controlSize(.small)
+                }
+                if let pkg = listingPackage {
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text("Bundle ID: \(pkg.bundleID) · \(pkg.locales.count) locale\(pkg.locales.count == 1 ? "" : "s") · \(pkg.screenshotFiles.count) screenshot\(pkg.screenshotFiles.count == 1 ? "" : "s")")
+                            .appFont(.caption, weight: .semibold)
+                            .textSelection(.enabled)
+                        Text("Locales: \(pkg.locales.keys.sorted().joined(separator: ", ")) · primary: \(pkg.primaryLanguage)")
+                            .appFont(.caption2)
+                            .foregroundStyle(.secondary)
+                    }
+                    if !listingIssues.isEmpty {
+                        VStack(alignment: .leading, spacing: 3) {
+                            Label("Fix these package issues before uploading:", systemImage: "exclamationmark.triangle.fill")
+                                .appFont(.caption, weight: .semibold)
+                                .foregroundStyle(.orange)
+                            ForEach(listingIssues, id: \.self) { issue in
+                                Text("• \(issue)")
+                                    .appFont(.caption2)
+                                    .foregroundStyle(.orange)
+                                    .fixedSize(horizontal: false, vertical: true)
+                            }
+                        }
+                    }
+                    HStack(spacing: 8) {
+                        Button {
+                            startListingUpload()
+                        } label: {
+                            Label(uploadingListing ? "Uploading Listing…" : "Upload Listing to App Store Connect", systemImage: "arrow.up.circle.fill")
+                        }
+                        .buttonStyle(.borderedProminent)
+                        .tint(Color.accentColor)
+                        .controlSize(.small)
+                        .disabled(uploadingListing || !configured || !listingIssues.isEmpty || listingPackage == nil)
+                        .help(configured ? "Update app info/version localizations and replace APP_DESKTOP screenshots on the latest editable app version" : "Save an App Store Connect API key above first")
+                        if uploadingListing {
+                            ProgressView().controlSize(.small)
+                            Button("Cancel") {
+                                listingTask?.cancel()
+                                listingStatus = "Upload cancelled."
+                                listingStatusIsError = true
+                                uploadingListing = false
+                            }
+                            .controlSize(.small)
+                        }
+                        if !configured {
+                            Text("Save an API key above to enable upload.")
+                                .appFont(.caption2)
+                                .foregroundStyle(.secondary)
+                        }
+                    }
+                }
+                if let listingStatus {
+                    Label(listingStatus, systemImage: listingStatusIsError ? "exclamationmark.triangle.fill" : "checkmark.circle.fill")
+                        .appFont(.caption)
+                        .foregroundStyle(listingStatusIsError ? Color.orange : Color.green)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .textSelection(.enabled)
+                }
+                if !listingLog.isEmpty {
+                    ScrollView {
+                        VStack(alignment: .leading, spacing: 2) {
+                            ForEach(Array(listingLog.enumerated()), id: \.offset) { _, line in
+                                Text(line)
+                                    .font(.system(size: 10.5 * appFontScale, design: .monospaced))
+                                    .textSelection(.enabled)
+                                    .frame(maxWidth: .infinity, alignment: .leading)
+                            }
+                        }
+                        .padding(8)
+                    }
+                    .frame(maxHeight: 160)
+                    .background(.primary.opacity(0.05), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+                }
+                Text("Uses the App Store Connect API with a short-lived ES256 token signed locally from your saved .p8 key. Nothing is uploaded until you press Upload Listing. The app record must already exist and have an editable app version in App Store Connect.")
+                    .appFont(.caption2)
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+        }
+    }
+
     private var afterUploadPanel: some View {
         panel("What happens after an upload", icon: "checkmark.seal.fill") {
             VStack(alignment: .leading, spacing: 7) {
@@ -183,6 +291,77 @@ import UniformTypeIdentifiers
                 bullet("To ship the app on the App Store, complete the app record details (screenshots, privacy, pricing and compliance) and submit the processed build for review in App Store Connect.")
                 bullet("If you only want a TestFlight build, add internal or external testers in App Store Connect — no App Store review is needed for internal testers.")
             }
+        }
+    }
+
+    private func chooseListingFolder() {
+        let panel = NSOpenPanel()
+        panel.title = "Choose App Store Listing Package"
+        panel.message = "Choose a folder containing metadata.json and the screenshots folder (for example docs/app-store)."
+        panel.prompt = "Use Package"
+        panel.canChooseDirectories = true
+        panel.canChooseFiles = false
+        panel.allowsMultipleSelection = false
+        guard panel.runModal() == .OK, let url = panel.url else { return }
+        loadListingFolder(url)
+    }
+
+    private func loadListingFolder(_ url: URL) {
+        listingStatus = nil
+        listingStatusIsError = false
+        listingLog = []
+        do {
+            let package = try AppStoreListingPackage.load(from: url)
+            listingFolder = url
+            listingPackage = package
+            listingIssues = package.validationIssues
+            if listingIssues.isEmpty {
+                listingStatus = "Package ready — \(package.locales.count) locale(s), \(package.screenshotFiles.count) screenshot(s)."
+                listingStatusIsError = false
+            } else {
+                listingStatus = "\(listingIssues.count) package issue\(listingIssues.count == 1 ? "" : "s") found."
+                listingStatusIsError = true
+            }
+        } catch {
+            listingFolder = url
+            listingPackage = nil
+            listingIssues = []
+            listingStatus = error.localizedDescription
+            listingStatusIsError = true
+        }
+    }
+
+    private func startListingUpload() {
+        guard let package = listingPackage, !uploadingListing else { return }
+        guard configured else {
+            listingStatus = "Save an App Store Connect API key first."
+            listingStatusIsError = true
+            return
+        }
+        uploadingListing = true
+        listingStatus = "Uploading listing to App Store Connect…"
+        listingStatusIsError = false
+        listingLog = []
+        let credentials = AppStoreConnectTokenStore.load()
+        listingTask = Task { @MainActor in
+            let uploader = AppStoreListingUploader(credentials: credentials)
+            do {
+                let summary = try await uploader.upload(package: package) { line in
+                    listingLog.append(line)
+                    if listingLog.count > 300 { listingLog.removeFirst(listingLog.count - 300) }
+                }
+                listingStatus = summary.message
+                listingStatusIsError = false
+                listingLog.append(summary.message)
+            } catch is CancellationError {
+                listingStatus = "Upload cancelled."
+                listingStatusIsError = true
+            } catch {
+                listingStatus = error.localizedDescription
+                listingStatusIsError = true
+                listingLog.append("Error: \(error.localizedDescription)")
+            }
+            uploadingListing = false
         }
     }
 

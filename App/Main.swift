@@ -119,6 +119,48 @@ import SwiftUI
                 exit(1)
             }
         }
+        if args.count == 3 && args[1] == "--check-app-store-listing" {
+            do {
+                let package = try AppStoreListingPackage.load(from: URL(fileURLWithPath: args[2], isDirectory: true))
+                let issues = package.validationIssues
+                if issues.isEmpty {
+                    print("Listing package OK: \(package.bundleID) · \(package.locales.keys.sorted().joined(separator: ", ")) · \(package.screenshotFiles.count) screenshots")
+                    exit(0)
+                }
+                for issue in issues { print("ERROR: \(issue)") }
+                exit(1)
+            } catch {
+                print(error.localizedDescription)
+                exit(1)
+            }
+        }
+        if args.count == 3 && args[1] == "--upload-app-store-listing" {
+            let credentials = AppStoreConnectTokenStore.load()
+            do {
+                let package = try AppStoreListingPackage.load(from: URL(fileURLWithPath: args[2], isDirectory: true))
+                let issues = package.validationIssues
+                guard issues.isEmpty else {
+                    for issue in issues { print("ERROR: \(issue)") }
+                    exit(1)
+                }
+                Task { @MainActor in
+                    do {
+                        let summary = try await AppStoreListingUploader(credentials: credentials).upload(package: package) { line in
+                            print("[listing] \(line)")
+                        }
+                        print(summary.message)
+                        exit(0)
+                    } catch {
+                        print(error.localizedDescription)
+                        exit(1)
+                    }
+                }
+                dispatchMain()
+            } catch {
+                print(error.localizedDescription)
+                exit(1)
+            }
+        }
         if args.count >= 2 && (args[1] == "--verify-simulator" || args[1] == "--verify-simulator-fast") {
             guard (5...6).contains(args.count) else { exit(64) }
             let tools = BuildTools(log: { print($0, terminator: "") }, stage: { print($0) })

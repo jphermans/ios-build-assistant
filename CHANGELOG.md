@@ -4,6 +4,14 @@ Complete release history for **iOS Build Assistant**. The latest releases are hi
 
 ---
 
+## 🆕 Version 0.82.0 — Verify with Terminal full compiler check and project-wide verification
+
+- **Two-stage verification:** after **Edit with AI** or **Fix with AI**, **Verify with Terminal** now runs a fast `swiftc -parse` syntax check on the changed Swift files, then an approved quiet `xcodebuild build` for the project scheme (Debug, generic iOS Simulator destination, code signing disabled, 300-second timeout) through the same Agent Terminal engine and transcript.
+- **Project-wide verification:** **Verify with Terminal** is now also in the **Build & Install header** and the **“Your project is ready — what’s next?”** card, so any loaded or newly created project can be checked before the first build. Those checks run over every project Swift file; Edit/Fix checks target the changed files.
+- **Approval and skip safety:** the full build stage asks **Allow Once / Always Allow This Command in This Folder / Deny**. If you deny, folder trust is not granted, or no `.xcodeproj`/`.xcworkspace` exists, the syntax result is kept and the build check is reported as skipped — no silent execution and no lost check.
+- **Compiler diagnostics correction loop:** syntax errors go to the existing verification repair turn; `xcodebuild` errors are parsed into `BuildCompilerError` diagnostics (or a compact build-failure excerpt when no Swift diagnostics exist) and sent through `Fix with AI`'s repair path to the same provider/model for one correction turn. Corrected files are applied with a backup, then both stages are verified again; remaining errors stay in the Agent Terminal transcript and Agent output.
+- **Help and tests:** Help topics (`19-agent-terminal.md`, Edit with AI, Fix with AI), Terminal settings copy and README describe the two-stage check; no Phase labels are used in Help. Profile/verification tests pass (834 checks), Debug builds warning-free, the Help sidebar remains hideable/resizable, and the website/release notes are updated. Version 0.82.0 (123).
+
 ## 🆕 Version 0.81.0 — Verify with Terminal, allowed-command manager, live transcripts and a hideable Help sidebar
 
 - **Verify with Terminal:** after **Edit with AI** or **Fix with AI** applies changes, press **Verify with Terminal** in the result card. It runs read-only `swiftc -parse` over the changed Swift files through the same persistent Agent Terminal, folder trust and transcript. If syntax errors are reported, the diagnostics go back to the same provider/model for one correction turn, corrected files are applied with a Revert backup and verified once more; remaining errors stay visible in the transcript and Agent output.
