@@ -34,9 +34,26 @@ enum AgentToolApprovalDecision {
     case deny
 }
 
+/// Structured reason a terminal tool call did not run or was interrupted,
+/// so callers such as Verify with Terminal do not have to infer denial or
+/// timeout from human-readable output text.
+enum AgentTerminalFailureKind: String, Equatable {
+    case approvalNotGranted
+    case trustNotGranted
+    case timedOut
+    case sessionUnavailable
+}
+
 struct AgentWorkspaceToolResult {
     let text: String
     let isError: Bool
+    let terminalFailure: AgentTerminalFailureKind?
+
+    init(text: String, isError: Bool, terminalFailure: AgentTerminalFailureKind? = nil) {
+        self.text = text
+        self.isError = isError
+        self.terminalFailure = terminalFailure
+    }
 
     var forModel: String {
         (isError ? "ERROR: " : "") + text

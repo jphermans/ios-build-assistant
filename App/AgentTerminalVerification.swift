@@ -11,6 +11,13 @@ enum AgentVerificationStage: String, Equatable {
     case build
 }
 
+enum AgentVerificationFailureKind: String, Equatable {
+    case none
+    case syntax
+    case compiler
+    case infrastructure
+}
+
 struct AgentVerificationResult: Equatable {
     let command: String
     let files: [String]
@@ -21,6 +28,8 @@ struct AgentVerificationResult: Equatable {
     let skipped: Bool
     let diagnostics: [BuildCompilerError]
     let scheme: String?
+    let failureKind: AgentVerificationFailureKind
+    let infrastructureReason: String?
 
     init(
         command: String,
@@ -31,7 +40,9 @@ struct AgentVerificationResult: Equatable {
         stage: AgentVerificationStage = .syntax,
         skipped: Bool = false,
         diagnostics: [BuildCompilerError] = [],
-        scheme: String? = nil
+        scheme: String? = nil,
+        failureKind: AgentVerificationFailureKind = .none,
+        infrastructureReason: String? = nil
     ) {
         self.command = command
         self.files = files
@@ -42,6 +53,8 @@ struct AgentVerificationResult: Equatable {
         self.skipped = skipped
         self.diagnostics = diagnostics
         self.scheme = scheme
+        self.failureKind = failureKind
+        self.infrastructureReason = infrastructureReason
     }
 
     var summary: String {
@@ -51,6 +64,10 @@ struct AgentVerificationResult: Equatable {
                 return "Build verification passed — Xcode built \(scheme ?? "the project") for iOS Simulator with no errors."
             }
             return "Syntax verification passed — swiftc -parse found no syntax errors in \(files.count) Swift file\(files.count == 1 ? "" : "s")."
+        }
+        if failureKind == .infrastructure {
+            let reason = infrastructureReason ?? "a project or build setup issue"
+            return "Verification could not run — \(reason). No code changes were sent to the AI. See the Agent Terminal transcript for details."
         }
         if errorCount > 0 {
             if stage == .build {
@@ -79,8 +96,17 @@ struct AgentBuildCheckCommand: Equatable {
 }
 
 enum AgentTerminalVerification {
-    static let maxFiles = 24
+    /// `swiftc -parse` runs in batches of this size so large edits are fully
+    /// verified without exceeding shell argument limits.
+    static let syntaxBatchSize = 24
     static let buildTimeout: TimeInterval = 300
+
+    private struct XcodeContainer {
+        let url: URL
+        let kind: String
+        let name: String
+        let defaultScheme: String
+    }
 
     /// Keeps only existing `.swift` files inside the project folder, preserving
     /// the caller's order and rejecting absolute paths, traversal and symlink
@@ -102,9 +128,20 @@ enum AgentTerminalVerification {
             guard resolved.path.hasPrefix(rootPath), fm.fileExists(atPath: resolved.path), !seen.contains(path) else { continue }
             seen.insert(path)
             result.append(path)
-            if result.count >= maxFiles { break }
         }
         return result
+    }
+
+    static func syntaxBatches(_ files: [String], size: Int = syntaxBatchSize) -> [[String]] {
+        guard !files.isEmpty, size > 0 else { return [] }
+        var batches: [[String]] = []
+        var index = 0
+        while index < files.count {
+            let end = min(index + size, files.count)
+            batches.append(Array(files[index..<end]))
+            index = end
+        }
+        return batches
     }
 
     private static func shellToken(_ value: String) -> String {
@@ -123,11 +160,7 @@ enum AgentTerminalVerification {
 
     // MARK: - Project build command
 
-    /// Finds the top-level Xcode project or workspace and builds the command
-    /// for a quiet Debug iOS Simulator build without code signing. Uses the
-    /// supplied scheme when the caller has one, otherwise the container name
-    /// (XcodeGen generates a shared scheme with the project name).
-    static func buildCommand(folder: URL, scheme: String? = nil) -> AgentBuildCheckCommand? {
+    private static func xcodeContainer(in folder: URL) -> XcodeContainer? {
         let fm = FileManager.default
         let root = AgentTerminalSettings.canonicalFolder(folder)
         let entries = (try? fm.contentsOfDirectory(at: root, includingPropertiesForKeys: nil, options: [.skipsHiddenFiles])) ?? []
@@ -135,13 +168,48 @@ enum AgentTerminalVerification {
         let workspaces = entries.filter { $0.pathExtension.lowercased() == "xcworkspace" }.sorted { $0.lastPathComponent.localizedStandardCompare($1.lastPathComponent) == .orderedAscending }
         guard let container = projects.first ?? workspaces.first else { return nil }
         let isWorkspace = container.pathExtension.lowercased() == "xcworkspace"
-        let kind = isWorkspace ? "-workspace" : "-project"
-        let name = container.lastPathComponent
         let defaultScheme = container.deletingPathExtension().lastPathComponent
+        return XcodeContainer(
+            url: container,
+            kind: isWorkspace ? "-workspace" : "-project",
+            name: container.lastPathComponent,
+            defaultScheme: defaultScheme
+        )
+    }
+
+    private static func makeBuildCommand(container: XcodeContainer, scheme: String) -> AgentBuildCheckCommand {
+        let command = "xcodebuild \(container.kind) \(shellToken(container.name)) -scheme \(shellToken(scheme)) -configuration Debug -destination 'generic/platform=iOS Simulator' -quiet build CODE_SIGNING_ALLOWED=NO"
+        return AgentBuildCheckCommand(containerKind: container.kind, containerName: container.name, scheme: scheme, command: command)
+    }
+
+    /// Synchronous fallback: uses the supplied scheme when the caller has one,
+    /// otherwise the container name (XcodeGen generates a shared scheme with
+    /// the project name). `resolvedBuildCommand` additionally discovers the
+    /// project's actual schemes through `xcodebuild -list -json`.
+    static func buildCommand(folder: URL, scheme: String? = nil) -> AgentBuildCheckCommand? {
+        guard let container = xcodeContainer(in: folder) else { return nil }
         let trimmedScheme = scheme?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-        let chosenScheme = trimmedScheme.isEmpty ? defaultScheme : trimmedScheme
-        let command = "xcodebuild \(kind) \(shellToken(name)) -scheme \(shellToken(chosenScheme)) -configuration Debug -destination 'generic/platform=iOS Simulator' -quiet build CODE_SIGNING_ALLOWED=NO"
-        return AgentBuildCheckCommand(containerKind: kind, containerName: name, scheme: chosenScheme, command: command)
+        let chosenScheme = trimmedScheme.isEmpty ? container.defaultScheme : trimmedScheme
+        return makeBuildCommand(container: container, scheme: chosenScheme)
+    }
+
+    /// Resolves the actual scheme before building. Prefers the caller's
+    /// selected scheme, then `xcodebuild -list -json` schemes (preferring the
+    /// same-name scheme), and finally falls back to the container name.
+    static func resolvedBuildCommand(folder: URL, scheme: String? = nil) async -> AgentBuildCheckCommand? {
+        guard let container = xcodeContainer(in: folder) else { return nil }
+        let trimmedScheme = scheme?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        if !trimmedScheme.isEmpty {
+            return makeBuildCommand(container: container, scheme: trimmedScheme)
+        }
+        let containerURL = container.url
+        let discovered = await Task.detached(priority: .userInitiated) { () -> [String] in
+            (try? BuildTools().schemes(containerURL)) ?? []
+        }.value
+        let chosenScheme = discovered.first(where: { $0 == container.defaultScheme })
+            ?? discovered.first
+            ?? container.defaultScheme
+        return makeBuildCommand(container: container, scheme: chosenScheme)
     }
 
     // MARK: - Result parsing
@@ -151,43 +219,118 @@ enum AgentTerminalVerification {
             .flatMap { Int(rawText[$0].replacingOccurrences(of: "Exit code: ", with: "").trimmingCharacters(in: .whitespacesAndNewlines)) }
     }
 
-    private static func isSkippedOutput(_ rawText: String) -> Bool {
+    private static func infrastructureReason(for failure: AgentTerminalFailureKind) -> String {
+        switch failure {
+        case .approvalNotGranted:
+            return "the xcodebuild command was not approved"
+        case .trustNotGranted:
+            return "folder trust was not granted"
+        case .timedOut:
+            return "xcodebuild timed out after \(Int(buildTimeout)) seconds"
+        case .sessionUnavailable:
+            return "the terminal session was unavailable or interrupted"
+        }
+    }
+
+    /// Recognizes Xcode/build setup failures that must not be sent to the AI
+    /// as source-code repair instructions.
+    static func infrastructureReason(in rawText: String) -> String? {
         let lower = rawText.lowercased()
-        return lower.contains("denied") || lower.contains("requires approval") || lower.contains("not trusted") || lower.contains("terminal session is closed")
+        if lower.contains("does not contain a scheme") || lower.contains("scheme not found")
+            || (lower.contains("scheme") && lower.contains("not found")) || lower.contains("could not find scheme") {
+            return "the selected Xcode scheme was not found"
+        }
+        if lower.contains("unable to find a destination") || lower.contains("no destinations matched")
+            || lower.contains("destination is invalid") || (lower.contains("destination") && lower.contains("not available")) {
+            return "no matching iOS Simulator destination is available"
+        }
+        if lower.contains("requires xcode") || lower.contains("xcode-select")
+            || lower.contains("unable to find utility xcodebuild") || lower.contains("xcodebuild not found") {
+            return "Xcode or xcodebuild is not available"
+        }
+        if (lower.contains("does not exist") && (lower.contains("project") || lower.contains("workspace")))
+            || ((lower.contains("project") || lower.contains("workspace")) && lower.contains("cannot be opened"))
+            || lower.contains("failed to load project") {
+            return "the Xcode project or workspace could not be opened"
+        }
+        if lower.contains("timed out") {
+            return "xcodebuild timed out"
+        }
+        return nil
+    }
+
+    private static func infrastructureResult(
+        command: String,
+        scheme: String?,
+        rawText: String,
+        reason: String
+    ) -> AgentVerificationResult {
+        AgentVerificationResult(
+            command: command,
+            files: [],
+            output: rawText.isEmpty ? "Build check could not run — \(reason)." : rawText,
+            isSuccess: false,
+            errorCount: 0,
+            stage: .build,
+            skipped: false,
+            diagnostics: [],
+            scheme: scheme,
+            failureKind: .infrastructure,
+            infrastructureReason: reason
+        )
     }
 
     static func parseResult(command: String, files: [String], rawText: String, isError: Bool) -> AgentVerificationResult {
-        let exitCode = exitCode(in: rawText)
+        let parsedExitCode = exitCode(in: rawText)
         let errorLines = rawText.split(whereSeparator: { $0.isNewline }).filter { line in
             let lower = line.lowercased()
             return lower.contains("error:") || lower.contains("fatal error")
         }
         let errorCount = errorLines.count
-        let success = !isError && exitCode == 0 && errorLines.isEmpty
+        let success = !isError && parsedExitCode == 0 && errorLines.isEmpty
+        let failureKind: AgentVerificationFailureKind = success ? .none : (errorCount > 0 ? .syntax : .infrastructure)
         return AgentVerificationResult(
             command: command,
             files: files,
             output: rawText,
             isSuccess: success,
             errorCount: success ? 0 : errorCount,
-            stage: .syntax
+            stage: .syntax,
+            failureKind: failureKind,
+            infrastructureReason: failureKind == .infrastructure ? "swiftc -parse could not run" : nil
         )
     }
 
-    static func parseBuildResult(command: String, folder: URL, scheme: String?, rawText: String, isError: Bool) -> AgentVerificationResult {
-        if isError && isSkippedOutput(rawText) {
-            let note = "Full build check was skipped because the xcodebuild command was not approved (or folder trust was denied). Run Verify with Terminal again after approving it to compile the project."
-            return AgentVerificationResult(
-                command: command,
-                files: [],
-                output: note,
-                isSuccess: true,
-                errorCount: 0,
-                stage: .build,
-                skipped: true,
-                diagnostics: [],
-                scheme: scheme
-            )
+    static func parseBuildResult(
+        command: String,
+        folder: URL,
+        scheme: String?,
+        rawText: String,
+        isError: Bool,
+        terminalFailure: AgentTerminalFailureKind? = nil
+    ) -> AgentVerificationResult {
+        if let terminalFailure {
+            switch terminalFailure {
+            case .approvalNotGranted, .trustNotGranted:
+                let note = "Full build check was skipped because the xcodebuild command was not approved (or folder trust was denied). Run Verify with Terminal again after approving it to compile the project."
+                return AgentVerificationResult(
+                    command: command,
+                    files: [],
+                    output: note,
+                    isSuccess: true,
+                    errorCount: 0,
+                    stage: .build,
+                    skipped: true,
+                    diagnostics: [],
+                    scheme: scheme
+                )
+            case .timedOut, .sessionUnavailable:
+                let reason = infrastructureReason(for: terminalFailure)
+                return infrastructureResult(command: command, scheme: scheme, rawText: rawText, reason: reason)
+            }
+        }
+        if let reason = infrastructureReason(in: rawText) {
+            return infrastructureResult(command: command, scheme: scheme, rawText: rawText, reason: reason)
         }
         let parsedExitCode = exitCode(in: rawText)
         let diagnostics = BuildCompilerError.parse(rawText, projectDirectory: folder)
@@ -201,7 +344,8 @@ enum AgentTerminalVerification {
             stage: .build,
             skipped: false,
             diagnostics: diagnostics,
-            scheme: scheme
+            scheme: scheme,
+            failureKind: success ? .none : .compiler
         )
     }
 
@@ -224,12 +368,13 @@ enum AgentTerminalVerification {
                 errorCount: 0
             )
         }
-        guard let command = command(for: targets) else {
+        let batches = syntaxBatches(targets)
+        guard let firstCommand = batches.first.flatMap({ command(for: $0) }) else {
             return AgentVerificationResult(command: "swiftc -parse", files: targets, output: "Could not build the verification command.", isSuccess: false, errorCount: 0)
         }
         guard AgentTerminalSettings.isEnabled else {
             return AgentVerificationResult(
-                command: command,
+                command: firstCommand,
                 files: targets,
                 output: "Agent Terminal is off. Enable it in Settings → Terminal and trust this project folder first.",
                 isSuccess: false,
@@ -237,15 +382,16 @@ enum AgentTerminalVerification {
             )
         }
         guard FileManager.default.fileExists(atPath: folder.path) else {
-            return AgentVerificationResult(command: command, files: targets, output: "Project folder does not exist: \(folder.path)", isSuccess: false, errorCount: 0)
+            return AgentVerificationResult(command: firstCommand, files: targets, output: "Project folder does not exist: \(folder.path)", isSuccess: false, errorCount: 0)
         }
         if let transcript {
             await transcript.bind(to: folder)
+            let batchNote = batches.count == 1 ? "" : " in \(batches.count) batches"
             await transcript.append(AgentTerminalEvent(
                 kind: .info,
                 title: "Verify with Terminal — swiftc -parse",
-                command: command,
-                detail: "Checking \(targets.count) changed Swift file\(targets.count == 1 ? "" : "s") for syntax errors.",
+                command: firstCommand,
+                detail: "Checking all \(targets.count) Swift file\(targets.count == 1 ? "" : "s")\(batchNote) for syntax errors.",
                 folder: folder.path
             ))
         }
@@ -255,23 +401,56 @@ enum AgentTerminalVerification {
             onOutput: onOutput,
             onEvent: { event in transcript?.append(event) }
         )
+        defer { session.close() }
         await session.emitSessionStarted()
-        let arguments: String
-        if let data = try? JSONSerialization.data(withJSONObject: ["command": command]),
-           let json = String(data: data, encoding: .utf8) {
-            arguments = json
-        } else {
-            arguments = "{\"command\":\"swiftc -parse\"}"
+        for (index, batch) in batches.enumerated() {
+            guard let batchCommand = command(for: batch) else {
+                return AgentVerificationResult(command: firstCommand, files: targets, output: "Could not build the verification command.", isSuccess: false, errorCount: 0)
+            }
+            let arguments: String
+            if let data = try? JSONSerialization.data(withJSONObject: ["command": batchCommand]),
+               let json = String(data: data, encoding: .utf8) {
+                arguments = json
+            } else {
+                arguments = "{\"command\":\"swiftc -parse\"}"
+            }
+            let result = await session.execute(AgentToolCall(id: "verify-\(index)-\(UUID().uuidString.lowercased())", name: "terminal", arguments: arguments))
+            let parsed = parseResult(command: batchCommand, files: targets, rawText: result.text, isError: result.isError)
+            if let terminalFailure = result.terminalFailure {
+                return AgentVerificationResult(
+                    command: batchCommand,
+                    files: targets,
+                    output: result.text,
+                    isSuccess: false,
+                    errorCount: 0,
+                    stage: .syntax,
+                    failureKind: .infrastructure,
+                    infrastructureReason: infrastructureReason(for: terminalFailure)
+                )
+            }
+            if !parsed.isSuccess {
+                return parsed
+            }
+            if Task.isCancelled {
+                return AgentVerificationResult(command: batchCommand, files: targets, output: "Verification stopped by user.", isSuccess: false, errorCount: 0, stage: .syntax, failureKind: .infrastructure, infrastructureReason: "verification was stopped by the user")
+            }
         }
-        let result = await session.execute(AgentToolCall(id: "verify-\(UUID().uuidString.lowercased())", name: "terminal", arguments: arguments))
-        session.close()
-        return parseResult(command: command, files: targets, rawText: result.text, isError: result.isError)
+        return AgentVerificationResult(
+            command: firstCommand,
+            files: targets,
+            output: "swiftc -parse succeeded for all \(targets.count) Swift file\(targets.count == 1 ? "" : "s")\(batches.count == 1 ? "" : " in \(batches.count) batches").",
+            isSuccess: true,
+            errorCount: 0,
+            stage: .syntax
+        )
     }
 
     /// Stage 2: runs an approved quiet `xcodebuild build` for the project's
-    /// scheme on the iOS Simulator destination through the Agent Terminal.
-    /// Returns a skipped success result when there is no Xcode project or the
-    /// command approval is denied, so a passing syntax check is not lost.
+    /// resolved scheme on the iOS Simulator destination through the Agent
+    /// Terminal. Returns a skipped success result when there is no Xcode
+    /// project or the command approval is denied, so a passing syntax check
+    /// is not lost. Scheme/destination/Xcode setup errors are classified as
+    /// infrastructure failures and never sent to the AI as code repairs.
     static func runBuildCheck(
         folder: URL,
         scheme: String? = nil,
@@ -279,7 +458,7 @@ enum AgentTerminalVerification {
         approval: (@MainActor (AgentToolApprovalRequest) async -> AgentToolApprovalDecision)? = nil,
         onOutput: (@MainActor (String) -> Void)? = nil
     ) async -> AgentVerificationResult {
-        guard let build = buildCommand(folder: folder, scheme: scheme) else {
+        guard let build = await resolvedBuildCommand(folder: folder, scheme: scheme) else {
             return AgentVerificationResult(
                 command: "xcodebuild build",
                 files: [],
@@ -332,6 +511,13 @@ enum AgentTerminalVerification {
         }
         let result = await session.execute(AgentToolCall(id: "verify-build-\(UUID().uuidString.lowercased())", name: "terminal", arguments: arguments))
         session.close()
-        return parseBuildResult(command: build.command, folder: folder, scheme: build.scheme, rawText: result.text, isError: result.isError)
+        return parseBuildResult(
+            command: build.command,
+            folder: folder,
+            scheme: build.scheme,
+            rawText: result.text,
+            isError: result.isError,
+            terminalFailure: result.terminalFailure
+        )
     }
 }

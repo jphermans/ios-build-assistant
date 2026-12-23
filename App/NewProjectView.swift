@@ -5016,6 +5016,7 @@ extension Notification.Name {
                         approval: { request in AgentToolApprovalPrompt.request(request) },
                         onOutput: { line in appendAgentOutput(line) }
                     )
+                    try Task.checkCancellation()
                     appendAgentOutput(syntax.summary)
                     var failure: AgentVerificationResult?
                     if syntax.isSuccess {
@@ -5028,6 +5029,7 @@ extension Notification.Name {
                             approval: { request in AgentToolApprovalPrompt.request(request) },
                             onOutput: { line in appendAgentOutput(line) }
                         )
+                        try Task.checkCancellation()
                         appendAgentOutput(build.summary)
                         if build.isSuccess {
                             busy = false
@@ -5048,6 +5050,15 @@ extension Notification.Name {
                         return
                     }
                     guard let failure else { return }
+                    if failure.failureKind == .infrastructure {
+                        appendAgentOutput(failure.failureText)
+                        busy = false
+                        activity = nil
+                        agentStartedAt = nil
+                        adaptError = failure.summary
+                        adaptSuccess = nil
+                        return
+                    }
                     guard correctionAttempt == 0 else {
                         busy = false
                         activity = nil

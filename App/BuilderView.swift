@@ -1829,6 +1829,7 @@ import UniformTypeIdentifiers
                         approval: { request in AgentToolApprovalPrompt.request(request) },
                         onOutput: { line in appendFixOutput(line) }
                     )
+                    try Task.checkCancellation()
                     appendFixOutput(syntax.summary)
                     var failure: AgentVerificationResult?
                     if syntax.isSuccess {
@@ -1841,6 +1842,7 @@ import UniformTypeIdentifiers
                             approval: { request in AgentToolApprovalPrompt.request(request) },
                             onOutput: { line in appendFixOutput(line) }
                         )
+                        try Task.checkCancellation()
                         appendFixOutput(build.summary)
                         if build.isSuccess {
                             fixingWithAI = false
@@ -1865,6 +1867,16 @@ import UniformTypeIdentifiers
                         return
                     }
                     guard let failure else { return }
+                    if failure.failureKind == .infrastructure {
+                        appendFixOutput(failure.failureText)
+                        fixingWithAI = false
+                        fixTask = nil
+                        fixActivity = nil
+                        fixStartedAt = nil
+                        fixError = failure.summary
+                        status = "Verification could not run — \(failure.infrastructureReason ?? "build setup issue")."
+                        return
+                    }
                     guard correctionAttempt == 0 else {
                         fixingWithAI = false
                         fixTask = nil

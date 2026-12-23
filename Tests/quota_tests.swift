@@ -3214,17 +3214,60 @@ func runTests() async {
         check(!failed.isSuccess && failed.stage == .build && failed.errorCount == 1 && failed.diagnostics.first?.relativePath == "App/Broken.swift" && failed.diagnostics.first?.line == 2 && failed.summary.contains("compiler error"), "build check parses xcodebuild Swift compiler diagnostics for the AI correction turn")
         let passed = AgentTerminalVerification.parseBuildResult(command: "xcodebuild", folder: root, scheme: "Demo", rawText: "Terminal output (xcodebuild):\nExit code: 0\n(no output)", isError: false)
         check(passed.isSuccess && passed.stage == .build && passed.summary.contains("Build verification passed"), "build check recognizes a clean xcodebuild result")
-        let denied = AgentTerminalVerification.parseBuildResult(command: "xcodebuild", folder: root, scheme: "Demo", rawText: "The user denied terminal command: xcodebuild", isError: true)
-        check(denied.isSuccess && denied.skipped && denied.summary.lowercased().contains("skipped"), "denying the build check approval keeps the syntax result and reports the build stage as skipped")
+        let denied = AgentTerminalVerification.parseBuildResult(command: "xcodebuild", folder: root, scheme: "Demo", rawText: "The user denied terminal command: xcodebuild", isError: true, terminalFailure: .approvalNotGranted)
+        check(denied.isSuccess && denied.skipped && denied.summary.lowercased().contains("skipped"), "structured approval denial keeps the syntax result and reports the build stage as skipped")
+        let freeTextDenied = AgentTerminalVerification.parseBuildResult(command: "xcodebuild", folder: root, scheme: "Demo", rawText: "Terminal output (xcodebuild):\nExit code: 65\nPermission denied while running a build phase\n", isError: true)
+        check(!freeTextDenied.isSuccess && !freeTextDenied.skipped, "a real build failure mentioning 'denied' in its output is not mistaken for an approval denial")
+        let schemeMissing = AgentTerminalVerification.parseBuildResult(command: "xcodebuild", folder: root, scheme: "Missing", rawText: "Terminal output (xcodebuild):\nExit code: 65\nxcodebuild: error: The project does not contain a scheme named \"Missing\".\n", isError: true)
+        check(!schemeMissing.isSuccess && !schemeMissing.skipped && schemeMissing.failureKind == .infrastructure && schemeMissing.summary.contains("scheme was not found") && schemeMissing.summary.contains("No code changes were sent to the AI"), "scheme-not-found is classified as infrastructure and never sent to the AI for code repair")
+        let destinationMissing = AgentTerminalVerification.parseBuildResult(command: "xcodebuild", folder: root, scheme: "Demo", rawText: "Terminal output (xcodebuild):\nExit code: 70\nxcodebuild: error: Unable to find a destination matching the provided destination specifier\n", isError: true)
+        check(destinationMissing.failureKind == .infrastructure && destinationMissing.summary.contains("destination is available"), "destination-unavailable build setup failures are classified as infrastructure")
+        let timedOutBuild = AgentTerminalVerification.parseBuildResult(command: "xcodebuild", folder: root, scheme: "Demo", rawText: "Terminal output (xcodebuild):\nTimed out after 300s — the terminal session was restarted.\n", isError: true, terminalFailure: .timedOut)
+        check(timedOutBuild.failureKind == .infrastructure && !timedOutBuild.skipped && timedOutBuild.summary.contains("timed out"), "structured xcodebuild timeout is an infrastructure failure, not an AI code repair request")
+        let noXcode = AgentTerminalVerification.parseBuildResult(command: "xcodebuild", folder: root, scheme: "Demo", rawText: "xcode-select: error: tool 'xcodebuild' requires Xcode\n", isError: true)
+        check(noXcode.failureKind == .infrastructure && noXcode.summary.contains("Xcode or xcodebuild is not available"), "missing Xcode selection is classified as infrastructure")
 
         let skippedNoProject = await AgentTerminalVerification.runBuildCheck(folder: missingRoot)
         check(skippedNoProject.isSuccess && skippedNoProject.skipped && skippedNoProject.summary.lowercased().contains("no .xcodeproj"), "running a build check without an Xcode project skips gracefully")
+        let resolvedCommand = await AgentTerminalVerification.resolvedBuildCommand(folder: root, scheme: nil)
+        check(resolvedCommand?.scheme == "Demo" && resolvedCommand?.containerName == "Demo.xcodeproj", "resolved build command falls back cleanly when a dummy project has no listable schemes")
 
         AgentTerminalSettings.trust(folder: root)
         AgentTerminalSettings.setEnabled(true)
         let denyRecorder = ApprovalRecorder([.deny])
+        let deniedSession = AgentTerminalSession(rootURL: root, approval: { request in denyRecorder.next(request) })
+        let deniedTool = await deniedSession.execute(AgentToolCall(id: "p5-deny", name: "terminal", arguments: "{\"command\":\"echo should-not-run\"}"))
+        deniedSession.close()
+        check(deniedTool.isError && deniedTool.terminalFailure == .approvalNotGranted, "terminal session returns a structured approval denial instead of only output text")
         let deniedRun = await AgentTerminalVerification.runBuildCheck(folder: root, scheme: "Demo", approval: { request in denyRecorder.next(request) }, onOutput: { _ in })
-        check(deniedRun.isSuccess && deniedRun.skipped && denyRecorder.count == 1 && denyRecorder.requests.first?.toolName.contains("xcodebuild") == true, "build check asks approval for xcodebuild and reports skipped when denied without running Xcode")
+        check(deniedRun.isSuccess && deniedRun.skipped && denyRecorder.count == 2 && denyRecorder.requests.last?.toolName.contains("xcodebuild") == true, "build check asks approval for xcodebuild and reports skipped when denied without running Xcode")
+
+        // Large edit batching: every changed file is covered, not just the first 24.
+        let manyRoot = fm.temporaryDirectory.appendingPathComponent("iosba-verify-many-\(UUID().uuidString)", isDirectory: true)
+        try fm.createDirectory(at: manyRoot.appendingPathComponent("App"), withIntermediateDirectories: true)
+        defer {
+            AgentTerminalTranscriptHistory.clear(folder: manyRoot)
+            AgentTerminalSettings.untrust(folder: manyRoot)
+            try? fm.removeItem(at: manyRoot)
+        }
+        var manyPaths: [String] = []
+        for index in 0..<26 {
+            let path = "App/File\(index).swift"
+            try "import Foundation\nlet value\(index) = \(index)\n".write(to: manyRoot.appendingPathComponent(path), atomically: true, encoding: .utf8)
+            manyPaths.append(path)
+        }
+        let listed = AgentTerminalVerification.relativeSwiftFiles(manyPaths, in: manyRoot)
+        let batches = AgentTerminalVerification.syntaxBatches(listed)
+        check(listed.count == 26 && batches.count == 2 && batches[0].count == 24 && batches[1].count == 2, "more than 24 Swift files are split into batches instead of silently truncated")
+        AgentTerminalSettings.trust(folder: manyRoot)
+        let (manyResult, manyEventOK) = await Task { @MainActor in
+            let transcript = AgentTerminalTranscript()
+            transcript.bind(to: manyRoot)
+            let result = await AgentTerminalVerification.run(folder: manyRoot, files: manyPaths, transcript: transcript)
+            let finished = transcript.events.filter { $0.kind == .commandFinished }.count
+            return (result, finished == 2)
+        }.value
+        check(manyResult.isSuccess && manyResult.files.count == 26 && manyResult.summary.contains("26 Swift files") && manyEventOK, "syntax verification checks all 26 files in two batches and records both in the transcript")
     } catch {
         check(false, "build check fixture error: \(error)")
     }

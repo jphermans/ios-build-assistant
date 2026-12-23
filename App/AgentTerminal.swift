@@ -380,6 +380,7 @@ private struct TerminalCommandResult {
     let exitCode: Int32?
     let timedOut: Bool
     let error: String?
+    var failureKind: AgentTerminalFailureKind? = nil
 
     var isError: Bool { error != nil || timedOut || exitCode == nil }
 
@@ -543,10 +544,10 @@ final class AgentTerminalSession {
             return AgentWorkspaceToolResult(text: "Terminal command must not be empty.", isError: true)
         }
         if let trustError = await ensureFolderTrusted() {
-            return AgentWorkspaceToolResult(text: trustError, isError: true)
+            return AgentWorkspaceToolResult(text: trustError, isError: true, terminalFailure: .trustNotGranted)
         }
         if let approvalError = await ensureCommandApproval(command: command) {
-            return AgentWorkspaceToolResult(text: approvalError, isError: true)
+            return AgentWorkspaceToolResult(text: approvalError, isError: true, terminalFailure: .approvalNotGranted)
         }
         try? Task.checkCancellation()
         let safeReadOnly = AgentTerminalPolicy.isSafeReadOnlyCommand(command)
@@ -589,9 +590,18 @@ final class AgentTerminalSession {
             isError: result.isError
         ))
         await finalizeSnapshot(snapshot, command: command)
+        let failure: AgentTerminalFailureKind?
+        if result.timedOut {
+            failure = .timedOut
+        } else if let kind = result.failureKind {
+            failure = kind
+        } else {
+            failure = nil
+        }
         return AgentWorkspaceToolResult(
             text: result.formatted(command: command, timeout: timeout),
-            isError: result.isError
+            isError: result.isError,
+            terminalFailure: failure
         )
     }
 
@@ -637,7 +647,7 @@ final class AgentTerminalSession {
         }
         if let pendingToFail, !pendingToFail.finished {
             pendingToFail.finished = true
-            pendingToFail.continuation.resume(returning: TerminalCommandResult(output: pendingToFail.buffer, exitCode: nil, timedOut: false, error: "The terminal session was closed."))
+            pendingToFail.continuation.resume(returning: TerminalCommandResult(output: pendingToFail.buffer, exitCode: nil, timedOut: false, error: "The terminal session was closed.", failureKind: .sessionUnavailable))
             finalizeSnapshotLater(pendingToFail.snapshot, command: pendingToFail.command)
         }
         for session in backgrounds {
@@ -943,7 +953,8 @@ final class AgentTerminalSession {
                 output: partial,
                 exitCode: nil,
                 timedOut: false,
-                error: "The terminal shell exited before the command finished."
+                error: "The terminal shell exited before the command finished.",
+                failureKind: .sessionUnavailable
             ))
             finalizeSnapshotLater(pending.snapshot, command: pending.command)
             return
@@ -962,7 +973,7 @@ final class AgentTerminalSession {
 
     private func runForeground(command: String, timeout: TimeInterval, snapshot: AgentTerminalWorkspaceSnapshot?) async -> TerminalCommandResult {
         guard ensureShell() else {
-            return TerminalCommandResult(output: "", exitCode: nil, timedOut: false, error: "Could not start the terminal shell in \(rootURL.path).")
+            return TerminalCommandResult(output: "", exitCode: nil, timedOut: false, error: "Could not start the terminal shell in \(rootURL.path).", failureKind: .sessionUnavailable)
         }
         let id = UUID().uuidString.lowercased()
         let compactID = id.replacingOccurrences(of: "-", with: "")
@@ -979,7 +990,7 @@ final class AgentTerminalSession {
                 let pending = PendingCommand(id: id, marker: marker, command: command, snapshot: snapshot, continuation: continuation)
                 if !beginCommand(pending, payload: payload) {
                     pending.finished = true
-                    continuation.resume(returning: TerminalCommandResult(output: "", exitCode: nil, timedOut: false, error: "The terminal session is busy or closed."))
+                    continuation.resume(returning: TerminalCommandResult(output: "", exitCode: nil, timedOut: false, error: "The terminal session is busy or closed.", failureKind: .sessionUnavailable))
                 }
             }
         } onCancel: {
@@ -1070,7 +1081,7 @@ final class AgentTerminalSession {
             kill(-shellToKill.pid, SIGKILL)
             Darwin.close(shellToKill.stdinFD)
         }
-        continuation.resume(returning: TerminalCommandResult(output: partial, exitCode: nil, timedOut: false, error: "Cancelled by user."))
+        continuation.resume(returning: TerminalCommandResult(output: partial, exitCode: nil, timedOut: false, error: "Cancelled by user.", failureKind: .sessionUnavailable))
         finalizeSnapshotLater(pending.snapshot, command: pending.command)
     }
 
