@@ -84,7 +84,7 @@
       <div class="container-wide hero-content">
         <div class="eyebrow reveal">
           <span class="pulse-dot" aria-hidden="true"></span>
-          Native macOS <span class="sep">·</span> Apple Silicon <span class="sep">·</span> <span data-release-version>v0.82.0</span>
+          Native macOS <span class="sep">·</span> Apple Silicon <span class="sep">·</span> <span data-release-version>v0.83.0</span>
         </div>
         <h1 class="hero-title">
           <span class="line"><span>Build iOS apps.</span></span>
@@ -99,7 +99,7 @@
           <a class="btn btn-primary btn-lg shine" data-download href="https://github.com/jphermans/ios-build-assistant/releases/latest" target="_blank" rel="noopener">
             <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3v12m0 0 5-5m-5 5-5-5M5 20h14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>
             Download for macOS
-            <span class="btn-note" data-release-version>v0.82.0</span>
+            <span class="btn-note" data-release-version>v0.83.0</span>
           </a>
           <a class="btn btn-ghost btn-lg" href="#features">
             Explore features
@@ -540,7 +540,7 @@
               <li>Edits existing apps and fixes build errors from real compiler diagnostics</li>
               <li>Shows every step in a live agent console and backs up edits before changing them</li>
               <li>Uses approval-gated workspace, MCP and optional terminal tools with a visible Agent Terminal transcript</li>
-              <li>Runs two-stage Verify with Terminal checks (swiftc -parse + xcodebuild compile) with an AI correction turn, saved transcripts and a hideable Help sidebar</li>
+              <li>Runs the shared two-stage Verify with Terminal workflow (batched swiftc -parse + scheme-aware xcodebuild compile) with AI correction, setup-failure safety and bounded saved transcripts</li>
               <li>Asks before deleting a project folder from disk</li>
               <li>Adds Swift Package Manager dependencies to <code>project.yml</code> from presets, custom repos or AI requests</li>
               <li>Runs local context tools only while needed — then stops them immediately</li>
@@ -566,7 +566,7 @@
       <div class="container">
         <div class="section-head reveal">
           <span class="kicker">Release notes</span>
-          <h2>What’s new in <span class="grad-text" data-release-version>v0.82.0</span></h2>
+          <h2>What’s new in <span class="grad-text" data-release-version>v0.83.0</span></h2>
           <p>Every release is published on GitHub with a DMG and full notes. The latest release details below stay in sync with GitHub.</p>
         </div>
 
@@ -575,15 +575,15 @@
             <div class="release-glow" aria-hidden="true"></div>
             <div class="release-head">
               <span class="release-badge">Latest release</span>
-              <span class="release-version" data-release-version>v0.82.0</span>
+              <span class="release-version" data-release-version>v0.83.0</span>
             </div>
-            <h3 id="latest-release-title">Verify with Terminal now compiles the project</h3>
-            <p class="release-date" id="latest-release-date">December 2026 · iOS Build Assistant 0.82.0 (123)</p>
+            <h3 id="latest-release-title">Verify with Terminal gets faster, safer and fully tested</h3>
+            <p class="release-date" id="latest-release-date">December 2026 · iOS Build Assistant 0.83.0 (124)</p>
             <ul class="release-list" id="latest-release-highlights">
-              <li><strong>Two-stage Verify with Terminal</strong> — fast <code>swiftc -parse</code> syntax check, then an approved quiet <strong>xcodebuild build</strong> for the project scheme on iOS Simulator with code signing off.</li>
-              <li><strong>Compiler error correction loop</strong> — parsed xcodebuild diagnostics go back to the same AI model for one correction turn, applied with a backup, then both stages verify again.</li>
-              <li><strong>Verify any loaded project</strong> from the Build &amp; Install header or the project-ready card, including newly created apps; denying the build approval keeps the syntax result and reports the build stage as skipped.</li>
-              <li>Previous release 0.81.0 added the allowed-commands manager, live background transcripts, saved transcript history and a hideable Help sidebar.</li>
+              <li><strong>Shared verification workflow</strong> — Edit/Fix runs one tested workflow: <code>swiftc -parse</code> in batches of 24, scheme discovery from <code>xcodebuild -list -json</code>, approved quiet <code>xcodebuild build</code>, one AI correction turn and backup/re-verify.</li>
+              <li><strong>No false AI repairs</strong> — missing schemes, unavailable Simulator destinations, missing Xcode, unreadable projects, timeouts and denied approvals are classified as setup failures and never sent to the AI for code edits.</li>
+              <li><strong>Cleaner builds and transcripts</strong> — isolated per-project DerivedData cache, snapshot-free verification builds, off-main transcript saves, idle timer gating, and retention (20 projects / 30 days) with <strong>Clear All Saved Transcripts</strong> in Settings → Terminal.</li>
+              <li><strong>Zero-warning builds</strong> — removed Swift 6 concurrency warnings in Codex CLI and External Agent Runner; previous release 0.82.0 added the full xcodebuild verification stage.</li>
             </ul>
             <div class="release-actions">
               <a class="btn btn-primary" data-download href="https://github.com/jphermans/ios-build-assistant/releases/latest" target="_blank" rel="noopener">
@@ -601,7 +601,7 @@
               </span>
               <div>
                 <h3>Verify with Terminal</h3>
-                <p>Two-stage checks: <code>swiftc -parse</code>, then an approved <code>xcodebuild</code> compile with compiler-error feedback, project-wide verification and saved transcripts.</p>
+                <p>Two-stage checks: batched <code>swiftc -parse</code>, scheme discovery and an approved <code>xcodebuild</code> compile with compiler-error feedback, setup-failure safety and bounded transcript history.</p>
               </div>
             </article>
             <article class="update-mini reveal" style="--delay: 140ms">
@@ -789,7 +789,7 @@ keeping the existing game and screens unchanged.</pre>
               <div class="download-top">
                 <div>
                   <span class="mini-label">Latest release</span>
-                  <h3>iOS Build Assistant <span class="version-chip" data-release-version>v0.82.0</span></h3>
+                  <h3>iOS Build Assistant <span class="version-chip" data-release-version>v0.83.0</span></h3>
                   <p>Apple Silicon (arm64) · macOS 14+ · Free &amp; open source</p>
                 </div>
                 <a class="btn btn-primary btn-lg shine" data-download href="https://github.com/jphermans/ios-build-assistant/releases/latest" target="_blank" rel="noopener">
@@ -985,7 +985,7 @@ IOS_BUILD_ASSISTANT_NOTARY_PROFILE="AC_PASSWORD" \
           </details>
           <details class="faq-item">
             <summary>Can the AI edit files or run terminal commands?<span class="chev" aria-hidden="true"></span></summary>
-            <div class="faq-body"><p>Yes — with guardrails. Built-in agents get workspace tools confined to the project folder and opt-in MCP tools, both approval-gated where they change anything. An optional persistent <strong>Agent Terminal</strong> (off by default in Settings → Terminal) requires explicit folder trust and asks before any non-read-only command; safe read-only commands run after trust. A visible Agent Terminal transcript shows commands, output and background jobs, with live background state and Stop All. After an edit or fix — or from the Build &amp; Install header / project-ready card for any loaded project — Verify with Terminal runs <code>swiftc -parse</code> and then an approved quiet <code>xcodebuild</code> iOS Simulator build for the project scheme. Syntax or compiler diagnostics go back for one AI correction turn before both stages verify again; denying the build command keeps the syntax result and marks the build stage skipped. Saved transcripts per project support Copy, Export, Restore Last Run and Clear, and always-allowed commands can be removed per folder. Revert Last AI Edit/Fix also undoes terminal file changes.</p></div>
+            <div class="faq-body"><p>Yes — with guardrails. Built-in agents get workspace tools confined to the project folder and opt-in MCP tools, both approval-gated where they change anything. An optional persistent <strong>Agent Terminal</strong> (off by default in Settings → Terminal) requires explicit folder trust and asks before any non-read-only command; safe read-only commands run after trust. A visible Agent Terminal transcript shows commands, output and background jobs, with live background state and Stop All. After an edit or fix — or from the Build &amp; Install header / project-ready card for any loaded project — Verify with Terminal runs every changed Swift file through batched <code>swiftc -parse</code> and then an approved quiet <code>xcodebuild</code> iOS Simulator build with the scheme discovered from the project and an isolated DerivedData cache. Syntax or compiler diagnostics go back for one AI correction turn before both stages verify again; scheme, destination, Xcode, project-open, timeout and approval failures are reported as setup problems without AI code edits. Saved transcripts per project support Copy, Export, Restore Last Run and Clear, retention keeps the 20 most recent projects for 30 days, Settings → Terminal can clear all saved transcripts, and always-allowed commands can be removed per folder. Revert Last AI Edit/Fix also undoes terminal file changes.</p></div>
           </details>
           <details class="faq-item">
             <summary>Does deleting a project delete my folder?<span class="chev" aria-hidden="true"></span></summary>
@@ -1009,7 +1009,7 @@ IOS_BUILD_ASSISTANT_NOTARY_PROFILE="AC_PASSWORD" \
           <a class="btn btn-primary btn-lg shine" data-download href="https://github.com/jphermans/ios-build-assistant/releases/latest" target="_blank" rel="noopener">
             <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3v12m0 0 5-5m-5 5-5-5M5 20h14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>
             Download for macOS
-            <span class="btn-note" data-release-version>v0.82.0</span>
+            <span class="btn-note" data-release-version>v0.83.0</span>
           </a>
           <a class="btn btn-ghost btn-lg" href="https://github.com/jphermans/ios-build-assistant" target="_blank" rel="noopener">
             <svg viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M12 .6a11.4 11.4 0 0 0-3.6 22.2c.6.1.8-.2.8-.6v-2c-3.3.7-4-1.4-4-1.4-.5-1.3-1.2-1.7-1.2-1.7-1-.7.1-.7.1-.7 1.1.1 1.7 1.2 1.7 1.2 1 1.7 2.7 1.2 3.3.9.1-.7.4-1.2.7-1.5-2.6-.3-5.4-1.3-5.4-5.8 0-1.3.5-2.3 1.2-3.2-.1-.3-.5-1.5.1-3.1 0 0 1-.3 3.3 1.2a11 11 0 0 1 6 0c2.3-1.5 3.3-1.2 3.3-1.2.6 1.6.2 2.8.1 3.1.7.9 1.2 1.9 1.2 3.2 0 4.5-2.8 5.5-5.4 5.8.4.4.8 1.1.8 2.2v3.3c0 .4.2.7.8.6A11.4 11.4 0 0 0 12 .6Z"/></svg>
@@ -1067,7 +1067,7 @@ IOS_BUILD_ASSISTANT_NOTARY_PROFILE="AC_PASSWORD" \
     </div>
     <div class="container-wide footer-bottom">
       <span>© <span id="year">2026</span> JPHsystems · Built with SwiftUI · MIT License</span>
-      <span class="footer-status"><span class="pulse-dot tiny" aria-hidden="true"></span> Latest release: <span data-release-version>v0.82.0</span></span>
+      <span class="footer-status"><span class="pulse-dot tiny" aria-hidden="true"></span> Latest release: <span data-release-version>v0.83.0</span></span>
     </div>
   </footer>
 
