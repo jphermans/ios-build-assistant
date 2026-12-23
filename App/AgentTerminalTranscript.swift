@@ -71,6 +71,10 @@ enum AgentTerminalTranscriptHistory {
     static let keyPrefix = "agent.terminal.transcript."
     static let maxEvents = 80
     static let maxFieldCharacters = 4_000
+    /// Retention: keep the 20 most recently used project transcripts and prune
+    /// any transcript that has not been updated for 30 days.
+    static let maxSavedFolders = 20
+    static let retentionInterval: TimeInterval = 30 * 24 * 60 * 60
     private static let saveQueue = DispatchQueue(label: "io.jphsystems.IOSBuildAssistant.transcript-history", qos: .utility)
 
     static func key(for folder: URL) -> String {
@@ -78,12 +82,41 @@ enum AgentTerminalTranscriptHistory {
     }
 
     static func load(folder: URL) -> [AgentTerminalEvent] {
-        guard let raw = SettingsDatabase.string(forKey: key(for: folder)),
-              let data = raw.data(using: .utf8),
-              let events = try? JSONDecoder().decode([AgentTerminalEvent].self, from: data) else {
-            return []
+        saveQueue.sync {
+            guard let raw = SettingsDatabase.string(forKey: key(for: folder)),
+                  let data = raw.data(using: .utf8),
+                  let events = try? JSONDecoder().decode([AgentTerminalEvent].self, from: data) else {
+                return []
+            }
+            return events
         }
-        return events
+    }
+
+    /// Applies the saved-transcript retention policy. `keepingKey` protects the
+    /// transcript currently being written/loaded. Older rows and rows beyond
+    /// `maxSavedFolders` are removed; transcript output holds project paths and
+    /// command results, so it should not accumulate indefinitely.
+    static func enforceRetention(keepingKey: String? = nil, now: Date = Date()) {
+        let cutoff = now.timeIntervalSince1970 - retentionInterval
+        var kept = 0
+        for entry in SettingsDatabase.entries(withPrefix: keyPrefix) {
+            if entry.key == keepingKey {
+                kept += 1
+                continue
+            }
+            if entry.updatedAt < cutoff || kept >= maxSavedFolders {
+                SettingsDatabase.remove(forKey: entry.key)
+            } else {
+                kept += 1
+            }
+        }
+    }
+
+    static func savedCount() -> Int {
+        saveQueue.sync {
+            enforceRetention(keepingKey: nil)
+            return SettingsDatabase.entries(withPrefix: keyPrefix).count
+        }
     }
 
     private static func persistNow(_ events: [AgentTerminalEvent], folder: URL) {
@@ -105,7 +138,9 @@ enum AgentTerminalTranscriptHistory {
         }
         guard let data = try? JSONEncoder().encode(clipped),
               let json = String(data: data, encoding: .utf8) else { return }
-        _ = SettingsDatabase.set(json, forKey: key(for: folder))
+        let currentKey = key(for: folder)
+        _ = SettingsDatabase.set(json, forKey: currentKey)
+        enforceRetention(keepingKey: currentKey)
     }
 
     /// Synchronous save used by tests or callers that need immediate durability.

@@ -3278,6 +3278,174 @@ func runTests() async {
         check(false, "build check fixture error: \(error)")
     }
 
+    // MARK: Shared AgentVerificationWorkflow orchestration
+    do {
+        let root = fm.temporaryDirectory.appendingPathComponent("iosba-workflow-\(UUID().uuidString)", isDirectory: true)
+        try fm.createDirectory(at: root.appendingPathComponent("App"), withIntermediateDirectories: true)
+        try "import Foundation\nlet value = 1\n".write(to: root.appendingPathComponent("App/ContentView.swift"), atomically: true, encoding: .utf8)
+        defer { try? fm.removeItem(at: root) }
+        let sourceFile = AgentFile(path: "App/ContentView.swift", contents: "import Foundation\nlet value = 1\n")
+        let project = AdaptableProject(
+            originURL: root,
+            folder: root,
+            xcodeProject: nil,
+            sourceRoot: root,
+            name: "WorkflowDemo",
+            organization: "com.example",
+            minimum: "18.0",
+            version: "1.0.0",
+            devices: .phone,
+            bundleID: "com.example.WorkflowDemo",
+            swiftFiles: [sourceFile],
+            hasTestTarget: false,
+            iconURL: nil,
+            projectFileURL: root.appendingPathComponent("WorkflowDemo.iosproject")
+        )
+        let syntaxOK = AgentVerificationResult(command: "swiftc -parse", files: ["App/ContentView.swift"], output: "swiftc -parse succeeded", isSuccess: true, errorCount: 0, stage: .syntax)
+        let syntaxBad = AgentVerificationResult(command: "swiftc -parse", files: ["App/ContentView.swift"], output: "App/ContentView.swift:1:1: error: broken", isSuccess: false, errorCount: 1, stage: .syntax, failureKind: .syntax)
+        let buildOK = AgentVerificationResult(command: "xcodebuild build", files: [], output: "Exit code: 0", isSuccess: true, errorCount: 0, stage: .build, diagnostics: [], scheme: "WorkflowDemo")
+        let buildInfrastructure = AgentVerificationResult(command: "xcodebuild build", files: [], output: "xcodebuild: error: The project does not contain a scheme named \"Missing\".\nExit code: 65", isSuccess: false, errorCount: 0, stage: .build, failureKind: .infrastructure, infrastructureReason: "the selected Xcode scheme was not found")
+        let appliedResult = AdaptApplyResult(changedFiles: ["App/ContentView.swift"], backupFolder: root.appendingPathComponent("backup"), iconReplaced: false, xcodegenRan: true, version: "1.0.1", previousVersion: "1.0.0", versionBump: .patch)
+
+        let workflowResults = try await Task { @MainActor in
+            var outputs: [String] = []
+            var activities: [String] = []
+            var repairCalls = 0
+            var applyCalls = 0
+            var repairApplied = 0
+            var successConfig = AgentVerificationWorkflow.Configuration(
+                folder: root, originURL: root, scheme: "WorkflowDemo", initialTargets: ["App/ContentView.swift"], emptyTargetsMessage: "empty", transcript: nil,
+                onOutput: { outputs.append($0) }, onActivity: { activities.append($0) }, repairTargetLabel: nil,
+                repairUnavailableMessage: { _ in nil },
+                repairFiles: { _, _, _ in repairCalls += 1; return [sourceFile] },
+                onRepairApplied: { _, _, _ in repairApplied += 1 },
+                approval: nil,
+                verifySyntax: { _, _ in syntaxOK }, verifyBuild: { _, _ in buildOK },
+                loadProject: { _ in project }, applyFiles: { _, _ in appliedResult }, reloadProject: { _ in project }
+            )
+            let success = try await AgentVerificationWorkflow.run(successConfig)
+            let successRepairCalls = repairCalls
+            let successOutputs = outputs
+            let successActivities = activities
+
+            outputs = []; activities = []
+            var infraRepairCalls = 0
+            let infraConfig = AgentVerificationWorkflow.Configuration(
+                folder: root, originURL: root, scheme: "WorkflowDemo", initialTargets: ["App/ContentView.swift"], emptyTargetsMessage: "empty", transcript: nil,
+                onOutput: { outputs.append($0) }, onActivity: { activities.append($0) }, repairTargetLabel: nil,
+                repairUnavailableMessage: { _ in nil },
+                repairFiles: { _, _, _ in infraRepairCalls += 1; return [sourceFile] },
+                onRepairApplied: { _, _, _ in },
+                approval: nil,
+                verifySyntax: { _, _ in syntaxOK }, verifyBuild: { _, _ in buildInfrastructure },
+                loadProject: { _ in project }, applyFiles: { _, _ in appliedResult }, reloadProject: { _ in project }
+            )
+            let infra = try await AgentVerificationWorkflow.run(infraConfig)
+            let infraCalls = infraRepairCalls
+
+            outputs = []; activities = []
+            var repairSyntaxCalls = 0
+            var repairBuildCalls = 0
+            var repairRunCalls = 0
+            var repairApplyCalls = 0
+            var repairedAppliedCount = 0
+            var lastRepairDestination = ""
+            var syntaxSequence = [syntaxBad, syntaxOK]
+            let repairConfig = AgentVerificationWorkflow.Configuration(
+                folder: root, originURL: root, scheme: "WorkflowDemo", initialTargets: ["App/ContentView.swift"], emptyTargetsMessage: "empty", transcript: nil,
+                onOutput: { outputs.append($0) }, onActivity: { activities.append($0) }, repairTargetLabel: "Test Provider · test-model",
+                repairUnavailableMessage: { _ in nil },
+                repairFiles: { _, _, _ in repairRunCalls += 1; return [sourceFile] },
+                onRepairApplied: { _, _, _ in repairApplied += 1; repairedAppliedCount += 1 },
+                approval: nil,
+                verifySyntax: { _, _ in repairSyntaxCalls += 1; return syntaxSequence.removeFirst() },
+                verifyBuild: { _, _ in repairBuildCalls += 1; return buildOK },
+                loadProject: { _ in project }, applyFiles: { _, _ in repairApplyCalls += 1; return appliedResult }, reloadProject: { _ in project }
+            )
+            let repaired = try await AgentVerificationWorkflow.run(repairConfig)
+            lastRepairDestination = outputs.first(where: { $0.contains("diagnostics — sending") }) ?? ""
+            let repairedOutputs = outputs
+            let repairedActivities = activities
+
+            outputs = []; activities = []
+            var noAIRunCalls = 0
+            var noAISyntax = [syntaxBad]
+            let noAIConfig = AgentVerificationWorkflow.Configuration(
+                folder: root, originURL: root, scheme: "WorkflowDemo", initialTargets: ["App/ContentView.swift"], emptyTargetsMessage: "empty", transcript: nil,
+                onOutput: { outputs.append($0) }, onActivity: { activities.append($0) }, repairTargetLabel: nil,
+                repairUnavailableMessage: { failure in "Verification found \(failure.stage == .build ? "compiler" : "syntax") errors, but no AI provider is configured for a correction turn." },
+                repairFiles: { _, _, _ in noAIRunCalls += 1; return [sourceFile] },
+                onRepairApplied: { _, _, _ in },
+                approval: nil,
+                verifySyntax: { _, _ in noAISyntax.removeFirst() }, verifyBuild: { _, _ in buildOK },
+                loadProject: { _ in project }, applyFiles: { _, _ in appliedResult }, reloadProject: { _ in project }
+            )
+            let noAI = try await AgentVerificationWorkflow.run(noAIConfig)
+
+            outputs = []; activities = []
+            var finalRepairCalls = 0
+            var finalApplyCalls = 0
+            var finalSyntaxCalls = 0
+            let finalConfig = AgentVerificationWorkflow.Configuration(
+                folder: root, originURL: root, scheme: "WorkflowDemo", initialTargets: ["App/ContentView.swift"], emptyTargetsMessage: "empty", transcript: nil,
+                onOutput: { outputs.append($0) }, onActivity: { activities.append($0) }, repairTargetLabel: nil,
+                repairUnavailableMessage: { _ in nil },
+                repairFiles: { _, _, _ in finalRepairCalls += 1; return [sourceFile] },
+                onRepairApplied: { _, _, _ in },
+                approval: nil,
+                verifySyntax: { _, _ in finalSyntaxCalls += 1; return syntaxBad }, verifyBuild: { _, _ in buildOK },
+                loadProject: { _ in project }, applyFiles: { _, _ in finalApplyCalls += 1; return appliedResult }, reloadProject: { _ in project }
+            )
+            let finalFailure = try await AgentVerificationWorkflow.run(finalConfig)
+
+            return (
+                success, successRepairCalls, successOutputs, successActivities,
+                infra, infraCalls,
+                repaired, repairSyntaxCalls, repairBuildCalls, repairRunCalls, repairApplyCalls, repairedAppliedCount, repairedOutputs, repairedActivities, lastRepairDestination,
+                noAI, noAIRunCalls,
+                finalFailure, finalRepairCalls, finalApplyCalls, finalSyntaxCalls,
+                repairCalls, repairApplied
+            )
+        }.value
+
+        check(workflowResults.0.isSuccess && workflowResults.0.message.contains("Syntax verification passed") && workflowResults.0.message.contains("Build verification passed") && workflowResults.1 == 0, "shared workflow reports syntax and build success without calling repair")
+        check(workflowResults.2.contains { $0.contains("Syntax check passed — starting the full build check") } && workflowResults.3.contains { $0.contains("Running full build check with xcodebuild…") }, "shared workflow logs stage output and activity updates for both screens")
+        check(!workflowResults.4.isSuccess && workflowResults.5 == 0 && workflowResults.4.message.contains("scheme was not found") && workflowResults.4.statusMessage == "Verification could not run — the selected Xcode scheme was not found.", "shared workflow stops on infrastructure failures without AI repair and returns a setup status")
+        check(workflowResults.6.isSuccess && workflowResults.7 == 2 && workflowResults.8 == 1 && workflowResults.9 == 1 && workflowResults.10 == 1 && workflowResults.11 == 1, "shared workflow runs syntax failure → one repair → apply → re-verify success")
+        check(workflowResults.14.contains("sending them to Test Provider · test-model"), "shared workflow uses the Builder provider label for repair output while New Project can keep the generic label")
+        check(workflowResults.12.contains { $0.contains("AI verification correction applied") } && workflowResults.12.contains { $0.contains("Backup before verification correction") } && workflowResults.13.contains("Re-verifying corrected Swift files with Terminal…"), "shared workflow logs repair apply/backup and re-verify activity")
+        check(!workflowResults.15.isSuccess && workflowResults.16 == 0 && workflowResults.15.message.contains("no AI provider is configured") && workflowResults.15.statusMessage.contains("configure an AI provider"), "shared workflow returns the provider-configuration failure without calling repair")
+        check(!workflowResults.17.isSuccess && workflowResults.18 == 1 && workflowResults.19 == 1 && workflowResults.20 == 2 && workflowResults.17.message.contains("after one AI correction turn") && workflowResults.17.statusMessage == "Verification still reports syntax errors.", "shared workflow performs at most one repair turn and reports a final syntax failure")
+    } catch {
+        check(false, "shared verification workflow test fixture error: \(error)")
+    }
+
+    // MARK: Saved transcript retention and Clear All
+    do {
+        let base = fm.temporaryDirectory.appendingPathComponent("iosba-retention-\(UUID().uuidString)", isDirectory: true)
+        try fm.createDirectory(at: base, withIntermediateDirectories: true)
+        defer {
+            AgentTerminalTranscriptHistory.clearAll()
+            try? fm.removeItem(at: base)
+        }
+        for index in 0..<(AgentTerminalTranscriptHistory.maxSavedFolders + 4) {
+            let folder = base.appendingPathComponent("Project\(index)", isDirectory: true)
+            try fm.createDirectory(at: folder, withIntermediateDirectories: true)
+            AgentTerminalTranscriptHistory.save([AgentTerminalEvent(kind: .info, title: "Run \(index)", folder: folder.path)], folder: folder)
+        }
+        check(AgentTerminalTranscriptHistory.savedCount() == AgentTerminalTranscriptHistory.maxSavedFolders, "saved transcript retention keeps only the 20 most recent project transcripts")
+        let future = Date().addingTimeInterval(AgentTerminalTranscriptHistory.retentionInterval + 120)
+        AgentTerminalTranscriptHistory.enforceRetention(keepingKey: nil, now: future)
+        check(AgentTerminalTranscriptHistory.savedCount() == 0, "saved transcript retention prunes transcripts older than 30 days")
+        let freshFolder = base.appendingPathComponent("Fresh", isDirectory: true)
+        try fm.createDirectory(at: freshFolder, withIntermediateDirectories: true)
+        AgentTerminalTranscriptHistory.save([AgentTerminalEvent(kind: .info, title: "Fresh run", folder: freshFolder.path)], folder: freshFolder)
+        AgentTerminalTranscriptHistory.clearAll()
+        check(AgentTerminalTranscriptHistory.savedCount() == 0, "Clear All Saved Transcripts removes every project transcript")
+    } catch {
+        check(false, "saved transcript retention test fixture error: \(error)")
+    }
+
     // MARK: cleanup
     AIProfileStore.reset()
     ModelCatalogCache.resetAll()

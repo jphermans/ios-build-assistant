@@ -88,6 +88,7 @@
 		994952D20634D7492B2202FC /* help-app-settings.png in Resources */ = {isa = PBXBuildFile; fileRef = B204E73B12E70719A96C785C /* help-app-settings.png */; };
 		9FD6A1D54F81C8F93DD3680A /* help-load-prompt.png in Resources */ = {isa = PBXBuildFile; fileRef = DE4C52B6DF48F5BEF6DA82FD /* help-load-prompt.png */; };
 		9FE19C33B79B29B06E804027 /* help-new-ai.png in Resources */ = {isa = PBXBuildFile; fileRef = 4B5EDC1DD277E4847134659D /* help-new-ai.png */; };
+		A091545BFEC1BCBC986805DA /* AgentVerificationWorkflow.swift in Sources */ = {isa = PBXBuildFile; fileRef = F00543624A55C22DB8811F43 /* AgentVerificationWorkflow.swift */; };
 		A8DA2FC4A64A10B887D0AED4 /* help-saved-icons.png in Resources */ = {isa = PBXBuildFile; fileRef = 5B6E33951E98A0C43C16DEDB /* help-saved-icons.png */; };
 		AB81FB198FD52DCB9C3F5312 /* 05-fix-ai.md in Resources */ = {isa = PBXBuildFile; fileRef = C0EC6DEDE3314AF31E9C17E0 /* 05-fix-ai.md */; };
 		ABFE27A0CAA741BF73E2140C /* AppRouter.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7C57F26DD1D456807E8F8747 /* AppRouter.swift */; };
@@ -261,6 +262,7 @@
 		E3CC12D3A4D05A4C90EAA531 /* AgentWorkspaceTools.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AgentWorkspaceTools.swift; sourceTree = "<group>"; };
 		E62F67B68186788E0129F4FF /* AgentLiveConsoleView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AgentLiveConsoleView.swift; sourceTree = "<group>"; };
 		E97D447D13AA8DC7E5F75DEE /* AboutHero.png */ = {isa = PBXFileReference; lastKnownFileType = image.png; path = AboutHero.png; sourceTree = "<group>"; };
+		F00543624A55C22DB8811F43 /* AgentVerificationWorkflow.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AgentVerificationWorkflow.swift; sourceTree = "<group>"; };
 		F029957D449C34A20EA28C56 /* AppleCapabilities.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppleCapabilities.swift; sourceTree = "<group>"; };
 		F82A2B23667F7ABCA9893843 /* CodexCLI.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CodexCLI.swift; sourceTree = "<group>"; };
 		F8B704F03842DA76CF5259CD /* help-signing.png */ = {isa = PBXFileReference; lastKnownFileType = image.png; path = "help-signing.png"; sourceTree = "<group>"; };
@@ -297,6 +299,7 @@
 				8F387FF0BDE96A8C7FC4E54C /* AgentTerminalVerification.swift */,
 				920F266A6A246367B0C2DDE5 /* AgentToolApprovalPrompt.swift */,
 				314F9240FFC3F932C546BCD7 /* AgentToolRuntime.swift */,
+				F00543624A55C22DB8811F43 /* AgentVerificationWorkflow.swift */,
 				E3CC12D3A4D05A4C90EAA531 /* AgentWorkspaceTools.swift */,
 				BD4CF935310072899DDD8600 /* AIProfiles.swift */,
 				B6B3A226EB7491A1AAAC3C11 /* AIProvider.swift */,
@@ -576,6 +579,7 @@
 				67B43E584B2B7D15BDF658D7 /* AgentTerminalVerification.swift in Sources */,
 				C47311CE092D4C2D0EE3C091 /* AgentToolApprovalPrompt.swift in Sources */,
 				C6B7AE5F8353B49FDDDA4F64 /* AgentToolRuntime.swift in Sources */,
+				A091545BFEC1BCBC986805DA /* AgentVerificationWorkflow.swift in Sources */,
 				63721F0E755C877A591F8D57 /* AgentWorkspaceTools.swift in Sources */,
 				90AB438B916B72AF05A6E182 /* AppFont.swift in Sources */,
 				40232AAFC4D982C1A6ED8F41 /* AppIconGenerator.swift in Sources */,

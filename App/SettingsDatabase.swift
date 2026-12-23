@@ -187,6 +187,29 @@ enum SettingsDatabase {
         return keys
     }
 
+    /// Settings rows whose key starts with `prefix`, ordered newest first.
+    /// Used for bounded-retention housekeeping such as saved Agent Terminal
+    /// transcripts without exposing raw SQL to feature code.
+    static func entries(withPrefix prefix: String) -> [(key: String, updatedAt: TimeInterval)] {
+        lock.lock(); defer { lock.unlock() }
+        guard let db = openIfNeeded() else { return [] }
+        var entries: [(key: String, updatedAt: TimeInterval)] = []
+        let sql = "SELECT key, updated_at FROM settings WHERE key LIKE ? ESCAPE '\\' ORDER BY updated_at DESC, key ASC;"
+        var statement: OpaquePointer?
+        guard sqlite3_prepare_v2(db, sql, -1, &statement, nil) == SQLITE_OK, let statement else { return [] }
+        defer { sqlite3_finalize(statement) }
+        let escaped = prefix
+            .replacingOccurrences(of: "\\", with: "\\\\")
+            .replacingOccurrences(of: "%", with: "\\%")
+            .replacingOccurrences(of: "_", with: "\\_") + "%"
+        sqlite3_bind_text(statement, 1, escaped, -1, settingsSQLiteTransient)
+        while sqlite3_step(statement) == SQLITE_ROW {
+            guard let cString = sqlite3_column_text(statement, 0) else { continue }
+            entries.append((String(cString: cString), sqlite3_column_double(statement, 1)))
+        }
+        return entries
+    }
+
     // MARK: - Tokens API (SQLite tokens table)
 
     static func token(account: String) -> String? {

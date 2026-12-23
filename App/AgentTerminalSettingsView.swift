@@ -13,6 +13,7 @@ import AppKit
     @State private var testOutput: String?
     @State private var testRunning = false
     @State private var allowedCommandGroups: [AgentTerminalAllowedCommandGroup] = []
+    @State private var savedTranscriptCount = 0
 
     var body: some View {
         ScrollView {
@@ -21,6 +22,7 @@ import AppKit
                 controlsPanel
                 trustedPanel
                 allowedCommandsPanel
+                transcriptHistoryPanel
                 policyPanel
             }
             .padding(18)
@@ -249,6 +251,32 @@ import AppKit
         }
     }
 
+    private var transcriptHistoryPanel: some View {
+        panel("Saved terminal transcripts", icon: "doc.on.doc") {
+            VStack(alignment: .leading, spacing: 9) {
+                Text("Each project keeps its latest Agent Terminal transcript in settings.sqlite3 for Copy, Export and Restore Last Run. Records are limited to \(AgentTerminalTranscriptHistory.maxEvents) events with long fields clipped. Retention keeps the \(AgentTerminalTranscriptHistory.maxSavedFolders) most recent project transcripts and automatically removes anything not updated for 30 days.")
+                    .appFont(.caption)
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+                HStack(spacing: 8) {
+                    Text("\(savedTranscriptCount) saved transcript\(savedTranscriptCount == 1 ? "" : "s").")
+                        .appFont(.caption)
+                        .foregroundStyle(.secondary)
+                    Spacer(minLength: 4)
+                    Button("Clear All Saved Transcripts") {
+                        AgentTerminalTranscriptHistory.clearAll()
+                        reload()
+                        statusMessage = "Cleared all saved Agent Terminal transcripts."
+                        statusIsError = false
+                    }
+                    .controlSize(.small)
+                    .disabled(savedTranscriptCount == 0)
+                    .help("Remove every saved Agent Terminal transcript from settings.sqlite3. Existing transcript menus will show no saved history.")
+                }
+            }
+        }
+    }
+
     private var policyPanel: some View {
         panel("Command approval rules", icon: "list.bullet.rectangle") {
             VStack(alignment: .leading, spacing: 7) {
@@ -260,7 +288,7 @@ import AppKit
                 bullet("Terminal output is capped at 20,000 characters. Logs show the command summary, duration and result; tokens/keys in arguments are never sent to the shell environment.")
                 bullet("Create/Edit/Fix show an Agent Terminal transcript panel with commands, output, exit codes, approval waits and background Stop buttons. Non-read-only commands snapshot the workspace and merge terminal file changes into the same Revert Last AI Edit / Revert AI Fix backup.")
                 bullet("Codex OAuth uses native Responses API tool calling with automatic fallback to the text tool protocol; the agent is guided to verify changed Swift files with swiftc -parse before finishing.")
-                bullet("Always Allow This Command entries are listed per trusted folder above so you can remove one command or a whole folder's list. After Edit/Fix, Verify with Terminal runs swiftc -parse on the changed Swift files, then an approved quiet xcodebuild build for the selected scheme on iOS Simulator; syntax or compiler diagnostics are sent back to the AI for one correction turn, and verified again. It is also available for any loaded project from the Build & Install header and the project-ready card. Background rows show RUNNING/EXITED with live output and Stop All. The latest transcript is saved per project in SQLite with Copy, Export, Restore Last Run and Clear in the transcript … menu.")
+                bullet("Always Allow This Command entries are listed per trusted folder above so you can remove one command or a whole folder's list. After Edit/Fix, Verify with Terminal runs swiftc -parse on the changed Swift files in batches, then an approved quiet xcodebuild build for the resolved project scheme on iOS Simulator with an isolated DerivedData cache; Swift syntax or compiler diagnostics are sent back to the AI for one correction turn, and verified again. Build setup failures (scheme, destination, Xcode, project, timeout or denied approval) are reported without AI code repair. It is also available for any loaded project from the Build & Install header and the project-ready card. Background rows show RUNNING/EXITED with live output and Stop All. The latest transcript is saved per project in SQLite with Copy, Export, Restore Last Run and Clear in the transcript … menu; only the 20 most recent project transcripts are kept and records untouched for 30 days are pruned automatically. Use Clear All Saved Transcripts above to remove them immediately.")
             }
         }
     }
@@ -303,6 +331,7 @@ import AppKit
         enabled = AgentTerminalSettings.isEnabled
         trustedFolders = AgentTerminalSettings.trustedFolders()
         allowedCommandGroups = AgentTerminalSettings.allowedCommandGroups()
+        savedTranscriptCount = AgentTerminalTranscriptHistory.savedCount()
     }
 
     private func panel<Content: View>(_ title: String, icon: String, @ViewBuilder content: () -> Content) -> some View {

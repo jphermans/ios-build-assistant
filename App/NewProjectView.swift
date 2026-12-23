@@ -5004,160 +5004,93 @@ extension Notification.Name {
         agentStartedAt = Date()
         terminalTranscript.bind(to: adapted.folder)
         appendAgentOutput("Verify with Terminal — swiftc -parse syntax check, then full iOS Simulator build check on \(initialTargets.count) changed Swift file\(initialTargets.count == 1 ? "" : "s") in \(adapted.folder.path).")
-        Task {
-            do {
-                var targets = initialTargets
-                var correctionAttempt = 0
-                while true {
-                    let syntax = await AgentTerminalVerification.run(
-                        folder: adapted.folder,
-                        files: targets,
-                        transcript: terminalTranscript,
-                        approval: { request in AgentToolApprovalPrompt.request(request) },
+        let config = AgentVerificationWorkflow.Configuration(
+            folder: adapted.folder,
+            originURL: adapted.originURL,
+            scheme: nil,
+            initialTargets: initialTargets,
+            emptyTargetsMessage: "No Swift files were found in \(adapted.folder.path) to verify.",
+            transcript: terminalTranscript,
+            onOutput: { appendAgentOutput($0) },
+            onActivity: { activity = $0 },
+            repairTargetLabel: nil,
+            repairUnavailableMessage: { failure in
+                aiReady ? nil : "Verification found \(failure.stage == .build ? "compiler" : "syntax") errors, but no AI provider is configured for a correction turn. See the Agent Terminal transcript."
+            },
+            repairFiles: { current, adaptContext, failure in
+                let request = NewProjectRequest(
+                    name: current.name,
+                    organization: current.organization,
+                    minimum: current.minimum,
+                    version: current.version,
+                    devices: current.devices,
+                    destination: current.folder.deletingLastPathComponent(),
+                    includeTests: current.hasTestTarget
+                )
+                if failure.stage == .build {
+                    let excerpt = failure.diagnostics.isEmpty ? BuildCompilerError.failureExcerpt(failure.output) : ""
+                    return try await CodingAgent.repairBuildErrors(
+                        request: request,
+                        adaptContext: adaptContext,
+                        errors: failure.diagnostics,
+                        buildFailureExcerpt: excerpt,
+                        settings: aiSettings,
+                        token: aiKey,
+                        skills: activeSkills,
+                        memoryNotes: AgentMemoryStore.notes,
+                        projectMemory: AgentMemoryStore().load(),
+                        tierSwitchPrompt: { prompt in
+                            await requestTierSwitch(prompt)
+                        },
+                        externalAgent: selectedExternalAgent,
+                        workspaceRoot: current.folder,
+                        toolApproval: { request in AgentToolApprovalPrompt.request(request) },
+                        terminalTranscript: terminalTranscript,
                         onOutput: { line in appendAgentOutput(line) }
                     )
-                    try Task.checkCancellation()
-                    appendAgentOutput(syntax.summary)
-                    var failure: AgentVerificationResult?
-                    if syntax.isSuccess {
-                        appendAgentOutput("Syntax check passed — starting the full build check with xcodebuild (iOS Simulator, no signing)…")
-                        activity = "Running full build check with xcodebuild…"
-                        let build = await AgentTerminalVerification.runBuildCheck(
-                            folder: adapted.folder,
-                            scheme: nil,
-                            transcript: terminalTranscript,
-                            approval: { request in AgentToolApprovalPrompt.request(request) },
-                            onOutput: { line in appendAgentOutput(line) }
-                        )
-                        try Task.checkCancellation()
-                        appendAgentOutput(build.summary)
-                        if build.isSuccess {
-                            busy = false
-                            activity = nil
-                            agentStartedAt = nil
-                            adaptSuccess = syntax.summary + " " + build.summary
-                            return
-                        }
-                        failure = build
-                    } else if syntax.errorCount > 0 {
-                        failure = syntax
-                    } else {
-                        appendAgentOutput(syntax.failureText)
-                        busy = false
-                        activity = nil
-                        agentStartedAt = nil
-                        adaptError = syntax.summary
-                        return
-                    }
-                    guard let failure else { return }
-                    if failure.failureKind == .infrastructure {
-                        appendAgentOutput(failure.failureText)
-                        busy = false
-                        activity = nil
-                        agentStartedAt = nil
-                        adaptError = failure.summary
-                        adaptSuccess = nil
-                        return
-                    }
-                    guard correctionAttempt == 0 else {
-                        busy = false
-                        activity = nil
-                        agentStartedAt = nil
-                        if failure.stage == .build && failure.errorCount == 0 {
-                            appendAgentOutput(failure.failureText)
-                            adaptError = "Build verification still failed after one AI correction turn. See the Agent Terminal transcript."
-                        } else {
-                            adaptError = "\(failure.stage == .build ? "Build" : "Syntax") verification still found \(failure.errorCount) error\(failure.errorCount == 1 ? "" : "s") after one AI correction turn. See the Agent Terminal transcript."
-                        }
-                        adaptSuccess = nil
-                        return
-                    }
-                    guard aiReady else {
-                        busy = false
-                        activity = nil
-                        agentStartedAt = nil
-                        adaptError = "Verification found \(failure.stage == .build ? "compiler" : "syntax") errors, but no AI provider is configured for a correction turn. See the Agent Terminal transcript."
-                        return
-                    }
-                    let current = try await Task.detached(priority: .userInitiated) {
-                        try ProjectAdapter.load(from: adapted.originURL)
-                    }.value
-                    let stageName = failure.stage == .build ? "build/compiler" : "syntax"
-                    activity = "Asking the coding agent to correct verification \(stageName) errors…"
-                    appendAgentOutput("Verification found \(failure.stage == .build ? "compiler" : "syntax") diagnostics — sending them to the coding agent for one correction turn…")
-                    let request = NewProjectRequest(
-                        name: current.name,
-                        organization: current.organization,
-                        minimum: current.minimum,
-                        version: current.version,
-                        devices: current.devices,
-                        destination: current.folder.deletingLastPathComponent(),
-                        includeTests: current.hasTestTarget
-                    )
-                    let repaired: [AgentFile]
-                    if failure.stage == .build {
-                        let excerpt = failure.diagnostics.isEmpty ? BuildCompilerError.failureExcerpt(failure.output) : ""
-                        repaired = try await CodingAgent.repairBuildErrors(
-                            request: request,
-                            adaptContext: current.adaptContext,
-                            errors: failure.diagnostics,
-                            buildFailureExcerpt: excerpt,
-                            settings: aiSettings,
-                            token: aiKey,
-                            skills: activeSkills,
-                            memoryNotes: AgentMemoryStore.notes,
-                            projectMemory: AgentMemoryStore().load(),
-                            tierSwitchPrompt: { prompt in
-                                await requestTierSwitch(prompt)
-                            },
-                            externalAgent: selectedExternalAgent,
-                            workspaceRoot: current.folder,
-                            toolApproval: { request in AgentToolApprovalPrompt.request(request) },
-                            terminalTranscript: terminalTranscript,
-                            onOutput: { line in appendAgentOutput(line) }
-                        )
-                    } else {
-                        repaired = try await CodingAgent.repairVerificationErrors(
-                            request: request,
-                            adaptContext: current.adaptContext,
-                            verificationOutput: failure.failureText,
-                            settings: aiSettings,
-                            token: aiKey,
-                            skills: activeSkills,
-                            memoryNotes: AgentMemoryStore.notes,
-                            projectMemory: AgentMemoryStore().load(),
-                            tierSwitchPrompt: { prompt in
-                                await requestTierSwitch(prompt)
-                            },
-                            externalAgent: selectedExternalAgent,
-                            workspaceRoot: current.folder,
-                            toolApproval: { request in AgentToolApprovalPrompt.request(request) },
-                            terminalTranscript: terminalTranscript,
-                            onOutput: { line in appendAgentOutput(line) }
-                        )
-                    }
-                    try Task.checkCancellation()
-                    activity = "Applying corrected Swift files from verification…"
-                    let repairResult = try await Task.detached(priority: .userInitiated) {
-                        try ProjectAdapter(project: current, log: { line in Task { @MainActor in appendAgentOutput(line) } })
-                            .apply(files: repaired, appIconPNG: nil, versionBump: .patch, commitMessage: "Verify with Terminal repair")
-                    }.value
-                    appendAgentOutput("AI verification correction applied: \(repairResult.summary)")
-                    if let backup = repairResult.backupFolder {
-                        appendAgentOutput("Backup before verification correction: \(backup.path)")
-                    }
-                    if let refreshed = try? await Task.detached(priority: .userInitiated, operation: {
-                        try ProjectAdapter.load(from: adapted.originURL)
-                    }).value {
-                        adaptedProject = refreshed
-                    }
-                    adaptResultChanged = repairResult.changedFiles
-                    adaptChangedSwiftPaths = repairResult.changedFiles.filter { $0.lowercased().hasSuffix(".swift") }
-                    revertibleBackup = ProjectBackupStore.latestBackup(forProjectFolder: current.folder)?.manifest
-                    syncAdaptedProjectToDatabase(folder: current.folder)
-                    targets = adaptChangedSwiftPaths.isEmpty ? repaired.map(\.path) : adaptChangedSwiftPaths
-                    correctionAttempt += 1
-                    activity = "Re-verifying corrected Swift files with Terminal…"
+                }
+                return try await CodingAgent.repairVerificationErrors(
+                    request: request,
+                    adaptContext: adaptContext,
+                    verificationOutput: failure.failureText,
+                    settings: aiSettings,
+                    token: aiKey,
+                    skills: activeSkills,
+                    memoryNotes: AgentMemoryStore.notes,
+                    projectMemory: AgentMemoryStore().load(),
+                    tierSwitchPrompt: { prompt in
+                        await requestTierSwitch(prompt)
+                    },
+                    externalAgent: selectedExternalAgent,
+                    workspaceRoot: current.folder,
+                    toolApproval: { request in AgentToolApprovalPrompt.request(request) },
+                    terminalTranscript: terminalTranscript,
+                    onOutput: { line in appendAgentOutput(line) }
+                )
+            },
+            onRepairApplied: { current, applied, refreshed in
+                if let refreshed {
+                    adaptedProject = refreshed
+                }
+                adaptResultChanged = applied.changedFiles
+                adaptChangedSwiftPaths = applied.changedFiles.filter { $0.lowercased().hasSuffix(".swift") }
+                revertibleBackup = ProjectBackupStore.latestBackup(forProjectFolder: current.folder)?.manifest
+                syncAdaptedProjectToDatabase(folder: current.folder)
+            },
+            approval: { request in AgentToolApprovalPrompt.request(request) }
+        )
+        Task {
+            do {
+                let completion = try await AgentVerificationWorkflow.run(config)
+                busy = false
+                activity = nil
+                agentStartedAt = nil
+                if completion.isSuccess {
+                    adaptError = nil
+                    adaptSuccess = completion.message
+                } else {
+                    adaptSuccess = nil
+                    adaptError = completion.message
                 }
             } catch {
                 busy = false
