@@ -72,6 +72,16 @@ That is macOS quarantine, not a corrupted app. After dragging **iOS Build Assist
 
 ## 🆕 What's New
 
+### 🆕 Version 0.84.0 — Fast Simulator Debug builds, Reset App, push/deep-link simulation and optional AI Verify UI
+
+- **Fast Simulator Debug builds:** with Destination **Simulator** and Configuration **Debug**, **Fast Simulator Debug build (skip archive)** (on by default, saved in SQLite as `build.fastSimulatorDebug`) runs `xcodebuild build` directly into a per-run `DerivedData` folder and installs the built `.app` with `simctl`, skipping `.xcarchive`/export packaging. Turn it off when an archive is needed; Release Simulator builds still archive normally. CLI `--verify-simulator-fast` and `Tests/smoke.py` cover the fast path.
+- **Reset App quick action:** terminates, uninstalls, reinstalls and relaunches the built Simulator app from the last build folder for a clean sandbox (onboarding, first-run state, SwiftData/UserDefaults, permission prompts).
+- **Simulate Event… sheet:** in the Build Log header/bottom bar after a Simulator install. **Push notification** sends title, body, optional badge and merged custom top-level JSON via a validated temporary `.apns` payload (≤ 4096 bytes) with `xcrun simctl push`; **Deep Link / Universal Link** opens custom schemes or `https://` links with `xcrun simctl openurl`. URL suggestions come from detected `CFBundleURLSchemes`, Associated Domains (`applinks:`, `webcredentials:`, `activitycontinuation:`) or the app name; results/errors are logged.
+- **Optional AI Verify UI in Simulator:** launches the installed app, takes a local screenshot for on-device Vision OCR (the screenshot is never uploaded), builds a compact numbered text snapshot (max 80 elements in reading order), checks recent Simulator/host crash logs, and asks the selected AI provider/model or External Agent to verify the snapshot against the project's stored `<plan>` checklist. A PASS/FAIL report card with summary, issues, **Copy Report**, **Dismiss** and snapshot disclosure appears in the Build Log; progress streams to Live agent output and **Stop** cancels. Plans come from Create/Edit with AI and are stored per project under `agent.uiplan.<project-hash>`.
+- **App Store ASO package:** `docs/app-store/` contains ready-to-paste copy in en-US and nl-NL (`ASO.md`, `metadata.json`), six opaque 2880×1800 RGB macOS screenshots, a 1024×1024 RGB app icon and `scripts/check_app_store_assets.py` (character limits, image dimensions and RGB/no-alpha checks). App Store Connect upload remains a manual account step.
+- **Start button always visible:** the **Start** (house) button now stays in the Build & Install header even when no project is loaded, in addition to New Project, Settings and Help, so returning to the Start Here hub never depends on having a project open.
+- **Docs and tests:** Help topics (Build & Install, Devices & Simulators, Settings Database), README and website document the new quick actions and Verify UI; profile/UI/event tests pass (875 checks), `Tests/smoke.py` passes both archive and fast Simulator Debug paths, Debug/Release builds have zero source warnings, and the App Store asset validator passes. Version 0.84.0 (125).
+
 ### 🆕 Version 0.83.0 — Hardened Verify with Terminal, shared verification workflow and transcript retention
 
 - **Shared verification workflow:** Edit with AI and Fix with AI now use the same `AgentVerificationWorkflow` for syntax check → approved xcodebuild → one AI correction turn → apply with backup → re-verify. This removes duplicated orchestration and adds tests for success, infrastructure stop, repair success, missing AI provider and final failure paths.
@@ -89,15 +99,6 @@ That is macOS quarantine, not a corrupted app. After dragging **iOS Build Assist
 - **Approval and skip safety:** the full build stage asks **Allow Once / Always Allow This Command in This Folder / Deny**. If you deny, folder trust is not granted, or no `.xcodeproj`/`.xcworkspace` exists, the syntax result is kept and the build check is reported as skipped — no silent execution and no lost check.
 - **Compiler diagnostics correction loop:** syntax errors go to the existing verification repair turn; `xcodebuild` errors are parsed into `BuildCompilerError` diagnostics (or a compact build-failure excerpt when no Swift diagnostics exist) and sent through `Fix with AI`'s repair path to the same provider/model for one correction turn. Corrected files are applied with a backup, then both stages are verified again; remaining errors stay in the Agent Terminal transcript and Agent output.
 - **Help and tests:** Help topics (`19-agent-terminal.md`, Edit with AI, Fix with AI), Terminal settings copy and README describe the two-stage check; no Phase labels are used in Help. Profile/verification tests pass (834 checks), Debug builds warning-free, the Help sidebar remains hideable/resizable, and the website/release notes are updated. Version 0.82.0 (123).
-
-### 🆕 Version 0.81.0 — Verify with Terminal, allowed-command manager, live transcripts and a hideable Help sidebar
-
-- **Verify with Terminal:** after **Edit with AI** or **Fix with AI** applies changes, press **Verify with Terminal** in the result card. It runs read-only `swiftc -parse` over the changed Swift files through the same persistent Agent Terminal, folder trust and transcript. If syntax errors are reported, the diagnostics go back to the same provider/model for one correction turn, corrected files are applied with a Revert backup and verified once more; remaining errors stay visible in the transcript and Agent output.
-- **Allowed-commands manager:** **Settings → Terminal** now lists saved **Always Allow This Command in This Folder** entries grouped by trusted folder, with **Remove** per command and **Remove All** per folder. Removed commands ask for approval again; **Clear Always-Allowed Commands** clears every folder and the list updates immediately.
-- **Live background transcript and Stop All:** background terminal sessions in the Agent Terminal transcript show **RUNNING / EXITED**, elapsed time and live output preview while they run. **Stop All** in the panel header stops every active background session; individual rows keep their Stop button.
-- **Saved transcript history:** the latest Agent Terminal transcript per project is saved in SQLite (`agent.terminal.transcript.<folder-hash>`, up to 80 events, long fields clipped) so it survives closing the app. The transcript **…** menu adds **Copy Transcript**, **Export Transcript…**, **Restore Last Run** and **Clear Transcript**; loading a project shows a saved transcript with Restore Last Run.
-- **Hideable, resizable Help sidebar:** in the Help window click the **sidebar.left** button in the header or click the divider handle to hide the left sidebar so the help file uses the full window width. Drag the divider handle to resize from 220 to 480 pt; hidden state and width restart after relaunch. The handle stays visible when hidden to bring the sidebar back.
-- **Safety and tests:** `swiftc -parse` auto-runs after folder trust only for plain relative workspace paths (no flags, absolute paths or `..`); everything else still asks. Profile/settings/terminal/verification/history tests pass (825 checks), Debug builds warning-free, Help/README are updated. Version 0.81.0 (122).
 
 [Full release history in CHANGELOG.md](CHANGELOG.md)
 
@@ -283,7 +284,7 @@ The demo app uses five SwiftUI files — `App/ContentView.swift`, `Models/Greeti
 ### 📖 Built-in Help & About
 
 <p align="center">
-  <img src="docs/screenshots/help.png" alt="Built-in Help Center showing the Agent Terminal topic with approval rules, persistent session details and Version 0.83.0 (124) footer" width="620">
+  <img src="docs/screenshots/help.png" alt="Built-in Help Center showing the Agent Terminal topic with approval rules, persistent session details and Version 0.84.0 (125) footer" width="620">
   <br>
   <sub>Help → iOS Build Assistant Help (⌘?) opens in the same window and covers new projects, the tool check, destinations, signing, export methods and troubleshooting.</sub>
 </p>
@@ -480,7 +481,7 @@ The built app is at `.build/Build/Products/Release/iOS Build Assistant.app`. You
 The script regenerates the project, builds an Apple Silicon (arm64) Release app (`ARCHS=arm64`, verified arm64-only with `lipo`), ad-hoc signs and verifies the app, stages it with an Applications symlink and volume icon, and creates and verifies:
 
 ```text
-dist/iOS-Build-Assistant-0.83.0.dmg
+dist/iOS-Build-Assistant-0.84.0.dmg
 ```
 
 For a Gatekeeper-clean release, sign with your **Developer ID Application** certificate and notarize the DMG (first store a notarytool profile once with `xcrun notarytool store-credentials AC_PASSWORD`):

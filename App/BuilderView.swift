@@ -185,7 +185,7 @@ import UniformTypeIdentifiers
     }
 
     private var headerButtonCount: Int {
-        project == nil ? 3 : 7
+        project == nil ? 4 : 7
     }
 
     @ViewBuilder private var projectHeaderButtons: some View {
@@ -193,12 +193,12 @@ import UniformTypeIdentifiers
             .buttonStyle(.bordered)
             .tint(appAccent)
             .help("Create a new SwiftUI iOS project")
-        if project != nil {
-            Button { returnToStartScreen() } label: { Label("Start", systemImage: "house") }
-                .fixedSize(horizontal: true, vertical: false)
-                .disabled(busy || materializingProjectFile || fixingWithAI)
-                .help("Close the loaded project and return to the Start Here screen. The project stays saved in your library and on disk.")
-        }
+        Button { returnToStartScreen() } label: { Label("Start", systemImage: "house") }
+            .fixedSize(horizontal: true, vertical: false)
+            .disabled(busy || materializingProjectFile || fixingWithAI)
+            .help(project == nil
+                  ? "You are on the Start Here hub. Start is always in the header so you can return here from any project."
+                  : "Close the loaded project and return to the Start Here screen. The project stays saved in your library and on disk.")
         Button { showingPullSheet = true } label: { Label("Pull from GitHub…", systemImage: "arrow.down.to.line.circle") }
             .help("Clone a public repository or pull updates for a public/private repository you can access, then open it in Build & Install")
             .disabled(busy || materializingProjectFile)
