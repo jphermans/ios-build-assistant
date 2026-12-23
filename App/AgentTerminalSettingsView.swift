@@ -41,7 +41,7 @@ import AppKit
                 VStack(alignment: .leading, spacing: 3) {
                     Text("Optional persistent terminal for the coding agent")
                         .appFont(.callout, weight: .semibold)
-                    Text("The optional Agent Terminal adds an a0lite-style terminal tool to Create, Edit and Fix with AI. It is off by default, requires an explicitly trusted folder, and runs inside a sanitized persistent bash session. Safe read-only commands run automatically after trust; every other command requires approval first. It also adds per-folder allowed-command management, Verify with Terminal (swiftc -parse with an AI correction turn), live background output with Stop All, and saved transcript history.")
+                    Text("The optional Agent Terminal adds an a0lite-style terminal tool to Create, Edit and Fix with AI. It is off by default, requires an explicitly trusted folder, and runs inside a sanitized persistent bash session. Safe read-only commands run automatically after trust; every other command requires approval first. It also adds per-folder allowed-command management, Verify with Terminal (swiftc -parse then an approved xcodebuild iOS Simulator build check with an AI correction turn), live background output with Stop All, and saved transcript history.")
                         .appFont(.caption)
                         .foregroundStyle(.secondary)
                         .fixedSize(horizontal: false, vertical: true)
@@ -260,7 +260,7 @@ import AppKit
                 bullet("Terminal output is capped at 20,000 characters. Logs show the command summary, duration and result; tokens/keys in arguments are never sent to the shell environment.")
                 bullet("Create/Edit/Fix show an Agent Terminal transcript panel with commands, output, exit codes, approval waits and background Stop buttons. Non-read-only commands snapshot the workspace and merge terminal file changes into the same Revert Last AI Edit / Revert AI Fix backup.")
                 bullet("Codex OAuth uses native Responses API tool calling with automatic fallback to the text tool protocol; the agent is guided to verify changed Swift files with swiftc -parse before finishing.")
-                bullet("Always Allow This Command entries are listed per trusted folder above so you can remove one command or a whole folder's list. After Edit/Fix, Verify with Terminal runs read-only swiftc -parse on the changed Swift files, sends syntax errors back to the AI for one correction turn, and re-verifies. Background rows show RUNNING/EXITED with live output and Stop All. The latest transcript is saved per project in SQLite with Copy, Export, Restore Last Run and Clear in the transcript … menu.")
+                bullet("Always Allow This Command entries are listed per trusted folder above so you can remove one command or a whole folder's list. After Edit/Fix, Verify with Terminal runs swiftc -parse on the changed Swift files, then an approved quiet xcodebuild build for the selected scheme on iOS Simulator; syntax or compiler diagnostics are sent back to the AI for one correction turn, and verified again. It is also available for any loaded project from the Build & Install header and the project-ready card. Background rows show RUNNING/EXITED with live output and Stop All. The latest transcript is saved per project in SQLite with Copy, Export, Restore Last Run and Clear in the transcript … menu.")
             }
         }
     }

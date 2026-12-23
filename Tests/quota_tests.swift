@@ -3184,6 +3184,51 @@ func runTests() async {
         check(false, "project delete fixture error: \(error)")
     }
 
+    // MARK: Verify with Terminal — full xcodebuild build check stage
+    do {
+        defer {
+            AgentTerminalSettings.clearAlwaysAllowedCommands()
+            SettingsDatabase.remove(forKey: AgentTerminalSettings.enabledKey)
+        }
+        let root = fm.temporaryDirectory.appendingPathComponent("iosba-verify-build-\(UUID().uuidString)", isDirectory: true)
+        try fm.createDirectory(at: root.appendingPathComponent("App"), withIntermediateDirectories: true)
+        try fm.createDirectory(at: root.appendingPathComponent("Demo.xcodeproj"), withIntermediateDirectories: true)
+        try "import Foundation\nfunc broken( {\n".write(to: root.appendingPathComponent("App/Broken.swift"), atomically: true, encoding: .utf8)
+        defer {
+            AgentTerminalSettings.untrust(folder: root)
+            try? fm.removeItem(at: root)
+        }
+        let missingRoot = fm.temporaryDirectory.appendingPathComponent("iosba-verify-empty-\(UUID().uuidString)", isDirectory: true)
+        try fm.createDirectory(at: missingRoot, withIntermediateDirectories: true)
+        defer { try? fm.removeItem(at: missingRoot) }
+
+        let command = AgentTerminalVerification.buildCommand(folder: root, scheme: nil)
+        check(command != nil && command?.containerKind == "-project" && command?.containerName == "Demo.xcodeproj" && command?.scheme == "Demo", "build check finds the top-level Xcode project and uses its name as the default scheme")
+        check(command?.command.contains("xcodebuild -project Demo.xcodeproj -scheme Demo") == true && command?.command.contains("-destination 'generic/platform=iOS Simulator'") == true && command?.command.contains("CODE_SIGNING_ALLOWED=NO") == true, "build check builds the quiet iOS Simulator xcodebuild command without signing")
+        let explicit = AgentTerminalVerification.buildCommand(folder: root, scheme: "MyScheme")
+        check(explicit?.scheme == "MyScheme" && explicit?.command.contains("-scheme MyScheme") == true, "build check honors the selected Builder scheme when provided")
+        check(AgentTerminalVerification.buildCommand(folder: missingRoot) == nil, "build check returns no command when the project folder has no .xcodeproj or .xcworkspace")
+
+        let failedText = "Terminal output (xcodebuild):\nExit code: 65\n\(root.path)/App/Broken.swift:2:13: error: expected declaration\n** BUILD FAILED **"
+        let failed = AgentTerminalVerification.parseBuildResult(command: "xcodebuild", folder: root, scheme: "Demo", rawText: failedText, isError: true)
+        check(!failed.isSuccess && failed.stage == .build && failed.errorCount == 1 && failed.diagnostics.first?.relativePath == "App/Broken.swift" && failed.diagnostics.first?.line == 2 && failed.summary.contains("compiler error"), "build check parses xcodebuild Swift compiler diagnostics for the AI correction turn")
+        let passed = AgentTerminalVerification.parseBuildResult(command: "xcodebuild", folder: root, scheme: "Demo", rawText: "Terminal output (xcodebuild):\nExit code: 0\n(no output)", isError: false)
+        check(passed.isSuccess && passed.stage == .build && passed.summary.contains("Build verification passed"), "build check recognizes a clean xcodebuild result")
+        let denied = AgentTerminalVerification.parseBuildResult(command: "xcodebuild", folder: root, scheme: "Demo", rawText: "The user denied terminal command: xcodebuild", isError: true)
+        check(denied.isSuccess && denied.skipped && denied.summary.lowercased().contains("skipped"), "denying the build check approval keeps the syntax result and reports the build stage as skipped")
+
+        let skippedNoProject = await AgentTerminalVerification.runBuildCheck(folder: missingRoot)
+        check(skippedNoProject.isSuccess && skippedNoProject.skipped && skippedNoProject.summary.lowercased().contains("no .xcodeproj"), "running a build check without an Xcode project skips gracefully")
+
+        AgentTerminalSettings.trust(folder: root)
+        AgentTerminalSettings.setEnabled(true)
+        let denyRecorder = ApprovalRecorder([.deny])
+        let deniedRun = await AgentTerminalVerification.runBuildCheck(folder: root, scheme: "Demo", approval: { request in denyRecorder.next(request) }, onOutput: { _ in })
+        check(deniedRun.isSuccess && deniedRun.skipped && denyRecorder.count == 1 && denyRecorder.requests.first?.toolName.contains("xcodebuild") == true, "build check asks approval for xcodebuild and reports skipped when denied without running Xcode")
+    } catch {
+        check(false, "build check fixture error: \(error)")
+    }
+
     // MARK: cleanup
     AIProfileStore.reset()
     ModelCatalogCache.resetAll()
