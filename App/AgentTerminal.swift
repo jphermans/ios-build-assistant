@@ -391,7 +391,7 @@ final class AgentTerminalSession {
         [
             AgentToolSpec(
                 name: "terminal",
-                description: "Run a shell command in a persistent bash session rooted at the trusted folder. Foreground commands share the session (cd and environment variables persist). Set background=true to start a detached background process; use terminal_control to inspect or stop it. Safe read-only commands (pwd, ls, cat, head, tail, wc, grep, rg, git status/diff/log/show, swift --version, xcodebuild -version) run automatically after the folder is trusted; all other commands require approval. Output is capped at \(AgentTerminalSettings.maxOutputCharacters) characters; timeout defaults to \(Int(AgentTerminalSettings.defaultTimeout))s (max \(Int(AgentTerminalSettings.maxTimeout))s).",
+                description: "Run a command in the trusted project folder and return its output. Foreground commands share one session (cd and exports persist); set background=true for a long-running command and use terminal_control to list, read output or stop it. Read-only commands run directly after folder trust; other commands ask the user for approval. Output is capped at \(AgentTerminalSettings.maxOutputCharacters) characters; timeout defaults to \(Int(AgentTerminalSettings.defaultTimeout))s (max \(Int(AgentTerminalSettings.maxTimeout))s).",
                 parameters: [
                     "type": "object",
                     "properties": [
@@ -422,13 +422,11 @@ final class AgentTerminalSession {
     static func promptSection() -> String {
         """
 
-        === AGENT TERMINAL (PHASE 3) ===
-        The user enabled the optional persistent terminal tool. The working folder must be explicitly trusted: if it is not trusted yet, your first `terminal` call shows a Trust This Folder approval; respect a denial.
-        - `terminal` runs in one persistent bash session in the trusted folder, so `cd` and exported variables persist between foreground calls. Background commands use a separate process group and are controlled with `terminal_control` (list / output / stop).
-        - After trust, simple read-only commands (pwd, ls, cat, head, tail, wc, grep, rg, git status/diff/log/show, swift --version, xcodebuild -version) run automatically. Every other command, including shell operators, pipes, redirections, deletes, builds or installs, requires approval unless the user chose Always Allow This Command in This Folder.
-        - Never run destructive commands, never attempt to read credentials, and never start long-running services without using background mode. Use foreground mode for normal commands and keep timeouts modest.
-        - The terminal environment is sanitized (no app tokens); do not print or request secrets.
-        - When you finish, still return the required ===FILE: blocks containing the complete Swift files for the app as instructed.
+        === AGENT TERMINAL ===
+        The optional `terminal` tool can inspect and run simple project commands inside the trusted workspace folder when needed.
+        - Use foreground mode for normal short commands; use background mode only for long-running commands and stop them with `terminal_control` when finished.
+        - Keep commands short and stay inside the workspace. Read-only commands run directly after folder trust; other commands ask the user for approval, and denials must be respected.
+        - When you finish, return the required complete Swift files as ===FILE: blocks.
         """
     }
 

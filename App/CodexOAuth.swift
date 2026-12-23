@@ -450,7 +450,7 @@ enum CodexOAuth {
         let (bytes, response) = try await session.bytes(for: request)
         guard let http = response as? HTTPURLResponse else { throw AgentError.http("Invalid response from Codex OAuth.") }
         if http.statusCode == 401, allowRefresh {
-            try? await bytes.task.cancel()
+            bytes.task.cancel()
             return try await performResponses(payload: payload, model: model, session: session, onOutput: onOutput, allowRefresh: false)
         }
         if !(200...299).contains(http.statusCode) {
@@ -517,6 +517,9 @@ enum CodexOAuth {
             throw error
         }
         if !streamError.isEmpty {
+            if streamError.lowercased().contains("flagged as potentially violating") || streamError.lowercased().contains("usage policy") {
+                throw AgentError.configuration("Codex OAuth refused the prompt with OpenAI's usage-policy filter before the agent could respond. This is not a terminal or workspace error: try a shorter, differently worded prompt, or choose another AI provider in AI Settings. Details: \(streamError)")
+            }
             if streamError.lowercased().contains("unauthorized") || streamError.lowercased().contains("token") {
                 throw AgentError.configuration("Codex OAuth error: \(streamError)")
             }
