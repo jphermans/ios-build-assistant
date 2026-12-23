@@ -1,5 +1,23 @@
 import Foundation
 
+private final class CodexOutputBuffer: @unchecked Sendable {
+    private let lock = NSLock()
+    private var stdoutText = ""
+    private var stderrText = ""
+
+    func append(_ text: String, isError: Bool) {
+        lock.lock()
+        defer { lock.unlock() }
+        if isError { stderrText += text } else { stdoutText += text }
+    }
+
+    func snapshot() -> (stdout: String, stderr: String) {
+        lock.lock()
+        defer { lock.unlock() }
+        return (stdoutText, stderrText)
+    }
+}
+
 /// Registration + local runner for OpenAI's Codex CLI (`codex exec`).
 /// Users can select "Codex CLI (local)" as a provider; no network code in this
 /// app is used for Codex requests — the installed CLI handles its own model
@@ -120,6 +138,18 @@ enum CodexCLI {
         return text.isEmpty ? nil : text.components(separatedBy: .newlines).first
     }
 
+    private static func processRead(_ data: Data, isError: Bool, output: CodexOutputBuffer, onLine: (@Sendable (String) -> Void)?) {
+        guard let raw = String(data: data, encoding: .utf8), !raw.isEmpty else { return }
+        let clean = raw.replacingOccurrences(of: #"\u{001B}\[[0-9;?]*[A-Za-z]"#, with: "", options: .regularExpression)
+        output.append(clean, isError: isError)
+        for line in clean.components(separatedBy: .newlines) {
+            let trimmed = line.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !trimmed.isEmpty else { continue }
+            let clipped = trimmed.count > 220 ? String(trimmed.prefix(220)) + "…" : trimmed
+            onLine?(clipped)
+        }
+    }
+
     /// Runs `codex exec` once with the given prompt (via stdin) inside a fresh
     /// temporary read-only folder and returns the final assistant message.
     /// Streams concise progress lines to onLine and supports cancellation.
@@ -160,27 +190,13 @@ enum CodexCLI {
         environment["TERM"] = "dumb"
         process.environment = environment
 
-        let outputLock = NSLock()
-        var stdoutText = ""
-        var stderrText = ""
-        let stripANSI: (String) -> String = { text in
-            text.replacingOccurrences(of: #"\u{001B}\[[0-9;?]*[A-Za-z]"#, with: "", options: .regularExpression)
+        let output = CodexOutputBuffer()
+        stdoutPipe.fileHandleForReading.readabilityHandler = { fileHandle in
+            Self.processRead(fileHandle.availableData, isError: false, output: output, onLine: onLine)
         }
-        func processRead(_ data: Data, isError: Bool) {
-            guard let raw = String(data: data, encoding: .utf8) else { return }
-            let clean = stripANSI(raw)
-            outputLock.lock()
-            if isError { stderrText += clean } else { stdoutText += clean }
-            outputLock.unlock()
-            for line in clean.components(separatedBy: .newlines) {
-                let trimmed = line.trimmingCharacters(in: .whitespacesAndNewlines)
-                guard !trimmed.isEmpty else { continue }
-                let clipped = trimmed.count > 220 ? String(trimmed.prefix(220)) + "…" : trimmed
-                onLine?(clipped)
-            }
+        stderrPipe.fileHandleForReading.readabilityHandler = { fileHandle in
+            Self.processRead(fileHandle.availableData, isError: true, output: output, onLine: onLine)
         }
-        stdoutPipe.fileHandleForReading.readabilityHandler = { fileHandle in processRead(fileHandle.availableData, isError: false) }
-        stderrPipe.fileHandleForReading.readabilityHandler = { fileHandle in processRead(fileHandle.availableData, isError: true) }
 
         try await withTaskCancellationHandler {
             try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, Error>) in
@@ -209,10 +225,9 @@ enum CodexCLI {
             if process.isRunning { process.terminate() }
         }
 
-        outputLock.lock()
-        let capturedOut = stdoutText
-        let capturedErr = stderrText
-        outputLock.unlock()
+        let captured = output.snapshot()
+        let capturedOut = captured.stdout
+        let capturedErr = captured.stderr
         if Task.isCancelled { throw CancellationError() }
 
         var finalMessage = (try? String(contentsOf: outFile, encoding: .utf8))?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""

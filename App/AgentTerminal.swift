@@ -409,6 +409,9 @@ final class AgentTerminalSession {
     private let onOutput: (@MainActor (String) -> Void)?
     private let onEvent: (@MainActor (AgentTerminalEvent) -> Void)?
     private let backupRecorder: AgentBackupRecorder?
+    /// Verification runs opt out of workspace snapshots/backups because they
+    /// only parse/build and must not modify the project sources.
+    let captureSnapshots: Bool
     private let stateLock = NSLock()
 
     private final class ShellState {
@@ -452,12 +455,14 @@ final class AgentTerminalSession {
         approval: (@MainActor (AgentToolApprovalRequest) async -> AgentToolApprovalDecision)? = nil,
         onOutput: (@MainActor (String) -> Void)? = nil,
         backupRecorder: AgentBackupRecorder? = nil,
+        captureSnapshots: Bool = true,
         onEvent: (@MainActor (AgentTerminalEvent) -> Void)? = nil
     ) {
         self.rootURL = AgentTerminalSettings.canonicalFolder(rootURL)
         self.approval = approval
         self.onOutput = onOutput
         self.backupRecorder = backupRecorder
+        self.captureSnapshots = captureSnapshots
         self.onEvent = onEvent
     }
 
@@ -555,8 +560,8 @@ final class AgentTerminalSession {
         // Snapshot the workspace before commands that can modify files. Safe
         // read-only commands never take a snapshot; every other approved
         // command gets original files preserved for Revert Last AI Edit/Fix.
-        let snapshot: AgentTerminalWorkspaceSnapshot? = safeReadOnly ? nil : AgentTerminalWorkspaceSnapshot.capture(rootURL: rootURL)
-        if !safeReadOnly, snapshot == nil {
+        let snapshot: AgentTerminalWorkspaceSnapshot? = (safeReadOnly || !captureSnapshots) ? nil : AgentTerminalWorkspaceSnapshot.capture(rootURL: rootURL)
+        if !safeReadOnly, captureSnapshots, snapshot == nil {
             await log("Agent terminal: file backup snapshot could not be created for this command (workspace too large or unreadable); the command will run without automatic revert coverage.")
         }
         if background {

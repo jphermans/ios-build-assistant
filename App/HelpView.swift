@@ -14,6 +14,7 @@ struct HelpView: View {
     @State private var sidebarWidth: CGFloat
     @State private var sidebarCollapsed: Bool
     @State private var sidebarDragStartWidth: CGFloat?
+    @State private var sidebarHandleHovered = false
     @Environment(\.colorScheme) private var appearance
     @Environment(\.appTheme) private var appTheme
     @Environment(\.appAccent) private var appAccent
@@ -103,7 +104,19 @@ struct HelpView: View {
         .frame(maxHeight: .infinity)
         .contentShape(Rectangle())
         .onHover { hovering in
-            if hovering { NSCursor.resizeLeftRight.push() } else { NSCursor.pop() }
+            if hovering && !sidebarHandleHovered {
+                sidebarHandleHovered = true
+                NSCursor.resizeLeftRight.push()
+            } else if !hovering && sidebarHandleHovered {
+                sidebarHandleHovered = false
+                NSCursor.pop()
+            }
+        }
+        .onDisappear {
+            if sidebarHandleHovered {
+                sidebarHandleHovered = false
+                NSCursor.pop()
+            }
         }
         .simultaneousGesture(
             DragGesture(minimumDistance: 5, coordinateSpace: .global)

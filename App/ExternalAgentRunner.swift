@@ -1,5 +1,23 @@
 import Foundation
 
+private final class ExternalAgentOutputBuffer: @unchecked Sendable {
+    private let lock = NSLock()
+    private var stdoutText = ""
+    private var stderrText = ""
+
+    func append(_ text: String, isError: Bool) {
+        lock.lock()
+        defer { lock.unlock() }
+        if isError { stderrText += text } else { stdoutText += text }
+    }
+
+    func snapshot() -> (stdout: String, stderr: String) {
+        lock.lock()
+        defer { lock.unlock() }
+        return (stdoutText, stderrText)
+    }
+}
+
 /// Runs External Agents for the New Project / Edit with AI / Fix with AI flows.
 /// Supports local CLI subprocess agents, ACP JSON-RPC 2.0 agents over stdio,
 /// and local/remote OpenAI-compatible HTTP endpoints (with SSE streaming).
@@ -32,13 +50,13 @@ enum ExternalAgentRunner {
         }
         switch agent.transport {
         case .cliSubprocess:
-            await emit("Using external agent \(agent.trimmedName) (CLI subprocess) · \(agent.endpointSummary)")
+            emit("Using external agent \(agent.trimmedName) (CLI subprocess) · \(agent.endpointSummary)")
             return try await runCLI(agent: agent, prompt: combined, workingDirectory: workingDirectory, token: ExternalAgentStore.token(for: agent), emit: emit)
         case .acpStdio:
-            await emit("Using external agent \(agent.trimmedName) (ACP over stdio) · \(agent.endpointSummary)")
+            emit("Using external agent \(agent.trimmedName) (ACP over stdio) · \(agent.endpointSummary)")
             return try await runACP(agent: agent, prompt: combined, workingDirectory: workingDirectory, token: ExternalAgentStore.token(for: agent), emit: emit)
         case .httpEndpoint:
-            await emit("Using external agent \(agent.trimmedName) (HTTP / SSE) · \(ExternalAgentStore.normalizedHTTPEndpoint(agent.trimmedExecutableOrURL)) · model: \(agent.trimmedModelOverride.isEmpty ? "default" : agent.trimmedModelOverride)")
+            emit("Using external agent \(agent.trimmedName) (HTTP / SSE) · \(ExternalAgentStore.normalizedHTTPEndpoint(agent.trimmedExecutableOrURL)) · model: \(agent.trimmedModelOverride.isEmpty ? "default" : agent.trimmedModelOverride)")
             return try await runHTTP(agent: agent, prompt: combined, token: ExternalAgentStore.token(for: agent), emit: emit)
         }
     }
@@ -154,15 +172,11 @@ enum ExternalAgentRunner {
         process.standardOutput = stdoutPipe
         process.standardError = stderrPipe
 
-        let outputLock = NSLock()
-        var stdoutText = ""
-        var stderrText = ""
-        let readData: (Data, Bool) -> Void = { data, isError in
+        let output = ExternalAgentOutputBuffer()
+        let readData: @Sendable (Data, Bool) -> Void = { data, isError in
             guard let raw = String(data: data, encoding: .utf8), !raw.isEmpty else { return }
             let clean = stripANSI(raw)
-            outputLock.lock()
-            if isError { stderrText += clean } else { stdoutText += clean }
-            outputLock.unlock()
+            output.append(clean, isError: isError)
             for line in clean.components(separatedBy: .newlines) {
                 let trimmed = line.trimmingCharacters(in: .whitespacesAndNewlines)
                 if !trimmed.isEmpty { emit(clipped(trimmed)) }
@@ -202,10 +216,9 @@ enum ExternalAgentRunner {
             }
         }
 
-        outputLock.lock()
-        let capturedOut = stdoutText
-        let capturedErr = stderrText
-        outputLock.unlock()
+        let captured = output.snapshot()
+        let capturedOut = captured.stdout
+        let capturedErr = captured.stderr
         if Task.isCancelled { throw CancellationError() }
         guard process.terminationStatus == 0 else {
             let errorText = capturedErr.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? capturedOut.trimmingCharacters(in: .whitespacesAndNewlines) : capturedErr.trimmingCharacters(in: .whitespacesAndNewlines)

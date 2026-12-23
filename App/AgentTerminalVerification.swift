@@ -177,8 +177,23 @@ enum AgentTerminalVerification {
         )
     }
 
-    private static func makeBuildCommand(container: XcodeContainer, scheme: String) -> AgentBuildCheckCommand {
-        let command = "xcodebuild \(container.kind) \(shellToken(container.name)) -scheme \(shellToken(scheme)) -configuration Debug -destination 'generic/platform=iOS Simulator' -quiet build CODE_SIGNING_ALLOWED=NO"
+    /// Dedicated DerivedData cache shared by Verify with Terminal builds for
+    /// the same project, so verification does not pollute the global Xcode
+    /// DerivedData or flush unrelated projects' caches.
+    static func derivedDataPath(for folder: URL) -> URL {
+        let fm = FileManager.default
+        let base = fm.urls(for: .cachesDirectory, in: .userDomainMask).first
+            ?? fm.temporaryDirectory
+        let canonical = AgentTerminalSettings.canonicalFolder(folder)
+        return base
+            .appendingPathComponent("iOS Build Assistant", isDirectory: true)
+            .appendingPathComponent("VerifyDerivedData", isDirectory: true)
+            .appendingPathComponent(ProjectBackupStore.projectHash(for: canonical), isDirectory: true)
+    }
+
+    private static func makeBuildCommand(container: XcodeContainer, scheme: String, folder: URL) -> AgentBuildCheckCommand {
+        let derived = derivedDataPath(for: folder).path
+        let command = "xcodebuild \(container.kind) \(shellToken(container.name)) -scheme \(shellToken(scheme)) -configuration Debug -destination 'generic/platform=iOS Simulator' -derivedDataPath \(shellToken(derived)) -quiet build CODE_SIGNING_ALLOWED=NO"
         return AgentBuildCheckCommand(containerKind: container.kind, containerName: container.name, scheme: scheme, command: command)
     }
 
@@ -190,7 +205,7 @@ enum AgentTerminalVerification {
         guard let container = xcodeContainer(in: folder) else { return nil }
         let trimmedScheme = scheme?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
         let chosenScheme = trimmedScheme.isEmpty ? container.defaultScheme : trimmedScheme
-        return makeBuildCommand(container: container, scheme: chosenScheme)
+        return makeBuildCommand(container: container, scheme: chosenScheme, folder: folder)
     }
 
     /// Resolves the actual scheme before building. Prefers the caller's
@@ -200,7 +215,7 @@ enum AgentTerminalVerification {
         guard let container = xcodeContainer(in: folder) else { return nil }
         let trimmedScheme = scheme?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
         if !trimmedScheme.isEmpty {
-            return makeBuildCommand(container: container, scheme: trimmedScheme)
+            return makeBuildCommand(container: container, scheme: trimmedScheme, folder: folder)
         }
         let containerURL = container.url
         let discovered = await Task.detached(priority: .userInitiated) { () -> [String] in
@@ -209,7 +224,7 @@ enum AgentTerminalVerification {
         let chosenScheme = discovered.first(where: { $0 == container.defaultScheme })
             ?? discovered.first
             ?? container.defaultScheme
-        return makeBuildCommand(container: container, scheme: chosenScheme)
+        return makeBuildCommand(container: container, scheme: chosenScheme, folder: folder)
     }
 
     // MARK: - Result parsing
@@ -399,6 +414,7 @@ enum AgentTerminalVerification {
             rootURL: folder,
             approval: approval,
             onOutput: onOutput,
+            captureSnapshots: false,
             onEvent: { event in transcript?.append(event) }
         )
         defer { session.close() }
@@ -471,6 +487,12 @@ enum AgentTerminalVerification {
                 scheme: nil
             )
         }
+        let derived = derivedDataPath(for: folder)
+        try? FileManager.default.createDirectory(
+            at: derived,
+            withIntermediateDirectories: true,
+            attributes: [.posixPermissions: 0o700]
+        )
         guard AgentTerminalSettings.isEnabled else {
             return AgentVerificationResult(
                 command: build.command,
@@ -498,6 +520,7 @@ enum AgentTerminalVerification {
             rootURL: folder,
             approval: approval,
             onOutput: onOutput,
+            captureSnapshots: false,
             onEvent: { event in transcript?.append(event) }
         )
         await session.emitSessionStarted()

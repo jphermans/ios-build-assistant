@@ -3100,6 +3100,7 @@ func runTests() async {
         check(!brokenResult.isSuccess && brokenResult.errorCount > 0 && brokenEventOK, "Verify with Terminal returns syntax errors from swiftc -parse for the AI correction turn")
 
         await MainActor.run {
+            AgentTerminalTranscriptHistory.flush()
             let saved = AgentTerminalTranscriptHistory.load(folder: root)
             check(!saved.isEmpty && saved.contains { $0.kind == .commandFinished }, "terminal transcript history saves the latest run per project in SQLite")
             let restored = AgentTerminalTranscript()
@@ -3107,8 +3108,9 @@ func runTests() async {
             check(restored.hasSavedHistory, "binding a project exposes its saved terminal transcript")
             restored.restoreLastTranscript()
             check(restored.events.count == saved.count && restored.plainText.contains("Terminal transcript"), "restoring the last transcript loads the saved events for copy/export")
+            restored.append(AgentTerminalEvent(kind: .info, title: "Queued save before clear", folder: root.path))
             restored.clearTranscript()
-            check(restored.events.isEmpty && AgentTerminalTranscriptHistory.load(folder: root).isEmpty, "clearing the transcript removes saved history for that project")
+            check(restored.events.isEmpty && AgentTerminalTranscriptHistory.load(folder: root).isEmpty, "clearing the transcript removes saved history for that project and waits for queued saves")
         }
 
         await MainActor.run {
@@ -3204,7 +3206,11 @@ func runTests() async {
 
         let command = AgentTerminalVerification.buildCommand(folder: root, scheme: nil)
         check(command != nil && command?.containerKind == "-project" && command?.containerName == "Demo.xcodeproj" && command?.scheme == "Demo", "build check finds the top-level Xcode project and uses its name as the default scheme")
-        check(command?.command.contains("xcodebuild -project Demo.xcodeproj -scheme Demo") == true && command?.command.contains("-destination 'generic/platform=iOS Simulator'") == true && command?.command.contains("CODE_SIGNING_ALLOWED=NO") == true, "build check builds the quiet iOS Simulator xcodebuild command without signing")
+        check(command?.command.contains("xcodebuild -project Demo.xcodeproj -scheme Demo") == true && command?.command.contains("-destination 'generic/platform=iOS Simulator'") == true && command?.command.contains("-derivedDataPath") == true && command?.command.contains("VerifyDerivedData") == true && command?.command.contains("CODE_SIGNING_ALLOWED=NO") == true, "build check builds the quiet iOS Simulator xcodebuild command without signing and with an isolated DerivedData cache")
+        check(AgentTerminalVerification.derivedDataPath(for: root).path.contains("VerifyDerivedData") && AgentTerminalVerification.derivedDataPath(for: root) == AgentTerminalVerification.derivedDataPath(for: root), "verification DerivedData path is a stable per-project cache location")
+        let noSnapshot = AgentTerminalSession(rootURL: root, captureSnapshots: false)
+        noSnapshot.close()
+        check(!noSnapshot.captureSnapshots && AgentTerminalSession(rootURL: root).captureSnapshots, "verification sessions can opt out of workspace snapshots while normal agent sessions keep them")
         let explicit = AgentTerminalVerification.buildCommand(folder: root, scheme: "MyScheme")
         check(explicit?.scheme == "MyScheme" && explicit?.command.contains("-scheme MyScheme") == true, "build check honors the selected Builder scheme when provided")
         check(AgentTerminalVerification.buildCommand(folder: missingRoot) == nil, "build check returns no command when the project folder has no .xcodeproj or .xcworkspace")

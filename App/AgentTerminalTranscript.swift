@@ -71,6 +71,7 @@ enum AgentTerminalTranscriptHistory {
     static let keyPrefix = "agent.terminal.transcript."
     static let maxEvents = 80
     static let maxFieldCharacters = 4_000
+    private static let saveQueue = DispatchQueue(label: "io.jphsystems.IOSBuildAssistant.transcript-history", qos: .utility)
 
     static func key(for folder: URL) -> String {
         keyPrefix + ProjectBackupStore.projectHash(for: AgentTerminalSettings.canonicalFolder(folder))
@@ -85,7 +86,7 @@ enum AgentTerminalTranscriptHistory {
         return events
     }
 
-    static func save(_ events: [AgentTerminalEvent], folder: URL) {
+    private static func persistNow(_ events: [AgentTerminalEvent], folder: URL) {
         let clipped = events.suffix(maxEvents).map { event -> AgentTerminalEvent in
             AgentTerminalEvent(
                 id: event.id,
@@ -107,13 +108,31 @@ enum AgentTerminalTranscriptHistory {
         _ = SettingsDatabase.set(json, forKey: key(for: folder))
     }
 
+    /// Synchronous save used by tests or callers that need immediate durability.
+    static func save(_ events: [AgentTerminalEvent], folder: URL) {
+        saveQueue.sync { persistNow(events, folder: folder) }
+    }
+
+    /// Serializes clipboard/text saves off the main actor so appending terminal
+    /// events never blocks SwiftUI or the terminal reader on SQLite I/O.
+    static func saveAsync(_ events: [AgentTerminalEvent], folder: URL) {
+        saveQueue.async { persistNow(events, folder: folder) }
+    }
+
+    /// Waits for all queued transcript saves to finish.
+    static func flush() {
+        saveQueue.sync {}
+    }
+
     static func clear(folder: URL) {
-        SettingsDatabase.remove(forKey: key(for: folder))
+        saveQueue.sync { SettingsDatabase.remove(forKey: key(for: folder)) }
     }
 
     static func clearAll() {
-        for key in SettingsDatabase.keys() where key.hasPrefix(keyPrefix) {
-            SettingsDatabase.remove(forKey: key)
+        saveQueue.sync {
+            for key in SettingsDatabase.keys() where key.hasPrefix(keyPrefix) {
+                SettingsDatabase.remove(forKey: key)
+            }
         }
     }
 
@@ -183,12 +202,13 @@ enum AgentTerminalTranscriptHistory {
         if events.count > 160 {
             events.removeFirst(events.count - 160)
         }
-        persistCurrentEvents()
+        persistCurrentEventsAsync()
     }
 
-    private func persistCurrentEvents() {
+    private func persistCurrentEventsAsync() {
         guard let boundFolder, !events.isEmpty else { return }
-        AgentTerminalTranscriptHistory.save(events, folder: boundFolder)
+        let snapshot = Array(events)
+        AgentTerminalTranscriptHistory.saveAsync(snapshot, folder: boundFolder)
         hasSavedHistory = true
     }
 
@@ -433,8 +453,10 @@ struct AgentTerminalTranscriptPanel: View {
         .accessibilityElement(children: .contain)
         .accessibilityLabel("Agent Terminal transcript")
         .onReceive(refreshTimer) { date in
+            let hasActiveBackground = !transcript.activeBackgroundIDs.isEmpty
+            guard busy || hasActiveBackground else { return }
             now = date
-            if !transcript.activeBackgroundIDs.isEmpty {
+            if hasActiveBackground {
                 transcript.refreshBackgroundStatuses()
             }
         }
