@@ -3041,6 +3041,49 @@ func runTests() async {
         check(false, "Phase 4 terminal/backup/Codex fixture error: \(error)")
     }
 
+    // MARK: Project delete — optional folder deletion + safety guards
+    do {
+        let parent = fm.temporaryDirectory.appendingPathComponent("iosba-delete-test-\(UUID().uuidString)", isDirectory: true)
+        try fm.createDirectory(at: parent, withIntermediateDirectories: true)
+        defer { try? fm.removeItem(at: parent) }
+
+        let keepFolder = parent.appendingPathComponent("KeepMe", isDirectory: true)
+        try fm.createDirectory(at: keepFolder, withIntermediateDirectories: true)
+        try "name: KeepMe\n".write(to: keepFolder.appendingPathComponent("project.yml"), atomically: true, encoding: .utf8)
+        let keepSaved = try ProjectFileStore.saveProject(folder: keepFolder, name: "KeepMe", bundleID: "com.example.keepme", version: "1.0")
+        let keepResult = ProjectFileStore.deleteProject(id: keepSaved.project.id, deletingFolder: false)
+        check(keepResult.databaseRemoved && !keepResult.folderRemoved && fm.fileExists(atPath: keepFolder.path), "deleting a project with database-only option removes rows and keeps the working folder")
+        check(ProjectFileStore.project(id: keepSaved.project.id) == nil, "database-only project deletion removes the projects row")
+
+        let deleteFolder = parent.appendingPathComponent("DeleteMe", isDirectory: true)
+        try fm.createDirectory(at: deleteFolder, withIntermediateDirectories: true)
+        try "name: DeleteMe\n".write(to: deleteFolder.appendingPathComponent("project.yml"), atomically: true, encoding: .utf8)
+        let deleteSaved = try ProjectFileStore.saveProject(folder: deleteFolder, name: "DeleteMe", bundleID: "com.example.deleteme", version: "1.0")
+        let deleteResult = ProjectFileStore.deleteProject(id: deleteSaved.project.id, deletingFolder: true)
+        check(deleteResult.databaseRemoved && deleteResult.folderRemoved && !fm.fileExists(atPath: deleteFolder.path), "deleting a project with folder option removes both the database rows and the working folder")
+        check(deleteResult.errorMessage == nil, "successful project+folder deletion reports no error")
+
+        let safetyID = "iosba-safety-\(UUID().uuidString.lowercased())"
+        let downloads = fm.homeDirectoryForCurrentUser.appendingPathComponent("Downloads", isDirectory: true).standardizedFileURL
+        _ = SettingsDatabase.upsertProject(id: safetyID, name: "SafetyTest", bundleID: "com.example.safety", version: "1.0", folderPath: downloads.path)
+        let safetyResult = ProjectFileStore.deleteProject(id: safetyID, deletingFolder: true)
+        check(safetyResult.databaseRemoved && !safetyResult.folderRemoved && fm.fileExists(atPath: downloads.path), "protected common folders like Downloads are never deleted even when folder deletion is requested")
+        check((safetyResult.errorMessage ?? "").lowercased().contains("kept for safety"), "unsafe folder deletion reports the safety guard and removes only the database row")
+
+        let parentFolder = parent.appendingPathComponent("ParentProject", isDirectory: true)
+        let childFolder = parentFolder.appendingPathComponent("ChildProject", isDirectory: true)
+        try fm.createDirectory(at: childFolder, withIntermediateDirectories: true)
+        let parentID = "iosba-parent-\(UUID().uuidString.lowercased())"
+        let childID = "iosba-child-\(UUID().uuidString.lowercased())"
+        _ = SettingsDatabase.upsertProject(id: parentID, name: "Parent", bundleID: "com.example.parent", version: "1.0", folderPath: parentFolder.path)
+        _ = SettingsDatabase.upsertProject(id: childID, name: "Child", bundleID: "com.example.child", version: "1.0", folderPath: childFolder.path)
+        let nestedResult = ProjectFileStore.deleteProject(id: parentID, deletingFolder: true)
+        check(nestedResult.databaseRemoved && !nestedResult.folderRemoved && fm.fileExists(atPath: childFolder.path), "a project folder containing another stored project is kept for safety")
+        _ = ProjectFileStore.deleteProject(id: childID)
+    } catch {
+        check(false, "project delete fixture error: \(error)")
+    }
+
     // MARK: cleanup
     AIProfileStore.reset()
     ModelCatalogCache.resetAll()

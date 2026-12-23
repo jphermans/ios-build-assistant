@@ -62,6 +62,13 @@ struct ProjectSyncResult {
     let unchanged: Int
 }
 
+struct ProjectDeletionResult: Equatable {
+    let databaseRemoved: Bool
+    let folderRemoved: Bool
+    let folderPath: String
+    let errorMessage: String?
+}
+
 /// Canonical SQLite storage for project files and app icons.
 /// All project files are stored as BLOBs in `project_files`; projects are listed
 /// in `projects`. Loading a project reads the files from SQLite and materializes
@@ -203,6 +210,109 @@ enum ProjectFileStore {
     @discardableResult
     static func deleteProject(id: String) -> Bool {
         SettingsDatabase.deleteProject(id: id)
+    }
+
+    /// Deletes a project from the database and optionally removes its working
+    /// folder on disk. Folder deletion runs first; if it fails the database row
+    /// is kept so the user can retry. Unsafe locations (home, Desktop,
+    /// Documents, Downloads, system folders, or folders containing another
+    /// stored project) are never deleted.
+    @discardableResult
+    static func deleteProject(id: String, deletingFolder: Bool) -> ProjectDeletionResult {
+        guard let record = SettingsDatabase.project(id: id) else {
+            return ProjectDeletionResult(databaseRemoved: false, folderRemoved: false, folderPath: "", errorMessage: "No project with id \(id) exists in the database.")
+        }
+        let folderPath = record.folderPath
+        guard deletingFolder else {
+            let removed = SettingsDatabase.deleteProject(id: id)
+            return ProjectDeletionResult(databaseRemoved: removed, folderRemoved: false, folderPath: folderPath, errorMessage: removed ? nil : "Could not remove \(record.name) from the database.")
+        }
+        let fm = FileManager.default
+        let folder = URL(fileURLWithPath: folderPath, isDirectory: true).standardizedFileURL
+        var isDirectory: ObjCBool = false
+        let exists = fm.fileExists(atPath: folder.path, isDirectory: &isDirectory)
+        var folderRemoved = false
+        if exists {
+            guard isDirectory.boolValue else {
+                let removed = SettingsDatabase.deleteProject(id: id)
+                return ProjectDeletionResult(databaseRemoved: removed, folderRemoved: false, folderPath: folderPath, errorMessage: removed ? "Removed from the database; the working path was not a folder and was left untouched." : "Could not remove \(record.name) from the database.")
+            }
+            if let safety = folderDeletionSafetyIssue(folder: folder, projectID: id) {
+                let removed = SettingsDatabase.deleteProject(id: id)
+                return ProjectDeletionResult(
+                    databaseRemoved: removed,
+                    folderRemoved: false,
+                    folderPath: folderPath,
+                    errorMessage: removed
+                        ? "Removed from the database, but the folder was kept for safety: \(safety)."
+                        : "Could not remove \(record.name) from the database."
+                )
+            }
+            do {
+                try fm.removeItem(at: folder)
+                folderRemoved = true
+            } catch {
+                return ProjectDeletionResult(
+                    databaseRemoved: false,
+                    folderRemoved: false,
+                    folderPath: folderPath,
+                    errorMessage: "Could not delete folder \(folder.path): \(error.localizedDescription). The project was not removed from the database so you can try again."
+                )
+            }
+        }
+        let removed = SettingsDatabase.deleteProject(id: id)
+        return ProjectDeletionResult(
+            databaseRemoved: removed,
+            folderRemoved: folderRemoved,
+            folderPath: folderPath,
+            errorMessage: removed ? nil : "The folder was deleted, but the project row could not be removed from the database."
+        )
+    }
+
+    private static func folderDeletionSafetyIssue(folder: URL, projectID: String) -> String? {
+        let fm = FileManager.default
+        let home = fm.homeDirectoryForCurrentUser.standardizedFileURL
+        let standard = folder.standardizedFileURL
+        let resolved = standard.resolvingSymlinksInPath()
+        let protected: [URL] = [
+            URL(fileURLWithPath: "/", isDirectory: true),
+            home,
+            home.appendingPathComponent("Desktop", isDirectory: true),
+            home.appendingPathComponent("Documents", isDirectory: true),
+            home.appendingPathComponent("Downloads", isDirectory: true),
+            home.appendingPathComponent("Library", isDirectory: true),
+            URL(fileURLWithPath: "/Applications", isDirectory: true),
+            URL(fileURLWithPath: "/System", isDirectory: true),
+            URL(fileURLWithPath: "/Library", isDirectory: true),
+            URL(fileURLWithPath: "/Users", isDirectory: true),
+            URL(fileURLWithPath: "/private", isDirectory: true),
+            URL(fileURLWithPath: "/tmp", isDirectory: true),
+            URL(fileURLWithPath: "/var", isDirectory: true),
+        ]
+        for item in protected {
+            let protectedPath = item.standardizedFileURL.path
+            if standard.path == protectedPath || resolved.path == protectedPath {
+                return "\(protectedPath) is a protected location"
+            }
+        }
+        if standard.pathComponents.count < 3 {
+            return "the path is too close to the filesystem root"
+        }
+        if home.path.hasPrefix(standard.path + "/") || home.path == standard.path {
+            return "the folder contains your home directory"
+        }
+        let targetPath = standard.path
+        let others = SettingsDatabase.allProjects().filter { $0.id != projectID }
+        for other in others {
+            let otherPath = URL(fileURLWithPath: other.folderPath).standardizedFileURL.path
+            if otherPath == targetPath {
+                return "another project in the database uses this folder"
+            }
+            if otherPath.hasPrefix(targetPath + "/") {
+                return "another project in the database is inside this folder"
+            }
+        }
+        return nil
     }
 
     @discardableResult

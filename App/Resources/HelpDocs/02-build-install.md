@@ -18,7 +18,7 @@ When no project is loaded, Build & Install shows a welcoming **Start Here** hub 
 
 The header stays small too: **New Project…**, **Pull from GitHub…** and a single **Settings & Help** menu (App Settings, AI Settings, Help, and an update when one is available). With a project loaded, **Edit with AI…** and **Push to GitHub…** join the project row.
 
-The working folder is only materialized on disk when XcodeGen or xcodebuild need real files. Closing the app does not delete your database copy.
+The working folder is only materialized on disk when XcodeGen or xcodebuild need real files. Closing the app does not delete your database copy. Deleting a project from the library asks whether to also delete the working folder on disk — choose **Remove from Database Only** to keep the files or **Delete Project and Folder** to remove both.
 
 ## Shipping a build
 

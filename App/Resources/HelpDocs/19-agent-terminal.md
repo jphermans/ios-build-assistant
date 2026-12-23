@@ -7,6 +7,8 @@ category: AI tools
 order: 19
 ---
 
+![Help Center: Agent Terminal (Phase 3) topic with approval rules, tools, persistent session and environment safety, and Version 0.80.0 footer.](help-agent-terminal)
+
 ## What it is
 
 Phase 3 adds an **optional** terminal tool to the built-in coding agent, inspired by a0lite. It is **off by default**. When you turn it on in **Settings → Terminal**, the agent can run shell commands in a folder you explicitly trust during **Create with AI**, **Edit with AI** and **Fix with AI**.

@@ -92,19 +92,16 @@ struct ProjectPickerSheet: View {
         .frame(width: 620)
         .background(canvas)
         .onAppear { reload() }
-        .alert("Remove project from database?", isPresented: Binding(get: { pendingDelete != nil }, set: { if !$0 { pendingDelete = nil } })) {
+        .alert("Delete project?", isPresented: Binding(get: { pendingDelete != nil }, set: { if !$0 { pendingDelete = nil } })) {
             Button("Cancel", role: .cancel) { pendingDelete = nil }
-            Button("Remove", role: .destructive) {
-                if let project = pendingDelete {
-                    if !ProjectFileStore.deleteProject(id: project.id) {
-                        errorMessage = "Could not remove \(project.name) from the database."
-                    }
-                }
-                pendingDelete = nil
-                reload()
+            Button("Remove from Database Only") {
+                if let project = pendingDelete { removeProject(project, deleteFolder: false) }
+            }
+            Button("Delete Project and Folder", role: .destructive) {
+                if let project = pendingDelete { removeProject(project, deleteFolder: true) }
             }
         } message: {
-            Text(pendingDelete.map { "\($0.name) and its \($0.fileCount) files will be deleted from settings.sqlite3. The working folder on disk is left untouched." } ?? "")
+            Text(pendingDelete.map { "\($0.name) and its \($0.fileCount) files will be deleted from settings.sqlite3.\n\nDelete the working folder on disk too?\n\($0.folderPath)" } ?? "")
         }
     }
 
@@ -138,7 +135,7 @@ struct ProjectPickerSheet: View {
                 Image(systemName: "trash")
             }
             .buttonStyle(.borderless)
-            .help("Delete this project and its files from settings.sqlite3 (working folder on disk is left untouched)")
+            .help("Delete this project — choose whether to also delete the working folder on disk")
         }
         .padding(.horizontal, 10)
         .padding(.vertical, 8)
@@ -148,8 +145,19 @@ struct ProjectPickerSheet: View {
         .onTapGesture(count: 2) { onOpen(project) }
         .contextMenu {
             Button("Open") { onOpen(project) }
-            Button("Delete from Database", role: .destructive) { pendingDelete = project }
+            Button("Delete Project…", role: .destructive) { pendingDelete = project }
         }
+    }
+
+    private func removeProject(_ project: StoredProject, deleteFolder: Bool) {
+        let result = ProjectFileStore.deleteProject(id: project.id, deletingFolder: deleteFolder)
+        if result.databaseRemoved {
+            errorMessage = result.errorMessage
+        } else {
+            errorMessage = result.errorMessage ?? "Could not remove \(project.name) from the database."
+        }
+        pendingDelete = nil
+        reload()
     }
 
     private func reload() {

@@ -54,7 +54,7 @@ If you turn on iCloud sync, preferences are mirrored through iCloud key-value st
 Two levels of cleanup are available:
 
 - **Clean Project…** in New Project (or App Settings › Reset) clears the New Project fields, autosave, prompt, icon preview, agent output, saved icons and AI edit/fix backups. App Settings, AI Settings, tokens, saved provider/model choices, developer identity, skills and MCP settings stay.
-- Deleting a project from the database picker removes its `projects` and `project_files` rows. The working folder on disk is left untouched.
+- Deleting a project from the project picker asks whether the working folder on disk should be deleted too. **Remove from Database Only** removes its `projects` and `project_files` rows and leaves the folder untouched; **Delete Project and Folder** removes both. Protected locations (home, Desktop, Documents, Downloads, system folders) and folders that contain another stored project are kept for safety, with a clear message.
 
 If you ever need a completely clean slate, quit the app and remove `settings.sqlite3` from Application Support. You will be asked for keys again and existing project folders remain where they are.
 
