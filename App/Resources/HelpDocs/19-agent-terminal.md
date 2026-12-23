@@ -1,17 +1,17 @@
 ---
 id: agent-terminal
-title: Agent Terminal (Phase 3)
+title: Agent Terminal
 subtitle: An optional a0lite-style persistent shell with folder trust, approval rules and process-group cleanup.
 icon: terminal
 category: AI tools
 order: 19
 ---
 
-![Help Center: Agent Terminal (Phase 3) topic with approval rules, tools, persistent session and environment safety, and Version 0.80.0 footer.](help-agent-terminal)
+![Help Center: Agent Terminal topic with approval rules, tools, persistent session and environment safety, and Version 0.81.0 (122) footer.](help-agent-terminal)
 
 ## What it is
 
-Phase 3 adds an **optional** terminal tool to the built-in coding agent, inspired by a0lite. It is **off by default**. When you turn it on in **Settings → Terminal**, the agent can run shell commands in a folder you explicitly trust during **Create with AI**, **Edit with AI** and **Fix with AI**.
+The Agent Terminal adds an **optional** terminal tool to the built-in coding agent, inspired by a0lite. It is **off by default**. When you turn it on in **Settings → Terminal**, the agent can run shell commands in a folder you explicitly trust during **Create with AI**, **Edit with AI** and **Fix with AI**.
 
 It is available for built-in API providers (OpenAI-compatible, Anthropic, Gemini) and Codex CLI / Codex OAuth. External Agents use their own tools and are not affected. With the switch off, nothing changes.
 
@@ -19,7 +19,7 @@ It is available for built-in API providers (OpenAI-compatible, Anthropic, Gemini
 ## Enable and trust a folder
 
 1. Open **Settings → Terminal**.
-2. Turn on **Enable agent terminal (Phase 3)**.
+2. Turn on **Enable agent terminal**.
 3. Under **Trusted folders**, press **Add Trusted Folder…** and choose a folder. Explicit folder trust is required before any command can run.
 4. For **Edit with AI** and **Fix with AI**, the terminal works in the loaded project folder. If that folder is not in the trusted list yet, the agent's first `terminal` call shows an approval sheet:
    - **Allow Once** — trust the folder for this run only;
@@ -31,14 +31,14 @@ It is available for built-in API providers (OpenAI-compatible, Anthropic, Gemini
 
 There is no separate terminal window or manual REPL. To verify the terminal engine from Settings → Terminal, press **Test Terminal**: it runs the safe read-only commands `pwd` and `ls` through the same persistent bash terminal in the first trusted folder and shows the output directly under Trusted folders. After that, use it through the AI agent in Create/Edit/Fix with AI — its command, output and exit code appear in Live agent output.
 
-## Phase 4: visible transcript, Codex native tools and backup/revert
+## Visible transcript, Codex native tools and backup/revert
 
 - **Agent Terminal transcript panel:** during Create, Edit and Fix with AI, a dark **Agent Terminal** panel appears next to Live agent output. It shows the folder-trust wait, command approval waits, each command with output and exit code, background sessions with a **Stop** button, and backup notices. It is still a read-only transcript — the agent remains the one running commands.
 - **Codex OAuth native tool calling:** Codex OAuth now sends Responses API function tool definitions and parses native `function_call` / `function_call_output` events, with the previous text `<tool_call>` protocol as automatic fallback if native tools are unavailable. This avoids the usage-policy rejection caused by long text-protocol prompts.
 - **Terminal file changes in Revert Last AI Edit / Fix:** before any non-read-only terminal command runs, the workspace is snapshotted outside the project. After the command, overwritten/deleted originals and newly created files are merged into the same backup manifest as workspace tools, so **Revert Last AI Edit** / **Revert AI Fix** also restores or removes files changed through the terminal. Commands that change nothing create no backup. `.git`, build folders, `DerivedData`, `node_modules`, Xcode projects and SwiftPM caches are skipped.
 - **Verification prompt:** when terminal tools are enabled, the agent is guided to verify changed Swift files with `swiftc -parse` through the terminal and fix any errors before finishing.
 
-## Phase 5: allowed-command manager, Verify with Terminal, live background output and saved history
+## Allowed-command manager, Verify with Terminal, live background output and saved history
 
 - **Allowed-commands manager:** Settings → Terminal now has an **Always-allowed commands** panel. It lists saved Always Allow This Command entries grouped by trusted folder. Use **Remove** on one command or **Remove All** for a folder to make the next run ask for approval again; **Clear Always-Allowed Commands** clears every folder and the list refreshes immediately.
 - **Verify with Terminal:** after **Edit with AI** or **Fix with AI** applies changes, press **Verify with Terminal** in the result card. It runs the read-only command `swiftc -parse` over the Swift files changed by that edit through the same persistent terminal engine, folder trust and Agent Terminal transcript. If syntax errors are reported, the diagnostics are sent back to the same AI provider/model for one correction turn; the corrected files are applied with a backup (Revert Last AI Edit / Revert AI Fix still restores them) and verified once more. If verification still fails, the exact errors remain in the transcript and Agent output so you can fix them before building.

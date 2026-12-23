@@ -1,7 +1,7 @@
 import Foundation
 import Darwin
 
-// Phase 3: optional a0lite-style persistent terminal tool for the built-in
+// : optional a0lite-style persistent terminal tool for the built-in
 // coding agent. Off by default. The workspace folder must be explicitly
 // trusted before any command runs; safe read-only commands run automatically
 // after trust, while all other commands require approval (or an explicit
@@ -676,7 +676,7 @@ final class AgentTerminalSession {
             toolName: "Terminal · Trust Folder",
             path: rootURL.path,
             details: "The agent wants to run shell commands in this folder:\n\(rootURL.path)\n\nTrusting lets the persistent terminal tool run commands here. Safe read-only commands run automatically; mutating or risky commands still ask for approval first.",
-            source: "Agent Terminal (Phase 3)",
+            source: "Agent Terminal",
             alwaysAllowTitle: "Trust This Folder"
         )
         switch await approval(request) {
@@ -717,7 +717,7 @@ final class AgentTerminalSession {
             toolName: "Terminal · \(AgentTerminalPolicy.displayName(for: command))",
             path: rootURL.path,
             details: "Run this shell command in the trusted folder:\n\(display)\n\nThis command is not in the safe read-only set, so it needs approval. It runs in the persistent terminal session unless background mode was requested.",
-            source: "Agent Terminal (Phase 3)",
+            source: "Agent Terminal",
             alwaysAllowTitle: "Always Allow This Command in This Folder"
         )
         switch await approval(request) {

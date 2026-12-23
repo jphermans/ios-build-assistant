@@ -1,7 +1,7 @@
 import SwiftUI
 import AppKit
 
-/// Phase 3 Settings → Terminal: optional a0lite-style persistent shell for the
+///  Settings → Terminal: optional a0lite-style persistent shell for the
 /// built-in coding agent. Off by default; folders must be explicitly trusted.
 @MainActor struct AgentTerminalSettingsView: View {
     @Environment(\.appFontScale) private var appFontScale
@@ -41,7 +41,7 @@ import AppKit
                 VStack(alignment: .leading, spacing: 3) {
                     Text("Optional persistent terminal for the coding agent")
                         .appFont(.callout, weight: .semibold)
-                    Text("The optional Agent Terminal adds an a0lite-style terminal tool to Create, Edit and Fix with AI. It is off by default, requires an explicitly trusted folder, and runs inside a sanitized persistent bash session. Safe read-only commands run automatically after trust; every other command requires approval first. Phase 5 adds per-folder allowed-command management, Verify with Terminal (swiftc -parse with an AI correction turn), live background output with Stop All, and saved transcript history.")
+                    Text("The optional Agent Terminal adds an a0lite-style terminal tool to Create, Edit and Fix with AI. It is off by default, requires an explicitly trusted folder, and runs inside a sanitized persistent bash session. Safe read-only commands run automatically after trust; every other command requires approval first. It also adds per-folder allowed-command management, Verify with Terminal (swiftc -parse with an AI correction turn), live background output with Stop All, and saved transcript history.")
                         .appFont(.caption)
                         .foregroundStyle(.secondary)
                         .fixedSize(horizontal: false, vertical: true)
@@ -63,7 +63,7 @@ import AppKit
     private var controlsPanel: some View {
         panel("Agent terminal", icon: "apple.terminal") {
             VStack(alignment: .leading, spacing: 10) {
-                Toggle("Enable agent terminal (Phase 3)", isOn: Binding(
+                Toggle("Enable agent terminal", isOn: Binding(
                     get: { enabled },
                     set: { newValue in
                         enabled = newValue
@@ -258,9 +258,9 @@ import AppKit
                 bullet("Foreground commands share one persistent bash session, so cd and exported variables persist. Each foreground command has a timeout (default 30s, max 300s); a timeout kills the shell process group and the next command restarts a clean shell.")
                 bullet("Background commands (background=true) run in a detached process group. Inspect with terminal_control action list/output and stop them with action stop; closing the run kills the shell and all background process groups.")
                 bullet("Terminal output is capped at 20,000 characters. Logs show the command summary, duration and result; tokens/keys in arguments are never sent to the shell environment.")
-                bullet("Phase 4: Create/Edit/Fix show an Agent Terminal transcript panel with commands, output, exit codes, approval waits and background Stop buttons. Non-read-only commands snapshot the workspace and merge terminal file changes into the same Revert Last AI Edit / Revert AI Fix backup.")
+                bullet("Create/Edit/Fix show an Agent Terminal transcript panel with commands, output, exit codes, approval waits and background Stop buttons. Non-read-only commands snapshot the workspace and merge terminal file changes into the same Revert Last AI Edit / Revert AI Fix backup.")
                 bullet("Codex OAuth uses native Responses API tool calling with automatic fallback to the text tool protocol; the agent is guided to verify changed Swift files with swiftc -parse before finishing.")
-                bullet("Phase 5: Always Allow This Command entries are listed per trusted folder above so you can remove one command or a whole folder's list. After Edit/Fix, Verify with Terminal runs read-only swiftc -parse on the changed Swift files, sends syntax errors back to the AI for one correction turn, and re-verifies. Background rows show RUNNING/EXITED with live output and Stop All. The latest transcript is saved per project in SQLite with Copy, Export, Restore Last Run and Clear in the transcript … menu.")
+                bullet("Always Allow This Command entries are listed per trusted folder above so you can remove one command or a whole folder's list. After Edit/Fix, Verify with Terminal runs read-only swiftc -parse on the changed Swift files, sends syntax errors back to the AI for one correction turn, and re-verifies. Background rows show RUNNING/EXITED with live output and Stop All. The latest transcript is saved per project in SQLite with Copy, Export, Restore Last Run and Clear in the transcript … menu.")
             }
         }
     }

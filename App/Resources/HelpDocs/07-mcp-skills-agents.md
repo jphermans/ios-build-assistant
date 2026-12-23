@@ -40,7 +40,7 @@ In **Settings → MCP → Add server…** choose **Transport → Local Command (
 
 For Filesystem, Git and other generic stdio servers the app calls the first read-only search/docs/list/read tool that accepts the prompt or the configured folder/repository. Mutating, write, build and run tools are never called automatically — only read-only documentation/search/list/read tools are considered. **Test** starts the command, completes the MCP lifecycle (`initialize` → `notifications/initialized` → `tools/list`), lists the discovered tools and terminates the process immediately. Returned text is injected into the AI system prompt as untrusted reference documentation within the shared 9,000-character budget; a missing command, timeout or tool failure is logged in **Live agent output** and never blocks generation.
 
-### Opt-in agent tools (Phase 2)
+### Opt-in agent tools
 
 Each MCP server card has an **Allow agent to call <server> tools** switch (off by default). When it is on and the server is enabled, the built-in coding agent can call that server's tools during **Create with AI**, **Edit with AI** and **Fix with AI** — the master **Use enabled MCP servers during AI runs** switch must also be on:
 - **Read-only tools** (list, read, search, status, docs, diff) run automatically.
