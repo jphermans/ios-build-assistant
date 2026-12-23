@@ -72,6 +72,14 @@ That is macOS quarantine, not a corrupted app. After dragging **iOS Build Assist
 
 ## 🆕 What's New
 
+### 🆕 Version 0.82.0 — Verify with Terminal full compiler check and project-wide verification
+
+- **Two-stage verification:** after **Edit with AI** or **Fix with AI**, **Verify with Terminal** now runs a fast `swiftc -parse` syntax check on the changed Swift files, then an approved quiet `xcodebuild build` for the project scheme (Debug, generic iOS Simulator destination, code signing disabled, 300-second timeout) through the same Agent Terminal engine and transcript.
+- **Project-wide verification:** **Verify with Terminal** is now also in the **Build & Install header** and the **“Your project is ready — what’s next?”** card, so any loaded or newly created project can be checked before the first build. Those checks run over every project Swift file; Edit/Fix checks target the changed files.
+- **Approval and skip safety:** the full build stage asks **Allow Once / Always Allow This Command in This Folder / Deny**. If you deny, folder trust is not granted, or no `.xcodeproj`/`.xcworkspace` exists, the syntax result is kept and the build check is reported as skipped — no silent execution and no lost check.
+- **Compiler diagnostics correction loop:** syntax errors go to the existing verification repair turn; `xcodebuild` errors are parsed into `BuildCompilerError` diagnostics (or a compact build-failure excerpt when no Swift diagnostics exist) and sent through `Fix with AI`'s repair path to the same provider/model for one correction turn. Corrected files are applied with a backup, then both stages are verified again; remaining errors stay in the Agent Terminal transcript and Agent output.
+- **Help and tests:** Help topics (`19-agent-terminal.md`, Edit with AI, Fix with AI), Terminal settings copy and README describe the two-stage check; no Phase labels are used in Help. Profile/verification tests pass (834 checks), Debug builds warning-free, the Help sidebar remains hideable/resizable, and the website/release notes are updated. Version 0.82.0 (123).
+
 ### 🆕 Version 0.81.0 — Verify with Terminal, allowed-command manager, live transcripts and a hideable Help sidebar
 
 - **Verify with Terminal:** after **Edit with AI** or **Fix with AI** applies changes, press **Verify with Terminal** in the result card. It runs read-only `swiftc -parse` over the changed Swift files through the same persistent Agent Terminal, folder trust and transcript. If syntax errors are reported, the diagnostics go back to the same provider/model for one correction turn, corrected files are applied with a Revert backup and verified once more; remaining errors stay visible in the transcript and Agent output.
@@ -90,13 +98,6 @@ That is macOS quarantine, not a corrupted app. After dragging **iOS Build Assist
 - **Agent Terminal workflow polish (Phase 5):** Settings → Terminal now lists always-allowed commands per trusted folder with per-command **Remove** and per-folder **Remove All**. After **Edit with AI** or **Fix with AI** — and from the **Build & Install header** or project-ready card for any loaded project — **Verify with Terminal** runs `swiftc -parse` over the changed (or all project) Swift files, then an approved quiet `xcodebuild build` for the project scheme on the iOS Simulator destination. Syntax or compiler diagnostics are sent back to the same provider/model for one correction turn, applied with backup, and both stages are verified again; denying the build approval keeps the syntax result and reports the build check as skipped. Background sessions show live **RUNNING / EXITED** state, elapsed time, output preview and **Stop All** in the Agent Terminal transcript. The latest transcript per project is saved in SQLite with **Copy Transcript**, **Export Transcript…**, **Restore Last Run** and **Clear Transcript** in the panel menu. The Help window sidebar can now be hidden via the header button or divider handle and resized from 220–480 pt by dragging the divider; the layout persists.
 - **Delete project with optional folder removal:** deleting a project from the project library now asks **Remove from Database Only** (keeps the working folder) or **Delete Project and Folder** (removes both). Protected locations such as home, Desktop, Documents, Downloads and system folders — and folders containing another stored project — are never deleted; the app keeps them for safety and explains why.
 - **Tests & documentation:** profile/settings/workspace/MCP/terminal/backup/Codex/delete tests pass; Help adds **Agent Terminal (Phase 3)** plus updated Edit with AI, Fix with AI, MCP, Settings Database and Build & Install topics; README and the GitHub Pages website are updated. Version 0.80.0 (121).
-
-### 🆕 Version 0.79.0 — Developer ID signing and Apple notarization in `scripts/make_dmg.sh`
-
-- `scripts/make_dmg.sh` now supports optional **Developer ID Application** signing and **Apple notarization** through environment variables, while the default local build stays exactly ad-hoc signed.
-- `IOS_BUILD_ASSISTANT_SIGN_IDENTITY` (or fallback `SIGN_IDENTITY`) — when set, nested executables/helpers inside the `.app` are signed first with hardened runtime + secure timestamp, then the app bundle (`--force --deep --options runtime --timestamp --sign`), verified with `codesign --verify --deep --strict`. The `.dmg` is then signed with `codesign --force --timestamp --sign`, and `--force --deep --sign -` remains the default when no identity is provided.
-- `IOS_BUILD_ASSISTANT_NOTARY_PROFILE` (default `AC_PASSWORD` when signing) — runs `xcrun notarytool submit "$DMG_PATH" --keychain-profile "$PROFILE" --wait`, `xcrun stapler staple`, and `spctl -a -t open --context context:primary-signature -v` for Gatekeeper acceptance. `IOS_BUILD_ASSISTANT_SKIP_NOTARIZE=1` signs with Developer ID without submitting.
-- Existing staging (`/Applications` symlink, volume icon), `IOS_BUILD_ASSISTANT_ARCHS`, `IOS_BUILD_ASSISTANT_DMG_SUFFIX`, XcodeGen generation and `lipo` architecture verification are preserved. Script remains executable; README **Build from source → Create the DMG** documents a signed + notarized example. Version 0.79.0 (120).
 
 [Full release history in CHANGELOG.md](CHANGELOG.md)
 
@@ -278,7 +279,7 @@ The demo app uses five SwiftUI files — `App/ContentView.swift`, `Models/Greeti
 ### 📖 Built-in Help & About
 
 <p align="center">
-  <img src="docs/screenshots/help.png" alt="Built-in Help Center showing the Agent Terminal topic with approval rules, persistent session details and Version 0.81.0 (122) footer" width="620">
+  <img src="docs/screenshots/help.png" alt="Built-in Help Center showing the Agent Terminal topic with approval rules, persistent session details and Version 0.82.0 (123) footer" width="620">
   <br>
   <sub>Help → iOS Build Assistant Help (⌘?) opens in the same window and covers new projects, the tool check, destinations, signing, export methods and troubleshooting.</sub>
 </p>
@@ -475,7 +476,7 @@ The built app is at `.build/Build/Products/Release/iOS Build Assistant.app`. You
 The script regenerates the project, builds an Apple Silicon (arm64) Release app (`ARCHS=arm64`, verified arm64-only with `lipo`), ad-hoc signs and verifies the app, stages it with an Applications symlink and volume icon, and creates and verifies:
 
 ```text
-dist/iOS-Build-Assistant-0.81.0.dmg
+dist/iOS-Build-Assistant-0.82.0.dmg
 ```
 
 For a Gatekeeper-clean release, sign with your **Developer ID Application** certificate and notarize the DMG (first store a notarytool profile once with `xcrun notarytool store-credentials AC_PASSWORD`):

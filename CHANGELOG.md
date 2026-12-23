@@ -4,6 +4,13 @@ Complete release history for **iOS Build Assistant**. The latest releases are hi
 
 ---
 
+## 🆕 Version 0.79.0 — Developer ID signing and Apple notarization in `scripts/make_dmg.sh`
+
+- `scripts/make_dmg.sh` now supports optional **Developer ID Application** signing and **Apple notarization** through environment variables, while the default local build stays exactly ad-hoc signed.
+- `IOS_BUILD_ASSISTANT_SIGN_IDENTITY` (or fallback `SIGN_IDENTITY`) — when set, nested executables/helpers inside the `.app` are signed first with hardened runtime + secure timestamp, then the app bundle (`--force --deep --options runtime --timestamp --sign`), verified with `codesign --verify --deep --strict`. The `.dmg` is then signed with `codesign --force --timestamp --sign`, and `--force --deep --sign -` remains the default when no identity is provided.
+- `IOS_BUILD_ASSISTANT_NOTARY_PROFILE` (default `AC_PASSWORD` when signing) — runs `xcrun notarytool submit "$DMG_PATH" --keychain-profile "$PROFILE" --wait`, `xcrun stapler staple`, and `spctl -a -t open --context context:primary-signature -v` for Gatekeeper acceptance. `IOS_BUILD_ASSISTANT_SKIP_NOTARIZE=1` signs with Developer ID without submitting.
+- Existing staging (`/Applications` symlink, volume icon), `IOS_BUILD_ASSISTANT_ARCHS`, `IOS_BUILD_ASSISTANT_DMG_SUFFIX`, XcodeGen generation and `lipo` architecture verification are preserved. Script remains executable; README **Build from source → Create the DMG** documents a signed + notarized example. Version 0.79.0 (120).
+
 ## 🆕 Version 0.78.0 — Local on-demand stdio MCP servers + Xcode / Filesystem / Git presets
 
 - **Local `stdio` MCP transport alongside remote HTTP:** `MCPServerConfig` now has a `transport` (`.http` default for full backward compatibility with existing saved rows) and optional `.stdio` fields — `command`, `arguments` and `environment`. Legacy MCP JSON without the new keys decodes as HTTP. Stdio settings live in SQLite settings (`ai.mcpServers.v1`); `.iosproject` drafts and autosave store stdio metadata but strip secret-looking environment keys/values (`TOKEN`, `KEY`, `SECRET`, `PASSWORD`, `AUTH`, `CREDENTIAL`, `COOKIE`, `BEARER`, `PAT` and `*_KEY`).
