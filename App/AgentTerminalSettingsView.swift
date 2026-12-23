@@ -10,6 +10,8 @@ import AppKit
     @State private var trustedFolders = AgentTerminalSettings.trustedFolders()
     @State private var statusMessage: String?
     @State private var statusIsError = false
+    @State private var testOutput: String?
+    @State private var testRunning = false
 
     var body: some View {
         ScrollView {
@@ -133,6 +135,34 @@ import AppKit
                         statusIsError = false
                     }
                     .controlSize(.small)
+                    Button {
+                        Task { await runTestTerminal() }
+                    } label: {
+                        Label(testRunning ? "Running terminal test…" : "Test Terminal", systemImage: "play.fill")
+                    }
+                    .controlSize(.small)
+                    .disabled(!enabled || trustedFolders.isEmpty || testRunning)
+                    .help("Run safe read-only pwd and ls through the same persistent bash terminal engine in the first trusted folder. There is no separate terminal window; the AI agent calls the terminal during Create, Edit or Fix with AI and its output appears in Live agent output.")
+                }
+                Text("There is no separate terminal window: the built-in agent runs commands in the background during Create/Edit/Fix with AI and shows the command, output and exit code in Live agent output. Use Test Terminal to see the terminal engine run pwd and ls in the first trusted folder.")
+                    .appFont(.caption2)
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+                if let testOutput {
+                    VStack(alignment: .leading, spacing: 4) {
+                        Label("Terminal test output", systemImage: "terminal")
+                            .appFont(.caption, weight: .semibold)
+                            .foregroundStyle(appAccent)
+                        ScrollView {
+                            Text(testOutput)
+                                .font(.system(size: 11 * appFontScale, design: .monospaced))
+                                .textSelection(.enabled)
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                                .padding(8)
+                        }
+                        .frame(maxHeight: 150)
+                        .background(.primary.opacity(0.05), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+                    }
                 }
                 if let statusMessage {
                     Label(statusMessage, systemImage: statusIsError ? "exclamationmark.triangle.fill" : "checkmark.circle.fill")
@@ -173,6 +203,22 @@ import AppKit
         reload()
         statusMessage = "Trusted folder: \(AgentTerminalSettings.canonicalFolder(url).path)"
         statusIsError = false
+    }
+
+    private func runTestTerminal() async {
+        guard let first = trustedFolders.first else { return }
+        testRunning = true
+        testOutput = nil
+        let session = AgentTerminalSession(rootURL: URL(fileURLWithPath: first))
+        defer { session.close() }
+        let pwd = await session.execute(AgentToolCall(id: "test-pwd", name: "terminal", arguments: "{\"command\":\"pwd\"}"))
+        let ls = await session.execute(AgentToolCall(id: "test-ls", name: "terminal", arguments: "{\"command\":\"ls\"}"))
+        var lines = [pwd.text]
+        if !ls.isError {
+            lines.append(ls.text)
+        }
+        testOutput = lines.joined(separator: "\n\n")
+        testRunning = false
     }
 
     private func reload() {

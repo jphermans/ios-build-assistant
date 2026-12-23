@@ -25,6 +25,10 @@ It is available for built-in API providers (OpenAI-compatible, Anthropic, Gemini
    - **Deny** — no command runs.
 5. For **Create with AI**, the project folder does not exist yet, so the terminal uses the first trusted folder listed in Settings → Terminal. If no folder is trusted, the terminal tool is skipped for that run and the Agent output explains why.
 
+## See it work: Test Terminal
+
+There is no separate terminal window or manual REPL. To verify the terminal engine from Settings → Terminal, press **Test Terminal**: it runs the safe read-only commands `pwd` and `ls` through the same persistent bash terminal in the first trusted folder and shows the output directly under Trusted folders. After that, use it through the AI agent in Create/Edit/Fix with AI — its command, output and exit code appear in Live agent output.
+
 ## Approval rules
 
 After the folder is trusted:
