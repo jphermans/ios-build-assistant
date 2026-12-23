@@ -4862,6 +4862,7 @@ extension Notification.Name {
                 let agentProvider = selectedAgent.map { "External Agent · \($0.trimmedName)" } ?? settings.provider.rawValue
                 let agentModel = selectedAgent?.trimmedModelOverride ?? settings.trimmedModel
                 AgentMemoryStore().add(appName: adapted.name, prompt: idea, files: files, provider: agentProvider, model: agentModel)
+                if let plan = agentResult.plan { AgentPlanStore.save(plan, folder: adapted.folder) }
                 finishAdapt(result, project: adapted, iconOnly: false, appliedPrompt: idea, appliedIconPNG: iconPNG, appliedIconDescription: iconPNG != nil ? (iconPreviewDescription.isEmpty ? trimmedIconDescription : iconPreviewDescription) : "", appliedIconVariation: iconPreviewVariation, provider: agentProvider, model: agentModel)
             } catch {
                 if isStopError(error) || Task.isCancelled {
@@ -5307,6 +5308,7 @@ extension Notification.Name {
                     appendAgentOutput("Warning: project created on disk but could not be saved to the database.")
                 }
                 AgentMemoryStore().add(appName: request.name, prompt: idea, files: files, provider: selectedAgent.map { "External Agent · \($0.trimmedName)" } ?? settings.provider.rawValue, model: selectedAgent?.trimmedModelOverride ?? settings.trimmedModel)
+                if let plan = agentResult.plan { AgentPlanStore.save(plan, folder: created.folder) }
                 appendAgentOutput("XcodeGen created \(created.project.lastPathComponent) · scheme \(created.scheme).")
                 finish(.success(created))
             } catch {

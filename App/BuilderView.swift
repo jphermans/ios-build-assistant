@@ -18,6 +18,8 @@ import UniformTypeIdentifiers
         let bundleID: String?
         let ipaURL: URL?
         let appStoreIPA: URL?
+        let projectRoot: URL
+        let appName: String
 
         var hasSimulatorApp: Bool {
             target == .simulator && simulatorUDID != nil && bundleID != nil
@@ -61,6 +63,12 @@ import UniformTypeIdentifiers
     @State private var testFlightUploadError: String?
     @State private var simulatorActionBusy = false
     @State private var lastSimulatorScreenshotURL: URL?
+    @State private var showingSimulatorEventSheet = false
+    @State private var verifyingUI = false
+    @State private var uiVerificationReport: SimulatorUIVerificationReport?
+    @State private var uiVerificationError: String?
+    @State private var uiVerificationTask: Task<Void, Never>?
+    @State private var fastSimulatorDebugBuild = SettingsDatabase.bool(forKey: "build.fastSimulatorDebug", default: true)
     @State private var lastBuild: LastBuildInfo?
     @State private var projectHasTests = false
     @State private var runningTests = false
@@ -167,7 +175,7 @@ import UniformTypeIdentifiers
         }
     }
     private var canStart: Bool {
-        !busy && !materializingProjectFile && !checkingSetup && setupBusy == nil && setup?.requiredReady == true &&
+        !busy && !verifyingUI && !materializingProjectFile && !checkingSetup && setupBusy == nil && setup?.requiredReady == true &&
         !loadingSchemes && project != nil && schemes.contains(scheme) &&
         !configuration.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty &&
         (!allowsInstall || !install || (!loadingDevices && !device.isEmpty))
@@ -342,7 +350,7 @@ import UniformTypeIdentifiers
                     try? await Task.sleep(nanoseconds: 700_000_000)
                     let folder = FileManager.default.temporaryDirectory.appendingPathComponent("iosba-demo-sim-actions", isDirectory: true)
                     result = folder
-                    lastBuild = LastBuildInfo(folder: folder, target: .simulator, export: .development, simulatorUDID: "DEMO-SIMULATOR", bundleID: "com.example.DemoApp", ipaURL: nil, appStoreIPA: nil)
+                    lastBuild = LastBuildInfo(folder: folder, target: .simulator, export: .development, simulatorUDID: "DEMO-SIMULATOR", bundleID: "com.example.DemoApp", ipaURL: nil, appStoreIPA: nil, projectRoot: folder, appName: "DemoApp")
                     log = "Output: \(folder.path)\nApp was installed in the simulator and launched.\n"
                     status = "Build completed and installed"
                     showingWizard = false
@@ -361,7 +369,7 @@ import UniformTypeIdentifiers
                     result = folder
                     target = .phone
                     export = .appStore
-                    lastBuild = LastBuildInfo(folder: folder, target: .phone, export: .appStore, simulatorUDID: nil, bundleID: "com.example.DemoApp", ipaURL: folder.appendingPathComponent("Export/DemoApp.ipa"), appStoreIPA: folder.appendingPathComponent("Export/DemoApp.ipa"))
+                    lastBuild = LastBuildInfo(folder: folder, target: .phone, export: .appStore, simulatorUDID: nil, bundleID: "com.example.DemoApp", ipaURL: folder.appendingPathComponent("Export/DemoApp.ipa"), appStoreIPA: folder.appendingPathComponent("Export/DemoApp.ipa"), projectRoot: folder, appName: "DemoApp")
                     log = "Output: \(folder.path)\nIPA: \(folder.appendingPathComponent("Export/DemoApp.ipa").path)\n"
                     status = "Build completed"
                     showingWizard = false
@@ -463,6 +471,20 @@ import UniformTypeIdentifiers
             }
             .sheet(item: $demoDiffPayload) { payload in
                 CodeDiffSheet(diffs: payload.diffs)
+            }
+            .sheet(isPresented: $showingSimulatorEventSheet) {
+                if let info = lastBuild, let udid = info.simulatorUDID, let bundleID = info.bundleID {
+                    let projectFolder = project?.deletingLastPathComponent() ?? info.folder
+                    SimulatorEventSheet(
+                        udid: udid,
+                        bundleID: bundleID,
+                        associatedDomains: SimulatorQuickActions.associatedDomains(inProjectFolder: projectFolder),
+                        suggestedURL: SimulatorQuickActions.suggestedEventURL(projectFolder: projectFolder, bundleID: bundleID)
+                    ) { message, isError in
+                        log += "\nSimulator event: \(message)\n"
+                        status = isError ? message : "Simulator event sent: \(message)"
+                    }
+                }
             }
             .sheet(isPresented: $showingProjectPicker) {
                 ProjectPickerSheet(
@@ -1137,7 +1159,7 @@ import UniformTypeIdentifiers
             return "What next? Upload the IPA to TestFlight for App Store Connect, submit it for review there when ready, change the app with AI, share the update on GitHub, or read the full log below."
         }
         if lastBuild?.hasSimulatorApp == true {
-            return "What next? Capture a Simulator screenshot (or send it straight to Edit with AI to refine the visual design), open the app data container in the Build Log header, change the app with AI, share the update on GitHub, or read the full log below."
+            return "What next? Capture a Simulator screenshot (or send it straight to Edit with AI to refine the visual design), open the app data container, reset the app for a clean run, simulate a push or deep link, or run Verify UI to check the rendered screens against the last AI plan — all in the Build Log header."
         }
         return "What next? Change the app with AI, share the update on GitHub, open the output in Finder, or read the full log below."
     }
@@ -1159,9 +1181,31 @@ import UniformTypeIdentifiers
                 .accessibilityLabel("Edit with AI from Screenshot")
                 Button { openSimulatorAppData() } label: { Label("App Data", systemImage: "folder.badge.gearshape") }
                     .controlSize(.small)
-                    .disabled(simulatorActionBusy)
+                    .disabled(simulatorActionBusy || verifyingUI)
                     .help("Reveal this app's sandbox data container in Finder to inspect SwiftData stores, UserDefaults and cached files (xcrun simctl get_app_container)")
                     .accessibilityLabel("Open Simulator App Data Container")
+                Button { resetSimulatorApp() } label: { Label("Reset App", systemImage: "arrow.counterclockwise") }
+                    .controlSize(.small)
+                    .disabled(simulatorActionBusy || verifyingUI)
+                    .help("Uninstall and reinstall a clean copy of the built app, then launch it — resets SwiftData/UserDefaults/onboarding and permission prompts (xcrun simctl uninstall/install/launch).")
+                    .accessibilityLabel("Reset Simulator App")
+                Button { showingSimulatorEventSheet = true } label: { Label("Simulate Event…", systemImage: "bell.badge") }
+                    .controlSize(.small)
+                    .disabled(simulatorActionBusy || verifyingUI)
+                    .help("Send a test push notification or open a deep link / Universal Link in the Simulator for this app.")
+                    .accessibilityLabel("Simulate Simulator Event")
+                Button { verifySimulatorUI() } label: { Label(verifyingUI ? "Verifying UI…" : "Verify UI", systemImage: "checkmark.rectangle.stack") }
+                    .controlSize(.small)
+                    .disabled(simulatorActionBusy || fixingWithAI || materializingProjectFile)
+                    .help("Launch the app, take a local screenshot for OCR (never uploaded), check recent crash logs, and ask the AI verifier to check the compact numbered text snapshot against the project's last <plan>.")
+                    .accessibilityLabel("Verify Simulator UI")
+                if verifyingUI {
+                    Button("Stop") { stopSimulatorUIVerification() }
+                        .controlSize(.small)
+                        .tint(.red)
+                        .help("Cancel AI Simulator UI verification.")
+                        .accessibilityLabel("Stop Verify UI")
+                }
             }
         }
     }
@@ -1416,6 +1460,64 @@ import UniformTypeIdentifiers
                 .background((passed ? Color.green : Color.red).opacity(0.08), in: RoundedRectangle(cornerRadius: 11, style: .continuous))
                 .overlay(RoundedRectangle(cornerRadius: 11, style: .continuous).strokeBorder((passed ? Color.green : Color.red).opacity(0.25)))
             }
+            if let report = uiVerificationReport {
+                VStack(alignment: .leading, spacing: 8) {
+                    HStack(spacing: 8) {
+                        Image(systemName: report.passed ? "checkmark.seal.fill" : "xmark.octagon.fill")
+                            .foregroundStyle(report.passed ? Color.green : Color.red)
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(report.passed ? "AI Simulator UI verification passed" : "AI Simulator UI verification found issues")
+                                .appFont(.headline, weight: .semibold)
+                                .foregroundStyle(report.passed ? Color.green : Color.red)
+                            Text(report.summary)
+                                .appFont(.caption)
+                                .foregroundStyle(.secondary)
+                                .fixedSize(horizontal: false, vertical: true)
+                                .textSelection(.enabled)
+                        }
+                        Spacer(minLength: 8)
+                        Button("Copy Report") {
+                            NSPasteboard.general.clearContents()
+                            NSPasteboard.general.setString(report.logText, forType: .string)
+                        }
+                        .controlSize(.small)
+                        .help("Copy the UI verification summary, issues and numbered snapshot.")
+                        Button("Dismiss") { uiVerificationReport = nil }
+                            .controlSize(.small)
+                    }
+                    if !report.issues.isEmpty {
+                        VStack(alignment: .leading, spacing: 3) {
+                            ForEach(Array(report.issues.prefix(8).enumerated()), id: \.offset) { _, issue in
+                                Text("• \(issue)")
+                                    .appFont(.caption)
+                                    .foregroundStyle(.primary.opacity(0.86))
+                                    .fixedSize(horizontal: false, vertical: true)
+                                    .textSelection(.enabled)
+                            }
+                        }
+                    }
+                    DisclosureGroup("Compact UI snapshot sent to the AI (\(report.snapshotText.components(separatedBy: .newlines).count) lines)") {
+                        Text(report.snapshotText)
+                            .font(.system(size: 10.5 * appFontScale, design: .monospaced))
+                            .textSelection(.enabled)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .padding(8)
+                            .background(.primary.opacity(0.04), in: RoundedRectangle(cornerRadius: 7, style: .continuous))
+                    }
+                    .appFont(.caption)
+                }
+                .padding(12)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .background((report.passed ? Color.green : Color.red).opacity(0.08), in: RoundedRectangle(cornerRadius: 11, style: .continuous))
+                .overlay(RoundedRectangle(cornerRadius: 11, style: .continuous).strokeBorder((report.passed ? Color.green : Color.red).opacity(0.25)))
+            }
+            if let error = uiVerificationError {
+                Label("AI Simulator UI verification failed: \(error)", systemImage: "exclamationmark.triangle.fill")
+                    .appFont(.caption)
+                    .foregroundStyle(.orange)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .textSelection(.enabled)
+            }
             if let summary = fixAppliedSummary, !busy {
                 HStack(spacing: 10) {
                     Label("AI fix applied — \(summary)", systemImage: "checkmark.seal.fill")
@@ -1459,11 +1561,11 @@ import UniformTypeIdentifiers
                     .fixedSize(horizontal: false, vertical: true)
                     .textSelection(.enabled)
             }
-            let fixConsoleProminent = fixingWithAI || !fixOutput.isEmpty
+            let fixConsoleProminent = fixingWithAI || verifyingUI || !fixOutput.isEmpty
             if fixConsoleProminent {
                 AgentLiveConsoleView(
                     lines: fixOutput,
-                    busy: fixingWithAI,
+                    busy: fixingWithAI || verifyingUI,
                     activity: fixActivity,
                     startedAt: fixStartedAt,
                     busyTitle: "Live agent output",
@@ -2304,6 +2406,20 @@ import UniformTypeIdentifiers
             }
             Text("Use Release for a finished app; Debug only when you need extra compiler diagnostics.")
                 .appFont(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+            if target == .simulator && configuration.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() == "debug" {
+                Toggle("Fast Simulator Debug build (skip archive)", isOn: Binding(
+                    get: { fastSimulatorDebugBuild },
+                    set: { value in
+                        fastSimulatorDebugBuild = value
+                        SettingsDatabase.set(value, forKey: "build.fastSimulatorDebug")
+                    }
+                ))
+                .toggleStyle(.checkbox)
+                .controlSize(.small)
+                .help("Run xcodebuild build directly into a per-run DerivedData folder and install the .app with simctl, skipping .xcarchive/export packaging. Faster for Simulator Debug iteration; turn off to produce a normal .xcarchive.")
+                Text("Fast Debug runs xcodebuild build directly into this run's DerivedData folder and installs the .app with simctl — no archive/export packaging. Turn it off when you need an .xcarchive for inspection.")
+                    .appFont(.caption2).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+            }
             Divider().opacity(0.4)
             Text("VERSION & BUILD NUMBER — FOR TESTFLIGHT / APP STORE")
                 .appFont(.caption2, weight: .semibold)
@@ -3200,6 +3316,133 @@ import UniformTypeIdentifiers
         }
     }
 
+    private func resetSimulatorApp() {
+        guard let info = lastBuild, let udid = info.simulatorUDID, let bundle = info.bundleID, !simulatorActionBusy, !verifyingUI else { return }
+        simulatorActionBusy = true
+        uiVerificationReport = nil
+        uiVerificationError = nil
+        status = "Resetting the Simulator app to a clean install…"
+        let folder = info.folder
+        DispatchQueue.global(qos: .userInitiated).async {
+            let outcome = Result { try SimulatorQuickActions.resetApp(udid: udid, bundleID: bundle, buildFolder: folder) }
+            DispatchQueue.main.async {
+                simulatorActionBusy = false
+                switch outcome {
+                case .success(let message):
+                    lastSimulatorScreenshotURL = nil
+                    log += "\n\(message)\n"
+                    status = "Reset \(bundle) — reinstalled clean and launched"
+                case .failure(let error):
+                    log += "\nReset app failed: \(error.localizedDescription)\n"
+                    status = "Reset App failed: \(error.localizedDescription)"
+                }
+            }
+        }
+    }
+
+    private func verifySimulatorUI() {
+        guard let info = lastBuild, info.hasSimulatorApp, let udid = info.simulatorUDID, let bundle = info.bundleID,
+              !verifyingUI, !simulatorActionBusy, !busy, !fixingWithAI, !materializingProjectFile else { return }
+        let stored = AISettingsStore.load()
+        let loadedProfiles = AIProfileStore.loadOrSeed(from: stored)
+        fixProfiles = loadedProfiles
+        let enabledExternalAgents = ExternalAgentStore.enabledAgents()
+        fixExternalAgents = enabledExternalAgents
+        let activeKey = AIProfile(provider: stored.provider, baseURL: stored.trimmedBaseURL.isEmpty ? stored.provider.defaultBaseURL : stored.trimmedBaseURL, model: stored.trimmedModel).key
+        let chosenExternal = fixExternalAgentID.flatMap { id in enabledExternalAgents.first(where: { $0.id == id && $0.enabled }) }
+        let chosen = chosenExternal == nil ? (loadedProfiles.first(where: { $0.id == fixProfileID }) ?? loadedProfiles.first(where: { $0.key == activeKey }) ?? loadedProfiles.first) : nil
+        let settings: AISettings
+        let key: String
+        if let chosen {
+            settings = chosen.settings
+            key = chosen.token
+        } else {
+            settings = stored
+            key = AITokenStore.read(account: stored.provider.rawValue) ?? ""
+        }
+        let configIssue = chosenExternal?.validationError ?? (chosenExternal == nil ? settings.validationError(token: key) : nil)
+        if let issue = configIssue {
+            uiVerificationError = "The AI provider cannot run UI verification: \(issue)"
+            status = "Verify UI needs a configured AI provider"
+            log += "\nAI Simulator UI verification not started: \(issue)\n"
+            return
+        }
+        verifyingUI = true
+        simulatorActionBusy = true
+        uiVerificationReport = nil
+        uiVerificationError = nil
+        fixOutput = []
+        fixActivity = "Capturing a compact Simulator UI snapshot…"
+        fixStartedAt = Date()
+        status = "Capturing Simulator UI snapshot for AI verification…"
+        let folder = info.folder
+        let projectRoot = info.projectRoot
+        let appName = info.appName
+        appendFixOutput("Verify UI — launching \(appName) (\(bundle)) and capturing a compact numbered text snapshot (screenshot stays local; OCR runs on this Mac)…")
+        log += "\n\n=== AI Simulator UI Verification ===\n"
+        uiVerificationTask = Task {
+            do {
+                let snapshot = try await Task.detached(priority: .userInitiated) {
+                    try SimulatorUIVerification.captureSnapshot(udid: udid, bundleID: bundle, appName: appName, outputFolder: folder)
+                }.value
+                try Task.checkCancellation()
+                lastSimulatorScreenshotURL = snapshot.screenshotURL
+                status = "Asking AI to verify the Simulator UI snapshot…"
+                fixActivity = "Asking AI to verify the Simulator UI snapshot…"
+                log += "Captured compact UI snapshot: \(snapshot.elementCount) text element\(snapshot.elementCount == 1 ? "" : "s")\(snapshot.hasCrashReport ? " · crash report detected" : ""). Local screenshot: \(snapshot.screenshotURL?.path ?? "none")\n"
+                appendFixOutput("Captured \(snapshot.elementCount) visible text elements\(snapshot.hasCrashReport ? " and a recent crash report" : ""). Asking the AI verifier to compare them with the project's last plan…")
+                let report = try await CodingAgent.verifySimulatorUI(
+                    appName: appName,
+                    projectFolder: projectRoot,
+                    snapshot: snapshot,
+                    settings: settings,
+                    token: key,
+                    skills: nil,
+                    memoryNotes: AgentMemoryStore.notes,
+                    projectMemory: AgentMemoryStore().load(),
+                    externalAgent: chosenExternal,
+                    onOutput: { line in appendFixOutput(line) }
+                )
+                try Task.checkCancellation()
+                verifyingUI = false
+                simulatorActionBusy = false
+                uiVerificationTask = nil
+                fixActivity = nil
+                uiVerificationReport = report
+                uiVerificationError = nil
+                status = report.passed ? "AI Simulator UI verification passed" : "AI Simulator UI verification found issues"
+                log += "\n" + report.logText + "\n"
+                appendFixOutput("AI UI verification \(report.passed ? "PASSED" : "FAILED"): \(report.summary)")
+            } catch {
+                verifyingUI = false
+                simulatorActionBusy = false
+                uiVerificationTask = nil
+                fixActivity = nil
+                if error is CancellationError || Task.isCancelled || AgentClient.isCancellationError(error) {
+                    status = "AI Simulator UI verification stopped by user"
+                    appendFixOutput("Verify UI stopped by user.")
+                    log += "\nVerify UI stopped by user.\n"
+                } else {
+                    uiVerificationError = error.localizedDescription
+                    status = "Verify UI failed: \(error.localizedDescription)"
+                    appendFixOutput("Verify UI failed: \(error.localizedDescription)")
+                    log += "\nVerify UI failed: \(error.localizedDescription)\n"
+                }
+            }
+        }
+    }
+
+    private func stopSimulatorUIVerification() {
+        uiVerificationTask?.cancel()
+        uiVerificationTask = nil
+        verifyingUI = false
+        simulatorActionBusy = false
+        fixActivity = nil
+        status = "AI Simulator UI verification stopped"
+        appendFixOutput("Verify UI stopped by user.")
+        log += "\nVerify UI stopped by user.\n"
+    }
+
     private func uploadLastBuildToTestFlight() {
         guard let info = lastBuild, let ipa = info.appStoreIPA ?? info.ipaURL, !uploadingToTestFlight else { return }
         guard info.target != .simulator, info.export == .appStore else { return }
@@ -3308,9 +3551,10 @@ import UniformTypeIdentifiers
         showingWizard = false
         var buildRequest = BuildRequest(project: project, scheme: scheme, configuration: configuration.trimmingCharacters(in: .whitespacesAndNewlines), minimum: minimum.trimmingCharacters(in: .whitespacesAndNewlines), target: target, signing: signing, team: target == .simulator ? "" : team.trimmingCharacters(in: .whitespacesAndNewlines), profile: profile, exportProfile: exportProfile, export: export, installID: allowsInstall && install ? device : nil, output: output)
         buildRequest.extraSigning = target != .simulator && extraSigning
+        buildRequest.fastSimulatorBuild = target == .simulator && configuration.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() == "debug" && fastSimulatorDebugBuild
         let request = buildRequest
         busy = true; failure = false; result = nil; log = ""; status = "Checking build tools…"
-        lastBuild = nil; lastSimulatorScreenshotURL = nil; uploadingToTestFlight = false; testFlightUploadMessage = nil; testFlightUploadError = nil; testSummary = nil
+        lastBuild = nil; lastSimulatorScreenshotURL = nil; uploadingToTestFlight = false; testFlightUploadMessage = nil; testFlightUploadError = nil; testSummary = nil; uiVerificationReport = nil; uiVerificationError = nil; verifyingUI = false
         buildErrors = []; buildFailureExcerpt = ""; buildFailureSummary = ""; fixOutput = []; fixAppliedSummary = nil; fixError = nil; fixingWithAI = false; fixActivity = nil; fixStartedAt = nil; fixContext = nil
         DispatchQueue.global(qos: .userInitiated).async {
             let details = Result { try tools().build(request) }
@@ -3324,6 +3568,8 @@ import UniformTypeIdentifiers
                     let ipa = SimulatorQuickActions.ipaURL(inBuildFolder: folder)
                     let simulatorUDID = request.target == .simulator ? request.installID : nil
                     let simulatorBundle = simulatorUDID != nil ? SimulatorQuickActions.installedBundleIdentifier(inBuildFolder: folder) : nil
+                    let projectRoot = request.project.deletingLastPathComponent().standardizedFileURL
+                    let appName = request.project.deletingPathExtension().lastPathComponent
                     lastBuild = LastBuildInfo(
                         folder: folder,
                         target: request.target,
@@ -3331,7 +3577,9 @@ import UniformTypeIdentifiers
                         simulatorUDID: simulatorUDID,
                         bundleID: simulatorBundle,
                         ipaURL: ipa,
-                        appStoreIPA: request.export == .appStore && request.target != .simulator ? ipa : nil
+                        appStoreIPA: request.export == .appStore && request.target != .simulator ? ipa : nil,
+                        projectRoot: projectRoot,
+                        appName: appName
                     )
                     status = request.installID == nil ? "Build completed" : "Build completed and installed"
                     if autoOpenOutput { NSWorkspace.shared.open(folder) }

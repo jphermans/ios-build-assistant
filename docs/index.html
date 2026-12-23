@@ -383,7 +383,7 @@
             </div>
             <h3>Edit &amp; Fix with AI</h3>
             <p>Keep your existing app and ask for changes in place. Approval-gated <strong>workspace and MCP tools</strong> plus an optional persistent <strong>Agent Terminal</strong> run behind folder trust, per-command prompts and a visible transcript. Originals are backed up before writing, and <strong>Revert Last AI Edit</strong> restores workspace-tool and terminal changes alike.</p>
-            <div class="feature-tags"><span>Workspace tools</span><span>MCP agent tools</span><span>Agent Terminal</span><span>Verify with Terminal</span><span>Native Codex tools</span></div>
+            <div class="feature-tags"><span>Workspace tools</span><span>MCP agent tools</span><span>Agent Terminal</span><span>Verify with Terminal</span><span>Verify UI</span><span>Native Codex tools</span></div>
           </article>
 
           <article class="feature-card reveal" style="--delay: 170ms">
@@ -399,11 +399,11 @@
               <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3.5" y="5" width="17" height="12" rx="2" fill="none" stroke="currentColor" stroke-width="1.8"/><path d="M8 21h8M12 17v4" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg>
             </div>
             <h3>Devices &amp; Simulators</h3>
-            <p>One place for every simulator and paired device. Boot, shut down or erase a simulator, uninstall an app to clear stale state, open App Data, capture a screenshot, and follow live unified console logs with filters.</p>
+            <p>One place for every simulator and paired device. Boot, shut down or erase a simulator, uninstall an app to clear stale state, open App Data, capture a screenshot, and follow live unified console logs with filters. After a Simulator build, the Build Log adds <strong>Reset App</strong>, <strong>Simulate Event…</strong> (test push notifications and deep links / Universal Links) and optional <strong>Verify UI</strong> checks with a compact OCR snapshot against the project’s last AI plan.</p>
             <ul class="check-list">
               <li>Simulator + real iPhone / iPad support</li>
-              <li>Live log stream with process filters</li>
-              <li>Screenshot or App Data in one click</li>
+              <li>Fast Debug builds skip archive/export packaging</li>
+              <li>Reset App, test push, deep links &amp; Verify UI</li>
             </ul>
           </article>
 
@@ -541,6 +541,7 @@
               <li>Shows every step in a live agent console and backs up edits before changing them</li>
               <li>Uses approval-gated workspace, MCP and optional terminal tools with a visible Agent Terminal transcript</li>
               <li>Runs the shared two-stage Verify with Terminal workflow (batched swiftc -parse + scheme-aware xcodebuild compile) with AI correction, setup-failure safety and bounded saved transcripts</li>
+              <li>Adds Simulator quick actions: fast Debug builds, Reset App, test push / deep links and optional AI Verify UI against the last plan</li>
               <li>Asks before deleting a project folder from disk</li>
               <li>Adds Swift Package Manager dependencies to <code>project.yml</code> from presets, custom repos or AI requests</li>
               <li>Runs local context tools only while needed — then stops them immediately</li>
@@ -985,7 +986,7 @@ IOS_BUILD_ASSISTANT_NOTARY_PROFILE="AC_PASSWORD" \
           </details>
           <details class="faq-item">
             <summary>Can the AI edit files or run terminal commands?<span class="chev" aria-hidden="true"></span></summary>
-            <div class="faq-body"><p>Yes — with guardrails. Built-in agents get workspace tools confined to the project folder and opt-in MCP tools, both approval-gated where they change anything. An optional persistent <strong>Agent Terminal</strong> (off by default in Settings → Terminal) requires explicit folder trust and asks before any non-read-only command; safe read-only commands run after trust. A visible Agent Terminal transcript shows commands, output and background jobs, with live background state and Stop All. After an edit or fix — or from the Build &amp; Install header / project-ready card for any loaded project — Verify with Terminal runs every changed Swift file through batched <code>swiftc -parse</code> and then an approved quiet <code>xcodebuild</code> iOS Simulator build with the scheme discovered from the project and an isolated DerivedData cache. Syntax or compiler diagnostics go back for one AI correction turn before both stages verify again; scheme, destination, Xcode, project-open, timeout and approval failures are reported as setup problems without AI code edits. Saved transcripts per project support Copy, Export, Restore Last Run and Clear, retention keeps the 20 most recent projects for 30 days, Settings → Terminal can clear all saved transcripts, and always-allowed commands can be removed per folder. Revert Last AI Edit/Fix also undoes terminal file changes.</p></div>
+            <div class="faq-body"><p>Yes — with guardrails. Built-in agents get workspace tools confined to the project folder and opt-in MCP tools, both approval-gated where they change anything. An optional persistent <strong>Agent Terminal</strong> (off by default in Settings → Terminal) requires explicit folder trust and asks before any non-read-only command; safe read-only commands run after trust. A visible Agent Terminal transcript shows commands, output and background jobs, with live background state and Stop All. After an edit or fix — or from the Build &amp; Install header / project-ready card for any loaded project — Verify with Terminal runs every changed Swift file through batched <code>swiftc -parse</code> and then an approved quiet <code>xcodebuild</code> iOS Simulator build with the scheme discovered from the project and an isolated DerivedData cache. Syntax or compiler diagnostics go back for one AI correction turn before both stages verify again; scheme, destination, Xcode, project-open, timeout and approval failures are reported as setup problems without AI code edits. Saved transcripts per project support Copy, Export, Restore Last Run and Clear, retention keeps the 20 most recent projects for 30 days, Settings → Terminal can clear all saved transcripts, and always-allowed commands can be removed per folder. Revert Last AI Edit/Fix also undoes terminal file changes. After a Simulator install, Simulator quick actions can take a screenshot, open app data, reset the app to a clean install, send a test push notification (<code>simctl push</code>), open a deep link or Universal Link (<code>simctl openurl</code>) and run optional AI <strong>Verify UI</strong> checks using a compact local OCR text snapshot (screenshot never uploaded) plus crash-log detection; Simulator Debug builds can skip archive/export packaging for faster iteration.</p></div>
           </details>
           <details class="faq-item">
             <summary>Does deleting a project delete my folder?<span class="chev" aria-hidden="true"></span></summary>

@@ -35,6 +35,9 @@ struct AgentFile: Codable, Equatable {
 struct AgentGenerationResult {
     let files: [AgentFile]
     let packages: [SwiftPackageDependency]
+    /// Optional `<plan>…</plan>` checklist from the model, remembered for
+    /// optional Simulator UI verification.
+    let plan: [String]?
 }
 
 /// Metadata and existing sources passed to the coding agent for an in-place edit.
@@ -958,7 +961,7 @@ enum CodingAgent {
                 if !packages.isEmpty {
                     await onOutput?("SPM dependencies requested by the AI: \(packages.map(\.packageLabel).joined(separator: "; "))")
                 }
-                return AgentGenerationResult(files: files, packages: packages)
+                return AgentGenerationResult(files: files, packages: packages, plan: extractPlan(from: raw))
             } catch {
                 lastFailure = error.localizedDescription
                 await onOutput?("Response rejected: \(lastFailure)")
@@ -976,6 +979,75 @@ enum CodingAgent {
     /// Dedicated "Fix with AI" repair turn: sends the exact compiler
     /// diagnostics (file, line, message) and the project's Swift sources to the
     /// selected provider/model. Returns only corrected complete Swift files.
+    /// Optional "Verify UI in Simulator" step: evaluates a compact numbered
+    /// text snapshot (local Vision OCR of the Simulator screen plus recent
+    /// crash-log detection — the screenshot itself is never uploaded) against
+    /// the project's stored `<plan>` checklist and returns a small report.
+    static func verifySimulatorUI(
+        appName: String,
+        projectFolder: URL,
+        snapshot: SimulatorUISnapshot,
+        settings: AISettings,
+        token: String,
+        skills: [AgentSkill]? = nil,
+        memoryNotes: String = "",
+        projectMemory: [AgentMemoryEntry] = [],
+        externalAgent: ExternalAgent? = nil,
+        onOutput: (@MainActor (String) -> Void)? = nil
+    ) async throws -> SimulatorUIVerificationReport {
+        try Task.checkCancellation()
+        let plan = AgentPlanStore.load(folder: projectFolder)
+        let planText: String
+        if plan.isEmpty {
+            planText = "(No stored <plan> was found for this project. Verify that the visible screen shows real app UI for \(appName), not an empty/loading/error/placeholder state.)"
+        } else {
+            planText = plan.map { "- \($0)" }.joined(separator: "\n")
+        }
+        let system = """
+        You are a meticulous iOS UI QA verifier. You receive a compact numbered snapshot of visible text/controls recognized on a running iOS Simulator screen, plus any detected crash report. The screenshot is not attached: judge only what is evidenced by the snapshot and crash report. Do not invent issues that are not supported by the snapshot.
+        """
+        let user = """
+        App: \(appName)
+        Bundle identifier: \(snapshot.bundleID)
+
+        Expected core screens/features from the last AI plan (<plan>):
+        \(planText)
+
+        \(snapshot.text)
+
+        Verification rules:
+        - FAIL if a crash report is present, the snapshot is effectively blank or only shows a loading/error/placeholder state, placeholder/debug text is visible, or a core screen/control clearly required by the plan is missing.
+        - PASS only when the visible screen looks like a real, coherent app screen consistent with the plan and no crash/error/empty-state problem is evident.
+        - Do not request code changes or extra screenshots; report concise, actionable findings only.
+
+        Reply in exactly this format:
+        VERDICT: PASS or FAIL
+        SUMMARY: one concise sentence
+        ISSUES:
+        - concrete issue (or "none" when PASS)
+        """
+        let raw: String
+        if let externalAgent {
+            raw = try await ExternalAgentRunner.complete(
+                agent: externalAgent,
+                prompt: user,
+                systemPrompt: system,
+                workingDirectory: projectFolder,
+                onOutput: onOutput
+            )
+        } else {
+            let client = AgentClient()
+            let messages = [
+                AgentMessage(role: .system, content: system),
+                AgentMessage(role: .user, content: user)
+            ]
+            raw = try await client.complete(messages: messages, settings: settings, token: token, maxOutputTokens: 700)
+        }
+        try Task.checkCancellation()
+        await onOutput?("UI verification model responded — \(raw.count) characters. Building the report…")
+        return SimulatorUIVerification.parseReport(raw, snapshotText: snapshot.text, screenshotURL: snapshot.screenshotURL)
+    }
+
     static func repairBuildErrors(
         request: NewProjectRequest,
         adaptContext: ProjectAdaptContext,

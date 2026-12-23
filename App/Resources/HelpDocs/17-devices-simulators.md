@@ -57,6 +57,8 @@ When a simulator is **Booted**, its row offers two quick actions:
 - **Screenshot** captures a clean PNG using `xcrun simctl io <udid> screenshot` (foldable or multi-display simulators automatically retry with `--display=primary`). The image is saved in `~/Downloads/iOS Build Assistant/Screenshots` and revealed in Finder. Use it for App Store images, bug reports or release notes.
 - **App Data** opens the selected app's sandbox data container (`xcrun simctl get_app_container <udid> <bundleID> data`) in Finder. It needs an installed app selected in the Installed Apps card, or the loaded project's bundle ID installed on that simulator. Inside you can inspect or remove SwiftData stores, UserDefaults plists, caches, logs and downloaded files. Quit the app in the simulator before editing files underneath it.
 
+The Build & Install **Build Log** header/bottom bar adds app-specific Simulator quick actions after a Simulator build: **Reset App** (uninstall/reinstall/launch a clean copy), **Simulate Event…** (send a test push notification with title/body/badge/custom JSON via `simctl push`, or open a deep link / Universal Link via `simctl openurl`) and **Verify UI** (compact numbered OCR snapshot + crash check sent to the AI verifier against the last `<plan>`, never uploading the screenshot). See **Build & Install** for the Simulator quick actions and Verify UI details.
+
 ## Installed Apps
 
 The **Installed Apps** card lists the user apps installed on the selected simulator by reading the app bundles in `~/Library/Developer/CoreSimulator/Devices/<udid>/data/Containers/Bundle/Application`. It works for booted and shut-down simulators. Each row shows the app name, bundle ID and version.

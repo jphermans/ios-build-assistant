@@ -76,6 +76,10 @@ struct BuildRequest {
     /// App Groups, …) and stops with guidance if the provisioning profile does
     /// not support them, instead of removing the entitlement automatically.
     var extraSigning = false
+    /// When true and target is Simulator with Debug configuration, build
+    /// directly with `xcodebuild build` into a per-run DerivedData folder and
+    /// install the resulting .app, skipping archive/export packaging.
+    var fastSimulatorBuild = false
 }
 
 struct BuildTools: @unchecked Sendable {
@@ -235,6 +239,26 @@ struct BuildTools: @unchecked Sendable {
         return map
     }
 
+    private func installSimulatorApp(_ app: URL, id: String, openSimulator: Bool) throws {
+        stage("Booting simulator…")
+        // Boot the chosen simulator first and wait until it is ready; only then
+        // open its GUI (Simulator on Xcode 26, Device Hub on Xcode 27) focused on
+        // this exact UDID, install the archived/built app and launch it.
+        try run("/usr/bin/xcrun", ["simctl", "bootstatus", id, "-b"], stage: "Boot simulator")
+        if openSimulator {
+            openSimulatorGUI(id)
+        }
+        try run("/usr/bin/xcrun", ["simctl", "install", id, app.path], stage: "Simulator install")
+        if let bundle = bundleIdentifier(of: app) {
+            stage("Launching app in simulator…")
+            do {
+                try run("/usr/bin/xcrun", ["simctl", "launch", id, bundle], stage: "Launch app in Simulator")
+            } catch {
+                log("App was installed in the simulator but could not be launched automatically (\(error.localizedDescription)).\n")
+            }
+        }
+    }
+
     func build(_ request: BuildRequest) throws -> URL {
         guard request.minimum.range(of: #"^[0-9]+\.[0-9]+(\.[0-9]+)?$"#, options: .regularExpression) != nil else { throw BuildError("Enter an iOS version such as 18.0.") }
         guard request.team.isEmpty || request.team.range(of: #"^[A-Z0-9]{10}$"#, options: .regularExpression) != nil else { throw BuildError("Team ID must be exactly 10 uppercase letters or digits.") }
@@ -249,6 +273,32 @@ struct BuildTools: @unchecked Sendable {
         let output = request.output.appendingPathComponent("Build-\(timestamp)-\(UUID().uuidString.prefix(8))")
         try fm.createDirectory(at: output, withIntermediateDirectories: true)
         log("Output: \(output.path)\n\(version)")
+        let normalizedConfiguration = request.configuration.trimmingCharacters(in: .whitespacesAndNewlines)
+        if request.target == .simulator, normalizedConfiguration.lowercased() == "debug", request.fastSimulatorBuild {
+            let derived = output.appendingPathComponent("DerivedData", isDirectory: true)
+            try fm.createDirectory(at: derived, withIntermediateDirectories: true)
+            let fastArgs = project + [
+                "-scheme", request.scheme,
+                "-configuration", normalizedConfiguration,
+                "-destination", request.target.xcode,
+                "-derivedDataPath", derived.path,
+                "IPHONEOS_DEPLOYMENT_TARGET=\(request.minimum)",
+                "CODE_SIGNING_ALLOWED=NO",
+                "build"
+            ]
+            stage("Building fast Simulator Debug app…")
+            try run("/usr/bin/xcodebuild", fastArgs, stage: "Fast Simulator build", at: cwd)
+            let products = derived.appendingPathComponent("Build/Products", isDirectory: true)
+            let productDirs = (try? fm.contentsOfDirectory(at: products, includingPropertiesForKeys: nil, options: [.skipsHiddenFiles])) ?? []
+            let productFolder = productDirs.first(where: { $0.lastPathComponent.hasSuffix("-iphonesimulator") })
+                ?? products.appendingPathComponent("\(normalizedConfiguration)-iphonesimulator", isDirectory: true)
+            let app = try onlyArtifact(in: productFolder, extension: "app")
+            log("Fast Simulator Debug app: \(app.path)\n")
+            if let id = request.installID {
+                try installSimulatorApp(app, id: id, openSimulator: request.openSimulator)
+            }
+            return output
+        }
         let archive = output.appendingPathComponent("App.xcarchive")
         var args = project + ["-scheme", request.scheme, "-configuration", request.configuration, "-destination", request.target.xcode, "-archivePath", archive.path, "IPHONEOS_DEPLOYMENT_TARGET=\(request.minimum)"]
         var team = request.team
@@ -320,23 +370,7 @@ struct BuildTools: @unchecked Sendable {
         let app = try onlyArtifact(in: archive.appendingPathComponent("Products/Applications"), extension: "app")
         if request.target == .simulator {
             if let id = request.installID {
-                stage("Booting simulator…")
-                // Boot the chosen simulator first and wait until it is ready; only then
-                // open its GUI (Simulator on Xcode 26, Device Hub on Xcode 27) focused on
-                // this exact UDID, install the archived app and launch it.
-                try run("/usr/bin/xcrun", ["simctl", "bootstatus", id, "-b"], stage: "Boot simulator")
-                if request.openSimulator {
-                    openSimulatorGUI(id)
-                }
-                try run("/usr/bin/xcrun", ["simctl", "install", id, app.path], stage: "Simulator install")
-                if let bundle = bundleIdentifier(of: app) {
-                    stage("Launching app in simulator…")
-                    do {
-                        try run("/usr/bin/xcrun", ["simctl", "launch", id, bundle], stage: "Launch app in Simulator")
-                    } catch {
-                        log("App was installed in the simulator but could not be launched automatically (\(error.localizedDescription)).\n")
-                    }
-                }
+                try installSimulatorApp(app, id: id, openSimulator: request.openSimulator)
             }
             return output
         }
@@ -543,6 +577,200 @@ enum SimulatorQuickActions {
             }
         }
         return nil
+    }
+
+    // MARK: - Reset / launch / simulator events
+
+    private static func bundleIdentifier(of app: URL) -> String? {
+        let plistURL = app.appendingPathComponent("Info.plist")
+        guard let data = try? Data(contentsOf: plistURL),
+              let plist = try? PropertyListSerialization.propertyList(from: data, format: nil) as? [String: Any],
+              let bundle = plist["CFBundleIdentifier"] as? String, !bundle.isEmpty else { return nil }
+        return bundle
+    }
+
+    /// Finds the built .app inside a run folder, preferring the matching bundle ID.
+    static func appBundleURL(inBuildFolder folder: URL, bundleID: String? = nil) -> URL? {
+        let fm = FileManager.default
+        guard let enumerator = fm.enumerator(at: folder, includingPropertiesForKeys: nil, options: [.skipsHiddenFiles]) else { return nil }
+        let wanted = bundleID?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        var fallback: URL?
+        for case let url as URL in enumerator where url.pathExtension.lowercased() == "app" {
+            var isDirectory: ObjCBool = false
+            guard fm.fileExists(atPath: url.path, isDirectory: &isDirectory), isDirectory.boolValue else { continue }
+            if fallback == nil { fallback = url }
+            if !wanted.isEmpty, bundleIdentifier(of: url) == wanted { return url }
+        }
+        return wanted.isEmpty ? fallback : nil
+    }
+
+    /// Uninstalls, reinstalls and relaunches the built Simulator app so the
+    /// next run starts from a clean sandbox (onboarding, permissions, stores).
+    static func resetApp(udid: String, bundleID: String, buildFolder: URL) throws -> String {
+        let udid = udid.trimmingCharacters(in: .whitespacesAndNewlines)
+        let bundleID = bundleID.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !udid.isEmpty, !bundleID.isEmpty else { throw BuildError("No installed Simulator app was recorded for the last build.") }
+        guard let app = appBundleURL(inBuildFolder: buildFolder, bundleID: bundleID) else {
+            throw BuildError("The built .app bundle for \(bundleID) was not found in \(buildFolder.path). Build again before resetting the app.")
+        }
+        _ = try? runCapture(["simctl", "terminate", udid, bundleID])
+        _ = try? runCapture(["simctl", "uninstall", udid, bundleID])
+        _ = try runCapture(["simctl", "install", udid, app.path])
+        _ = try runCapture(["simctl", "launch", udid, bundleID])
+        return "Reset \(bundleID) — reinstalled a clean instance and launched it."
+    }
+
+    static func launchApp(udid: String, bundleID: String) throws -> String {
+        let udid = udid.trimmingCharacters(in: .whitespacesAndNewlines)
+        let bundleID = bundleID.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !udid.isEmpty, !bundleID.isEmpty else { throw BuildError("No installed Simulator app was recorded for the last build.") }
+        return try runCapture(["simctl", "launch", udid, bundleID])
+    }
+
+    /// Builds an APNs JSON payload for `xcrun simctl push` from title/body,
+    /// optional badge and optional custom top-level JSON fields.
+    static func pushPayload(title: String, body: String, badge: Int? = nil, customJSON: String = "") throws -> [String: Any] {
+        let cleanTitle = title.trimmingCharacters(in: .whitespacesAndNewlines)
+        let cleanBody = body.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !cleanTitle.isEmpty || !cleanBody.isEmpty else {
+            throw BuildError("Enter a notification title or body before sending a test push.")
+        }
+        var payload: [String: Any] = [:]
+        let custom = customJSON.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !custom.isEmpty {
+            guard let data = custom.data(using: .utf8),
+                  let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else {
+                throw BuildError("Custom payload must be a valid JSON object such as {\"route\":\"home\"}.")
+            }
+            payload = object
+            if payload["aps"] != nil {
+                throw BuildError("Custom payload must not declare the aps key; the app fills in the alert from the fields above.")
+            }
+        }
+        var alert: [String: Any] = [:]
+        if !cleanTitle.isEmpty { alert["title"] = cleanTitle }
+        if !cleanBody.isEmpty { alert["body"] = cleanBody }
+        var aps: [String: Any] = ["alert": alert, "sound": "default"]
+        if let badge { aps["badge"] = max(0, badge) }
+        payload["aps"] = aps
+        guard let encoded = try? JSONSerialization.data(withJSONObject: payload, options: []), encoded.count <= 4096 else {
+            throw BuildError("The APNs payload must be valid JSON and 4096 bytes or less.")
+        }
+        return payload
+    }
+
+    static func sendPushNotification(udid: String, bundleID: String, title: String, body: String, badge: Int? = nil, customJSON: String = "") throws -> String {
+        let udid = udid.trimmingCharacters(in: .whitespacesAndNewlines)
+        let bundleID = bundleID.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !udid.isEmpty, !bundleID.isEmpty else { throw BuildError("No installed Simulator app was recorded for the last build.") }
+        let payload = try pushPayload(title: title, body: body, badge: badge, customJSON: customJSON)
+        let data = try JSONSerialization.data(withJSONObject: payload, options: [.prettyPrinted, .sortedKeys])
+        let fm = FileManager.default
+        let file = fm.temporaryDirectory.appendingPathComponent("IOSBA-push-\(UUID().uuidString.lowercased()).apns")
+        defer { try? fm.removeItem(at: file) }
+        try data.write(to: file, options: .atomic)
+        _ = try runCapture(["simctl", "push", udid, bundleID, file.path])
+        let label = (payload["aps"] as? [String: Any])?["alert"] as? [String: Any]
+        let titleText = label?["title"] as? String
+        return titleText.map { "Sent test push notification “\($0)” to \(bundleID)." } ?? "Sent test push notification to \(bundleID)."
+    }
+
+    /// Validates a deep-link/universal-link URL before handing it to simctl.
+    static func validateEventURL(_ raw: String) throws -> String {
+        let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { throw BuildError("Enter a URL or deep link before opening it.") }
+        guard !trimmed.contains(where: { $0.isWhitespace || $0.isNewline }),
+              let url = URL(string: trimmed), let scheme = url.scheme, !scheme.isEmpty else {
+            throw BuildError("Enter a valid URL with a scheme, for example myapp://home or https://example.com/path.")
+        }
+        return trimmed
+    }
+
+    static func openURL(udid: String, urlString: String) throws -> String {
+        let udid = udid.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !udid.isEmpty else { throw BuildError("No simulator was recorded for the last build.") }
+        let url = try validateEventURL(urlString)
+        _ = try runCapture(["simctl", "openurl", udid, url])
+        return "Opened \(url) in the Simulator."
+    }
+
+    /// Reads Associated Domains entries (applinks:/webcredentials:/activitycontinuation:)
+    /// from project entitlements/project files to pre-fill the event sheet.
+    static func associatedDomains(inProjectFolder folder: URL) -> [String] {
+        let fm = FileManager.default
+        let skipped: Set<String> = [".git", ".build", "DerivedData", "build", "node_modules", "Backups", ".iosbuildassistant"]
+        guard let enumerator = fm.enumerator(at: folder, includingPropertiesForKeys: [.isRegularFileKey], options: [.skipsHiddenFiles]) else { return [] }
+        var found: [String] = []
+        for case let url as URL in enumerator {
+            if skipped.contains(url.lastPathComponent) {
+                enumerator.skipDescendants()
+                continue
+            }
+            let ext = url.pathExtension.lowercased()
+            guard ["entitlements", "yml", "yaml", "plist"].contains(ext) else { continue }
+            guard let values = try? url.resourceValues(forKeys: [.fileSizeKey]), (values.fileSize ?? 0) < 256 * 1024,
+                  let text = try? String(contentsOf: url, encoding: .utf8) else { continue }
+            let pattern = #"(?:applinks|webcredentials|activitycontinuation):([A-Za-z0-9.*_-]+)"#
+            guard let regex = try? NSRegularExpression(pattern: pattern) else { continue }
+            let ns = text as NSString
+            for match in regex.matches(in: text, range: NSRange(location: 0, length: ns.length)) {
+                guard match.numberOfRanges > 1 else { continue }
+                let domain = ns.substring(with: match.range(at: 1))
+                if !found.contains(domain) { found.append(domain) }
+            }
+        }
+        return found.sorted()
+    }
+
+    /// Reads CFBundleURLSchemes from Info.plist/project files for deep-link suggestions.
+    static func customURLSchemes(inProjectFolder folder: URL) -> [String] {
+        let fm = FileManager.default
+        let skipped: Set<String> = [".git", ".build", "DerivedData", "build", "node_modules", "Backups", ".iosbuildassistant"]
+        guard let enumerator = fm.enumerator(at: folder, includingPropertiesForKeys: [.isRegularFileKey], options: [.skipsHiddenFiles]) else { return [] }
+        var found: [String] = []
+        for case let url as URL in enumerator {
+            if skipped.contains(url.lastPathComponent) { enumerator.skipDescendants(); continue }
+            let ext = url.pathExtension.lowercased()
+            guard ["plist", "entitlements", "yml", "yaml"].contains(ext) else { continue }
+            guard let values = try? url.resourceValues(forKeys: [.fileSizeKey]), (values.fileSize ?? 0) < 256 * 1024,
+                  let text = try? String(contentsOf: url, encoding: .utf8) else { continue }
+            let xmlPattern = #"<key>CFBundleURLSchemes</key>\s*<array>(.*?)</array>"#
+            if let regex = try? NSRegularExpression(pattern: xmlPattern, options: [.dotMatchesLineSeparators]) {
+                let ns = text as NSString
+                for match in regex.matches(in: text, range: NSRange(location: 0, length: ns.length)) where match.numberOfRanges > 1 {
+                    let block = ns.substring(with: match.range(at: 1))
+                    let stringRegex = try? NSRegularExpression(pattern: #"<string>([^<]+)</string>"#)
+                    let blockNS = block as NSString
+                    for item in stringRegex?.matches(in: block, range: NSRange(location: 0, length: blockNS.length)) ?? [] where item.numberOfRanges > 1 {
+                        let scheme = blockNS.substring(with: item.range(at: 1)).trimmingCharacters(in: .whitespacesAndNewlines)
+                        if !scheme.isEmpty, !found.contains(scheme) { found.append(scheme) }
+                    }
+                }
+            }
+            let ymlPattern = #"(?m)CFBundleURLSchemes:\s*\n((?:[ \t]*-[ \t]*[^\n]+\n?)+)"#
+            if let regex = try? NSRegularExpression(pattern: ymlPattern) {
+                let ns = text as NSString
+                for match in regex.matches(in: text, range: NSRange(location: 0, length: ns.length)) where match.numberOfRanges > 1 {
+                    let block = ns.substring(with: match.range(at: 1))
+                    for line in block.split(whereSeparator: { $0.isNewline }) {
+                        var value = String(line).trimmingCharacters(in: .whitespaces)
+                        if value.hasPrefix("-") { value.removeFirst(); value = value.trimmingCharacters(in: .whitespaces) }
+                        value = value.trimmingCharacters(in: CharacterSet(charactersIn: "\"'\\"))
+                        if !value.isEmpty, !found.contains(value) { found.append(value) }
+                    }
+                }
+            }
+        }
+        return found.sorted()
+    }
+
+    static func suggestedEventURL(projectFolder: URL, bundleID: String) -> String {
+        let schemes = customURLSchemes(inProjectFolder: projectFolder)
+        if let scheme = schemes.first { return "\(scheme)://" }
+        let domains = associatedDomains(inProjectFolder: projectFolder)
+        if let domain = domains.first { return "https://\(domain)/" }
+        let fallback = bundleID.split(separator: ".").last.map(String.init)?.lowercased() ?? "myapp"
+        return "\(fallback)://"
     }
 }
 

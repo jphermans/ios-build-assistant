@@ -22,7 +22,7 @@ The working folder is only materialized on disk when XcodeGen or xcodebuild need
 
 ## Shipping a build
 
-When the destination is a real device and the export method is **App Store Connect**, the Output & Install step offers **Upload to TestFlight after export** (once your App Store Connect API key is saved in Settings › Publish). After a successful Simulator install, the Build Log header and bottom bar show **Screenshot**, **Edit with AI from Screenshot…** and **App Data** quick actions next to **Show Output**. See **Publish to TestFlight & App Store** for the full walkthrough.
+When the destination is a real device and the export method is **App Store Connect**, the Output & Install step offers **Upload to TestFlight after export** (once your App Store Connect API key is saved in Settings › Publish). After a successful Simulator install, the Build Log header and bottom bar show **Screenshot**, **Edit with AI from Screenshot…**, **App Data**, **Reset App**, **Simulate Event…** and **Verify UI** quick actions next to **Show Output**. See **Publish to TestFlight & App Store** for the full walkthrough.
 
 ### Send a Simulator screenshot to Edit with AI
 
@@ -33,6 +33,33 @@ After a Simulator build, press **Edit with AI from Screenshot…** next to **Scr
 3. Loads the normalized screenshot (max 1568 px) into the **Reference screenshot** slot on the **Change** step and focuses the **AI change request** field so you can type the visual adjustment — for example “Make the cards more compact and improve contrast in dark mode”.
 
 Leave the prompt empty to use the default visual-polish instruction, or edit/remove the screenshot in the Change step. The screenshot is sent to a vision-capable model as multimodal input together with the existing Swift source files; existing features are preserved and only changed files are written. See **Edit with AI** for the full screenshot workflow and model requirements.
+
+### Fast Simulator Debug builds
+
+When **Destination** is **Simulator** and **Configuration** is **Debug**, the Build step shows **Fast Simulator Debug build (skip archive)** (on by default, saved in SQLite as `build.fastSimulatorDebug`). It runs `xcodebuild build -destination 'generic/platform=iOS Simulator' -derivedDataPath <run>/DerivedData CODE_SIGNING_ALLOWED=NO`, finds the built `.app` in `DerivedData/Build/Products/*-iphonesimulator`, then boots/installs/launches it with `simctl` — skipping `.xcarchive` creation and IPA/export packaging. Turn it off when you need an `.xcarchive` for inspection; the normal **Release** simulator path still archives as before.
+
+### Reset App
+
+After a Simulator install, press **Reset App** in the Build Log header/bottom bar. It terminates the running app, uninstalls it (`simctl uninstall`), reinstalls the built `.app` from the last build folder, and launches it — a clean sandbox for testing onboarding, first-run screens, UserDefaults, SwiftData stores and permission prompts.
+
+### Simulate Event: push notifications and deep links
+
+Press **Simulate Event…** after a Simulator install to open a sheet with the installed bundle ID and any Associated Domains detected in the project's entitlements/project.yml:
+
+- **Push notification** — enter a title and body, optional badge (non-negative whole number) and optional custom top-level JSON fields (for example `{"route":"home"}`; an `aps` key is not allowed). The sheet writes a temporary `.apns` file (validated as JSON and ≤ 4096 bytes) and runs `xcrun simctl push <udid> <bundleID> <payload>`.
+- **Deep Link / Universal Link** — enter a custom URL scheme such as `myapp://home` or an associated `https://example.com/path` link and press **Open URL**; it runs `xcrun simctl openurl <udid> <url>`. The URL field is pre-filled from the project's `CFBundleURLSchemes` when found, otherwise from the first Associated Domain, otherwise `<app-name>://`.
+- Custom URL schemes are detected from `Info.plist`/`project.yml` (`CFBundleURLSchemes`) and domains from entitlements (`applinks:`, `webcredentials:`, `activitycontinuation:`). Use **Use Suggested** to restore the detected URL. Results and errors are shown in the sheet and appended to the Build Log.
+
+### Verify UI in Simulator (optional AI check)
+
+After a Simulator install, press **Verify UI** to run an optional AI UI check:
+
+1. The app is launched/activated on the Simulator and a local screenshot is captured into the build folder for **local Vision OCR** — the image itself is never uploaded to the AI.
+2. Visible text/controls are converted into a compact numbered snapshot (reading order, max 80 elements), and recent Simulator/host crash reports for the app are checked.
+3. The compact text snapshot is sent with the project's latest stored AI `<plan>` checklist to the selected AI provider/model (or enabled External Agent) in **Live agent output**. The verifier returns **VERDICT: PASS/FAIL**, a one-line summary and issue bullets.
+4. The pass/fail report appears as a card in the Build Log with **Copy Report**, **Dismiss** and a disclosure showing the compact snapshot; the report is also appended to the Build Log and agent output. Use **Stop** in the Build Log header to cancel while it runs.
+
+The verifier only judges what the snapshot/crash report proves: it fails on crashes, blank/loading/error/placeholder screens or missing expected plan screens, and passes coherent screens consistent with the last plan. If no plan was stored (for example an older project), it checks for real app UI rather than a specific planned screen. Plan checklists come from Create with AI and Edit with AI and are stored per project in SQLite under `agent.uiplan.<project-hash>`.
 
 Need to boot, shut down or erase a Simulator, uninstall an app to clear its icon cache or follow live Simulator logs? Press **Devices & Simulators…** in the **Environment** bar. See **Devices & Simulators** for the full guide.
 

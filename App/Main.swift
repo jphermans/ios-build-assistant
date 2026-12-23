@@ -119,13 +119,16 @@ import SwiftUI
                 exit(1)
             }
         }
-        if args.count >= 2 && args[1] == "--verify-simulator" {
+        if args.count >= 2 && (args[1] == "--verify-simulator" || args[1] == "--verify-simulator-fast") {
             guard (5...6).contains(args.count) else { exit(64) }
             let tools = BuildTools(log: { print($0, terminator: "") }, stage: { print($0) })
             do {
                 let project = URL(fileURLWithPath: args[2]); let scheme = args[3]
+                let fast = args[1] == "--verify-simulator-fast"
                 guard try tools.schemes(project).contains(scheme) else { throw BuildError("Scheme listing: ‘\(scheme)’ not found") }
-                _ = try tools.build(.init(project: project, scheme: scheme, configuration: "Release", minimum: "18.0", target: .simulator, signing: .automatic, team: "", profile: nil, exportProfile: nil, export: .development, installID: args.count == 6 ? args[5] : nil, output: URL(fileURLWithPath: args[4]), openSimulator: false))
+                var request = BuildRequest(project: project, scheme: scheme, configuration: fast ? "Debug" : "Release", minimum: "18.0", target: .simulator, signing: .automatic, team: "", profile: nil, exportProfile: nil, export: .development, installID: args.count == 6 ? args[5] : nil, output: URL(fileURLWithPath: args[4]), openSimulator: false)
+                request.fastSimulatorBuild = fast
+                _ = try tools.build(request)
                 exit(0)
             } catch {
                 print(error.localizedDescription)

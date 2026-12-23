@@ -35,3 +35,20 @@ with tempfile.TemporaryDirectory(prefix='ios-builder-smoke-') as tmp:
         assert pathlib.Path(installed).is_dir(), installed
         print('Simulator installation verified via installed app container.')
     print('Scheme discovery, invalid scheme, simulator archive and artifact verified.')
+    with tempfile.TemporaryDirectory(prefix='ios-builder-smoke-fast-') as fast_tmp:
+        fast_tmp = pathlib.Path(fast_tmp)
+        fast_project = fast_tmp / 'Smoke Fixture.xcodeproj'
+        subprocess.run(['/opt/homebrew/bin/xcodegen', 'generate', '--spec', str(fixture / 'project.yml'), '--project', str(fast_tmp)], check=True)
+        shutil.copy(fixture / 'App.swift', fast_tmp / 'App.swift')
+        fast_cmd = [str(exe), '--verify-simulator-fast', str(fast_project), 'Smoke Fixture', str(fast_tmp)]
+        fast_result = subprocess.run(fast_cmd, check=True, text=True, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+        assert 'Fast Simulator Debug app:' in fast_result.stdout, fast_result.stdout
+        assert not list(fast_tmp.glob('*/App.xcarchive')), 'fast mode must not create an xcarchive'
+        fast_apps = list(fast_tmp.glob('*/DerivedData/Build/Products/*-iphonesimulator/*.app'))
+        assert len(fast_apps) == 1, fast_apps
+        with (fast_apps[0] / 'Info.plist').open('rb') as f:
+            fast_info = plistlib.load(f)
+        assert fast_info['CFBundleIdentifier'] == 'io.jphsystems.iosbuilder.fixture'
+        assert fast_info['CFBundleSupportedPlatforms'] == ['iPhoneSimulator']
+        assert (fast_apps[0] / fast_info['CFBundleExecutable']).is_file()
+        print('Fast Simulator Debug build verified without archive/export packaging.')

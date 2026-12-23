@@ -3446,6 +3446,107 @@ func runTests() async {
         check(false, "saved transcript retention test fixture error: \(error)")
     }
 
+    // MARK: Simulator quick actions, events, plan store and AI UI verification
+    do {
+        let root = fm.temporaryDirectory.appendingPathComponent("iosba-simevents-\(UUID().uuidString)", isDirectory: true)
+        try fm.createDirectory(at: root.appendingPathComponent("App"), withIntermediateDirectories: true)
+        defer {
+            AgentPlanStore.clear(folder: root)
+            try? fm.removeItem(at: root)
+        }
+        try """
+        name: EventDemo
+        options:
+          bundleIdPrefix: com.example
+        targets:
+          EventDemo:
+            type: application
+            platform: iOS
+            info:
+              properties:
+                CFBundleURLSchemes:
+                  - eventdemo
+        """.write(to: root.appendingPathComponent("project.yml"), atomically: true, encoding: .utf8)
+        try """
+        <?xml version="1.0" encoding="UTF-8"?>
+        <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+        <plist version="1.0">
+        <dict>
+          <key>com.apple.developer.associated-domains</key>
+          <array>
+            <string>applinks:example.com</string>
+            <string>webcredentials:example.com</string>
+            <string>applinks:www.example.com</string>
+          </array>
+        </dict>
+        </plist>
+        """.write(to: root.appendingPathComponent("EventDemo.entitlements"), atomically: true, encoding: .utf8)
+
+        check(SimulatorQuickActions.associatedDomains(inProjectFolder: root) == ["example.com", "www.example.com"], "associated domains are detected from entitlements for Simulator event suggestions")
+        check(SimulatorQuickActions.customURLSchemes(inProjectFolder: root) == ["eventdemo"], "custom URL schemes are detected from project.yml for deep-link suggestions")
+        check(SimulatorQuickActions.suggestedEventURL(projectFolder: root, bundleID: "com.example.EventDemo") == "eventdemo://", "suggested event URL prefers a custom scheme, then associated domain, then app name")
+
+        let payload = try SimulatorQuickActions.pushPayload(title: "Hi", body: "Welcome", badge: 3, customJSON: "{\"route\":\"home\",\"unread\":2}")
+        let aps = payload["aps"] as? [String: Any]
+        let alert = aps?["alert"] as? [String: Any]
+        check(alert?["title"] as? String == "Hi" && alert?["body"] as? String == "Welcome" && aps?["badge"] as? Int == 3 && aps?["sound"] as? String == "default" && payload["route"] as? String == "home" && payload["unread"] as? Int == 2, "push payload merges title/body/badge with custom top-level JSON fields")
+        var rejectedEmpty = false
+        do { _ = try SimulatorQuickActions.pushPayload(title: " ", body: "") } catch { rejectedEmpty = true }
+        check(rejectedEmpty, "push payload requires a title or body")
+        var rejectedAPS = false
+        do { _ = try SimulatorQuickActions.pushPayload(title: "Hi", body: "Body", customJSON: "{\"aps\":{}}") } catch { rejectedAPS = true }
+        check(rejectedAPS, "push payload refuses a custom aps object")
+        var rejectedJSON = false
+        do { _ = try SimulatorQuickActions.pushPayload(title: "Hi", body: "Body", customJSON: "[1,2]") } catch { rejectedJSON = true }
+        check(rejectedJSON, "push payload rejects non-object custom JSON")
+        let validDeepLink = try SimulatorQuickActions.validateEventURL("myapp://home?tab=1")
+        let validUniversalLink = try SimulatorQuickActions.validateEventURL("https://example.com/path")
+        check(validDeepLink == "myapp://home?tab=1" && validUniversalLink == "https://example.com/path", "Simulator event URL validation accepts deep links and Universal Links")
+        var rejectedURL = false
+        do { _ = try SimulatorQuickActions.validateEventURL("not a url") } catch { rejectedURL = true }
+        check(rejectedURL, "Simulator event URL validation rejects malformed URLs")
+        var rejectedNoScheme = false
+        do { _ = try SimulatorQuickActions.validateEventURL("example.com/path") } catch { rejectedNoScheme = true }
+        check(rejectedNoScheme, "Simulator event URL validation requires a URL scheme")
+
+        AgentPlanStore.save(["Home screen with greeting", "Counter button with taps"], folder: root)
+        check(AgentPlanStore.load(folder: root) == ["Home screen with greeting", "Counter button with taps"], "AI plan store persists the latest <plan> per project in SQLite")
+        AgentPlanStore.clear(folder: root)
+        check(AgentPlanStore.load(folder: root).isEmpty, "AI plan store can be cleared")
+
+        let passReport = SimulatorUIVerification.parseReport("VERDICT: PASS\nSUMMARY: Home screen and counter are visible.\nISSUES:\n- none", snapshotText: "snapshot", screenshotURL: nil)
+        check(passReport.passed && passReport.summary.contains("Home screen") && passReport.issues.isEmpty, "UI verification report parser recognizes PASS and omits the none issue")
+        let failReport = SimulatorUIVerification.parseReport("VERDICT: FAIL\nSUMMARY: Blank screen.\nISSUES:\n- No controls visible\n- Crash report detected", snapshotText: "snapshot", screenshotURL: nil)
+        check(!failReport.passed && failReport.summary == "Blank screen." && failReport.issues == ["No controls visible", "Crash report detected"], "UI verification report parser extracts FAIL summary and issue bullets")
+        let rawReport = SimulatorUIVerification.parseReport("Unexpected response without a verdict", snapshotText: "snapshot", screenshotURL: nil)
+        check(!rawReport.passed && !rawReport.issues.isEmpty, "unparseable UI verification responses default to a conservative failure with details")
+
+        let numbered = SimulatorUIVerification.numbered(elements: [
+            .init(text: "Bottom", x: 0.2, y: 0.1, confidence: 0.9),
+            .init(text: "Top Left", x: 0.1, y: 0.9, confidence: 0.9),
+            .init(text: "Top Right", x: 0.7, y: 0.9, confidence: 0.9)
+        ])
+        check(numbered.count == 3 && numbered[0].contains("Top Left") && numbered[1].contains("Top Right") && numbered[2].contains("Bottom"), "UI snapshot numbers visible elements in reading order")
+
+        let screenshot = URL(fileURLWithPath: "docs/screenshots/main.png")
+        if fm.fileExists(atPath: screenshot.path) {
+            let recognized = try SimulatorUIVerification.recognizeText(in: screenshot)
+            let text = recognized.map(\.text).joined(separator: " ")
+            check(!recognized.isEmpty && text.localizedCaseInsensitiveContains("Build"), "Vision OCR extracts visible text from a Simulator-like screenshot for the compact UI snapshot")
+        }
+
+        // Fake built .app bundle lookup used by Reset App.
+        let runFolder = root.appendingPathComponent("out/Build-test", isDirectory: true)
+        let appURL = runFolder.appendingPathComponent("EventDemo.app", isDirectory: true)
+        try fm.createDirectory(at: appURL, withIntermediateDirectories: true)
+        let info: [String: Any] = ["CFBundleIdentifier": "com.example.EventDemo", "CFBundleExecutable": "EventDemo"]
+        try PropertyListSerialization.data(fromPropertyList: info, format: .xml, options: 0).write(to: appURL.appendingPathComponent("Info.plist"))
+        check(SimulatorQuickActions.appBundleURL(inBuildFolder: runFolder, bundleID: "com.example.EventDemo")?.standardizedFileURL == appURL.standardizedFileURL, "Reset App locates the built .app bundle matching the installed bundle ID")
+        check(SimulatorQuickActions.appBundleURL(inBuildFolder: runFolder, bundleID: "com.example.Other") == nil, "Reset App does not select an unrelated app bundle")
+    } catch {
+        check(false, "simulator event/UI verification test fixture error: \(error)")
+    }
+
     // MARK: cleanup
     AIProfileStore.reset()
     ModelCatalogCache.resetAll()
