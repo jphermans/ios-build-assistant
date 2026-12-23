@@ -12,6 +12,7 @@ import AppKit
     @State private var statusIsError = false
     @State private var testOutput: String?
     @State private var testRunning = false
+    @State private var allowedCommandGroups: [AgentTerminalAllowedCommandGroup] = []
 
     var body: some View {
         ScrollView {
@@ -19,6 +20,7 @@ import AppKit
                 guide
                 controlsPanel
                 trustedPanel
+                allowedCommandsPanel
                 policyPanel
             }
             .padding(18)
@@ -39,7 +41,7 @@ import AppKit
                 VStack(alignment: .leading, spacing: 3) {
                     Text("Optional persistent terminal for the coding agent")
                         .appFont(.callout, weight: .semibold)
-                    Text("Phase 3 adds an a0lite-style terminal tool to Create, Edit and Fix with AI. It is off by default, requires an explicitly trusted folder, and runs inside a sanitized persistent bash session. Safe read-only commands run automatically after trust; every other command requires approval first.")
+                    Text("The optional Agent Terminal adds an a0lite-style terminal tool to Create, Edit and Fix with AI. It is off by default, requires an explicitly trusted folder, and runs inside a sanitized persistent bash session. Safe read-only commands run automatically after trust; every other command requires approval first. Phase 5 adds per-folder allowed-command management, Verify with Terminal (swiftc -parse with an AI correction turn), live background output with Stop All, and saved transcript history.")
                         .appFont(.caption)
                         .foregroundStyle(.secondary)
                         .fixedSize(horizontal: false, vertical: true)
@@ -131,10 +133,13 @@ import AppKit
                     .controlSize(.small)
                     Button("Clear Always-Allowed Commands") {
                         AgentTerminalSettings.clearAlwaysAllowedCommands()
+                        reload()
                         statusMessage = "Cleared all Always Allow This Command entries."
                         statusIsError = false
                     }
                     .controlSize(.small)
+                    .disabled(allowedCommandGroups.isEmpty)
+                    .help("Remove every saved Always Allow This Command entry in every trusted folder. You can remove individual commands or one folder's commands in the panel below.")
                     Button {
                         Task { await runTestTerminal() }
                     } label: {
@@ -174,6 +179,76 @@ import AppKit
         }
     }
 
+    private var allowedCommandsPanel: some View {
+        panel("Always-allowed commands", icon: "checkmark.shield") {
+            VStack(alignment: .leading, spacing: 9) {
+                Text("These exact commands were saved with Always Allow This Command in This Folder. They run without asking while the folder is trusted. Remove one command or clear a folder's list when an approval was too broad; anything removed asks for approval again.")
+                    .appFont(.caption)
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+                if allowedCommandGroups.isEmpty {
+                    Text("No always-allowed commands saved.")
+                        .appFont(.caption)
+                        .foregroundStyle(.secondary)
+                } else {
+                    ForEach(allowedCommandGroups) { group in
+                        VStack(alignment: .leading, spacing: 6) {
+                            HStack(spacing: 8) {
+                                Image(systemName: "folder.fill")
+                                    .foregroundStyle(appAccent)
+                                Text(group.folder)
+                                    .font(.system(size: 11 * appFontScale, design: .monospaced))
+                                    .textSelection(.enabled)
+                                    .lineLimit(2)
+                                    .truncationMode(.middle)
+                                Spacer(minLength: 4)
+                                Button("Remove All") {
+                                    AgentTerminalSettings.clearAllowedCommands(for: URL(fileURLWithPath: group.folder))
+                                    reload()
+                                    statusMessage = "Removed all always-allowed commands for \(group.folder)."
+                                    statusIsError = false
+                                }
+                                .controlSize(.small)
+                                .help("Forget every always-allowed command for this folder")
+                            }
+                            ForEach(Array(group.commands.enumerated()), id: \.offset) { _, command in
+                                HStack(alignment: .top, spacing: 8) {
+                                    Image(systemName: "terminal")
+                                        .font(.system(size: 10, weight: .semibold))
+                                        .foregroundStyle(.secondary)
+                                        .padding(.top, 2)
+                                    Text(command)
+                                        .font(.system(size: 11 * appFontScale, design: .monospaced))
+                                        .textSelection(.enabled)
+                                        .lineLimit(3)
+                                        .truncationMode(.middle)
+                                    Spacer(minLength: 4)
+                                    Button {
+                                        AgentTerminalSettings.removeAllowedCommand(command, folder: URL(fileURLWithPath: group.folder))
+                                        reload()
+                                        statusMessage = "Removed always-allowed command: \(AgentTerminalPolicy.displayName(for: command))"
+                                        statusIsError = false
+                                    } label: {
+                                        Label("Remove", systemImage: "trash")
+                                    }
+                                    .controlSize(.small)
+                                    .help("Ask for approval again the next time this exact command runs in this folder")
+                                }
+                                .padding(7)
+                                .background(.primary.opacity(0.035), in: RoundedRectangle(cornerRadius: 7, style: .continuous))
+                            }
+                        }
+                        .padding(9)
+                        .background(.primary.opacity(0.025), in: RoundedRectangle(cornerRadius: 9, style: .continuous))
+                    }
+                    Text("\(allowedCommandGroups.reduce(0) { $0 + $1.commands.count }) saved command\(allowedCommandGroups.reduce(0) { $0 + $1.commands.count } == 1 ? "" : "s") in \(allowedCommandGroups.count) folder\(allowedCommandGroups.count == 1 ? "" : "s").")
+                        .appFont(.caption2)
+                        .foregroundStyle(.secondary)
+                }
+            }
+        }
+    }
+
     private var policyPanel: some View {
         panel("Command approval rules", icon: "list.bullet.rectangle") {
             VStack(alignment: .leading, spacing: 7) {
@@ -185,6 +260,7 @@ import AppKit
                 bullet("Terminal output is capped at 20,000 characters. Logs show the command summary, duration and result; tokens/keys in arguments are never sent to the shell environment.")
                 bullet("Phase 4: Create/Edit/Fix show an Agent Terminal transcript panel with commands, output, exit codes, approval waits and background Stop buttons. Non-read-only commands snapshot the workspace and merge terminal file changes into the same Revert Last AI Edit / Revert AI Fix backup.")
                 bullet("Codex OAuth uses native Responses API tool calling with automatic fallback to the text tool protocol; the agent is guided to verify changed Swift files with swiftc -parse before finishing.")
+                bullet("Phase 5: Always Allow This Command entries are listed per trusted folder above so you can remove one command or a whole folder's list. After Edit/Fix, Verify with Terminal runs read-only swiftc -parse on the changed Swift files, sends syntax errors back to the AI for one correction turn, and re-verifies. Background rows show RUNNING/EXITED with live output and Stop All. The latest transcript is saved per project in SQLite with Copy, Export, Restore Last Run and Clear in the transcript … menu.")
             }
         }
     }
@@ -226,6 +302,7 @@ import AppKit
     private func reload() {
         enabled = AgentTerminalSettings.isEnabled
         trustedFolders = AgentTerminalSettings.trustedFolders()
+        allowedCommandGroups = AgentTerminalSettings.allowedCommandGroups()
     }
 
     private func panel<Content: View>(_ title: String, icon: String, @ViewBuilder content: () -> Content) -> some View {

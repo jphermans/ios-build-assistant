@@ -111,11 +111,51 @@ enum AgentTerminalSettings {
         _ = SettingsDatabase.set(json, forKey: allowedCommandsKey(for: folder))
     }
 
+    static func removeAllowedCommand(_ command: String, folder: URL) {
+        let normalized = normalizedCommand(command)
+        var list = allowedCommands(for: folder)
+        list.removeAll { $0 == normalized }
+        let key = allowedCommandsKey(for: folder)
+        guard !list.isEmpty else {
+            SettingsDatabase.remove(forKey: key)
+            return
+        }
+        guard let data = try? JSONEncoder().encode(list),
+              let json = String(data: data, encoding: .utf8) else { return }
+        _ = SettingsDatabase.set(json, forKey: key)
+    }
+
+    static func clearAllowedCommands(for folder: URL) {
+        SettingsDatabase.remove(forKey: allowedCommandsKey(for: canonicalFolder(folder)))
+    }
+
+    static func allowedCommandGroups() -> [AgentTerminalAllowedCommandGroup] {
+        trustedFolders().compactMap { path in
+            let folder = URL(fileURLWithPath: path)
+            let commands = allowedCommands(for: folder)
+            guard !commands.isEmpty else { return nil }
+            return AgentTerminalAllowedCommandGroup(folder: path, commands: commands)
+        }
+    }
+
     static func clearAlwaysAllowedCommands() {
         for key in SettingsDatabase.keys() where key.hasPrefix(allowedCommandsPrefix) {
             SettingsDatabase.remove(forKey: key)
         }
     }
+}
+
+struct AgentTerminalAllowedCommandGroup: Identifiable, Equatable {
+    let folder: String
+    let commands: [String]
+    var id: String { folder }
+}
+
+struct AgentTerminalBackgroundStatus: Equatable {
+    let id: String
+    let command: String
+    let output: String
+    let running: Bool
 }
 
 enum AgentTerminalPolicy {
@@ -148,6 +188,16 @@ enum AgentTerminalPolicy {
             return false
         case "swift":
             return args == ["--version"]
+        case "swiftc":
+            // Parse-only checks are read-only. Only plain relative workspace
+            // paths are accepted here; flags, absolute paths, parent traversal
+            // and quoted/shell-expanded tokens still require approval.
+            guard args.first == "-parse" else { return false }
+            let paths = args.dropFirst()
+            return !paths.isEmpty && paths.allSatisfy { token in
+                !token.isEmpty && !token.hasPrefix("-") && !token.hasPrefix("/")
+                    && !token.contains("..") && !token.contains("'") && !token.contains("\"")
+            }
         case "xcodebuild":
             return args == ["-version"]
         case "xcrun":
@@ -706,6 +756,18 @@ final class AgentTerminalSession {
         stateLock.lock()
         defer { stateLock.unlock() }
         return backgroundSessions[id]
+    }
+
+    /// Live snapshot for the visible transcript (running state + output so far).
+    func backgroundStatus(id: String) -> AgentTerminalBackgroundStatus? {
+        guard let session = backgroundSession(id: id) else { return nil }
+        let info = session.snapshot
+        return AgentTerminalBackgroundStatus(
+            id: id,
+            command: session.command,
+            output: cleanOutput(info.output),
+            running: info.running
+        )
     }
 
     private func registerBackgroundSession(pid: pid_t, outputFD: Int32, command: String, snapshot: AgentTerminalWorkspaceSnapshot?) -> TerminalBackgroundSession? {

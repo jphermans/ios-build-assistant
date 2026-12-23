@@ -3041,6 +3041,106 @@ func runTests() async {
         check(false, "Phase 4 terminal/backup/Codex fixture error: \(error)")
     }
 
+    // MARK: Phase 5 allowed-command manager, verify with terminal, background transcript and history
+    do {
+        defer {
+            AgentTerminalSettings.clearAlwaysAllowedCommands()
+            SettingsDatabase.remove(forKey: AgentTerminalSettings.enabledKey)
+            AgentTerminalSettings.clearAlwaysAllowedCommands()
+        }
+        let root = fm.temporaryDirectory.appendingPathComponent("iosba-phase5-\(UUID().uuidString)", isDirectory: true)
+        try fm.createDirectory(at: root.appendingPathComponent("App"), withIntermediateDirectories: true)
+        defer {
+            AgentTerminalTranscriptHistory.clear(folder: root)
+            AgentTerminalSettings.untrust(folder: root)
+            try? fm.removeItem(at: root)
+        }
+        AgentTerminalSettings.trust(folder: root)
+        AgentTerminalSettings.allowCommand("echo one", folder: root)
+        AgentTerminalSettings.allowCommand("touch made", folder: root)
+        let groupsBefore = AgentTerminalSettings.allowedCommandGroups()
+        check(groupsBefore.contains { $0.folder == root.path && $0.commands.contains("echo one") && $0.commands.contains("touch made") }, "always-allowed command manager lists saved commands grouped by trusted folder")
+        AgentTerminalSettings.removeAllowedCommand("echo one", folder: root)
+        let groupsAfterRemove = AgentTerminalSettings.allowedCommandGroups()
+        check(groupsAfterRemove.contains { $0.folder == root.path && $0.commands == ["touch made"] } && !AgentTerminalSettings.isCommandAlwaysAllowed("echo one", folder: root), "removing one always-allowed command keeps the folder's other commands")
+        AgentTerminalSettings.clearAllowedCommands(for: root)
+        check(AgentTerminalSettings.allowedCommands(for: root).isEmpty && !AgentTerminalSettings.allowedCommandGroups().contains { $0.folder == root.path }, "removing all commands for one folder clears its saved approvals")
+        AgentTerminalSettings.allowCommand("ls -la", folder: root)
+        AgentTerminalSettings.clearAlwaysAllowedCommands()
+        check(AgentTerminalSettings.allowedCommands(for: root).isEmpty, "clear all always-allowed commands removes every folder's approvals")
+
+        check(AgentTerminalPolicy.isSafeReadOnlyCommand("swiftc -parse App/ContentView.swift Views/Detail.swift"), "swiftc -parse with relative workspace paths is a safe read-only command")
+        check(!AgentTerminalPolicy.isSafeReadOnlyCommand("swiftc -parse /etc/passwd") && !AgentTerminalPolicy.isSafeReadOnlyCommand("swiftc -parse ../Outside.swift") && !AgentTerminalPolicy.isSafeReadOnlyCommand("swiftc -parse -v App/ContentView.swift") && !AgentTerminalPolicy.isSafeReadOnlyCommand("swiftc build"), "swiftc policy rejects absolute paths, traversal, flags and non-parse subcommands")
+
+        let validPath = "App/ContentView.swift"
+        let brokenPath = "App/Broken.swift"
+        try "import Foundation\nlet value = 1\n".write(to: root.appendingPathComponent(validPath), atomically: true, encoding: .utf8)
+        try "import Foundation\nfunc broken( {\n".write(to: root.appendingPathComponent(brokenPath), atomically: true, encoding: .utf8)
+        try "not swift\n".write(to: root.appendingPathComponent("notes.txt"), atomically: true, encoding: .utf8)
+        let filtered = AgentTerminalVerification.relativeSwiftFiles(["App/ContentView.swift", "App/Broken.swift", "notes.txt", "../escape.swift", "/tmp/absolute.swift", "./App/ContentView.swift"], in: root)
+        check(filtered == ["App/ContentView.swift", "App/Broken.swift"], "verification targets keep only existing relative Swift files inside the project")
+        let command = AgentTerminalVerification.command(for: filtered)
+        check(command == "swiftc -parse App/ContentView.swift App/Broken.swift", "verification builds a swiftc -parse command for changed Swift files")
+        let parsedSuccess = AgentTerminalVerification.parseResult(command: command ?? "", files: filtered, rawText: "Terminal output (swiftc -parse App/ContentView.swift):\nExit code: 0\n(no output)", isError: false)
+        check(parsedSuccess.isSuccess && parsedSuccess.errorCount == 0, "verification parser recognizes a clean swiftc -parse result")
+        let parsedFailure = AgentTerminalVerification.parseResult(command: command ?? "", files: filtered, rawText: "Terminal output (x):\nExit code: 1\nApp/Broken.swift:2:13: error: expected declaration\n", isError: true)
+        check(!parsedFailure.isSuccess && parsedFailure.errorCount == 1 && parsedFailure.failureText.contains("Broken.swift"), "verification parser reports syntax diagnostics for the correction turn")
+
+        AgentTerminalSettings.setEnabled(true)
+        let (validResult, brokenResult, validEventOK, brokenEventOK) = await Task { @MainActor in
+            let transcript = AgentTerminalTranscript()
+            transcript.bind(to: root)
+            let valid = await AgentTerminalVerification.run(folder: root, files: [validPath], transcript: transcript)
+            let validOK = transcript.events.contains { $0.kind == .commandFinished && $0.exitCode == 0 }
+            let broken = await AgentTerminalVerification.run(folder: root, files: [brokenPath], transcript: transcript)
+            let brokenOK = transcript.events.contains { $0.kind == .commandFinished && ($0.exitCode ?? 0) != 0 }
+            return (valid, broken, validOK, brokenOK)
+        }.value
+        check(validResult.isSuccess && validResult.files == [validPath] && validEventOK, "Verify with Terminal runs swiftc -parse through the terminal engine and records the clean result in the transcript")
+        check(!brokenResult.isSuccess && brokenResult.errorCount > 0 && brokenEventOK, "Verify with Terminal returns syntax errors from swiftc -parse for the AI correction turn")
+
+        await MainActor.run {
+            let saved = AgentTerminalTranscriptHistory.load(folder: root)
+            check(!saved.isEmpty && saved.contains { $0.kind == .commandFinished }, "terminal transcript history saves the latest run per project in SQLite")
+            let restored = AgentTerminalTranscript()
+            restored.bind(to: root)
+            check(restored.hasSavedHistory, "binding a project exposes its saved terminal transcript")
+            restored.restoreLastTranscript()
+            check(restored.events.count == saved.count && restored.plainText.contains("Terminal transcript"), "restoring the last transcript loads the saved events for copy/export")
+            restored.clearTranscript()
+            check(restored.events.isEmpty && AgentTerminalTranscriptHistory.load(folder: root).isEmpty, "clearing the transcript removes saved history for that project")
+        }
+
+        await MainActor.run {
+            let backgroundTranscript = AgentTerminalTranscript()
+            var stoppedIDs: [String] = []
+            backgroundTranscript.setStopHandler { stoppedIDs.append($0) }
+            backgroundTranscript.setBackgroundStatusHandler { id in
+                AgentTerminalBackgroundStatus(id: id, command: "sleep 5", output: "working", running: true)
+            }
+            backgroundTranscript.append(AgentTerminalEvent(kind: .backgroundStarted, title: "Started background session bg-1", command: "sleep 5", sessionID: "bg-1"))
+            backgroundTranscript.refreshBackgroundStatuses()
+            check(backgroundTranscript.activeBackgroundIDs == ["bg-1"] && backgroundTranscript.backgroundStatuses["bg-1"]?.output == "working" && backgroundTranscript.backgroundStatuses["bg-1"]?.running == true, "transcript refreshes live background output and running state")
+            backgroundTranscript.stopAllBackground()
+            check(stoppedIDs == ["bg-1"], "transcript Stop All requests every active background session to stop")
+            backgroundTranscript.append(AgentTerminalEvent(kind: .backgroundStopped, title: "Stopped background session bg-1", sessionID: "bg-1"))
+            check(backgroundTranscript.activeBackgroundIDs.isEmpty, "transcript clears background running state after the stop event")
+            backgroundTranscript.clearStopHandler()
+            backgroundTranscript.clearBackgroundStatusHandler()
+        }
+
+        let statusSession = AgentTerminalSession(rootURL: root, approval: { _ in .allowOnce })
+        defer { statusSession.close() }
+        let bgStarted = await statusSession.execute(AgentToolCall(id: "p5-bg", name: "terminal", arguments: "{\"command\":\"echo live-output; sleep 5\",\"background\":true}"))
+        check(!bgStarted.isError && bgStarted.text.contains("bg-1"), "background terminal session starts for live status test")
+        try? await Task.sleep(nanoseconds: 300_000_000)
+        let status = statusSession.backgroundStatus(id: "bg-1")
+        check(status?.running == true && (status?.output ?? "").contains("live-output"), "terminal session exposes live background output and running state to the transcript")
+        statusSession.close()
+    } catch {
+        check(false, "Phase 5 agent terminal fixture error: \(error)")
+    }
+
     // MARK: Project delete — optional folder deletion + safety guards
     do {
         let parent = fm.temporaryDirectory.appendingPathComponent("iosba-delete-test-\(UUID().uuidString)", isDirectory: true)

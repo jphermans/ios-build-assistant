@@ -683,7 +683,9 @@ enum CodingAgent {
                 )
                 terminalSession = session
                 if let transcript {
+                    await transcript.bind(to: folder)
                     await transcript.setStopHandler { [weak session] id in session?.stopBackground(id: id) }
+                    await transcript.setBackgroundStatusHandler { [weak session] id in session?.backgroundStatus(id: id) }
                 }
                 await session.emitSessionStarted()
                 let trusted = AgentTerminalSettings.isTrusted(folder: folder)
@@ -705,7 +707,10 @@ enum CodingAgent {
         defer {
             toolRuntime?.close()
             if let transcript = terminalTranscript {
-                Task { @MainActor in transcript.clearStopHandler() }
+                Task { @MainActor in
+                    transcript.clearStopHandler()
+                    transcript.clearBackgroundStatusHandler()
+                }
             }
         }
         var messages = [systemMessage, userMessage]
@@ -1029,6 +1034,61 @@ enum CodingAgent {
             projectMemory: projectMemory,
             adaptContext: adaptContext,
             repairContext: repair,
+            tierSwitchPrompt: tierSwitchPrompt,
+            externalAgent: externalAgent,
+            workspaceRoot: workspaceRoot,
+            toolApproval: toolApproval,
+            terminalTranscript: terminalTranscript,
+            onOutput: onOutput
+        )
+        return result.files
+    }
+
+    /// Phase 5: correction turn after "Verify with Terminal" reports syntax
+    /// errors. Sends the parse diagnostics and existing sources to the same
+    /// provider/model so the agent can repair only the files that need to
+    /// change, without the user starting a new prompt. Returns corrected files
+    /// for ProjectAdapter.apply; the caller re-runs verification afterwards.
+    static func repairVerificationErrors(
+        request: NewProjectRequest,
+        adaptContext: ProjectAdaptContext,
+        verificationOutput: String,
+        settings: AISettings,
+        token: String,
+        skills: [AgentSkill]? = nil,
+        session: URLSession? = nil,
+        memoryNotes: String = "",
+        projectMemory: [AgentMemoryEntry] = [],
+        tierSwitchPrompt: (@MainActor (TierSwitchPrompt) async -> AIProfile?)? = nil,
+        externalAgent: ExternalAgent? = nil,
+        workspaceRoot: URL? = nil,
+        toolApproval: (@MainActor (AgentToolApprovalRequest) async -> AgentToolApprovalDecision)? = nil,
+        terminalTranscript: AgentTerminalTranscript? = nil,
+        onOutput: (@MainActor (String) -> Void)? = nil
+    ) async throws -> [AgentFile] {
+        let trimmed = verificationOutput.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else {
+            throw AgentError.invalidPrompt("Verification did not produce diagnostics to repair.")
+        }
+        let clipped = trimmed.count > 6_000 ? String(trimmed.suffix(6_000)) : trimmed
+        let prompt = """
+        The read-only terminal verification command `swiftc -parse` reported Swift syntax errors in the existing \(adaptContext.appName) app. Fix every reported error with the smallest coherent change and return only the complete corrected Swift files that must change. Preserve all existing features and UI; do not change the app's architecture, bundle ID or @main entry point.
+
+        Verification command and output from the terminal:
+        \(clipped)
+
+        After applying your correction the app will rerun `swiftc -parse` on the changed files.
+        """
+        let result = try await generate(
+            request: request,
+            prompt: prompt,
+            settings: settings,
+            token: token,
+            skills: skills,
+            session: session,
+            memoryNotes: memoryNotes,
+            projectMemory: projectMemory,
+            adaptContext: adaptContext,
             tierSwitchPrompt: tierSwitchPrompt,
             externalAgent: externalAgent,
             workspaceRoot: workspaceRoot,

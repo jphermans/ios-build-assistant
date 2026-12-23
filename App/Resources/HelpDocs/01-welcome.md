@@ -27,6 +27,8 @@ A Mac with full Xcode 16 or newer selected, plus its iOS SDK. That is enough to 
 
 Open **Environment & tools** in Help for the full checklist.
 
+Tip: in this Help window the left sidebar can be hidden to read longer pages more comfortably. Click the **sidebar.left** button in the Help Center header (or the divider handle) to hide/show it, and drag the divider handle left or right to resize it. Your choice is remembered next time.
+
 ## Where your work lives
 
 Project files stay in the folder you choose. App settings, AI profiles, the model cache, agent skills, MCP configuration and API tokens sit in one SQLite database, `settings.sqlite3`, inside `~/Library/Application Support/iOS Build Assistant/`. API keys are stored only in that database's `tokens` table. They are never written into project files, README files, Git remotes or logs.

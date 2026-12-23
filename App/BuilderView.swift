@@ -99,6 +99,7 @@ import UniformTypeIdentifiers
     @State private var fixActivity: String?
     @State private var fixContext: String?
     @State private var fixAppliedSummary: String?
+    @State private var fixChangedSwiftPaths: [String] = []
     @State private var fixError: String?
     @State private var fixProfiles: [AIProfile] = []
     @State private var fixProfileID: UUID?
@@ -1420,6 +1421,15 @@ import UniformTypeIdentifiers
                         .controlSize(.small)
                         .disabled(!canStart)
                         .help("Build the project again with the AI-corrected files")
+                    Button { verifyFixWithTerminal() } label: {
+                        Label("Verify with Terminal", systemImage: "checkmark.shield")
+                    }
+                    .controlSize(.small)
+                    .fixedSize(horizontal: true, vertical: false)
+                    .disabled(busy || fixingWithAI || !AgentTerminalSettings.isEnabled || fixChangedSwiftPaths.isEmpty)
+                    .help(AgentTerminalSettings.isEnabled
+                          ? "Run read-only swiftc -parse on the Swift files changed by Fix with AI through the Agent Terminal. Syntax errors are sent back to the AI for one correction turn."
+                          : "Agent Terminal is off — enable it in Settings → Terminal to verify changed Swift files with swiftc -parse.")
                     Button("Revert AI Fix") { revertAIFix() }
                         .controlSize(.small)
                         .help("Restore the Swift files from the backup taken before the AI fix and remove any files it created")
@@ -1448,7 +1458,7 @@ import UniformTypeIdentifiers
                     context: fixContext
                 )
             }
-            if !terminalTranscript.events.isEmpty {
+            if !terminalTranscript.events.isEmpty || terminalTranscript.hasSavedHistory {
                 AgentTerminalTranscriptPanel(transcript: terminalTranscript, busy: fixingWithAI)
             }
             if log.isEmpty {
@@ -1599,6 +1609,7 @@ import UniformTypeIdentifiers
         fixingWithAI = true
         fixError = nil
         fixAppliedSummary = nil
+        fixChangedSwiftPaths = []
         fixDiffs = []
         fixOutput = []
         terminalTranscript.reset()
@@ -1625,6 +1636,7 @@ import UniformTypeIdentifiers
                     devices: loaded.devices.rawValue,
                     files: loaded.swiftFiles
                 )
+                terminalTranscript.bind(to: loaded.folder)
                 let request = NewProjectRequest(
                     name: loaded.name,
                     organization: loaded.organization,
@@ -1676,6 +1688,7 @@ import UniformTypeIdentifiers
                 fixTask = nil
                 fixActivity = nil
                 fixStartedAt = nil
+                fixChangedSwiftPaths = result.changedFiles.filter { $0.lowercased().hasSuffix(".swift") }
                 appendFixOutput("AI fix applied: \(result.summary). Existing features and architecture were kept.")
                 if let backup = result.backupFolder { appendFixOutput("Revert backup: \(backup.path)") }
                 fixAppliedSummary = result.summary
@@ -1715,6 +1728,178 @@ import UniformTypeIdentifiers
         fixStartedAt = nil
         fixError = "Stopped by user."
         status = "AI fix stopped by user."
+    }
+
+    /// Phase 5: verify the Swift files changed by Fix with AI through the
+    /// Agent Terminal, then send any syntax diagnostics back to the coding
+    /// agent for one correction turn and verify again.
+    private func verifyFixWithTerminal() {
+        guard let project, !busy, !fixingWithAI, AgentTerminalSettings.isEnabled else { return }
+        let folder = project.deletingLastPathComponent().standardizedFileURL
+        let targets = fixChangedSwiftPaths
+        guard !targets.isEmpty else {
+            fixError = "There are no changed Swift files to verify yet. Run Fix with AI first."
+            return
+        }
+        let stored = AISettingsStore.load()
+        let loadedProfiles = AIProfileStore.loadOrSeed(from: stored)
+        fixProfiles = loadedProfiles
+        fixExternalAgents = ExternalAgentStore.enabledAgents()
+        let activeKey = AIProfile(provider: stored.provider, baseURL: stored.trimmedBaseURL.isEmpty ? stored.provider.defaultBaseURL : stored.trimmedBaseURL, model: stored.trimmedModel).key
+        let chosenExternal = selectedFixExternalAgent()
+        let chosen = chosenExternal == nil ? (loadedProfiles.first(where: { $0.id == fixProfileID }) ?? loadedProfiles.first(where: { $0.key == activeKey }) ?? loadedProfiles.first) : nil
+        let settings: AISettings
+        let key: String
+        if let chosen {
+            settings = chosen.settings
+            key = chosen.token
+        } else {
+            settings = stored
+            key = AITokenStore.read(account: stored.provider.rawValue) ?? ""
+        }
+        let providerLabel = chosenExternal.map { "External Agent · \($0.trimmedName)" } ?? settings.provider.rawValue
+        let modelLabel = chosenExternal.map { $0.trimmedModelOverride.isEmpty ? "default" : $0.trimmedModelOverride } ?? settings.trimmedModel
+        fixingWithAI = true
+        fixError = nil
+        fixActivity = "Verifying changed Swift files with Terminal…"
+        fixStartedAt = Date()
+        terminalTranscript.bind(to: folder)
+        appendFixOutput("Verify with Terminal — swiftc -parse on \(targets.count) changed Swift file\(targets.count == 1 ? "" : "s") in \(folder.path).")
+        fixTask = Task {
+            do {
+                let result = await AgentTerminalVerification.run(
+                    folder: folder,
+                    files: targets,
+                    transcript: terminalTranscript,
+                    approval: { request in AgentToolApprovalPrompt.request(request) },
+                    onOutput: { line in appendFixOutput(line) }
+                )
+                appendFixOutput(result.summary)
+                if result.isSuccess {
+                    fixingWithAI = false
+                    fixTask = nil
+                    fixActivity = nil
+                    fixStartedAt = nil
+                    status = result.summary
+                    return
+                }
+                if result.errorCount == 0 {
+                    appendFixOutput(result.failureText)
+                    fixingWithAI = false
+                    fixTask = nil
+                    fixActivity = nil
+                    fixStartedAt = nil
+                    fixError = result.summary
+                    status = "Verification failed — \(result.summary)"
+                    return
+                }
+                let configIssue = chosenExternal?.validationError ?? (chosenExternal == nil ? settings.validationError(token: key) : nil)
+                if let issue = configIssue {
+                    fixingWithAI = false
+                    fixTask = nil
+                    fixActivity = nil
+                    fixStartedAt = nil
+                    fixError = "Verification found \(result.errorCount) syntax error\(result.errorCount == 1 ? "" : "s"), but the AI provider cannot repair them: \(issue)"
+                    status = "Verification found syntax errors — configure an AI provider to repair them."
+                    return
+                }
+                let current = try await Task.detached(priority: .userInitiated) {
+                    try ProjectAdapter.load(from: project)
+                }.value
+                let adaptContext = ProjectAdaptContext(
+                    appName: current.name,
+                    bundleID: current.bundleID,
+                    minimum: current.minimum,
+                    devices: current.devices.rawValue,
+                    files: current.swiftFiles
+                )
+                let request = NewProjectRequest(
+                    name: current.name,
+                    organization: current.organization,
+                    minimum: current.minimum,
+                    version: current.version,
+                    devices: current.devices,
+                    destination: current.folder.deletingLastPathComponent(),
+                    includeTests: current.hasTestTarget
+                )
+                fixActivity = "Asking the coding agent to correct \(result.errorCount) verification error\(result.errorCount == 1 ? "" : "s")…"
+                appendFixOutput("Verification found \(result.errorCount) syntax error\(result.errorCount == 1 ? "" : "s") — sending them to \(providerLabel) · \(modelLabel) for one correction turn…")
+                let repaired = try await CodingAgent.repairVerificationErrors(
+                    request: request,
+                    adaptContext: adaptContext,
+                    verificationOutput: result.failureText,
+                    settings: settings,
+                    token: key,
+                    skills: nil,
+                    memoryNotes: AgentMemoryStore.notes,
+                    projectMemory: AgentMemoryStore().load(),
+                    tierSwitchPrompt: { prompt in
+                        await requestTierSwitch(prompt)
+                    },
+                    externalAgent: chosenExternal,
+                    workspaceRoot: current.folder,
+                    toolApproval: { request in AgentToolApprovalPrompt.request(request) },
+                    terminalTranscript: terminalTranscript,
+                    onOutput: { line in appendFixOutput(line) }
+                )
+                try Task.checkCancellation()
+                fixActivity = "Applying corrected Swift files from verification…"
+                let applied = try await Task.detached(priority: .userInitiated) {
+                    try ProjectAdapter(project: current, log: { line in Task { @MainActor in appendFixOutput(line) } })
+                        .apply(files: repaired, appIconPNG: nil, versionBump: .patch, commitMessage: "Verify with Terminal repair")
+                }.value
+                appendFixOutput("AI verification correction applied: \(applied.summary)")
+                if let backup = applied.backupFolder {
+                    appendFixOutput("Backup before verification correction: \(backup.path)")
+                }
+                fixDiffs = applied.diffs
+                fixAppliedSummary = applied.summary
+                fixChangedSwiftPaths = applied.changedFiles.filter { $0.lowercased().hasSuffix(".swift") }
+                refreshBackupState()
+                if let synced = try? ProjectFileStore.syncProject(folder: current.folder) {
+                    appendFixOutput("Project database updated: \(synced.project.fileCount) files in settings.sqlite3 (\(synced.inserted) new, \(synced.updated) updated, \(synced.deleted) deleted).")
+                }
+                let secondTargets = fixChangedSwiftPaths.isEmpty ? repaired.map(\.path) : fixChangedSwiftPaths
+                fixActivity = "Re-verifying corrected Swift files with Terminal…"
+                let second = await AgentTerminalVerification.run(
+                    folder: current.folder,
+                    files: secondTargets,
+                    transcript: terminalTranscript,
+                    approval: { request in AgentToolApprovalPrompt.request(request) },
+                    onOutput: { line in appendFixOutput(line) }
+                )
+                appendFixOutput(second.summary)
+                fixingWithAI = false
+                fixTask = nil
+                fixActivity = nil
+                fixStartedAt = nil
+                if second.isSuccess {
+                    fixError = nil
+                    status = "Verification passed after AI correction — \(second.files.count) Swift file\(second.files.count == 1 ? "" : "s") parsed cleanly."
+                } else if second.errorCount > 0 {
+                    fixError = "Verification still found \(second.errorCount) Swift syntax error\(second.errorCount == 1 ? "" : "s") after one AI correction turn. See the Agent Terminal transcript."
+                    status = "Verification still reports syntax errors."
+                } else {
+                    appendFixOutput(second.failureText)
+                    fixError = second.summary
+                    status = "Verification failed — \(second.summary)"
+                }
+            } catch {
+                fixingWithAI = false
+                fixTask = nil
+                fixActivity = nil
+                fixStartedAt = nil
+                if error is CancellationError || Task.isCancelled || AgentClient.isCancellationError(error) {
+                    fixError = "Stopped by user."
+                    status = "Verification stopped by user."
+                    appendFixOutput("Verify with Terminal stopped by user.")
+                } else {
+                    fixError = "Verify with Terminal failed: \(error.localizedDescription)"
+                    status = "Verify with Terminal failed — \(error.localizedDescription)"
+                    appendFixOutput("Verify with Terminal failed: \(error.localizedDescription)")
+                }
+            }
+        }
     }
 
     private func revertAIFix() {
@@ -2830,6 +3015,7 @@ import UniformTypeIdentifiers
 
     private func loadSchemes(_ url: URL) {
         project = url; schemes = []; scheme = ""; loadingSchemes = true
+        terminalTranscript.bind(to: url.deletingLastPathComponent().standardizedFileURL)
         projectVersion = nil; versionMessage = nil; versionError = nil
         status = "Reading schemes…"; failure = false
         let root = url.deletingLastPathComponent()

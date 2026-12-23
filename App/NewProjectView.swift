@@ -90,6 +90,7 @@ extension Notification.Name {
     @State private var adaptError: String?
     @State private var adaptSuccess: String?
     @State private var adaptResultChanged: [String] = []
+    @State private var adaptChangedSwiftPaths: [String] = []
     @State private var adaptBaseDraft: ProjectDraft?
     @State private var adaptDeclaredCapabilities: Set<AppleCapability> = []
     @State private var adaptations: [ProjectDraft.AdaptationSnapshot] = []
@@ -2510,6 +2511,15 @@ extension Notification.Name {
                             .fixedSize(horizontal: true, vertical: false)
                             .disabled(adapted.xcodeProject == nil)
                             .help("Close this page and load the adapted project in Build & Install so you can build it")
+                            Button { verifyAdaptWithTerminal() } label: {
+                                Label("Verify with Terminal", systemImage: "checkmark.shield")
+                            }
+                            .controlSize(.small)
+                            .fixedSize(horizontal: true, vertical: false)
+                            .disabled(busy || !AgentTerminalSettings.isEnabled || adaptChangedSwiftPaths.isEmpty)
+                            .help(AgentTerminalSettings.isEnabled
+                                  ? "Run read-only swiftc -parse on the Swift files changed by this edit through the Agent Terminal. Syntax errors are sent back to the AI for one correction turn."
+                                  : "Agent Terminal is off — enable it in Settings → Terminal to verify changed Swift files with swiftc -parse.")
                             if !lastDiffs.isEmpty {
                                 Button { showDiffSheet = true } label: {
                                     Label("View Diff", systemImage: "plus.forwardslash.minus")
@@ -2555,7 +2565,7 @@ extension Notification.Name {
                 .background(.primary.opacity(0.035), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
 
                 if !agentOutput.isEmpty { agentOutputPanel }
-                if !terminalTranscript.events.isEmpty {
+                if !terminalTranscript.events.isEmpty || terminalTranscript.hasSavedHistory {
                     AgentTerminalTranscriptPanel(transcript: terminalTranscript, busy: busy)
                 }
 
@@ -2646,7 +2656,7 @@ extension Notification.Name {
             if !agentOutput.isEmpty {
                 agentOutputPanel
             }
-            if !terminalTranscript.events.isEmpty {
+            if !terminalTranscript.events.isEmpty || terminalTranscript.hasSavedHistory {
                 AgentTerminalTranscriptPanel(transcript: terminalTranscript, busy: busy)
             }
 
@@ -4500,6 +4510,7 @@ extension Notification.Name {
         errorMessage = nil
         adaptedProject = nil
         adaptResultChanged = []
+        adaptChangedSwiftPaths = []
         agentOutput = []
         prompt = ""
         generateIcon = false
@@ -4562,6 +4573,7 @@ extension Notification.Name {
                     )
                 }
                 adaptedProject = loaded
+                terminalTranscript.bind(to: loaded.folder)
                 includeTests = loaded.hasTestTarget
                 if loaded.hasTestTarget {
                     appendAgentOutput("Unit tests detected: \(UnitTestSupport.testTargetName(for: loaded.name))/ — 'Generate / update unit tests' is on for this project.")
@@ -4873,6 +4885,7 @@ extension Notification.Name {
         activity = nil
         agentStartedAt = nil
         adaptResultChanged = result.changedFiles
+        adaptChangedSwiftPaths = result.changedFiles.filter { $0.lowercased().hasSuffix(".swift") }
         if let backup = result.backupFolder {
             appendAgentOutput("Backup of overwritten files: \(backup.path)")
         }
@@ -4968,6 +4981,147 @@ extension Notification.Name {
             iconDescription = ""
             if !keepPromptAfterApply {
                 prompt = ""
+            }
+        }
+    }
+
+    /// Phase 5: runs readonly `swiftc -parse` through the Agent Terminal over
+    /// the Swift files changed by the last edit. Syntax diagnostics are sent
+    /// back to the same coding agent for one correction turn, applied with a
+    /// backup, and verified once more without starting a new prompt.
+    private func verifyAdaptWithTerminal() {
+        guard let adapted = adaptedProject, !busy, AgentTerminalSettings.isEnabled else { return }
+        let targets = adaptChangedSwiftPaths.isEmpty ? adapted.swiftFiles.map(\.path) : adaptChangedSwiftPaths
+        guard !targets.isEmpty else {
+            adaptError = "There are no changed Swift files to verify. Run Edit with AI first."
+            return
+        }
+        busy = true
+        adaptError = nil
+        adaptSuccess = nil
+        activity = "Verifying changed Swift files with Terminal…"
+        agentStartedAt = Date()
+        terminalTranscript.bind(to: adapted.folder)
+        appendAgentOutput("Verify with Terminal — swiftc -parse on \(targets.count) changed Swift file\(targets.count == 1 ? "" : "s") in \(adapted.folder.path).")
+        Task {
+            do {
+                let result = await AgentTerminalVerification.run(
+                    folder: adapted.folder,
+                    files: targets,
+                    transcript: terminalTranscript,
+                    approval: { request in AgentToolApprovalPrompt.request(request) },
+                    onOutput: { line in appendAgentOutput(line) }
+                )
+                appendAgentOutput(result.summary)
+                if result.isSuccess {
+                    busy = false
+                    activity = nil
+                    agentStartedAt = nil
+                    adaptSuccess = result.summary
+                    return
+                }
+                if result.errorCount == 0 {
+                    appendAgentOutput(result.failureText)
+                    busy = false
+                    activity = nil
+                    agentStartedAt = nil
+                    adaptError = result.summary
+                    return
+                }
+                guard aiReady else {
+                    busy = false
+                    activity = nil
+                    agentStartedAt = nil
+                    adaptError = "Verification found \(result.errorCount) Swift syntax error\(result.errorCount == 1 ? "" : "s"), but no AI provider is configured for a correction turn. See the Agent Terminal transcript."
+                    return
+                }
+                let current = try await Task.detached(priority: .userInitiated) {
+                    try ProjectAdapter.load(from: adapted.originURL)
+                }.value
+                activity = "Asking the coding agent to correct \(result.errorCount) verification error\(result.errorCount == 1 ? "" : "s")…"
+                appendAgentOutput("Verification found \(result.errorCount) syntax error\(result.errorCount == 1 ? "" : "s") — sending them to the coding agent for one correction turn…")
+                let request = NewProjectRequest(
+                    name: current.name,
+                    organization: current.organization,
+                    minimum: current.minimum,
+                    version: current.version,
+                    devices: current.devices,
+                    destination: current.folder.deletingLastPathComponent(),
+                    includeTests: current.hasTestTarget
+                )
+                let repaired = try await CodingAgent.repairVerificationErrors(
+                    request: request,
+                    adaptContext: current.adaptContext,
+                    verificationOutput: result.failureText,
+                    settings: aiSettings,
+                    token: aiKey,
+                    skills: activeSkills,
+                    memoryNotes: AgentMemoryStore.notes,
+                    projectMemory: AgentMemoryStore().load(),
+                    tierSwitchPrompt: { prompt in
+                        await requestTierSwitch(prompt)
+                    },
+                    externalAgent: selectedExternalAgent,
+                    workspaceRoot: current.folder,
+                    toolApproval: { request in AgentToolApprovalPrompt.request(request) },
+                    terminalTranscript: terminalTranscript,
+                    onOutput: { line in appendAgentOutput(line) }
+                )
+                try Task.checkCancellation()
+                activity = "Applying corrected Swift files from verification…"
+                let repairResult = try await Task.detached(priority: .userInitiated) {
+                    try ProjectAdapter(project: current, log: { line in Task { @MainActor in appendAgentOutput(line) } })
+                        .apply(files: repaired, appIconPNG: nil, versionBump: .patch, commitMessage: "Verify with Terminal repair")
+                }.value
+                appendAgentOutput("AI verification correction applied: \(repairResult.summary)")
+                if let backup = repairResult.backupFolder {
+                    appendAgentOutput("Backup before verification correction: \(backup.path)")
+                }
+                if let refreshed = try? await Task.detached(priority: .userInitiated, operation: {
+                    try ProjectAdapter.load(from: adapted.originURL)
+                }).value {
+                    adaptedProject = refreshed
+                }
+                adaptResultChanged = repairResult.changedFiles
+                adaptChangedSwiftPaths = repairResult.changedFiles.filter { $0.lowercased().hasSuffix(".swift") }
+                revertibleBackup = ProjectBackupStore.latestBackup(forProjectFolder: current.folder)?.manifest
+                syncAdaptedProjectToDatabase(folder: current.folder)
+                let secondTargets = adaptChangedSwiftPaths.isEmpty ? repaired.map(\.path) : adaptChangedSwiftPaths
+                activity = "Re-verifying corrected Swift files with Terminal…"
+                let second = await AgentTerminalVerification.run(
+                    folder: current.folder,
+                    files: secondTargets,
+                    transcript: terminalTranscript,
+                    approval: { request in AgentToolApprovalPrompt.request(request) },
+                    onOutput: { line in appendAgentOutput(line) }
+                )
+                appendAgentOutput(second.summary)
+                busy = false
+                activity = nil
+                agentStartedAt = nil
+                if second.isSuccess {
+                    adaptSuccess = second.summary
+                    adaptError = nil
+                    NotificationCenter.default.post(name: .aiEditApplied, object: current.folder)
+                } else if second.errorCount > 0 {
+                    adaptError = "Verification still found \(second.errorCount) Swift syntax error\(second.errorCount == 1 ? "" : "s") after one AI correction turn. See the Agent Terminal transcript."
+                    adaptSuccess = nil
+                } else {
+                    appendAgentOutput(second.failureText)
+                    adaptError = second.summary
+                    adaptSuccess = nil
+                }
+            } catch {
+                busy = false
+                activity = nil
+                agentStartedAt = nil
+                if error is CancellationError || Task.isCancelled || AgentClient.isCancellationError(error) {
+                    adaptError = "Verification stopped by user."
+                    appendAgentOutput("Verify with Terminal stopped by user.")
+                } else {
+                    adaptError = "Verify with Terminal failed: \(error.localizedDescription)"
+                    appendAgentOutput("Verify with Terminal failed: \(error.localizedDescription)")
+                }
             }
         }
     }

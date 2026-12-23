@@ -3,9 +3,17 @@ import AppKit
 
 struct HelpView: View {
     private static let bundledDocs: [HelpDoc] = HelpMarkdown.loadDocs()
+    private static let sidebarWidthKey = "help.sidebar.width.v1"
+    private static let sidebarCollapsedKey = "help.sidebar.collapsed.v1"
+    private static let sidebarMinWidth: CGFloat = 220
+    private static let sidebarMaxWidth: CGFloat = 480
+    private static let sidebarDefaultWidth: CGFloat = 320
 
     @State private var selectedID: String
     @State private var searchText = ""
+    @State private var sidebarWidth: CGFloat
+    @State private var sidebarCollapsed: Bool
+    @State private var sidebarDragStartWidth: CGFloat?
     @Environment(\.colorScheme) private var appearance
     @Environment(\.appTheme) private var appTheme
     @Environment(\.appAccent) private var appAccent
@@ -16,6 +24,10 @@ struct HelpView: View {
         let requested = ProcessInfo.processInfo.environment["IOSBA_HELP_TOPIC"]
         let initial = docs.first(where: { $0.id == requested })?.id ?? docs.first?.id ?? ""
         _selectedID = State(initialValue: initial)
+        let storedWidth = Double(SettingsDatabase.string(forKey: HelpView.sidebarWidthKey) ?? "") ?? Double(HelpView.sidebarDefaultWidth)
+        let clampedWidth = min(max(CGFloat(storedWidth), HelpView.sidebarMinWidth), HelpView.sidebarMaxWidth)
+        _sidebarWidth = State(initialValue: clampedWidth)
+        _sidebarCollapsed = State(initialValue: SettingsDatabase.bool(forKey: HelpView.sidebarCollapsedKey, default: false))
     }
 
     private var docs: [HelpDoc] { HelpView.bundledDocs }
@@ -55,12 +67,58 @@ struct HelpView: View {
 
     var body: some View {
         HStack(spacing: 0) {
-            sidebar
-            Divider()
+            if !sidebarCollapsed {
+                sidebar
+                    .frame(width: sidebarWidth)
+                    .transition(.move(edge: .leading).combined(with: .opacity))
+            }
+            sidebarHandle
             detail
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background(canvas)
+    }
+
+    private var sidebarHandle: some View {
+        ZStack {
+            Divider()
+            Button {
+                withAnimation(.easeInOut(duration: 0.18)) {
+                    sidebarCollapsed.toggle()
+                }
+                SettingsDatabase.set(sidebarCollapsed, forKey: HelpView.sidebarCollapsedKey)
+            } label: {
+                Image(systemName: sidebarCollapsed ? "chevron.right" : "chevron.left")
+                    .font(.system(size: 8.5, weight: .bold))
+                    .foregroundStyle(.secondary)
+                    .frame(width: 15, height: 28)
+                    .background(.regularMaterial, in: Capsule())
+                    .overlay(Capsule().strokeBorder(.primary.opacity(0.10)))
+            }
+            .buttonStyle(.plain)
+            .help(sidebarCollapsed ? "Show the Help sidebar — click or drag right to widen it" : "Click to hide the Help sidebar, or drag to resize it for easier reading")
+            .accessibilityLabel(sidebarCollapsed ? "Show help sidebar" : "Hide help sidebar")
+        }
+        .frame(width: 15)
+        .frame(maxHeight: .infinity)
+        .contentShape(Rectangle())
+        .onHover { hovering in
+            if hovering { NSCursor.resizeLeftRight.push() } else { NSCursor.pop() }
+        }
+        .simultaneousGesture(
+            DragGesture(minimumDistance: 5, coordinateSpace: .global)
+                .onChanged { value in
+                    if sidebarDragStartWidth == nil { sidebarDragStartWidth = sidebarWidth }
+                    if sidebarCollapsed { sidebarCollapsed = false }
+                    let proposed = (sidebarDragStartWidth ?? sidebarWidth) + value.translation.width
+                    sidebarWidth = min(max(proposed, HelpView.sidebarMinWidth), HelpView.sidebarMaxWidth)
+                }
+                .onEnded { _ in
+                    sidebarDragStartWidth = nil
+                    SettingsDatabase.set(String(Double(sidebarWidth)), forKey: HelpView.sidebarWidthKey)
+                    SettingsDatabase.set(sidebarCollapsed, forKey: HelpView.sidebarCollapsedKey)
+                }
+        )
     }
 
     // MARK: - Sidebar
@@ -76,6 +134,20 @@ struct HelpView: View {
                         Text("Help Center").appFont(.headline, weight: .bold)
                         Text("iOS Build Assistant").appFont(.caption2).foregroundStyle(.secondary)
                     }
+                    Spacer(minLength: 4)
+                    Button {
+                        withAnimation(.easeInOut(duration: 0.18)) {
+                            sidebarCollapsed = true
+                        }
+                        SettingsDatabase.set(true, forKey: HelpView.sidebarCollapsedKey)
+                    } label: {
+                        Image(systemName: "sidebar.left")
+                            .font(.system(size: 12, weight: .semibold))
+                            .foregroundStyle(.secondary)
+                    }
+                    .buttonStyle(.plain)
+                    .help("Hide the sidebar to make more room for reading; click the divider or drag it to resize")
+                    .accessibilityLabel("Hide help sidebar")
                 }
                 searchField
             }
@@ -122,7 +194,6 @@ struct HelpView: View {
                 }
             }
         }
-        .frame(width: 320)
         .background(sidebarBackground)
     }
 

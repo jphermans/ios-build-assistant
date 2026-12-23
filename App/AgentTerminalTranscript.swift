@@ -1,11 +1,13 @@
 import SwiftUI
 import Combine
+import AppKit
+import UniformTypeIdentifiers
 
-/// Phase 4: user-visible transcript of the optional agent terminal. Events are
-/// recorded by AgentTerminalSession and shown next to Live agent output so the
-/// user can see folder-trust waits, commands, output, exit codes, background
-/// jobs and terminal-created backups without opening a separate terminal.
-enum AgentTerminalEventKind: String {
+/// Phase 4/5: user-visible transcript of the optional agent terminal. Events
+/// are recorded by AgentTerminalSession and shown next to Live agent output so
+/// the user can see folder-trust waits, commands, output, exit codes,
+/// background jobs with live state/output and terminal-created backups.
+enum AgentTerminalEventKind: String, Codable {
     case session
     case trustRequired
     case trustResolved
@@ -19,7 +21,7 @@ enum AgentTerminalEventKind: String {
     case info
 }
 
-struct AgentTerminalEvent: Identifiable, Equatable {
+struct AgentTerminalEvent: Identifiable, Equatable, Codable {
     let id: UUID
     let timestamp: Date
     let kind: AgentTerminalEventKind
@@ -62,13 +64,118 @@ struct AgentTerminalEvent: Identifiable, Equatable {
     }
 }
 
+/// Phase 5: persists the latest transcript per project in SQLite so it
+/// survives closing the app. Only the most recent events are kept and long
+/// fields are clipped to keep the settings database compact.
+enum AgentTerminalTranscriptHistory {
+    static let keyPrefix = "agent.terminal.transcript."
+    static let maxEvents = 80
+    static let maxFieldCharacters = 4_000
+
+    static func key(for folder: URL) -> String {
+        keyPrefix + ProjectBackupStore.projectHash(for: AgentTerminalSettings.canonicalFolder(folder))
+    }
+
+    static func load(folder: URL) -> [AgentTerminalEvent] {
+        guard let raw = SettingsDatabase.string(forKey: key(for: folder)),
+              let data = raw.data(using: .utf8),
+              let events = try? JSONDecoder().decode([AgentTerminalEvent].self, from: data) else {
+            return []
+        }
+        return events
+    }
+
+    static func save(_ events: [AgentTerminalEvent], folder: URL) {
+        let clipped = events.suffix(maxEvents).map { event -> AgentTerminalEvent in
+            AgentTerminalEvent(
+                id: event.id,
+                timestamp: event.timestamp,
+                kind: event.kind,
+                title: clip(event.title),
+                command: event.command.map(clip),
+                detail: event.detail.map(clip),
+                output: event.output.map(clip),
+                exitCode: event.exitCode,
+                duration: event.duration,
+                sessionID: event.sessionID,
+                folder: event.folder,
+                isError: event.isError
+            )
+        }
+        guard let data = try? JSONEncoder().encode(clipped),
+              let json = String(data: data, encoding: .utf8) else { return }
+        _ = SettingsDatabase.set(json, forKey: key(for: folder))
+    }
+
+    static func clear(folder: URL) {
+        SettingsDatabase.remove(forKey: key(for: folder))
+    }
+
+    static func clearAll() {
+        for key in SettingsDatabase.keys() where key.hasPrefix(keyPrefix) {
+            SettingsDatabase.remove(forKey: key)
+        }
+    }
+
+    private static func clip(_ value: String) -> String {
+        guard value.count > maxFieldCharacters else { return value }
+        return String(value.prefix(maxFieldCharacters)) + "\n… clipped in saved transcript."
+    }
+
+    static func plainText(for events: [AgentTerminalEvent]) -> String {
+        let formatter = DateFormatter()
+        formatter.dateFormat = "HH:mm:ss"
+        var lines: [String] = ["Agent Terminal transcript — \(events.count) event\(events.count == 1 ? "" : "s")", ""]
+        for event in events {
+            var header = "[\(formatter.string(from: event.timestamp))] \(event.title)"
+            if let exitCode = event.exitCode, event.kind == .commandFinished {
+                header += " · exit \(exitCode)"
+            }
+            if let duration = event.duration, event.kind == .commandFinished {
+                header += String(format: " · %.2fs", duration)
+            }
+            lines.append(header)
+            if let folder = event.folder, !folder.isEmpty { lines.append("  folder: \(folder)") }
+            if let command = event.command, !command.isEmpty { lines.append("  $ \(command)") }
+            if let detail = event.detail, !detail.isEmpty { lines.append("  \(detail)") }
+            if let output = event.output, !output.isEmpty {
+                for line in output.split(whereSeparator: { $0.isNewline }) {
+                    lines.append("  | \(line)")
+                }
+            }
+            lines.append("")
+        }
+        return lines.joined(separator: "\n")
+    }
+}
+
 @MainActor final class AgentTerminalTranscript: ObservableObject {
     @Published private(set) var events: [AgentTerminalEvent] = []
+    @Published private(set) var backgroundStatuses: [String: AgentTerminalBackgroundStatus] = [:]
+    @Published private(set) var hasSavedHistory = false
+    private var boundFolder: URL?
     private var stopHandler: ((String) -> Void)?
+    private var backgroundStatusHandler: ((String) -> AgentTerminalBackgroundStatus?)?
+
+    func bind(to folder: URL?) {
+        boundFolder = folder.map { AgentTerminalSettings.canonicalFolder($0) }
+        refreshSavedHistoryAvailability()
+    }
+
+    func refreshSavedHistoryAvailability() {
+        guard let boundFolder else {
+            hasSavedHistory = false
+            return
+        }
+        hasSavedHistory = !AgentTerminalTranscriptHistory.load(folder: boundFolder).isEmpty
+    }
 
     func reset() {
         events = []
+        backgroundStatuses = [:]
         stopHandler = nil
+        backgroundStatusHandler = nil
+        refreshSavedHistoryAvailability()
     }
 
     func append(_ event: AgentTerminalEvent) {
@@ -76,6 +183,34 @@ struct AgentTerminalEvent: Identifiable, Equatable {
         if events.count > 160 {
             events.removeFirst(events.count - 160)
         }
+        persistCurrentEvents()
+    }
+
+    private func persistCurrentEvents() {
+        guard let boundFolder, !events.isEmpty else { return }
+        AgentTerminalTranscriptHistory.save(events, folder: boundFolder)
+        hasSavedHistory = true
+    }
+
+    func restoreLastTranscript() {
+        guard let boundFolder else { return }
+        let saved = AgentTerminalTranscriptHistory.load(folder: boundFolder)
+        guard !saved.isEmpty else {
+            hasSavedHistory = false
+            return
+        }
+        events = saved
+        backgroundStatuses = [:]
+        hasSavedHistory = true
+    }
+
+    func clearTranscript() {
+        events = []
+        backgroundStatuses = [:]
+        if let boundFolder {
+            AgentTerminalTranscriptHistory.clear(folder: boundFolder)
+        }
+        hasSavedHistory = false
     }
 
     func setStopHandler(_ handler: @escaping (String) -> Void) {
@@ -88,6 +223,39 @@ struct AgentTerminalEvent: Identifiable, Equatable {
 
     func stopBackground(id: String) {
         stopHandler?(id)
+    }
+
+    func stopAllBackground() {
+        let ids = activeBackgroundIDs
+        for id in ids {
+            stopHandler?(id)
+        }
+    }
+
+    func setBackgroundStatusHandler(_ handler: @escaping (String) -> AgentTerminalBackgroundStatus?) {
+        backgroundStatusHandler = handler
+    }
+
+    func clearBackgroundStatusHandler() {
+        backgroundStatusHandler = nil
+    }
+
+    func refreshBackgroundStatuses() {
+        guard let backgroundStatusHandler else { return }
+        var updated = backgroundStatuses
+        let ids = events.filter { $0.kind == .backgroundStarted }.compactMap(\.sessionID)
+        for id in ids {
+            if let status = backgroundStatusHandler(id) {
+                updated[id] = status
+            }
+        }
+        if updated != backgroundStatuses {
+            backgroundStatuses = updated
+        }
+    }
+
+    var plainText: String {
+        AgentTerminalTranscriptHistory.plainText(for: events)
     }
 
     /// Background ids that have started and not yet been reported stopped.
@@ -117,18 +285,21 @@ struct AgentTerminalTranscriptPanel: View {
     @ObservedObject var transcript: AgentTerminalTranscript
     let busy: Bool
     @State private var expanded = true
+    @State private var now = Date()
+    private let refreshTimer = Timer.publish(every: 1, on: .main, in: .common).autoconnect()
 
     private var statusText: String {
-        if transcript.events.isEmpty { return "IDLE" }
+        if transcript.events.isEmpty { return transcript.hasSavedHistory ? "SAVED" : "IDLE" }
         if transcript.hasUnresolvedTrustPrompt { return "WAITING FOR TRUST" }
         if busy { return "LIVE" }
+        if !transcript.activeBackgroundIDs.isEmpty { return "BACKGROUND" }
         if transcript.events.last?.isError == true { return "ATTENTION" }
         return "DONE"
     }
 
     private var statusColor: Color {
         if transcript.hasUnresolvedTrustPrompt { return Color(red: 1.0, green: 0.72, blue: 0.32) }
-        if busy { return Color(red: 0.42, green: 0.96, blue: 0.64) }
+        if busy || !transcript.activeBackgroundIDs.isEmpty { return Color(red: 0.42, green: 0.96, blue: 0.64) }
         if transcript.events.last?.isError == true { return Color(red: 1.0, green: 0.58, blue: 0.50) }
         return Color(red: 0.62, green: 0.80, blue: 0.98)
     }
@@ -167,9 +338,41 @@ struct AgentTerminalTranscriptPanel: View {
 
                 Spacer(minLength: 4)
 
+                if !transcript.activeBackgroundIDs.isEmpty {
+                    Button("Stop All") {
+                        transcript.stopAllBackground()
+                    }
+                    .buttonStyle(.borderless)
+                    .controlSize(.mini)
+                    .foregroundStyle(Color(red: 1.0, green: 0.62, blue: 0.52))
+                    .help("Stop every running background terminal session")
+                    .accessibilityLabel("Stop all background terminal sessions")
+                }
+
                 Text("\(transcript.events.count) event\(transcript.events.count == 1 ? "" : "s")")
                     .font(.system(size: 9.5, design: .monospaced))
                     .foregroundStyle(Color.white.opacity(0.60))
+
+                Menu {
+                    Button("Copy Transcript") { copyTranscript() }
+                        .disabled(transcript.events.isEmpty)
+                    Button("Export Transcript…") { exportTranscript() }
+                        .disabled(transcript.events.isEmpty)
+                    Divider()
+                    Button("Restore Last Run") { transcript.restoreLastTranscript() }
+                        .disabled(!transcript.hasSavedHistory)
+                    Button("Clear Transcript", role: .destructive) { transcript.clearTranscript() }
+                        .disabled(transcript.events.isEmpty && !transcript.hasSavedHistory)
+                } label: {
+                    Image(systemName: "ellipsis.circle")
+                        .font(.system(size: 11, weight: .semibold))
+                        .foregroundStyle(Color.white.opacity(0.62))
+                }
+                .menuStyle(.borderlessButton)
+                .fixedSize()
+                .help("Transcript actions — copy, export, restore the last saved run or clear")
+                .accessibilityLabel("Agent Terminal transcript actions")
+
                 Button {
                     withAnimation(.easeInOut(duration: 0.16)) { expanded.toggle() }
                 } label: {
@@ -185,15 +388,33 @@ struct AgentTerminalTranscriptPanel: View {
 
             if expanded {
                 Divider().overlay(Color.white.opacity(0.08))
-                ScrollView {
-                    LazyVStack(alignment: .leading, spacing: 8) {
-                        ForEach(transcript.events) { event in
-                            eventRow(event)
+                if transcript.events.isEmpty {
+                    VStack(alignment: .leading, spacing: 8) {
+                        Text(transcript.hasSavedHistory ? "A saved transcript from the last run is available for this project." : "No terminal events yet.")
+                            .font(.system(size: 10.5))
+                            .foregroundStyle(Color.white.opacity(0.66))
+                        if transcript.hasSavedHistory {
+                            Button {
+                                transcript.restoreLastTranscript()
+                            } label: {
+                                Label("Restore Last Run", systemImage: "clock.arrow.circlepath")
+                            }
+                            .controlSize(.small)
                         }
                     }
                     .padding(10)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                } else {
+                    ScrollView {
+                        LazyVStack(alignment: .leading, spacing: 8) {
+                            ForEach(transcript.events) { event in
+                                eventRow(event)
+                            }
+                        }
+                        .padding(10)
+                    }
+                    .frame(height: 220)
                 }
-                .frame(height: 220)
             }
         }
         .background(
@@ -211,6 +432,12 @@ struct AgentTerminalTranscriptPanel: View {
         .shadow(color: Color.black.opacity(0.22), radius: 10, y: 4)
         .accessibilityElement(children: .contain)
         .accessibilityLabel("Agent Terminal transcript")
+        .onReceive(refreshTimer) { date in
+            now = date
+            if !transcript.activeBackgroundIDs.isEmpty {
+                transcript.refreshBackgroundStatuses()
+            }
+        }
     }
 
     @ViewBuilder
@@ -270,6 +497,9 @@ struct AgentTerminalTranscriptPanel: View {
                         .fixedSize(horizontal: false, vertical: true)
                         .textSelection(.enabled)
                 }
+                if event.kind == .backgroundStarted, let sid = event.sessionID {
+                    backgroundStatusRow(event: event, sessionID: sid)
+                }
                 if let output = event.output, !output.isEmpty {
                     Text(output.count > 1800 ? String(output.prefix(1800)) + "\n… truncated in transcript; see Live agent output for full result." : output)
                         .font(.system(size: 10, design: .monospaced))
@@ -283,6 +513,60 @@ struct AgentTerminalTranscriptPanel: View {
             }
         }
         .padding(.vertical, 2)
+    }
+
+    @ViewBuilder
+    private func backgroundStatusRow(event: AgentTerminalEvent, sessionID: String) -> some View {
+        let running = transcript.activeBackgroundIDs.contains(sessionID)
+        let status = transcript.backgroundStatuses[sessionID]
+        let elapsed = max(0, now.timeIntervalSince(event.timestamp))
+        VStack(alignment: .leading, spacing: 4) {
+            HStack(spacing: 6) {
+                Text(running ? "RUNNING" : "EXITED")
+                    .font(.system(size: 8.5, weight: .heavy, design: .monospaced))
+                    .foregroundStyle(running ? Color(red: 0.42, green: 0.96, blue: 0.64) : Color.white.opacity(0.56))
+                    .padding(.horizontal, 6)
+                    .padding(.vertical, 2)
+                    .background((running ? Color(red: 0.42, green: 0.96, blue: 0.64) : Color.white).opacity(0.10), in: Capsule())
+                    .overlay(Capsule().strokeBorder((running ? Color(red: 0.42, green: 0.96, blue: 0.64) : Color.white).opacity(0.24)))
+                Text(running ? String(format: "%.0fs elapsed", elapsed) : "background session finished")
+                    .font(.system(size: 9.5, design: .monospaced))
+                    .foregroundStyle(Color.white.opacity(0.56))
+                if running {
+                    ProgressView().controlSize(.mini).scaleEffect(0.65)
+                }
+            }
+            if let status, !status.output.isEmpty {
+                Text(status.output.count > 1400 ? String(status.output.prefix(1400)) + "\n… truncated; use terminal_control output for more." : status.output)
+                    .font(.system(size: 10, design: .monospaced))
+                    .foregroundStyle(Color.white.opacity(0.78))
+                    .lineLimit(12)
+                    .padding(7)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .background(Color.black.opacity(0.24), in: RoundedRectangle(cornerRadius: 6, style: .continuous))
+                    .textSelection(.enabled)
+            } else if running {
+                Text("Waiting for output…")
+                    .font(.system(size: 10, design: .monospaced))
+                    .foregroundStyle(Color.white.opacity(0.52))
+            }
+        }
+        .padding(.top, 2)
+    }
+
+    private func copyTranscript() {
+        NSPasteboard.general.clearContents()
+        NSPasteboard.general.setString(transcript.plainText, forType: .string)
+    }
+
+    private func exportTranscript() {
+        let panel = NSSavePanel()
+        panel.title = "Export Agent Terminal Transcript"
+        panel.nameFieldStringValue = "Agent-Terminal-Transcript.txt"
+        panel.allowedContentTypes = [.plainText]
+        panel.canCreateDirectories = true
+        guard panel.runModal() == .OK, let url = panel.url else { return }
+        try? transcript.plainText.write(to: url, atomically: true, encoding: .utf8)
     }
 
     private func icon(for event: AgentTerminalEvent) -> String {
