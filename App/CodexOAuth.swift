@@ -339,17 +339,36 @@ enum CodexOAuth {
     /// - the system prompt is a developer input item (not `instructions`)
     /// - reasoning summary auto + encrypted reasoning include, store false,
     ///   stream true, client_metadata with session/thread/installation ids.
-    static func codexRequestBody(messages: [AgentMessage], modelName: String, requestID: String, installation: String) -> [String: Any] {
+    static func codexRequestBody(
+        messages: [AgentMessage],
+        modelName: String,
+        requestID: String,
+        installation: String,
+        tools: [AgentToolSpec] = []
+    ) -> [String: Any] {
         let systemText = messages.filter { $0.role == .system }.map(\.content).joined(separator: "\n\n")
-        var input: [[String: Any]] = messages.filter { $0.role != .system }.map { message in
-            let role = message.role == .assistant ? "assistant" : "user"
-            let partType = message.role == .assistant ? "output_text" : "input_text"
-            return ["role": role, "content": [["type": partType, "text": message.content]]]
+        var input: [[String: Any]] = []
+        for message in messages where message.role != .system {
+            switch message.role {
+            case .user:
+                input.append(["role": "user", "content": [["type": "input_text", "text": message.content]]])
+            case .assistant:
+                if !message.content.isEmpty {
+                    input.append(["role": "assistant", "content": [["type": "output_text", "text": message.content]]])
+                }
+                for call in message.toolCalls {
+                    input.append(["type": "function_call", "call_id": call.id, "name": call.name, "arguments": call.arguments])
+                }
+            case .tool:
+                input.append(["type": "function_call_output", "call_id": message.toolCallID ?? "", "output": message.content])
+            case .system:
+                break
+            }
         }
         if !systemText.isEmpty {
             input.insert(["role": "developer", "content": systemText], at: 0)
         }
-        return [
+        var body: [String: Any] = [
             "model": modelName,
             "input": input,
             "stream": true,
@@ -365,6 +384,20 @@ enum CodexOAuth {
                 "x-codex-window-id": "ios-build-assistant",
             ],
         ]
+        if !tools.isEmpty {
+            body["tools"] = tools.map { spec -> [String: Any] in
+                [
+                    "type": "function",
+                    "name": spec.name,
+                    "description": spec.description,
+                    "parameters": spec.parameters,
+                    "strict": false,
+                ]
+            }
+            body["tool_choice"] = "auto"
+            body["parallel_tool_calls"] = true
+        }
+        return body
     }
 
     struct ParsedCodexEvent: Equatable {
@@ -372,6 +405,57 @@ enum CodexOAuth {
         var delta: String?
         var completedText: String?
         var error: String?
+        var itemID: String?
+        var callID: String?
+        var functionName: String?
+        var argumentsDelta: String?
+        var argumentsDone: String?
+        var functionCall: AgentToolCall?
+        var functionCalls: [AgentToolCall] = []
+
+        init(
+            type: String,
+            delta: String? = nil,
+            completedText: String? = nil,
+            error: String? = nil,
+            itemID: String? = nil,
+            callID: String? = nil,
+            functionName: String? = nil,
+            argumentsDelta: String? = nil,
+            argumentsDone: String? = nil,
+            functionCall: AgentToolCall? = nil,
+            functionCalls: [AgentToolCall] = []
+        ) {
+            self.type = type
+            self.delta = delta
+            self.completedText = completedText
+            self.error = error
+            self.itemID = itemID
+            self.callID = callID
+            self.functionName = functionName
+            self.argumentsDelta = argumentsDelta
+            self.argumentsDone = argumentsDone
+            self.functionCall = functionCall
+            self.functionCalls = functionCalls
+        }
+    }
+
+    private static func parseFunctionCallItem(_ item: [String: Any]) -> AgentToolCall? {
+        guard (item["type"] as? String) == "function_call" else { return nil }
+        let name = (item["name"] as? String) ?? ""
+        guard !name.isEmpty else { return nil }
+        let callID = (item["call_id"] as? String) ?? (item["id"] as? String) ?? "call-\(UUID().uuidString.lowercased())"
+        let arguments: String
+        if let raw = item["arguments"] as? String {
+            arguments = raw.isEmpty ? "{}" : raw
+        } else if let object = item["arguments"], JSONSerialization.isValidJSONObject(object),
+                  let data = try? JSONSerialization.data(withJSONObject: object),
+                  let text = String(data: data, encoding: .utf8) {
+            arguments = text.isEmpty ? "{}" : text
+        } else {
+            arguments = "{}"
+        }
+        return AgentToolCall(id: callID, name: name, arguments: arguments)
     }
 
     /// Parses one SSE data JSON object from the Codex Responses stream.
@@ -382,8 +466,9 @@ enum CodexOAuth {
         if type == "error" {
             var message = "Codex stream error"
             if let error = event["error"] as? [String: Any], let m = error["message"] as? String { message = m }
+            else if let error = event["error"] as? String, !error.isEmpty { message = error }
             else if let m = event["message"] as? String { message = m }
-            return ParsedCodexEvent(type: type, delta: nil, completedText: nil, error: message)
+            return ParsedCodexEvent(type: type, error: message)
         }
         var delta: String?
         if type == "response.output_text.delta" || type == "response.text.delta" {
@@ -391,32 +476,97 @@ enum CodexOAuth {
         } else if type == "response.output_text.done", let text = event["text"] as? String {
             delta = text
         }
+        var itemID: String?
+        var callID: String?
+        var functionName: String?
+        var argumentsDelta: String?
+        var argumentsDone: String?
+        var functionCall: AgentToolCall?
+        var functionCalls: [AgentToolCall] = []
         var completedText: String?
-        var streamError: String?
-        if type == "response.completed" || type == "response.failed" || type == "response.incomplete" {
-            if let resp = event["response"] as? [String: Any] {
-                if let error = resp["error"] as? [String: Any], let msg = error["message"] as? String { streamError = msg }
-                if let output = resp["output"] as? [[String: Any]] {
-                    var chunks: [String] = []
-                    for item in output {
-                        guard (item["type"] as? String) == "message", let content = item["content"] as? [[String: Any]] else { continue }
+
+        switch type {
+        case "response.output_item.added":
+            if let item = event["item"] as? [String: Any], (item["type"] as? String) == "function_call" {
+                itemID = (item["id"] as? String) ?? (event["item_id"] as? String)
+                callID = item["call_id"] as? String
+                functionName = item["name"] as? String
+                if let initial = item["arguments"] as? String, !initial.isEmpty { argumentsDone = initial }
+            }
+        case "response.function_call_arguments.delta":
+            itemID = (event["item_id"] as? String) ?? (event["call_id"] as? String)
+            callID = event["call_id"] as? String
+            functionName = event["name"] as? String
+            argumentsDelta = event["delta"] as? String
+        case "response.function_call_arguments.done":
+            itemID = (event["item_id"] as? String) ?? (event["call_id"] as? String)
+            callID = event["call_id"] as? String
+            functionName = event["name"] as? String
+            argumentsDone = (event["arguments"] as? String) ?? (event["delta"] as? String)
+        case "response.output_item.done":
+            if let item = event["item"] as? [String: Any], let call = parseFunctionCallItem(item) {
+                itemID = (item["id"] as? String) ?? (event["item_id"] as? String)
+                callID = call.id
+                functionName = call.name
+                argumentsDone = call.arguments
+                functionCall = call
+            }
+        case "response.completed", "response.failed", "response.incomplete":
+            if let resp = event["response"] as? [String: Any], let output = resp["output"] as? [[String: Any]] {
+                var chunks: [String] = []
+                for item in output {
+                    if (item["type"] as? String) == "message", let content = item["content"] as? [[String: Any]] {
                         for part in content where (part["type"] as? String) == "output_text" {
                             if let text = part["text"] as? String { chunks.append(text) }
                         }
                     }
-                    let joined = chunks.joined()
-                    if !joined.isEmpty { completedText = joined }
+                    if let call = parseFunctionCallItem(item) { functionCalls.append(call) }
                 }
-                if let text = resp["output_text"] as? String, completedText == nil { completedText = text }
+                let joined = chunks.joined()
+                if !joined.isEmpty { completedText = joined }
             }
+        default:
+            break
         }
+
+        if type == "response.completed" || type == "response.failed" || type == "response.incomplete",
+           let resp = event["response"] as? [String: Any],
+           let text = resp["output_text"] as? String, completedText == nil {
+            completedText = text
+        }
+        var streamError: String?
         if let resp = event["response"] as? [String: Any], let error = resp["error"] as? [String: Any], let msg = error["message"] as? String, !msg.isEmpty {
             streamError = msg
         }
-        return ParsedCodexEvent(type: type, delta: delta, completedText: completedText, error: streamError)
+        return ParsedCodexEvent(
+            type: type,
+            delta: delta,
+            completedText: completedText,
+            error: streamError,
+            itemID: itemID,
+            callID: callID,
+            functionName: functionName,
+            argumentsDelta: argumentsDelta,
+            argumentsDone: argumentsDone,
+            functionCall: functionCall,
+            functionCalls: functionCalls
+        )
     }
 
     static func complete(messages: [AgentMessage], model: String, onOutput: (@MainActor (String) -> Void)? = nil, session: URLSession? = nil) async throws -> String {
+        let completion = try await completeWithTools(messages: messages, model: model, tools: [], onOutput: onOutput, session: session)
+        return completion.text
+    }
+
+    /// Native Responses API tool-calling path for Codex OAuth. Falls back to
+    /// the text protocol in CodingAgent when the backend rejects tool schemas.
+    static func completeWithTools(
+        messages: [AgentMessage],
+        model: String,
+        tools: [AgentToolSpec],
+        onOutput: (@MainActor (String) -> Void)? = nil,
+        session: URLSession? = nil
+    ) async throws -> AgentToolCompletion {
         let urlSession = session ?? URLSession(configuration: .default)
         let requestID = "iosba-\(UUID().uuidString.lowercased())"
         var modelName = model.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -430,14 +580,20 @@ enum CodexOAuth {
             }
         }
         let installation = installationID()
-        let body = codexRequestBody(messages: messages, modelName: modelName, requestID: requestID, installation: installation)
+        let body = codexRequestBody(messages: messages, modelName: modelName, requestID: requestID, installation: installation, tools: tools)
         let payload = try JSONSerialization.data(withJSONObject: body)
-        await onOutput?("Using Codex OAuth (ChatGPT subscription) · model \(modelName) — streaming Responses API…")
+        let toolNote = tools.isEmpty ? "" : " · \(tools.count) native tool\(tools.count == 1 ? "" : "s")"
+        await onOutput?("Using Codex OAuth (ChatGPT subscription) · model \(modelName) — streaming Responses API\(toolNote)…")
         let result = try await performResponses(payload: payload, model: modelName, session: urlSession, onOutput: onOutput, allowRefresh: true)
-        return result
+        return AgentToolCompletion(text: result.text, toolCalls: result.toolCalls)
     }
 
-    private static func performResponses(payload: Data, model: String, session: URLSession, onOutput: (@MainActor (String) -> Void)?, allowRefresh: Bool) async throws -> String {
+    private struct CodexStreamResult {
+        let text: String
+        let toolCalls: [AgentToolCall]
+    }
+
+    private static func performResponses(payload: Data, model: String, session: URLSession, onOutput: (@MainActor (String) -> Void)?, allowRefresh: Bool) async throws -> CodexStreamResult {
         let auth = try await validAccessToken(session: session)
         let requestID = "iosba-\(UUID().uuidString.lowercased())"
         var request = URLRequest(url: URL(string: "\(upstreamBase)/responses")!)
@@ -472,6 +628,36 @@ enum CodexOAuth {
         var dataLines: [String] = []
         var lastEventName = ""
         var streamError = ""
+        var callOrder: [String] = []
+        var callState: [String: (callID: String, name: String, arguments: String)] = [:]
+        var completedCalls: [AgentToolCall] = []
+
+        func updateCall(itemID: String?, callID: String?, name: String?, arguments: String?, delta: String?) {
+            var key = itemID?.isEmpty == false ? itemID! : (callID?.isEmpty == false ? callID! : (name?.isEmpty == false ? name! : "call-\(UUID().uuidString.lowercased())"))
+            if let existing = callOrder.first(where: { existingKey in
+                guard let state = callState[existingKey] else { return false }
+                if let callID, !callID.isEmpty, state.callID == callID { return true }
+                if let name, !name.isEmpty, state.name == name, callID?.isEmpty != false { return true }
+                return false
+            }) {
+                key = existing
+            }
+            if var current = callState[key] {
+                if let callID, !callID.isEmpty { current.callID = callID }
+                if let name, !name.isEmpty { current.name = name }
+                if let arguments, !arguments.isEmpty { current.arguments = arguments }
+                if let delta { current.arguments += delta }
+                callState[key] = current
+            } else {
+                callOrder.append(key)
+                callState[key] = (
+                    callID: (callID?.isEmpty == false ? callID! : key),
+                    name: name ?? "",
+                    arguments: (arguments ?? "") + (delta ?? "")
+                )
+            }
+        }
+
         func flushEvent() async {
             guard !dataLines.isEmpty else { return }
             let jsonText = dataLines.joined(separator: "\n")
@@ -488,6 +674,16 @@ enum CodexOAuth {
                 }
             }
             if let completed = parsed.completedText, !completed.isEmpty { completedText = completed }
+            if !parsed.functionCalls.isEmpty { completedCalls = parsed.functionCalls }
+            if parsed.functionCall != nil || parsed.itemID != nil || parsed.callID != nil || parsed.functionName != nil || parsed.argumentsDelta != nil || parsed.argumentsDone != nil {
+                updateCall(
+                    itemID: parsed.itemID,
+                    callID: parsed.callID,
+                    name: parsed.functionName,
+                    arguments: parsed.argumentsDone,
+                    delta: parsed.argumentsDelta
+                )
+            }
         }
 
         do {
@@ -499,10 +695,6 @@ enum CodexOAuth {
                     continue
                 }
                 if line.hasPrefix("event:") {
-                    // Flush the previous event even when the server omits blank
-                    // separator lines (URLSession's AsyncBytes.lines may drop
-                    // empty lines), which otherwise merged every data: line
-                    // into one unparseable JSON block.
                     await flushEvent()
                     lastEventName = String(line.dropFirst(6)).trimmingCharacters(in: .whitespaces)
                 } else if line.hasPrefix("data:") {
@@ -526,11 +718,21 @@ enum CodexOAuth {
             throw AgentError.http("Codex OAuth error: \(streamError)")
         }
         let final = streamed.isEmpty ? completedText : streamed
-        guard !final.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+        let accumulatedCalls: [AgentToolCall] = callOrder.compactMap { key in
+            guard let state = callState[key], !state.name.isEmpty else { return nil }
+            let args = state.arguments.trimmingCharacters(in: .whitespacesAndNewlines)
+            return AgentToolCall(id: state.callID.isEmpty ? key : state.callID, name: state.name, arguments: args.isEmpty ? "{}" : args)
+        }
+        let calls = completedCalls.isEmpty ? accumulatedCalls : completedCalls
+        guard !final.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || !calls.isEmpty else {
             throw AgentError.invalidResponse("Codex OAuth returned no text response.")
         }
-        await onOutput?("Codex OAuth response received — \(final.count) characters. Parsing and validating files…")
-        return final
+        if calls.isEmpty {
+            await onOutput?("Codex OAuth response received — \(final.count) characters. Parsing and validating files…")
+        } else {
+            await onOutput?("Codex OAuth response received — \(calls.count) tool call\(calls.count == 1 ? "" : "s").")
+        }
+        return CodexStreamResult(text: final, toolCalls: calls)
     }
 
     // MARK: - HTTP helpers

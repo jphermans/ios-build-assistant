@@ -272,14 +272,29 @@ private final class TerminalBackgroundSession {
     let id: String
     let pid: pid_t
     let outputFD: Int32
+    let command: String
+    let workspaceSnapshot: AgentTerminalWorkspaceSnapshot?
     private let lock = NSLock()
     private var buffer = ""
     private var running = true
+    private var finalized = false
 
-    init(id: String, pid: pid_t, outputFD: Int32) {
+    init(id: String, pid: pid_t, outputFD: Int32, command: String, workspaceSnapshot: AgentTerminalWorkspaceSnapshot?) {
         self.id = id
         self.pid = pid
         self.outputFD = outputFD
+        self.command = command
+        self.workspaceSnapshot = workspaceSnapshot
+    }
+
+    /// Returns true exactly once so backup finalisation and stopped events are
+    /// emitted once whether the process exits, is stopped or the run closes.
+    func claimFinalize() -> Bool {
+        lock.lock()
+        defer { lock.unlock() }
+        if finalized { return false }
+        finalized = true
+        return true
     }
 
     func append(_ text: String) {
@@ -341,6 +356,8 @@ final class AgentTerminalSession {
     let rootURL: URL
     private let approval: (@MainActor (AgentToolApprovalRequest) async -> AgentToolApprovalDecision)?
     private let onOutput: (@MainActor (String) -> Void)?
+    private let onEvent: (@MainActor (AgentTerminalEvent) -> Void)?
+    private let backupRecorder: AgentBackupRecorder?
     private let stateLock = NSLock()
 
     private final class ShellState {
@@ -357,13 +374,17 @@ final class AgentTerminalSession {
     private final class PendingCommand {
         let id: String
         let marker: String
+        let command: String
+        let snapshot: AgentTerminalWorkspaceSnapshot?
         let continuation: CheckedContinuation<TerminalCommandResult, Never>
         var buffer = ""
         var finished = false
 
-        init(id: String, marker: String, continuation: CheckedContinuation<TerminalCommandResult, Never>) {
+        init(id: String, marker: String, command: String, snapshot: AgentTerminalWorkspaceSnapshot?, continuation: CheckedContinuation<TerminalCommandResult, Never>) {
             self.id = id
             self.marker = marker
+            self.command = command
+            self.snapshot = snapshot
             self.continuation = continuation
         }
     }
@@ -378,11 +399,34 @@ final class AgentTerminalSession {
     init(
         rootURL: URL,
         approval: (@MainActor (AgentToolApprovalRequest) async -> AgentToolApprovalDecision)? = nil,
-        onOutput: (@MainActor (String) -> Void)? = nil
+        onOutput: (@MainActor (String) -> Void)? = nil,
+        backupRecorder: AgentBackupRecorder? = nil,
+        onEvent: (@MainActor (AgentTerminalEvent) -> Void)? = nil
     ) {
         self.rootURL = AgentTerminalSettings.canonicalFolder(rootURL)
         self.approval = approval
         self.onOutput = onOutput
+        self.backupRecorder = backupRecorder
+        self.onEvent = onEvent
+    }
+
+    /// Emits the initial Agent Terminal transcript row for this run.
+    func emitSessionStarted() async {
+        let trusted = trustForThisRun || AgentTerminalSettings.isTrusted(folder: rootURL)
+        await emitEvent(AgentTerminalEvent(
+            kind: .session,
+            title: trusted ? "Terminal ready — folder trusted" : "Terminal ready — folder trust required",
+            detail: trusted ? "Safe read-only commands run automatically; other commands ask first." : "The first terminal command will ask Trust This Folder.",
+            folder: rootURL.path
+        ))
+    }
+
+    private func emitEvent(_ event: AgentTerminalEvent) async {
+        await onEvent?(event)
+    }
+
+    private func emitEventLater(_ event: AgentTerminalEvent) {
+        Task { @MainActor [onEvent] in onEvent?(event) }
     }
 
     deinit { close() }
@@ -426,6 +470,7 @@ final class AgentTerminalSession {
         The optional `terminal` tool can inspect and run simple project commands inside the trusted workspace folder when needed.
         - Use foreground mode for normal short commands; use background mode only for long-running commands and stop them with `terminal_control` when finished.
         - Keep commands short and stay inside the workspace. Read-only commands run directly after folder trust; other commands ask the user for approval, and denials must be respected.
+        - After changing Swift sources you may check syntax by running `swiftc -parse` on the changed files through the terminal and fix any errors it reports before finishing.
         - When you finish, return the required complete Swift files as ===FILE: blocks.
         """
     }
@@ -435,7 +480,7 @@ final class AgentTerminalSession {
             return AgentWorkspaceToolResult(text: "Terminal tool arguments must be a JSON object.", isError: true)
         }
         if call.name == "terminal_control" {
-            return handleControl(args)
+            return await handleControl(args)
         }
         guard call.name == "terminal" else {
             return AgentWorkspaceToolResult(text: "Unknown terminal tool: \(call.name)", isError: true)
@@ -454,17 +499,72 @@ final class AgentTerminalSession {
             return AgentWorkspaceToolResult(text: approvalError, isError: true)
         }
         try? Task.checkCancellation()
+        let safeReadOnly = AgentTerminalPolicy.isSafeReadOnlyCommand(command)
         let background = (args["background"] as? Bool) ?? false
+        // Snapshot the workspace before commands that can modify files. Safe
+        // read-only commands never take a snapshot; every other approved
+        // command gets original files preserved for Revert Last AI Edit/Fix.
+        let snapshot: AgentTerminalWorkspaceSnapshot? = safeReadOnly ? nil : AgentTerminalWorkspaceSnapshot.capture(rootURL: rootURL)
+        if !safeReadOnly, snapshot == nil {
+            await log("Agent terminal: file backup snapshot could not be created for this command (workspace too large or unreadable); the command will run without automatic revert coverage.")
+        }
         if background {
-            return startBackground(command: command)
+            return await startBackground(command: command, snapshot: snapshot)
         }
         let requested = (args["timeout"] as? Int) ?? (args["timeout"] as? NSNumber)?.intValue ?? Int(AgentTerminalSettings.defaultTimeout)
         let timeout = min(max(TimeInterval(requested), 1), AgentTerminalSettings.maxTimeout)
-        let result = await runForeground(command: command, timeout: timeout)
+        await emitEvent(AgentTerminalEvent(
+            kind: .commandStarted,
+            title: "Running command",
+            command: command,
+            detail: safeReadOnly ? "Safe read-only command — runs automatically." : "Approved command.",
+            folder: rootURL.path
+        ))
+        let startedAt = Date()
+        let result = await runForeground(command: command, timeout: timeout, snapshot: snapshot)
+        let duration = Date().timeIntervalSince(startedAt)
+        let detail: String?
+        if let error = result.error { detail = error }
+        else if result.timedOut { detail = "Timed out — shell process group stopped and restarted on next command." }
+        else { detail = nil }
+        await emitEvent(AgentTerminalEvent(
+            kind: .commandFinished,
+            title: result.isError ? "Command failed" : "Command finished",
+            command: command,
+            detail: detail,
+            output: result.output.isEmpty ? "(no output)" : result.output,
+            exitCode: result.exitCode,
+            duration: duration,
+            folder: rootURL.path,
+            isError: result.isError
+        ))
+        await finalizeSnapshot(snapshot, command: command)
         return AgentWorkspaceToolResult(
             text: result.formatted(command: command, timeout: timeout),
             isError: result.isError
         )
+    }
+
+    /// Stops a background session on behalf of the visible transcript Stop button.
+    func stopBackground(id: String) {
+        stateLock.lock()
+        let session = backgroundSessions[id]
+        stateLock.unlock()
+        guard let session else { return }
+        kill(-session.pid, SIGKILL)
+        session.setRunning(false)
+        guard session.claimFinalize() else { return }
+        let finishedEvent = AgentTerminalEvent(
+            kind: .backgroundStopped,
+            title: "Stopped background session \(id)",
+            command: session.command,
+            detail: "pid \(session.pid) was terminated.",
+            sessionID: id,
+            folder: rootURL.path,
+            isError: false
+        )
+        emitEventLater(finishedEvent)
+        finalizeSnapshotLater(session.workspaceSnapshot, command: session.command)
     }
 
     /// Terminates the persistent shell and all background process groups.
@@ -488,10 +588,22 @@ final class AgentTerminalSession {
         if let pendingToFail, !pendingToFail.finished {
             pendingToFail.finished = true
             pendingToFail.continuation.resume(returning: TerminalCommandResult(output: pendingToFail.buffer, exitCode: nil, timedOut: false, error: "The terminal session was closed."))
+            finalizeSnapshotLater(pendingToFail.snapshot, command: pendingToFail.command)
         }
         for session in backgrounds {
             kill(-session.pid, SIGKILL)
             session.setRunning(false)
+            if session.claimFinalize() {
+                emitEventLater(AgentTerminalEvent(
+                    kind: .backgroundStopped,
+                    title: "Stopped background session \(session.id)",
+                    command: session.command,
+                    detail: "Run finished — background process group terminated.",
+                    sessionID: session.id,
+                    folder: rootURL.path
+                ))
+                finalizeSnapshotLater(session.workspaceSnapshot, command: session.command)
+            }
         }
     }
 
@@ -500,8 +612,16 @@ final class AgentTerminalSession {
     private func ensureFolderTrusted() async -> String? {
         if trustForThisRun || AgentTerminalSettings.isTrusted(folder: rootURL) { return nil }
         guard let approval else {
-            return "Terminal folder is not trusted: \(rootURL.path). Enable and trust it in Settings → Terminal first."
+            let message = "Terminal folder is not trusted: \(rootURL.path). Enable and trust it in Settings → Terminal first."
+            await emitEvent(AgentTerminalEvent(kind: .trustResolved, title: "Folder is not trusted", detail: message, folder: rootURL.path, isError: true))
+            return message
         }
+        await emitEvent(AgentTerminalEvent(
+            kind: .trustRequired,
+            title: "Waiting for folder trust approval",
+            detail: "Choose Trust This Folder in the approval sheet to allow terminal commands in this folder.",
+            folder: rootURL.path
+        ))
         let request = AgentToolApprovalRequest(
             toolName: "Terminal · Trust Folder",
             path: rootURL.path,
@@ -512,14 +632,18 @@ final class AgentTerminalSession {
         switch await approval(request) {
         case .allowOnce:
             trustForThisRun = true
+            await emitEvent(AgentTerminalEvent(kind: .trustResolved, title: "Folder trusted for this run", folder: rootURL.path))
             return nil
         case .allowAlwaysInProject:
             trustForThisRun = true
             AgentTerminalSettings.trust(folder: rootURL)
+            await emitEvent(AgentTerminalEvent(kind: .trustResolved, title: "Folder trusted and saved", detail: "Trusted folders persist in SQLite for future runs.", folder: rootURL.path))
             await log("Agent terminal: folder trusted — \(rootURL.path)")
             return nil
         case .deny:
-            return "The user denied terminal access to \(rootURL.path)."
+            let message = "The user denied terminal access to \(rootURL.path)."
+            await emitEvent(AgentTerminalEvent(kind: .trustResolved, title: "Folder trust denied", detail: message, folder: rootURL.path, isError: true))
+            return message
         }
     }
 
@@ -527,8 +651,17 @@ final class AgentTerminalSession {
         if AgentTerminalPolicy.isSafeReadOnlyCommand(command) { return nil }
         if AgentTerminalSettings.isCommandAlwaysAllowed(command, folder: rootURL) { return nil }
         guard let approval else {
-            return "Terminal command requires approval in this folder. Approve it in the app or enable the safe read-only subset."
+            let message = "Terminal command requires approval in this folder. Approve it in the app or enable the safe read-only subset."
+            await emitEvent(AgentTerminalEvent(kind: .commandDenied, title: "Command requires approval", command: command, detail: message, folder: rootURL.path, isError: true))
+            return message
         }
+        await emitEvent(AgentTerminalEvent(
+            kind: .commandApprovalRequired,
+            title: "Waiting for command approval",
+            command: command,
+            detail: "Approve this command in the approval sheet to let it run in the terminal.",
+            folder: rootURL.path
+        ))
         let display = command.count > 800 ? String(command.prefix(800)) + "…" : command
         let request = AgentToolApprovalRequest(
             toolName: "Terminal · \(AgentTerminalPolicy.displayName(for: command))",
@@ -545,7 +678,9 @@ final class AgentTerminalSession {
             await log("Agent terminal: always allow command in \(rootURL.path) — \(AgentTerminalPolicy.displayName(for: command))")
             return nil
         case .deny:
-            return "The user denied terminal command: \(AgentTerminalPolicy.displayName(for: command))"
+            let message = "The user denied terminal command: \(AgentTerminalPolicy.displayName(for: command))"
+            await emitEvent(AgentTerminalEvent(kind: .commandDenied, title: "Command denied", command: command, detail: message, folder: rootURL.path, isError: true))
+            return message
         }
     }
 
@@ -561,7 +696,30 @@ final class AgentTerminalSession {
         return object
     }
 
-    private func handleControl(_ args: [String: Any]) -> AgentWorkspaceToolResult {
+    private func allBackgroundSessions() -> [TerminalBackgroundSession] {
+        stateLock.lock()
+        defer { stateLock.unlock() }
+        return backgroundSessions.values.sorted { $0.id.localizedStandardCompare($1.id) == .orderedAscending }
+    }
+
+    private func backgroundSession(id: String) -> TerminalBackgroundSession? {
+        stateLock.lock()
+        defer { stateLock.unlock() }
+        return backgroundSessions[id]
+    }
+
+    private func registerBackgroundSession(pid: pid_t, outputFD: Int32, command: String, snapshot: AgentTerminalWorkspaceSnapshot?) -> TerminalBackgroundSession? {
+        stateLock.lock()
+        defer { stateLock.unlock() }
+        guard !closed else { return nil }
+        let id = "bg-\(nextBackgroundNumber)"
+        nextBackgroundNumber += 1
+        let session = TerminalBackgroundSession(id: id, pid: pid, outputFD: outputFD, command: command, workspaceSnapshot: snapshot)
+        backgroundSessions[id] = session
+        return session
+    }
+
+    private func handleControl(_ args: [String: Any]) async -> AgentWorkspaceToolResult {
         guard let rawAction = args["action"] as? String else {
             return AgentWorkspaceToolResult(text: "Missing required terminal_control argument: action.", isError: true)
         }
@@ -569,9 +727,7 @@ final class AgentTerminalSession {
         let id = (args["id"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
         switch action {
         case "list":
-            stateLock.lock()
-            let sessions = backgroundSessions.values.sorted { $0.id.localizedStandardCompare($1.id) == .orderedAscending }
-            stateLock.unlock()
+            let sessions = allBackgroundSessions()
             if sessions.isEmpty {
                 return AgentWorkspaceToolResult(text: "No background terminal sessions.", isError: false)
             }
@@ -585,10 +741,7 @@ final class AgentTerminalSession {
             guard !id.isEmpty else {
                 return AgentWorkspaceToolResult(text: "Missing background session id for output.", isError: true)
             }
-            stateLock.lock()
-            let session = backgroundSessions[id]
-            stateLock.unlock()
-            guard let session else {
+            guard let session = backgroundSession(id: id) else {
                 return AgentWorkspaceToolResult(text: "Unknown background session: \(id).", isError: true)
             }
             let info = session.snapshot
@@ -601,14 +754,12 @@ final class AgentTerminalSession {
             guard !id.isEmpty else {
                 return AgentWorkspaceToolResult(text: "Missing background session id for stop.", isError: true)
             }
-            stateLock.lock()
-            let session = backgroundSessions[id]
-            stateLock.unlock()
-            guard let session else {
+            guard let session = backgroundSession(id: id) else {
                 return AgentWorkspaceToolResult(text: "Unknown background session: \(id).", isError: true)
             }
             kill(-session.pid, SIGKILL)
             session.setRunning(false)
+            await finalizeBackgroundSession(session, title: "Stopped background session \(id)", detail: "pid \(session.pid) was terminated.")
             return AgentWorkspaceToolResult(text: "Stopped background session \(id) (pid \(session.pid)).", isError: false)
         default:
             return AgentWorkspaceToolResult(text: "Unknown terminal_control action: \(rawAction). Use list, output or stop.", isError: true)
@@ -732,6 +883,7 @@ final class AgentTerminalSession {
                 timedOut: false,
                 error: "The terminal shell exited before the command finished."
             ))
+            finalizeSnapshotLater(pending.snapshot, command: pending.command)
             return
         }
         stateLock.unlock()
@@ -746,7 +898,7 @@ final class AgentTerminalSession {
         if remainingShell == nil || remainingShell?.pid != pid { return }
     }
 
-    private func runForeground(command: String, timeout: TimeInterval) async -> TerminalCommandResult {
+    private func runForeground(command: String, timeout: TimeInterval, snapshot: AgentTerminalWorkspaceSnapshot?) async -> TerminalCommandResult {
         guard ensureShell() else {
             return TerminalCommandResult(output: "", exitCode: nil, timedOut: false, error: "Could not start the terminal shell in \(rootURL.path).")
         }
@@ -762,9 +914,10 @@ final class AgentTerminalSession {
         }
         let result = await withTaskCancellationHandler {
             await withCheckedContinuation { (continuation: CheckedContinuation<TerminalCommandResult, Never>) in
-                let pending = PendingCommand(id: id, marker: marker, continuation: continuation)
+                let pending = PendingCommand(id: id, marker: marker, command: command, snapshot: snapshot, continuation: continuation)
                 if !beginCommand(pending, payload: payload) {
-                    finishPending(id: id, result: TerminalCommandResult(output: "", exitCode: nil, timedOut: false, error: "The terminal session is busy or closed."))
+                    pending.finished = true
+                    continuation.resume(returning: TerminalCommandResult(output: "", exitCode: nil, timedOut: false, error: "The terminal session is busy or closed."))
                 }
             }
         } onCancel: {
@@ -789,7 +942,10 @@ final class AgentTerminalSession {
             return write(fd, base, data.count)
         }
         if written != data.count {
-            finishPending(id: pending.id, result: TerminalCommandResult(output: "", exitCode: nil, timedOut: false, error: "Could not write the command to the terminal shell."))
+            stateLock.lock()
+            if self.pending === pending { self.pending = nil }
+            stateLock.unlock()
+            pending.finished = true
             return false
         }
         return true
@@ -831,6 +987,7 @@ final class AgentTerminalSession {
             timedOut: true,
             error: nil
         ))
+        finalizeSnapshotLater(pending.snapshot, command: pending.command)
         Task { @MainActor [onOutput] in onOutput?("Agent terminal: command timed out after \(Int(timeout))s — shell process group terminated and restarted on next command.") }
     }
 
@@ -852,11 +1009,12 @@ final class AgentTerminalSession {
             Darwin.close(shellToKill.stdinFD)
         }
         continuation.resume(returning: TerminalCommandResult(output: partial, exitCode: nil, timedOut: false, error: "Cancelled by user."))
+        finalizeSnapshotLater(pending.snapshot, command: pending.command)
     }
 
     // MARK: - Background
 
-    private func startBackground(command: String) -> AgentWorkspaceToolResult {
+    private func startBackground(command: String, snapshot: AgentTerminalWorkspaceSnapshot?) async -> AgentWorkspaceToolResult {
         let script = "cd -- \(terminalSingleQuote(rootURL.path)) || exit 1\n\(command)"
         do {
             let spawned = try spawnTerminalProcess(
@@ -864,25 +1022,37 @@ final class AgentTerminalSession {
                 environment: terminalEnvironment(),
                 stdinPipe: false
             )
-            stateLock.lock()
-            if closed {
-                stateLock.unlock()
+            guard let session = registerBackgroundSession(pid: spawned.pid, outputFD: spawned.outputFD, command: command, snapshot: snapshot) else {
                 kill(-spawned.pid, SIGKILL)
                 Darwin.close(spawned.outputFD)
+                snapshot?.discard()
                 return AgentWorkspaceToolResult(text: "The terminal session is closed.", isError: true)
             }
-            let id = "bg-\(nextBackgroundNumber)"
-            nextBackgroundNumber += 1
-            let session = TerminalBackgroundSession(id: id, pid: spawned.pid, outputFD: spawned.outputFD)
-            backgroundSessions[id] = session
-            stateLock.unlock()
+            let id = session.id
             reapTerminalProcess(spawned.pid)
             startBackgroundReader(session)
+            await emitEvent(AgentTerminalEvent(
+                kind: .backgroundStarted,
+                title: "Started background session \(id)",
+                command: command,
+                detail: "pid \(spawned.pid) — running in \(rootURL.path). Use Stop here or terminal_control to inspect or stop it.",
+                sessionID: id,
+                folder: rootURL.path
+            ))
             return AgentWorkspaceToolResult(
                 text: "Started background session \(id) (pid \(spawned.pid)) in \(rootURL.path). Use terminal_control with action output/list/stop and id \(id).",
                 isError: false
             )
         } catch {
+            snapshot?.discard()
+            await emitEvent(AgentTerminalEvent(
+                kind: .commandFinished,
+                title: "Could not start background command",
+                command: command,
+                detail: error.localizedDescription,
+                folder: rootURL.path,
+                isError: true
+            ))
             return AgentWorkspaceToolResult(text: "Could not start background command: \(error.localizedDescription)", isError: true)
         }
     }
@@ -904,8 +1074,51 @@ final class AgentTerminalSession {
             }
             Darwin.close(session.outputFD)
             session.markExited()
-            _ = self
+            Task { [weak self] in
+                await self?.finalizeBackgroundSession(session, title: "Background session \(session.id) ended", detail: "pid \(session.pid) exited.")
+            }
         }
+    }
+
+    // MARK: - Backup tracking
+
+    private func finishSnapshot(_ snapshot: AgentTerminalWorkspaceSnapshot?, command: String) -> (AgentTerminalWorkspaceSnapshot.Outcome?, AgentTerminalEvent?) {
+        guard let snapshot else { return (nil, nil) }
+        guard let outcome = snapshot.finish(recorder: backupRecorder), outcome.hasChanges else { return (nil, nil) }
+        let preview = outcome.changedFiles.prefix(8).joined(separator: ", ")
+        let more = outcome.changedFiles.count > 8 ? " + \(outcome.changedFiles.count - 8) more" : ""
+        let detail = "\(outcome.overwrittenFiles.count) overwritten/deleted, \(outcome.createdFiles.count) created — \(preview)\(more). Revert Last AI Edit / Fix can undo these terminal changes."
+        let event = AgentTerminalEvent(
+            kind: .filesChanged,
+            title: "Terminal file changes backed up",
+            command: command,
+            detail: detail,
+            folder: rootURL.path
+        )
+        return (outcome, event)
+    }
+
+    private func finalizeSnapshot(_ snapshot: AgentTerminalWorkspaceSnapshot?, command: String) async {
+        let (_, event) = finishSnapshot(snapshot, command: command)
+        if let event { await emitEvent(event) }
+    }
+
+    private func finalizeSnapshotLater(_ snapshot: AgentTerminalWorkspaceSnapshot?, command: String) {
+        let (_, event) = finishSnapshot(snapshot, command: command)
+        if let event { emitEventLater(event) }
+    }
+
+    private func finalizeBackgroundSession(_ session: TerminalBackgroundSession, title: String, detail: String) async {
+        guard session.claimFinalize() else { return }
+        await emitEvent(AgentTerminalEvent(
+            kind: .backgroundStopped,
+            title: title,
+            command: session.command,
+            detail: detail,
+            sessionID: session.id,
+            folder: rootURL.path
+        ))
+        await finalizeSnapshot(session.workspaceSnapshot, command: session.command)
     }
 
     // MARK: - Formatting

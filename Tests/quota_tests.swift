@@ -2927,6 +2927,120 @@ func runTests() async {
         check(false, "Phase 3 agent terminal fixture error: \(error)")
     }
 
+    // MARK: Phase 4 terminal transcript, native Codex tools and terminal backup
+    do {
+        defer { AgentTerminalSettings.clearAlwaysAllowedCommands() }
+        AgentTerminalSettings.clearAlwaysAllowedCommands()
+        let root = fm.temporaryDirectory.appendingPathComponent("iosba-phase4-\(UUID().uuidString)", isDirectory: true)
+        try fm.createDirectory(at: root, withIntermediateDirectories: true)
+        defer {
+            AgentTerminalSettings.untrust(folder: root)
+            try? fm.removeItem(at: root)
+        }
+        AgentTerminalSettings.trust(folder: root)
+        try "original\n".write(to: root.appendingPathComponent("notes.txt"), atomically: true, encoding: .utf8)
+        let sharedRecorder = AgentBackupRecorder(rootURL: root)
+        let workspace = AgentWorkspaceSession(rootURL: root, approval: { _ in .allowOnce }, backupRecorder: sharedRecorder)
+        let workspaceWrite = await workspace.execute(AgentToolCall(id: "w1", name: "write_file", arguments: "{\"path\":\"workspace.txt\",\"content\":\"from workspace\"}"))
+        check(!workspaceWrite.isError && fm.fileExists(atPath: root.appendingPathComponent("workspace.txt").path), "workspace tool writes a file using the shared backup recorder")
+
+        let approvals = ApprovalRecorder([.allowOnce, .allowOnce])
+        var events: [AgentTerminalEvent] = []
+        let terminal = AgentTerminalSession(
+            rootURL: root,
+            approval: { request in approvals.next(request) },
+            backupRecorder: sharedRecorder,
+            onEvent: { event in events.append(event) }
+        )
+        defer { terminal.close() }
+        await terminal.emitSessionStarted()
+        check(events.contains { $0.kind == .session && $0.folder == root.path }, "terminal transcript records a session started event with the folder")
+        let overwrite = await terminal.execute(AgentToolCall(id: "t1", name: "terminal", arguments: "{\"command\":\"echo updated > notes.txt\"}"))
+        check(!overwrite.isError && approvals.count == 1, "mutating terminal command requires approval and runs")
+        let touch = await terminal.execute(AgentToolCall(id: "t2", name: "terminal", arguments: "{\"command\":\"touch made.txt\"}"))
+        check(!touch.isError && approvals.count == 2, "second mutating terminal command asks for approval and runs")
+        check(events.contains { $0.kind == .commandApprovalRequired && ($0.command ?? "").contains("notes.txt") }, "terminal transcript records command approval waits")
+        check(events.contains { $0.kind == .commandStarted && ($0.command ?? "").contains("notes.txt") }, "terminal transcript records command start")
+        check(events.contains { $0.kind == .commandFinished && $0.exitCode == 0 && ($0.output ?? "").isEmpty == false }, "terminal transcript records command output and exit code")
+        check(events.contains { $0.kind == .filesChanged && ($0.detail ?? "").contains("notes.txt") }, "terminal transcript records backed-up terminal file changes")
+
+        let manifest = ProjectBackupStore.latestBackup(forProjectFolder: root)?.manifest
+        check(manifest?.overwrittenFiles.contains("notes.txt") == true && manifest?.overwrittenFiles.contains("workspace.txt") == false, "terminal snapshot backs up overwritten originals into the shared terminal/workspace manifest")
+        check(manifest?.createdFiles.contains("made.txt") == true && manifest?.createdFiles.contains("workspace.txt") == true, "terminal snapshot records created files and merges with workspace tool manifest in the same backup")
+        terminal.close()
+        let revert = try ProjectBackupStore.revertLatest(projectFolder: root)
+        let notesAfter = (try? String(contentsOf: root.appendingPathComponent("notes.txt"), encoding: .utf8)) ?? ""
+        check(notesAfter == "original\n" && revert.restoredFiles.contains("notes.txt"), "Revert Last AI Edit restores a file overwritten by a terminal command")
+        check(!fm.fileExists(atPath: root.appendingPathComponent("made.txt").path) && revert.removedFiles.contains("made.txt"), "Revert Last AI Edit removes a file created by a terminal command")
+        check(!fm.fileExists(atPath: root.appendingPathComponent("workspace.txt").path) && revert.removedFiles.contains("workspace.txt"), "shared terminal/workspace revert also removes workspace-tool created files")
+
+        // Transcript model helpers (MainActor)
+        await MainActor.run {
+            let transcript = AgentTerminalTranscript()
+            transcript.append(AgentTerminalEvent(kind: .trustRequired, title: "Waiting", folder: "/tmp/x"))
+            check(transcript.hasUnresolvedTrustPrompt, "transcript reports an unresolved folder-trust wait")
+            transcript.append(AgentTerminalEvent(kind: .trustResolved, title: "Trusted", folder: "/tmp/x"))
+            check(!transcript.hasUnresolvedTrustPrompt, "transcript clears the folder-trust wait after resolution")
+            transcript.append(AgentTerminalEvent(kind: .backgroundStarted, title: "Started", command: "sleep 5", sessionID: "bg-1"))
+            check(transcript.activeBackgroundIDs == ["bg-1"], "transcript exposes active background session ids for Stop buttons")
+            transcript.append(AgentTerminalEvent(kind: .backgroundStopped, title: "Stopped", sessionID: "bg-1"))
+            check(transcript.activeBackgroundIDs.isEmpty, "transcript removes background id after stop event")
+        }
+
+        // Folder trust transcript events and denial
+        let untrustedRoot = fm.temporaryDirectory.appendingPathComponent("iosba-phase4-untrusted-\(UUID().uuidString)", isDirectory: true)
+        try fm.createDirectory(at: untrustedRoot, withIntermediateDirectories: true)
+        defer {
+            AgentTerminalSettings.untrust(folder: untrustedRoot)
+            try? fm.removeItem(at: untrustedRoot)
+        }
+        AgentTerminalSettings.untrust(folder: untrustedRoot)
+        var trustEvents: [AgentTerminalEvent] = []
+        let trustApprovals = ApprovalRecorder([.deny, .allowAlwaysInProject])
+        let trustSession = AgentTerminalSession(rootURL: untrustedRoot, approval: { request in trustApprovals.next(request) }, onEvent: { event in trustEvents.append(event) })
+        defer { trustSession.close() }
+        let denied = await trustSession.execute(AgentToolCall(id: "u1", name: "terminal", arguments: "{\"command\":\"pwd\"}"))
+        check(denied.isError && denied.text.lowercased().contains("denied"), "denying folder trust blocks terminal commands")
+        check(trustEvents.contains { $0.kind == .trustRequired && $0.folder == untrustedRoot.path }, "transcript shows the waiting-for-folder-trust card")
+        check(trustEvents.contains { $0.kind == .trustResolved && $0.isError }, "transcript records denied folder trust as an error")
+        let trustedAgain = await trustSession.execute(AgentToolCall(id: "u2", name: "terminal", arguments: "{\"command\":\"pwd\"}"))
+        check(!trustedAgain.isError && AgentTerminalSettings.isTrusted(folder: untrustedRoot), "Trust This Folder approval persists and lets the next safe command run")
+        check(trustEvents.contains { $0.kind == .commandFinished && $0.exitCode == 0 }, "transcript records successful safe command after folder trust")
+        trustSession.close()
+        AgentTerminalSettings.untrust(folder: untrustedRoot)
+
+        // Codex OAuth native tools body + SSE function-call parsing
+        let nativeSpec = AgentToolSpec(name: "terminal", description: "Run command", parameters: ["type": "object", "properties": ["command": ["type": "string"]], "required": ["command"]])
+        let nativeMessages = [
+            AgentMessage(role: .system, content: "SYS"),
+            AgentMessage(role: .user, content: "run pwd"),
+            AgentMessage(role: .assistant, content: "", toolCalls: [AgentToolCall(id: "call_1", name: "terminal", arguments: "{\"command\":\"pwd\"}")]),
+            AgentMessage(role: .tool, content: "Terminal output", toolCallID: "call_1", toolName: "terminal"),
+        ]
+        let nativeBody = CodexOAuth.codexRequestBody(messages: nativeMessages, modelName: "gpt-6.3-astra", requestID: "iosba-native", installation: "install", tools: [nativeSpec])
+        let toolDefs = nativeBody["tools"] as? [[String: Any]] ?? []
+        check(toolDefs.count == 1 && toolDefs.first?["type"] as? String == "function" && toolDefs.first?["name"] as? String == "terminal", "Codex OAuth native request body includes Responses API function tool definitions")
+        check(nativeBody["tool_choice"] as? String == "auto" && nativeBody["parallel_tool_calls"] as? Bool == true, "Codex OAuth native request enables auto and parallel tool calls")
+        let nativeInput = nativeBody["input"] as? [[String: Any]] ?? []
+        check(nativeInput.contains { $0["type"] as? String == "function_call" && $0["call_id"] as? String == "call_1" && $0["name"] as? String == "terminal" && $0["arguments"] as? String == "{\"command\":\"pwd\"}" }, "Codex OAuth native body encodes assistant function_call items")
+        check(nativeInput.contains { $0["type"] as? String == "function_call_output" && $0["call_id"] as? String == "call_1" && $0["output"] as? String == "Terminal output" }, "Codex OAuth native body encodes tool results as function_call_output")
+        let plainBody = CodexOAuth.codexRequestBody(messages: [AgentMessage(role: .system, content: "SYS"), AgentMessage(role: .user, content: "Hi")], modelName: "gpt-6.3-astra", requestID: "iosba-plain", installation: "install")
+        check(plainBody["tools"] == nil, "Codex OAuth request without tools keeps the original body shape")
+
+        let fcAdded = CodexOAuth.parseCodexEvent(jsonText: "{\"type\":\"response.output_item.added\",\"item\":{\"id\":\"fc_1\",\"type\":\"function_call\",\"call_id\":\"call_1\",\"name\":\"terminal\",\"arguments\":\"\"}}", fallbackType: "response.output_item.added")
+        check(fcAdded?.itemID == "fc_1" && fcAdded?.callID == "call_1" && fcAdded?.functionName == "terminal", "Codex SSE parser captures a function_call output item")
+        let fcDelta = CodexOAuth.parseCodexEvent(jsonText: "{\"type\":\"response.function_call_arguments.delta\",\"item_id\":\"fc_1\",\"delta\":\"{\\\"command\\\":\"}", fallbackType: "response.function_call_arguments.delta")
+        check(fcDelta?.itemID == "fc_1" && fcDelta?.argumentsDelta == "{\"command\":", "Codex SSE parser captures function_call_arguments.delta")
+        let fcDone = CodexOAuth.parseCodexEvent(jsonText: "{\"type\":\"response.output_item.done\",\"item\":{\"id\":\"fc_1\",\"type\":\"function_call\",\"call_id\":\"call_1\",\"name\":\"terminal\",\"arguments\":\"{\\\"command\\\":\\\"pwd\\\"}\"}}", fallbackType: "response.output_item.done")
+        check(fcDone?.functionCall?.id == "call_1" && fcDone?.functionCall?.name == "terminal" && fcDone?.functionCall?.arguments == "{\"command\":\"pwd\"}", "Codex SSE parser captures a completed function_call item")
+        let fcCompleted = CodexOAuth.parseCodexEvent(jsonText: "{\"type\":\"response.completed\",\"response\":{\"output\":[{\"type\":\"function_call\",\"call_id\":\"call_1\",\"name\":\"terminal\",\"arguments\":\"{\\\"command\\\":\\\"pwd\\\"}\"}]}}", fallbackType: "response.completed")
+        check(fcCompleted?.functionCalls.count == 1 && fcCompleted?.functionCalls.first?.id == "call_1" && fcCompleted?.functionCalls.first?.arguments == "{\"command\":\"pwd\"}", "Codex SSE parser captures function_calls from response.completed")
+        let fcTextAndCall = CodexOAuth.parseCodexEvent(jsonText: "{\"type\":\"response.completed\",\"response\":{\"output\":[{\"type\":\"message\",\"content\":[{\"type\":\"output_text\",\"text\":\"Hello\"}]},{\"type\":\"function_call\",\"call_id\":\"call_2\",\"name\":\"terminal\",\"arguments\":\"{\\\"command\\\":\\\"ls\\\"}\"}]}}", fallbackType: "response.completed")
+        check(fcTextAndCall?.completedText == "Hello" && fcTextAndCall?.functionCalls.count == 1, "Codex SSE parser preserves both text and function calls in response.completed")
+    } catch {
+        check(false, "Phase 4 terminal/backup/Codex fixture error: \(error)")
+    }
+
     // MARK: cleanup
     AIProfileStore.reset()
     ModelCatalogCache.resetAll()

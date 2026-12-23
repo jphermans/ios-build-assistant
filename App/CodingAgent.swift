@@ -251,51 +251,96 @@ enum CodingAgent {
         var conversation = messages
         let maxRounds = 8
         let usingOAuth = CodexOAuth.isConnected()
+        var useTextProtocol = !usingOAuth
         for round in 0..<maxRounds {
             try Task.checkCancellation()
             if round > 0 {
                 await onOutput?("Workspace tools: asking Codex for the next step (round \(round + 1))…")
             }
-            let textMessages = textToolMessages(conversation, tools: tools)
-            let text: String
-            if usingOAuth {
-                text = try await CodexOAuth.complete(messages: textMessages, model: settings.trimmedModel, onOutput: onOutput)
-            } else {
-                if round == 0 {
-                    let modelLabel = settings.trimmedModel.isEmpty ? "Codex default" : settings.trimmedModel
-                    await onOutput?("Using Codex CLI (local) — codex exec --sandbox read-only in a temporary folder; workspace tools execute in the app with approval; model: \(modelLabel)…")
-                }
-                let transcript = textMessages.map { message in
-                    "[\(message.role.rawValue.uppercased())]\n\(message.content)"
-                }.joined(separator: "\n\n")
-                text = try await CodexCLI.complete(
-                    prompt: transcript,
-                    model: settings.trimmedModel,
-                    apiKey: token,
-                    onLine: { line in
-                        guard let onOutput else { return }
-                        Task { @MainActor in onOutput("codex: \(line)") }
+            let completion: AgentToolCompletion
+            let native: Bool
+            if !useTextProtocol {
+                do {
+                    if round == 0 {
+                        await onOutput?("Codex OAuth workspace tools: using native Responses API tool calling…")
                     }
-                )
+                    completion = try await CodexOAuth.completeWithTools(
+                        messages: conversation,
+                        model: settings.trimmedModel,
+                        tools: tools,
+                        onOutput: onOutput
+                    )
+                    native = true
+                } catch {
+                    if Task.isCancelled || error is CancellationError { throw CancellationError() }
+                    if isCodexNativeToolsUnsupported(error) {
+                        await onOutput?("Codex OAuth native tool calling is unavailable for this request — falling back to the text tool protocol.")
+                        useTextProtocol = true
+                        continue
+                    }
+                    throw error
+                }
+            } else {
+                let textMessages = textToolMessages(conversation, tools: tools)
+                let text: String
+                if usingOAuth {
+                    text = try await CodexOAuth.complete(messages: textMessages, model: settings.trimmedModel, onOutput: onOutput)
+                } else {
+                    if round == 0 {
+                        let modelLabel = settings.trimmedModel.isEmpty ? "Codex default" : settings.trimmedModel
+                        await onOutput?("Using Codex CLI (local) — codex exec --sandbox read-only in a temporary folder; workspace tools execute in the app with approval; model: \(modelLabel)…")
+                    }
+                    let transcript = textMessages.map { message in
+                        "[\(message.role.rawValue.uppercased())]\n\(message.content)"
+                    }.joined(separator: "\n\n")
+                    text = try await CodexCLI.complete(
+                        prompt: transcript,
+                        model: settings.trimmedModel,
+                        apiKey: token,
+                        onLine: { line in
+                            guard let onOutput else { return }
+                            Task { @MainActor in onOutput("codex: \(line)") }
+                        }
+                    )
+                }
+                completion = AgentToolCompletion(text: text, toolCalls: parseTextToolCalls(text))
+                native = false
             }
-            let calls = parseTextToolCalls(text)
+            var calls = completion.toolCalls
+            if calls.isEmpty, completion.text.contains("<tool_call>") {
+                calls = parseTextToolCalls(completion.text)
+            }
             if calls.isEmpty {
-                return text
+                return completion.text
             }
             let labels = calls.map { "\($0.name)\(summarizeToolArguments($0.arguments))" }.joined(separator: ", ")
             await onOutput?("Workspace tools: agent requested \(calls.count) call\(calls.count == 1 ? "" : "s"): \(labels)")
-            conversation.append(AgentMessage(role: .assistant, content: text))
-            var resultLines: [String] = []
-            for (index, call) in calls.enumerated() {
-                let result = await executeToolCall(call, runtime: runtime, onOutput: onOutput)
-                resultLines.append("[\(index + 1)] \(call.name): \(result.forModel)")
+            if native {
+                conversation.append(AgentMessage(role: .assistant, content: completion.text, toolCalls: calls))
+                for call in calls {
+                    let result = await executeToolCall(call, runtime: runtime, onOutput: onOutput)
+                    conversation.append(AgentMessage(role: .tool, content: result.forModel, toolCallID: call.id, toolName: call.name))
+                }
+            } else {
+                conversation.append(AgentMessage(role: .assistant, content: completion.text))
+                var resultLines: [String] = []
+                for (index, call) in calls.enumerated() {
+                    let result = await executeToolCall(call, runtime: runtime, onOutput: onOutput)
+                    resultLines.append("[\(index + 1)] \(call.name): \(result.forModel)")
+                }
+                conversation.append(AgentMessage(
+                    role: .user,
+                    content: "Workspace tool results:\n\n\(resultLines.joined(separator: "\n\n"))\n\nContinue. When you are finished, return the final answer with the required ===FILE blocks and no <tool_call> blocks."
+                ))
             }
-            conversation.append(AgentMessage(
-                role: .user,
-                content: "Workspace tool results:\n\n\(resultLines.joined(separator: "\n\n"))\n\nContinue. When you are finished, return the final answer with the required ===FILE blocks and no <tool_call> blocks."
-            ))
         }
         throw AgentError.invalidResponse("The agent used too many workspace tool rounds (\(maxRounds)) without finishing. Stop and try a smaller request.")
+    }
+
+    private static func isCodexNativeToolsUnsupported(_ error: Error) -> Bool {
+        let text = error.localizedDescription.lowercased()
+        if text.contains("flagged") || text.contains("usage policy") { return false }
+        return text.contains("tool") || text.contains("function") || text.contains("unknown parameter") || text.contains("unsupported parameter") || text.contains("invalid parameter")
     }
 
     private static func executeToolCall(
@@ -411,6 +456,7 @@ enum CodingAgent {
         externalAgent: ExternalAgent? = nil,
         workspaceRoot: URL? = nil,
         toolApproval: (@MainActor (AgentToolApprovalRequest) async -> AgentToolApprovalDecision)? = nil,
+        terminalTranscript: AgentTerminalTranscript? = nil,
         onOutput: (@MainActor (String) -> Void)? = nil
     ) async throws -> AgentGenerationResult {
         ScreenAwake.begin(reason: "iOS Build Assistant is creating or editing an iOS app")
@@ -581,10 +627,13 @@ enum CodingAgent {
         }
 
         var workspaceSession: AgentWorkspaceSession?
+        var sharedBackupRecorder: AgentBackupRecorder?
         let workspaceEligible = externalAgent == nil
         if let root = workspaceRoot {
             if workspaceEligible, AgentWorkspaceSession.isValidWorkspace(root) {
-                let session = AgentWorkspaceSession(rootURL: root, approval: toolApproval, onOutput: onOutput)
+                let recorder = AgentBackupRecorder(rootURL: root, onOutput: onOutput)
+                sharedBackupRecorder = recorder
+                let session = AgentWorkspaceSession(rootURL: root, approval: toolApproval, onOutput: onOutput, backupRecorder: recorder)
                 workspaceSession = session
                 await onOutput?("Workspace tools enabled for \(session.rootURL.path) — list/read/search files and create/write/move/delete with approval; changes are backed up.")
             } else if workspaceEligible {
@@ -615,8 +664,28 @@ enum CodingAgent {
                 terminalFolder = trusted
             }
             if let folder = terminalFolder {
-                let session = AgentTerminalSession(rootURL: folder, approval: toolApproval, onOutput: onOutput)
+                let canonicalFolder = AgentTerminalSettings.canonicalFolder(folder)
+                let recorder: AgentBackupRecorder
+                if let existing = sharedBackupRecorder, existing.rootURL.path == canonicalFolder.path {
+                    recorder = existing
+                } else {
+                    let created = AgentBackupRecorder(rootURL: canonicalFolder, onOutput: onOutput)
+                    sharedBackupRecorder = created
+                    recorder = created
+                }
+                let transcript = terminalTranscript
+                let session = AgentTerminalSession(
+                    rootURL: folder,
+                    approval: toolApproval,
+                    onOutput: onOutput,
+                    backupRecorder: recorder,
+                    onEvent: { event in transcript?.append(event) }
+                )
                 terminalSession = session
+                if let transcript {
+                    await transcript.setStopHandler { [weak session] id in session?.stopBackground(id: id) }
+                }
+                await session.emitSessionStarted()
                 let trusted = AgentTerminalSettings.isTrusted(folder: folder)
                 await onOutput?("Agent terminal enabled for \(folder.path) — \(trusted ? "folder trusted" : "folder is not trusted yet; first command asks to trust this folder"); safe read-only commands run automatically, everything else asks first.")
             } else {
@@ -633,7 +702,12 @@ enum CodingAgent {
                 runtime.close()
             }
         }
-        defer { toolRuntime?.close() }
+        defer {
+            toolRuntime?.close()
+            if let transcript = terminalTranscript {
+                Task { @MainActor in transcript.clearStopHandler() }
+            }
+        }
         var messages = [systemMessage, userMessage]
         var lastFailure = ""
         var activeSettings = settings
@@ -913,6 +987,7 @@ enum CodingAgent {
         externalAgent: ExternalAgent? = nil,
         workspaceRoot: URL? = nil,
         toolApproval: (@MainActor (AgentToolApprovalRequest) async -> AgentToolApprovalDecision)? = nil,
+        terminalTranscript: AgentTerminalTranscript? = nil,
         onOutput: (@MainActor (String) -> Void)? = nil
     ) async throws -> [AgentFile] {
         let excerpt = buildFailureExcerpt.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -958,6 +1033,7 @@ enum CodingAgent {
             externalAgent: externalAgent,
             workspaceRoot: workspaceRoot,
             toolApproval: toolApproval,
+            terminalTranscript: terminalTranscript,
             onOutput: onOutput
         )
         return result.files

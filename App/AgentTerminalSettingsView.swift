@@ -183,6 +183,8 @@ import AppKit
                 bullet("Foreground commands share one persistent bash session, so cd and exported variables persist. Each foreground command has a timeout (default 30s, max 300s); a timeout kills the shell process group and the next command restarts a clean shell.")
                 bullet("Background commands (background=true) run in a detached process group. Inspect with terminal_control action list/output and stop them with action stop; closing the run kills the shell and all background process groups.")
                 bullet("Terminal output is capped at 20,000 characters. Logs show the command summary, duration and result; tokens/keys in arguments are never sent to the shell environment.")
+                bullet("Phase 4: Create/Edit/Fix show an Agent Terminal transcript panel with commands, output, exit codes, approval waits and background Stop buttons. Non-read-only commands snapshot the workspace and merge terminal file changes into the same Revert Last AI Edit / Revert AI Fix backup.")
+                bullet("Codex OAuth uses native Responses API tool calling with automatic fallback to the text tool protocol; the agent is guided to verify changed Swift files with swiftc -parse before finishing.")
             }
         }
     }

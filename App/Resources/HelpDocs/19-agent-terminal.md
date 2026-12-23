@@ -29,6 +29,13 @@ It is available for built-in API providers (OpenAI-compatible, Anthropic, Gemini
 
 There is no separate terminal window or manual REPL. To verify the terminal engine from Settings → Terminal, press **Test Terminal**: it runs the safe read-only commands `pwd` and `ls` through the same persistent bash terminal in the first trusted folder and shows the output directly under Trusted folders. After that, use it through the AI agent in Create/Edit/Fix with AI — its command, output and exit code appear in Live agent output.
 
+## Phase 4: visible transcript, Codex native tools and backup/revert
+
+- **Agent Terminal transcript panel:** during Create, Edit and Fix with AI, a dark **Agent Terminal** panel appears next to Live agent output. It shows the folder-trust wait, command approval waits, each command with output and exit code, background sessions with a **Stop** button, and backup notices. It is still a read-only transcript — the agent remains the one running commands.
+- **Codex OAuth native tool calling:** Codex OAuth now sends Responses API function tool definitions and parses native `function_call` / `function_call_output` events, with the previous text `<tool_call>` protocol as automatic fallback if native tools are unavailable. This avoids the usage-policy rejection caused by long text-protocol prompts.
+- **Terminal file changes in Revert Last AI Edit / Fix:** before any non-read-only terminal command runs, the workspace is snapshotted outside the project. After the command, overwritten/deleted originals and newly created files are merged into the same backup manifest as workspace tools, so **Revert Last AI Edit** / **Revert AI Fix** also restores or removes files changed through the terminal. Commands that change nothing create no backup. `.git`, build folders, `DerivedData`, `node_modules`, Xcode projects and SwiftPM caches are skipped.
+- **Verification prompt:** when terminal tools are enabled, the agent is guided to verify changed Swift files with `swiftc -parse` through the terminal and fix any errors before finishing.
+
 ## Approval rules
 
 After the folder is trusted:

@@ -43,6 +43,7 @@ extension Notification.Name {
     @State private var tierSwitchContinuation: CheckedContinuation<AIProfile?, Never>?
     @State private var activity: String?
     @State private var agentOutput: [String] = []
+    @StateObject private var terminalTranscript = AgentTerminalTranscript()
     @State private var agentOutputExpanded = false
     @State private var agentOutputEnlarged = false
     @State private var agentStartedAt: Date?
@@ -2554,6 +2555,9 @@ extension Notification.Name {
                 .background(.primary.opacity(0.035), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
 
                 if !agentOutput.isEmpty { agentOutputPanel }
+                if !terminalTranscript.events.isEmpty {
+                    AgentTerminalTranscriptPanel(transcript: terminalTranscript, busy: busy)
+                }
 
                 VStack(alignment: .leading, spacing: 7) {
                     Text("Source files in this project").appFont(.caption, weight: .semibold).foregroundStyle(.secondary)
@@ -2641,6 +2645,9 @@ extension Notification.Name {
 
             if !agentOutput.isEmpty {
                 agentOutputPanel
+            }
+            if !terminalTranscript.events.isEmpty {
+                AgentTerminalTranscriptPanel(transcript: terminalTranscript, busy: busy)
             }
 
             VStack(alignment: .leading, spacing: 7) {
@@ -4783,6 +4790,7 @@ extension Notification.Name {
         busy = true
         focusedField = nil
         agentOutput = []
+        terminalTranscript.reset()
         agentStartedAt = Date()
         appendAgentOutput("Starting adaptation of \(adapted.name)…")
         appendAgentOutput("Request: \(idea)")
@@ -4823,6 +4831,7 @@ extension Notification.Name {
                     toolApproval: { request in
                         AgentToolApprovalPrompt.request(request)
                     },
+                    terminalTranscript: terminalTranscript,
                     onOutput: { line in
                         appendAgentOutput(line)
                     }
@@ -5104,6 +5113,7 @@ extension Notification.Name {
         let selectedAgent = selectedExternalAgent
         busy = true
         agentOutput = []
+        terminalTranscript.reset()
         agentStartedAt = Date()
         appendAgentOutput("Starting coding agent for \(previewName)…")
         appendAgentOutput("Target folder: \(request.folder.path)")
@@ -5140,6 +5150,7 @@ extension Notification.Name {
                     toolApproval: { request in
                         AgentToolApprovalPrompt.request(request)
                     },
+                    terminalTranscript: terminalTranscript,
                     onOutput: { line in
                         appendAgentOutput(line)
                     }

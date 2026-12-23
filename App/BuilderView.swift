@@ -79,6 +79,7 @@ import UniformTypeIdentifiers
     @State private var setupError: String?
     @State private var setupExpanded = false
     @State private var busy = false
+    @StateObject private var terminalTranscript = AgentTerminalTranscript()
     @State private var loadingSchemes = false
     @State private var loadingDevices = false
     @State private var materializingProjectFile = false
@@ -1447,6 +1448,9 @@ import UniformTypeIdentifiers
                     context: fixContext
                 )
             }
+            if !terminalTranscript.events.isEmpty {
+                AgentTerminalTranscriptPanel(transcript: terminalTranscript, busy: fixingWithAI)
+            }
             if log.isEmpty {
                 ContentUnavailableView("No build output yet", systemImage: "text.alignleft", description: Text("Commands, progress and errors appear here."))
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -1597,6 +1601,7 @@ import UniformTypeIdentifiers
         fixAppliedSummary = nil
         fixDiffs = []
         fixOutput = []
+        terminalTranscript.reset()
         fixStartedAt = Date()
         fixActivity = "Reading the project sources and build failure…"
         status = isCompilerFailure ? "Fixing \(errors.count) compiler error\(errors.count == 1 ? "" : "s") with AI…" : "Fixing the build failure with AI…"
@@ -1646,6 +1651,7 @@ import UniformTypeIdentifiers
                     toolApproval: { request in
                         AgentToolApprovalPrompt.request(request)
                     },
+                    terminalTranscript: terminalTranscript,
                     onOutput: { line in
                         appendFixOutput(line)
                     }

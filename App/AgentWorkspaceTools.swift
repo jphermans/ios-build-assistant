@@ -78,10 +78,7 @@ final class AgentWorkspaceSession {
     private let approval: (@MainActor (AgentToolApprovalRequest) async -> AgentToolApprovalDecision)?
     private let onOutput: (@MainActor (String) -> Void)?
     private var alwaysAllowedToolNames: Set<String>
-    private var backupDir: URL?
-    private var changedFiles: Set<String> = []
-    private var createdFiles: Set<String> = []
-    private var overwrittenFiles: Set<String> = []
+    private let backupRecorder: AgentBackupRecorder
 
     private var allowedDefaultsKey: String {
         "agent.workspaceTools.allowed.\(ProjectBackupStore.projectHash(for: rootURL))"
@@ -90,11 +87,13 @@ final class AgentWorkspaceSession {
     init(
         rootURL: URL,
         approval: (@MainActor (AgentToolApprovalRequest) async -> AgentToolApprovalDecision)? = nil,
-        onOutput: (@MainActor (String) -> Void)? = nil
+        onOutput: (@MainActor (String) -> Void)? = nil,
+        backupRecorder: AgentBackupRecorder? = nil
     ) {
         self.rootURL = rootURL.standardizedFileURL.resolvingSymlinksInPath()
         self.approval = approval
         self.onOutput = onOutput
+        self.backupRecorder = backupRecorder ?? AgentBackupRecorder(rootURL: self.rootURL, onOutput: onOutput)
         if let saved = SettingsDatabase.string(forKey: "agent.workspaceTools.allowed.\(ProjectBackupStore.projectHash(for: self.rootURL))"),
            let data = saved.data(using: .utf8),
            let names = try? JSONDecoder().decode([String].self, from: data) {
@@ -384,42 +383,19 @@ final class AgentWorkspaceSession {
     }
 
     private func ensureBackupDir() throws -> URL {
-        if let backupDir { return backupDir }
-        let dir = try ProjectBackupStore.beginBackup(projectFolder: rootURL)
-        backupDir = dir
-        return dir
+        try backupRecorder.ensureBackupDir()
     }
 
     private func backupExistingFile(_ url: URL, relative: String) throws {
-        let dir = try ensureBackupDir()
-        _ = try ProjectBackupStore.backupFile(url, projectFolder: rootURL, backupDir: dir)
-        overwrittenFiles.insert(relative)
-        changedFiles.insert(relative)
+        try backupRecorder.backupExistingFile(url, relative: relative)
     }
 
     private func recordCreatedFile(_ relative: String) throws {
-        _ = try ensureBackupDir()
-        createdFiles.insert(relative)
-        changedFiles.insert(relative)
+        try backupRecorder.recordCreatedFile(relative)
     }
 
     private func saveBackupManifest() {
-        guard let dir = backupDir, !changedFiles.isEmpty else { return }
-        let formatter = ISO8601DateFormatter()
-        formatter.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
-        let manifest = ProjectEditBackup(
-            id: dir.lastPathComponent,
-            projectFolder: rootURL.path,
-            createdAt: formatter.string(from: Date()),
-            changedFiles: changedFiles.sorted(),
-            createdFiles: createdFiles.sorted(),
-            overwrittenFiles: overwrittenFiles.sorted(),
-            summary: "AI workspace tools"
-        )
-        try? ProjectBackupStore.saveManifest(manifest, in: dir)
-        Task { @MainActor [onOutput] in
-            onOutput?("Workspace tool backup saved: \(dir.path)")
-        }
+        backupRecorder.saveManifest()
     }
 
     // MARK: - Read-only tools
