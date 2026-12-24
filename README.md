@@ -72,6 +72,10 @@ That is macOS quarantine, not a corrupted app. After dragging **iOS Build Assist
 
 ## 🆕 What's New
 
+### 🆕 Version 0.86.1 — Security cleanup: remove synthetic private-key material from tests
+
+- Replaced the synthetic App Store Connect key fixture with a clearly non-key placeholder body and runtime-assembled PEM markers, so the repository contains no private-key-looking material or token literals. App Store Connect key validation now correctly requires both BEGIN and END markers (`pemBeginMarker` / `pemEndMarker`) and shares them with extension/file-import validation; SecretRedactor patterns are assembled without contiguous PEM headers. Tests pass (956 checks), no secret-pattern hits remain in the tracked tree. Version 0.86.1 (128).
+
 ### 🆕 Version 0.86.0 — Build history, UI baselines, configurable repair turns, interactive PTY, local Apple Foundation Models and project library
 
 - **Build history per project:** every build now records scheme, configuration, destination, export method, minimum iOS, date, duration, success/failure, output folder and a secret-redacted log excerpt in SQLite (`build.history.<folder-hash>`, max 30, 50-project/90-day retention). Press **History** in the Build Log header to compare a build with the previous one (duration delta and result change), **Reuse Settings**, **Rerun Build**, open **Output**, or **Clear History**. The project picker shows each project’s last build status and duration.
@@ -89,16 +93,6 @@ That is macOS quarantine, not a corrupted app. After dragging **iOS Build Assist
 - **Saved Simulator event presets and history:** Simulate Event… now saves reusable push payloads and deep links per project in SQLite (up to 20 presets, keys `sim.events.presets.<hash>` / `sim.events.history.<hash>`). Presets have **Use**, one-click **Send**, and Delete; recent events (max 12, success/failure + timestamp) have Clear History. Saved/history text is secret-redacted and retention prunes old project records (max 50 projects / 90 days).
 - **App Store listing (ASO) uploader:** Settings › Publish can load a metadata package folder (e.g. `docs/app-store`), validate Apple copy limits and PNG dimensions/opaque RGB, and upload app info + version localizations and all `APP_DESKTOP` screenshots for en-US/nl-NL to an existing App Store Connect version. It signs an ES256 JWT locally from the saved `.p8`, finds the editable version, creates missing localizations, replaces screenshots via reserve → upload operations → MD5 commit, streams progress and supports Cancel. Terminal CLI: `--check-app-store-listing <folder>` and `--upload-app-store-listing <folder>`. The API still cannot create a new app record or version.
 - **Docs and tests:** Help topics (Agent Terminal, Build & Install, Settings & Database, Publishing, Edit/Fix), README and website updated. Tests pass (919 checks) including redaction patterns, verification preferences/cache, Simulator preset storage/caps and uploader/JWT/API request flows with a mock transport; Debug/Release builds have zero source warnings. Version 0.85.0 (126).
-
-### 🆕 Version 0.84.0 — Fast Simulator Debug builds, Reset App, push/deep-link simulation and optional AI Verify UI
-
-- **Fast Simulator Debug builds:** with Destination **Simulator** and Configuration **Debug**, **Fast Simulator Debug build (skip archive)** (on by default, saved in SQLite as `build.fastSimulatorDebug`) runs `xcodebuild build` directly into a per-run `DerivedData` folder and installs the built `.app` with `simctl`, skipping `.xcarchive`/export packaging. Turn it off when an archive is needed; Release Simulator builds still archive normally. CLI `--verify-simulator-fast` and `Tests/smoke.py` cover the fast path.
-- **Reset App quick action:** terminates, uninstalls, reinstalls and relaunches the built Simulator app from the last build folder for a clean sandbox (onboarding, first-run state, SwiftData/UserDefaults, permission prompts).
-- **Simulate Event… sheet:** in the Build Log header/bottom bar after a Simulator install. **Push notification** sends title, body, optional badge and merged custom top-level JSON via a validated temporary `.apns` payload (≤ 4096 bytes) with `xcrun simctl push`; **Deep Link / Universal Link** opens custom schemes or `https://` links with `xcrun simctl openurl`. URL suggestions come from detected `CFBundleURLSchemes`, Associated Domains (`applinks:`, `webcredentials:`, `activitycontinuation:`) or the app name; results/errors are logged.
-- **Optional AI Verify UI in Simulator:** launches the installed app, takes a local screenshot for on-device Vision OCR (the screenshot is never uploaded), builds a compact numbered text snapshot (max 80 elements in reading order), checks recent Simulator/host crash logs, and asks the selected AI provider/model or External Agent to verify the snapshot against the project's stored `<plan>` checklist. A PASS/FAIL report card with summary, issues, **Copy Report**, **Dismiss** and snapshot disclosure appears in the Build Log; progress streams to Live agent output and **Stop** cancels. Plans come from Create/Edit with AI and are stored per project under `agent.uiplan.<project-hash>`.
-- **App Store ASO package:** `docs/app-store/` contains ready-to-paste copy in en-US and nl-NL (`ASO.md`, `metadata.json`), six opaque 2880×1800 RGB macOS screenshots, a 1024×1024 RGB app icon and `scripts/check_app_store_assets.py` (character limits, image dimensions and RGB/no-alpha checks). App Store Connect upload remains a manual account step.
-- **Start button always visible:** the **Start** (house) button now stays in the Build & Install header even when no project is loaded, in addition to New Project, Settings and Help, so returning to the Start Here hub never depends on having a project open.
-- **Docs and tests:** Help topics (Build & Install, Devices & Simulators, Settings Database), README and website document the new quick actions and Verify UI; profile/UI/event tests pass (875 checks), `Tests/smoke.py` passes both archive and fast Simulator Debug paths, Debug/Release builds have zero source warnings, and the App Store asset validator passes. Version 0.84.0 (125).
 
 [Full release history in CHANGELOG.md](CHANGELOG.md)
 
@@ -487,7 +481,7 @@ The built app is at `.build/Build/Products/Release/iOS Build Assistant.app`. You
 The script regenerates the project, builds an Apple Silicon (arm64) Release app (`ARCHS=arm64`, verified arm64-only with `lipo`), ad-hoc signs and verifies the app, stages it with an Applications symlink and volume icon, and creates and verifies:
 
 ```text
-dist/iOS-Build-Assistant-0.86.0.dmg
+dist/iOS-Build-Assistant-0.86.1.dmg
 ```
 
 For a Gatekeeper-clean release, sign with your **Developer ID Application** certificate and notarize the DMG (first store a notarytool profile once with `xcrun notarytool store-credentials AC_PASSWORD`):

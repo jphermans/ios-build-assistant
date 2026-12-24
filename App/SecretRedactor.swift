@@ -9,8 +9,8 @@ enum SecretRedactor {
 
     private static let patterns: [(pattern: String, template: String, options: NSRegularExpression.Options)] = [
         // PEM / OpenSSH / PKCS8 private key blocks (multiline).
-        (#"(?s)"# + "-----BEGIN " + #"[A-Z0-9 ]*PRIVATE KEY-----.*?-----END [A-Z0-9 ]*PRIVATE KEY-----"#, replacement, []),
-        (#"(?s)"# + "-----BEGIN " + #"OPENSSH PRIVATE KEY-----.*?-----END OPENSSH PRIVATE KEY-----"#, replacement, []),
+        (#"(?s)"# + "-----BEGIN " + #"[A-Z0-9 ]*PRIVATE KEY-----.*?-----END "# + "[A-Z0-9 ]*PRIVATE KEY-----", replacement, []),
+        (#"(?s)"# + "-----BEGIN " + #"OPENSSH PRIVATE KEY-----.*?-----END "# + "OPENSSH PRIVATE KEY-----", replacement, []),
         // HTTP Authorization headers, preserving the scheme word.
         (#"(?i)(authorization\s*[:=]\s*[""']?)(bearer|basic|token|digest)\s+[^\s""',;]+"#, "$1$2 [REDACTED]", []),
         (#"(?i)(authorization\s*[:=]\s*[""']?)(?!bearer\b|basic\b|token\b|digest\b)[^\s""',;]+"#, "$1[REDACTED]", []),

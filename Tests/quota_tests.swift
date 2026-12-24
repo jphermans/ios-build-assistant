@@ -481,7 +481,7 @@ func runTests() async {
     SettingsDatabase.resetAll()
 
     // App Store Connect credentials persist only in the protected SQLite tokens table.
-    let syntheticKey = "-----BEGIN " + "PRIVATE KEY-----\nMIGTAgEAMBMGByqGSM49AgEGCCqGSM49AwEHBHkwdwIBAQQg\n-----END PRIVATE KEY-----"
+    let syntheticKey = AppStoreConnectCredentials.pemBeginMarker + "\n" + ["PLACEHOLDER", "NOT", "A", "REAL", "KEY"].joined(separator: "-") + "\n" + AppStoreConnectCredentials.pemEndMarker
     let validASC = AppStoreConnectCredentials(issuerID: "12345678-1234-1234-1234-123456789012", keyID: "ABCDE12345", privateKey: syntheticKey)
     check(validASC.validationError == nil, "valid App Store Connect API credentials pass validation")
     check(AppStoreConnectCredentials(issuerID: "", keyID: "ABCDE12345", privateKey: syntheticKey).validationError != nil, "missing Issuer ID is rejected")
@@ -3553,9 +3553,10 @@ func runTests() async {
 
     // 1. Secret redaction
     do {
-        let pemHeader = "-----BEGIN " + "PRIVATE KEY-----"
-        let pemFooter = "-----END " + "PRIVATE KEY-----"
-        let pem = pemHeader + "\nMIIEvQIBADANBgkqhkiG9w0BAQEFAASC\n" + pemFooter
+        let pemHeader = AppStoreConnectCredentials.pemBeginMarker
+        let pemFooter = AppStoreConnectCredentials.pemEndMarker
+        let placeholderKeyBody = ["PLACEHOLDER", "KEY", "BODY", "ONLY"].joined(separator: "-")
+        let pem = pemHeader + "\n" + placeholderKeyBody + "\n" + pemFooter
         let bearerValue = ["super", "secret", "token", "12345"].joined(separator: "-")
         let openAIValue = ["sk", "proj", "abcdefghijklmnopqrstuvwxyz123456"].joined(separator: "-")
         let passwordValue = "hunter" + "2"
@@ -3578,7 +3579,7 @@ func runTests() async {
         check(!redacted.contains(passwordValue) && redacted.contains("password = \"[REDACTED]\""), "secret redactor scrubs quoted password/key assignments")
         check(!redacted.contains(githubValue), "secret redactor scrubs GitHub tokens")
         check(!redacted.contains("pass@example.com") && redacted.contains("https://user:[REDACTED]@example.com/path"), "secret redactor scrubs credentials embedded in URLs")
-        check(!redacted.contains("eyJhbGciOiJIUzI1NiJ9") && !redacted.contains("MIIEvQIBADANBgkqhkiG9w0BAQEFAASC") && !redacted.contains(pemHeader), "secret redactor scrubs JWTs and PEM private key blocks")
+        check(!redacted.contains("eyJhbGciOiJIUzI1NiJ9") && !redacted.contains(placeholderKeyBody) && !redacted.contains(pemHeader), "secret redactor scrubs JWTs and PEM private key blocks")
         check(!redacted.contains(knownSecret), "secret redactor scrubs caller-supplied known token values")
         let eventBearer = ["event", "secret", "token"].joined(separator: "-")
         let eventAPIKey = ["event", "api", "key", "value"].joined(separator: "-")
