@@ -11,6 +11,13 @@ Complete release history for **iOS Build Assistant**. The latest releases are hi
 - **Richer, selectable, saveable Agent Terminal:** rows show timestamps, event numbers, kind badges, folder path, session id, full untruncated command output and error status; all text is selectable; direct **Copy** and **Save** header buttons (plus the menu) export the full secret-redacted transcript to a `.txt` file. The Agent Terminal always auto-scrolls to the last line, Live agent output/Agent output gain Copy and Save buttons, and the live logs retain up to 600 lines.
 - **Tests:** 985 assertions pass, including developer auto-fix of an under-indented multiline string literal verified with `swiftc -parse` before/after, and Fix with AI prompt-model selection for saved profiles and External Agents. Version 0.88.0 (131).
 
+## 🆕 Version 0.88.1 — Per-project terminal approvals saved to a project file
+
+- **One terminal approval per project:** the first terminal command in a project still asks **Trust This Folder** (or **Allow Once** / **Deny**). Choosing **Trust This Folder** now saves an approval file at `<project>/.iosbuildassistant/terminal-approvals.json` and marks the project approved, so later runs in the same project do not ask again — including after restarting the app or if `settings.sqlite3` trusted-folder state was cleared. Once approved, mutating commands, shell operators, pipes and redirections run without another approval sheet for that project.
+- **Read from the file:** every terminal session reads that approval file back, including the project path, terminal approval flag and approval date; approving, untrusting and clearing Always-Allow commands keep the file in sync. The file is ignored by project SQLite sync, GitHub publishing and agent workspace listings.
+- **New project means new approvals:** a new project has a new folder with no `.iosbuildassistant/terminal-approvals.json`, so it asks for its own approval. Untrusting a folder or deleting the file makes the project ask again.
+- Help, Settings → Terminal wording and tests updated for the project approval file and no-repeat terminal approval flow; **990 tests pass**. Version 0.88.1 (132).
+
 ---
 
 ## 🆕 Version 0.87.1 — Restore the Build & Install header layout

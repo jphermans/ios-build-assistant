@@ -72,6 +72,15 @@ That is macOS quarantine, not a corrupted app. After dragging **iOS Build Assist
 
 ## 🆕 What's New
 
+### 🆕 Version 0.91.0 — Menu bar Agent icon (floating window removed), animated only while working
+
+- **Floating desktop button removed:** the borderless floating Agent window/panel is gone. The Agent icon now lives in the macOS **menu bar** as a standard status item while the app is running.
+- **Animated only when working:** the menu bar icon is static when the app is just open and animates (gentle pulse/rotation) only while the app is actually working — building/installing, running Create/Edit/Fix with AI, Verify UI, generating an icon, loading a project or materializing the project database.
+- **Click and right-click:** left-click brings the iOS Build Assistant window to the front. Right-click opens a menu with **Show iOS Build Assistant**, **New iOS Project…**, **Choose Agent Icon Image…**, **Reset to Default Agent Icon** and **Quit iOS Build Assistant**.
+- **Custom icon:** choose a PNG, JPEG, HEIC, TIFF, GIF or WebP image via the right-click menu; it is normalized to 256×256 and stored in `settings.sqlite3` (`ui.floatingAgentIcon.customImage.v1`). Reset restores the default sparkles menu bar icon.
+- **Unused Swift file cleanup before build:** pressing **Build** now runs a Swift source check before XcodeGen/xcodebuild. It keeps entry files (`@main` / `<App>App.swift`), `App/` and `Capabilities/` files, extension/top-level helper files, files referenced from project config, and every file transitively referenced by declared types from those roots. Unreachable Swift files are moved to `.iosbuildassistant-backups/unused-swift-<timestamp>/` and removed from the source folder, then the Xcode project is regenerated and SQLite is synced. Removed and kept files are written to the Build Log.
+- Help, README, website and tests updated; **1019 tests pass**. Version 0.91.0 (136).
+
 ### 🆕 Version 0.90.0 — Replaceable floating Agent icon (drag & drop), animated only while working
 
 - **Replace the floating icon:** drag an image file (PNG, JPEG, HEIC, TIFF, GIF or WebP) from the desktop/Finder and drop it onto the floating Agent icon — the image is validated, center-cropped and normalized to a 256×256 PNG and shown as the badge artwork immediately. Right-click the floating icon for **Choose Agent Icon Image…** or **Reset to Default Agent Icon**.
@@ -87,13 +96,6 @@ That is macOS quarantine, not a corrupted app. After dragging **iOS Build Assist
 - **Agent prompt instructions:** the coding-agent prompt gets an **Uploaded Lottie animations** section with resource names and paths plus explicit instructions to `import Lottie` and display them with `LottieView(animation: LottieAnimation.named("…"))` (or the dotLottie API for `.lottie`), with looping, fallbacks and Reduce Motion guidance. The prompt also tells the agent the files are already bundled and must not be returned as `===FILE:` blocks or overwritten.
 - **Edit with AI updates:** opening a project with Lottie animations loads them from `Resources/Lottie` into the same section. Uploading an updated `.json`/`.lottie` file replaces the same resource name and copies it into `<App>/Resources/Lottie` immediately for the iOS app; the prompt then tells the agent to use the latest file. Removing an animation deletes it from the project folder. Drafts and the project database stay in sync.
 - **Tests:** 1001 assertions pass, including Lottie JSON/dotLottie validation, rejection of invalid uploads, resource-name handling, overwriting an updated animation in `Resources/Lottie`, the agent prompt section and `.iosproject` draft round-trip. Version 0.89.0 (133).
-
-### 🆕 Version 0.88.1 — Per-project terminal approvals saved to a project file
-
-- **One terminal approval per project:** the first terminal command in a project still asks **Trust This Folder** (or **Allow Once** / **Deny**). Choosing **Trust This Folder** now saves an approval file at `<project>/.iosbuildassistant/terminal-approvals.json` and marks the project approved, so later runs in the same project do not ask again — including after restarting the app or if `settings.sqlite3` trusted-folder state was cleared. Once approved, mutating commands, shell operators, pipes and redirections run without another approval sheet for that project.
-- **Read from the file:** every terminal session reads that approval file back, including the project path, terminal approval flag and approval date; approving, untrusting and clearing Always-Allow commands keep the file in sync. The file is ignored by project SQLite sync, GitHub publishing and agent workspace listings.
-- **New project means new approvals:** a new project has a new folder with no `.iosbuildassistant/terminal-approvals.json`, so it asks for its own approval. Untrusting a folder or deleting the file makes the project ask again.
-- Help, Settings → Terminal wording and tests updated for the project approval file and no-repeat terminal approval flow; **990 tests pass**. Version 0.88.1 (132).
 
 ### 🆕 Version 0.87.0 — Per-project MCP servers and Agent Skills (New Project & Edit with AI)
 
@@ -493,7 +495,7 @@ The built app is at `.build/Build/Products/Release/iOS Build Assistant.app`. You
 The script regenerates the project, builds an Apple Silicon (arm64) Release app (`ARCHS=arm64`, verified arm64-only with `lipo`), ad-hoc signs and verifies the app, stages it with an Applications symlink and volume icon, and creates and verifies:
 
 ```text
-dist/iOS-Build-Assistant-0.90.0.dmg
+dist/iOS-Build-Assistant-0.91.0.dmg
 ```
 
 For a Gatekeeper-clean release, sign with your **Developer ID Application** certificate and notarize the DMG (first store a notarytool profile once with `xcrun notarytool store-credentials AC_PASSWORD`):

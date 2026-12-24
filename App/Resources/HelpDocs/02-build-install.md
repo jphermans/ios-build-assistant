@@ -34,6 +34,10 @@ After a Simulator build, press **Edit with AI from Screenshot…** next to **Scr
 
 Leave the prompt empty to use the default visual-polish instruction, or edit/remove the screenshot in the Change step. The screenshot is sent to a vision-capable model as multimodal input together with the existing Swift source files; existing features are preserved and only changed files are written. See **Edit with AI** for the full screenshot workflow and model requirements.
 
+### Swift source check before building
+
+Before each build, iOS Build Assistant checks which Swift source files the app actually needs. Entry points (`@main` / `<AppName>App.swift`), files in `App/` and `Capabilities/`, extension files, files with top-level helper functions/values and files whose types are referenced from `project.yml`, `Info.plist` or entitlements are always kept. Type references between Swift files build a dependency graph; files not reachable from any kept root are considered unused. Unused Swift files are moved into `.iosbuildassistant-backups/unused-swift-<timestamp>/` inside the project folder and removed from the source folder, then XcodeGen regenerates the `.xcodeproj` and the project database is synced. The Build Log lists every removed file and how many were kept; if nothing is unused it reports that all Swift files are needed.
+
 ### Fast Simulator Debug builds
 
 When **Destination** is **Simulator** and **Configuration** is **Debug**, the Build step shows **Fast Simulator Debug build (skip archive)** (on by default, saved in SQLite as `build.fastSimulatorDebug`). It runs `xcodebuild build -destination 'generic/platform=iOS Simulator' -derivedDataPath <run>/DerivedData CODE_SIGNING_ALLOWED=NO`, finds the built `.app` in `DerivedData/Build/Products/*-iphonesimulator`, then boots/installs/launches it with `simctl` — skipping `.xcarchive` creation and IPA/export packaging. Turn it off when you need an `.xcarchive` for inspection; the normal **Release** simulator path still archives as before.

@@ -84,7 +84,7 @@
       <div class="container-wide hero-content">
         <div class="eyebrow reveal">
           <span class="pulse-dot" aria-hidden="true"></span>
-          Native macOS <span class="sep">·</span> Apple Silicon <span class="sep">·</span> <span data-release-version>v0.90.0</span>
+          Native macOS <span class="sep">·</span> Apple Silicon <span class="sep">·</span> <span data-release-version>v0.91.0</span>
         </div>
         <h1 class="hero-title">
           <span class="line"><span>Build iOS apps.</span></span>
@@ -99,7 +99,7 @@
           <a class="btn btn-primary btn-lg shine" data-download href="https://github.com/jphermans/ios-build-assistant/releases/latest" target="_blank" rel="noopener">
             <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3v12m0 0 5-5m-5 5-5-5M5 20h14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>
             Download for macOS
-            <span class="btn-note" data-release-version>v0.90.0</span>
+            <span class="btn-note" data-release-version>v0.91.0</span>
           </a>
           <a class="btn btn-ghost btn-lg" href="#features">
             Explore features
@@ -383,7 +383,7 @@
             </div>
             <h3>Edit &amp; Fix with AI</h3>
             <p>Keep your existing app and ask for changes in place. Approval-gated <strong>workspace and MCP tools</strong> plus an optional persistent <strong>Agent Terminal</strong> run behind folder trust, per-command prompts and a visible transcript. Originals are backed up before writing, and <strong>Revert Last AI Edit</strong> restores workspace-tool and terminal changes alike.</p>
-            <div class="feature-tags"><span>Workspace tools</span><span>MCP agent tools</span><span>Per-project MCP &amp; Skills</span><span>Agent Terminal</span><span>Floating Agent icon</span><span>Lottie uploads</span><span>Project terminal approvals</span><span>Self-directed repair</span><span>Selectable terminal log</span><span>Interactive PTY</span><span>Verify with Terminal</span><span>Verify UI baselines</span><span>Build history</span><span>Local Foundation Models</span><span>Project library</span></div>
+            <div class="feature-tags"><span>Workspace tools</span><span>MCP agent tools</span><span>Per-project MCP &amp; Skills</span><span>Agent Terminal</span><span>Menu bar Agent icon</span><span>Lottie uploads</span><span>Project terminal approvals</span><span>Self-directed repair</span><span>Selectable terminal log</span><span>Interactive PTY</span><span>Verify with Terminal</span><span>Verify UI baselines</span><span>Build history</span><span>Local Foundation Models</span><span>Project library</span></div>
           </article>
 
           <article class="feature-card reveal" style="--delay: 170ms">
@@ -571,7 +571,7 @@
       <div class="container">
         <div class="section-head reveal">
           <span class="kicker">Release notes</span>
-          <h2>What’s new in <span class="grad-text" data-release-version>v0.90.0</span></h2>
+          <h2>What’s new in <span class="grad-text" data-release-version>v0.91.0</span></h2>
           <p>Every release is published on GitHub with a DMG and full notes. The latest release details below stay in sync with GitHub.</p>
         </div>
 
@@ -580,18 +580,19 @@
             <div class="release-glow" aria-hidden="true"></div>
             <div class="release-head">
               <span class="release-badge">Latest release</span>
-              <span class="release-version" data-release-version>v0.90.0</span>
+              <span class="release-version" data-release-version>v0.91.0</span>
             </div>
-            <h3 id="latest-release-title">Replaceable floating Agent icon with drag &amp; drop, animated only while working</h3>
-            <p class="release-date" id="latest-release-date">December 2026 · iOS Build Assistant 0.90.0 (135)</p>
+            <h3 id="latest-release-title">Menu bar Agent icon, animated only while working</h3>
+            <p class="release-date" id="latest-release-date">December 2026 · iOS Build Assistant 0.91.0 (136)</p>
             <ul class="release-list" id="latest-release-highlights">
-              <li><strong>Replaceable floating Agent icon + animate only while working (0.90.0)</strong> — drop an image from the desktop onto the floating Agent badge (or right-click → Choose Agent Icon Image…) to replace its artwork; reset from the right-click menu. It stays static when the app is just open and animates only during builds, AI runs, verification, icon generation or project loading; click to bring the app forward or drag to move.</li>
+              <li><strong>Menu bar Agent icon (0.91.0)</strong> — the floating desktop button is removed; the Agent icon lives in the macOS menu bar, stays static when idle and animates only while building or working. Left-click brings the app forward; right-click offers Choose Agent Icon Image…, Reset, New iOS Project… and Quit.</li>
+              <li><strong>Unused Swift file cleanup before build (0.91.0)</strong> — Build checks which Swift files are needed (entry points, App/Capabilities, extensions, config references and transitive type references), backs up and removes unreachable Swift files, then regenerates the Xcode project.</li>
               <li><strong>Lottie animation uploads (0.89.0)</strong> — tick the Lottie SPM preset and upload <code>.json</code> or <code>.lottie</code> animations (up to 6, 12 MB each). They are validated, bundled in <code>Resources/Lottie</code>, listed in the AI prompt with Lottie SwiftUI instructions and copied into the project folder when updated in Edit with AI.</li>
               <li><strong>Per-project terminal approvals in a file (0.88.1)</strong> — choosing Trust This Folder saves <code>.iosbuildassistant/terminal-approvals.json</code> inside the project and that project runs terminal commands without asking again; a new project needs fresh approval and untrusting removes the file.</li>
               <li><strong>Self-directed developer agent (0.88.0)</strong> — automatic developer-style repair of under-indented Swift multiline strings before parsing, diagnostic + source-line correction rounds up to three attempts, and prompts that tell the agent to reason privately, take ownership of errors and fix the root cause instead of stopping with “no solution”.</li>
               <li><strong>Claude/Hermes-style live working status</strong> — animated spinner with plain-language progress (“Thinking like a senior developer…”, “Acting as developer — diagnosing and fixing the error…”, “Reviewing and validating Swift files…”), latest detail, elapsed time, events and output size.</li>
               <li><strong>Fix with AI uses the prompt model</strong> — defaults to the same provider/model recorded for the project’s last prompt (or External Agent), with Agent Memory fallback; still overridable in the picker.</li>
-              <li><strong>Floating movable Agent icon</strong> — animated badge above other windows on every Space while the app is open; drag it anywhere on any screen, double-click to bring the app forward, and it disappears when the app quits.</li>
+              <li><strong>Menu bar Agent icon</strong> — the Agent icon lives in the macOS menu bar, animates only while working and offers a right-click menu for custom icons, New Project and Quit.</li>
               <li><strong>Richer Agent Terminal</strong> — timestamps, event numbers, kind badges, folder, session id, full untruncated output, selectable text, direct Copy/Save to a text file for debugging, and auto-scroll that always keeps the newest line visible. Live agent output also gains Copy/Save and 600 retained lines.</li>
               <li><strong>Header layout restored (0.87.1)</strong> — removed the extra Build &amp; Install header button that widened the command row; the original header layout is back. Per-project MCP &amp; Skills stay in New Project and Edit with AI.</li>
               <li><strong>Per-project MCP &amp; Skills</strong> — configure globally set MCP servers and Agent Skills for each new or existing project from New Project and Edit with AI. Enable a globally disabled server or skill for one app, disable a global one, or follow global; a Reset button clears overrides. Global settings are never changed.</li>
@@ -808,7 +809,7 @@ keeping the existing game and screens unchanged.</pre>
               <div class="download-top">
                 <div>
                   <span class="mini-label">Latest release</span>
-                  <h3>iOS Build Assistant <span class="version-chip" data-release-version>v0.90.0</span></h3>
+                  <h3>iOS Build Assistant <span class="version-chip" data-release-version>v0.91.0</span></h3>
                   <p>Apple Silicon (arm64) · macOS 14+ · Free &amp; open source</p>
                 </div>
                 <a class="btn btn-primary btn-lg shine" data-download href="https://github.com/jphermans/ios-build-assistant/releases/latest" target="_blank" rel="noopener">
@@ -1028,7 +1029,7 @@ IOS_BUILD_ASSISTANT_NOTARY_PROFILE="AC_PASSWORD" \
           <a class="btn btn-primary btn-lg shine" data-download href="https://github.com/jphermans/ios-build-assistant/releases/latest" target="_blank" rel="noopener">
             <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3v12m0 0 5-5m-5 5-5-5M5 20h14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>
             Download for macOS
-            <span class="btn-note" data-release-version>v0.90.0</span>
+            <span class="btn-note" data-release-version>v0.91.0</span>
           </a>
           <a class="btn btn-ghost btn-lg" href="https://github.com/jphermans/ios-build-assistant" target="_blank" rel="noopener">
             <svg viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M12 .6a11.4 11.4 0 0 0-3.6 22.2c.6.1.8-.2.8-.6v-2c-3.3.7-4-1.4-4-1.4-.5-1.3-1.2-1.7-1.2-1.7-1-.7.1-.7.1-.7 1.1.1 1.7 1.2 1.7 1.2 1 1.7 2.7 1.2 3.3.9.1-.7.4-1.2.7-1.5-2.6-.3-5.4-1.3-5.4-5.8 0-1.3.5-2.3 1.2-3.2-.1-.3-.5-1.5.1-3.1 0 0 1-.3 3.3 1.2a11 11 0 0 1 6 0c2.3-1.5 3.3-1.2 3.3-1.2.6 1.6.2 2.8.1 3.1.7.9 1.2 1.9 1.2 3.2 0 4.5-2.8 5.5-5.4 5.8.4.4.8 1.1.8 2.2v3.3c0 .4.2.7.8.6A11.4 11.4 0 0 0 12 .6Z"/></svg>
@@ -1086,7 +1087,7 @@ IOS_BUILD_ASSISTANT_NOTARY_PROFILE="AC_PASSWORD" \
     </div>
     <div class="container-wide footer-bottom">
       <span>© <span id="year">2026</span> JPHsystems · Built with SwiftUI · MIT License</span>
-      <span class="footer-status"><span class="pulse-dot tiny" aria-hidden="true"></span> Latest release: <span data-release-version>v0.90.0</span></span>
+      <span class="footer-status"><span class="pulse-dot tiny" aria-hidden="true"></span> Latest release: <span data-release-version>v0.91.0</span></span>
     </div>
   </footer>
 

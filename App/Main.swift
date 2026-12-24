@@ -634,6 +634,10 @@ struct IOSBuildAssistant: App {
         Task { @MainActor in
             LegacySettingsMigration.run()
         }
+        Task { @MainActor in
+            try? await Task.sleep(nanoseconds: 500_000_000)
+            MenuBarAgentIconController.shared.start()
+        }
         // Screenshot/automation hooks: open Help or About at launch without
         // driving the menu bar (used by the release screenshot capture).
         let args = CommandLine.arguments

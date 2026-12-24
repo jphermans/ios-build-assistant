@@ -922,7 +922,7 @@ struct ProjectAdapter {
 
     private static let skippedDirectories: Set<String> = ["build", ".build", ".build-release", "DerivedData", "Pods", ".git", "xcuserdata", ".iosbuildassistant-backups", ".iosbuildassistant"]
 
-    private static func findSourceRoot(in folder: URL, appName: String) -> URL? {
+    static func findSourceRoot(in folder: URL, appName: String) -> URL? {
         let fm = FileManager.default
         let direct = folder.appendingPathComponent(appName, isDirectory: true)
         if fm.fileExists(atPath: direct.appendingPathComponent("App/ContentView.swift").path) { return direct }

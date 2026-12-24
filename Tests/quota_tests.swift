@@ -4102,26 +4102,26 @@ func runTests() async {
         check(lottieDecoded?.lottieFiles?.first?.fileName == "Sparkle Banner.json" && lottieDecoded?.lottieFiles?.first?.data == lottieJSON, "Lottie uploads round-trip in .iosproject drafts and autosave")
     }
 
-    // MARK: Floating Agent icon activity gating
+    // MARK: Menu bar Agent icon activity gating
     await MainActor.run {
         let work = AppWorkState.shared
         work.reset()
-        check(!work.isWorking, "floating Agent icon starts idle and static when the app is just open")
+        check(!work.isWorking, "menu bar Agent icon starts idle and static when the app is just open")
         work.setWorking(true, reason: "test-build")
-        check(work.isWorking, "building/an app work marks the floating Agent icon active")
+        check(work.isWorking, "building/an app work marks the menu bar Agent icon active")
         work.setWorking(true, reason: "test-agent")
         work.setWorking(false, reason: "test-build")
-        check(work.isWorking, "floating Agent icon stays active while another work reason is still running")
+        check(work.isWorking, "menu bar Agent icon stays active while another work reason is still running")
         work.setWorking(false, reason: "test-agent")
-        check(!work.isWorking, "floating Agent icon stops animating when all app work is finished")
+        check(!work.isWorking, "menu bar Agent icon stops animating when all app work is finished")
         work.reset()
     }
 
-    // MARK: Floating Agent icon custom artwork
+    // MARK: Menu bar Agent icon custom artwork
     await MainActor.run {
         let custom = FloatingAgentIconCustomization.shared
         custom.resetToDefault()
-        check(!custom.hasCustomImage && custom.customImage == nil, "floating Agent icon starts with the default artwork")
+        check(!custom.hasCustomImage && custom.customImage == nil, "menu bar Agent icon starts with the default artwork")
         if let rep = NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: 80, pixelsHigh: 40, bitsPerSample: 8, samplesPerPixel: 4, hasAlpha: true, isPlanar: false, colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0),
            let sourceImage = NSImage(size: NSSize(width: 80, height: 40)) as NSImage? {
             sourceImage.lockFocus()
@@ -4132,22 +4132,64 @@ func runTests() async {
             let sourcePNG = NSBitmapImageRep(data: sourceImage.tiffRepresentation ?? Data())?.representation(using: .png, properties: [:]) ?? Data()
             do {
                 try custom.replace(withImageData: sourcePNG)
-                check(custom.hasCustomImage, "dropping/chosen image replaces the floating Agent icon artwork")
+                check(custom.hasCustomImage, "dropping/chosen image replaces the menu bar Agent icon artwork")
                 if let stored = custom.customPNG, let storedImage = NSImage(data: stored), let normalizedRep = NSBitmapImageRep(data: stored) {
-                    check(storedImage.size == NSSize(width: 256, height: 256) && normalizedRep.pixelsWide == 256 && normalizedRep.pixelsHigh == 256, "custom floating Agent icon is normalized to a 256x256 PNG")
+                    check(storedImage.size == NSSize(width: 256, height: 256) && normalizedRep.pixelsWide == 256 && normalizedRep.pixelsHigh == 256, "custom menu bar Agent icon is normalized to a 256x256 PNG")
                 } else {
-                    check(false, "custom floating Agent icon PNG decodes")
+                    check(false, "custom menu bar Agent icon PNG decodes")
                 }
-                check(SettingsDatabase.data(forKey: FloatingAgentIconCustomization.customImageKey) == custom.customPNG, "custom floating Agent icon is persisted in SQLite settings")
+                check(SettingsDatabase.data(forKey: FloatingAgentIconCustomization.customImageKey) == custom.customPNG, "custom menu bar Agent icon is persisted in SQLite settings")
                 custom.resetToDefault()
-                check(!custom.hasCustomImage && SettingsDatabase.data(forKey: FloatingAgentIconCustomization.customImageKey) == nil, "reset restores the default floating Agent icon and removes the stored image")
+                check(!custom.hasCustomImage && SettingsDatabase.data(forKey: FloatingAgentIconCustomization.customImageKey) == nil, "reset restores the default menu bar Agent icon and removes the stored image")
             } catch {
-                check(false, "custom floating Agent icon error: \(error)")
+                check(false, "custom menu bar Agent icon error: \(error)")
             }
         } else {
-            check(false, "could create test image for floating Agent icon")
+            check(false, "could create test image for menu bar Agent icon")
         }
-        check((try? custom.replace(withImageData: Data("definitely not an image".utf8))) == nil, "invalid dropped image data is rejected for the floating Agent icon")
+        check((try? custom.replace(withImageData: Data("definitely not an image".utf8))) == nil, "invalid dropped image data is rejected for the menu bar Agent icon")
+    }
+
+    // MARK: Swift source pruning
+    do {
+        let files: [(path: String, contents: String)] = [
+            ("App/PruneDemoApp.swift", "@main struct PruneDemoApp: App { var body: some Scene { WindowGroup { ContentView() } } }"),
+            ("App/ContentView.swift", "struct ContentView: View { var body: some View { UsedScreen() } }"),
+            ("Views/UsedScreen.swift", "struct UsedScreen: View { let model = SharedModel(); var body: some View { Text(model.title) } }"),
+            ("Models/SharedModel.swift", "struct SharedModel { let title = \"Hello\" }"),
+            ("Views/OldScreen.swift", "struct OldScreen: View { var body: some View { OnlyFromOldScreen() } }"),
+            ("Views/OnlyFromOldScreen.swift", "struct OnlyFromOldScreen: View { var body: some View { Text(\"old\") } }"),
+            ("Views/OrphanView.swift", "struct OrphanView: View { var body: some View { Text(\"orphan\") } }"),
+            ("Views/Extensions.swift", "extension Color { static let brand = Color.blue }"),
+            ("Views/ConfigNamedView.swift", "struct ConfigNamedView: View { var body: some View { Text(\"config\") } }")
+        ]
+        let analysis = SwiftSourcePruner.analyze(files: files, appName: "PruneDemo", configText: "ConfigNamedView")
+        check(analysis.needed.contains("App/PruneDemoApp.swift") && analysis.needed.contains("App/ContentView.swift") && analysis.needed.contains("Views/UsedScreen.swift") && analysis.needed.contains("Models/SharedModel.swift"), "Swift source check keeps entry files and transitively referenced app files")
+        check(analysis.needed.contains("Views/Extensions.swift") && analysis.needed.contains("Views/ConfigNamedView.swift"), "Swift source check keeps extension files and files referenced from project config")
+        check(analysis.unused.contains("Views/OldScreen.swift") && analysis.unused.contains("Views/OnlyFromOldScreen.swift") && analysis.unused.contains("Views/OrphanView.swift"), "Swift source check flags unreferenced files and files only referenced by unreferenced files")
+        check(!analysis.unused.contains("Models/SharedModel.swift") && !analysis.unused.contains("Views/UsedScreen.swift"), "Swift source check does not flag files reachable from ContentView")
+        let pruneRoot = fm.temporaryDirectory.appendingPathComponent("iosba-prune-\(UUID().uuidString)", isDirectory: true)
+        let pruneSource = pruneRoot.appendingPathComponent("PruneDemo", isDirectory: true)
+        try! fm.createDirectory(at: pruneSource.appendingPathComponent("App"), withIntermediateDirectories: true)
+        try! fm.createDirectory(at: pruneSource.appendingPathComponent("Views"), withIntermediateDirectories: true)
+        try! fm.createDirectory(at: pruneSource.appendingPathComponent("Models"), withIntermediateDirectories: true)
+        defer { try? fm.removeItem(at: pruneRoot) }
+        try! "name: PruneDemo\n# ConfigNamedView is referenced from project configuration\n".write(to: pruneRoot.appendingPathComponent("project.yml"), atomically: true, encoding: .utf8)
+        for file in files {
+            let url = pruneSource.appendingPathComponent(file.path)
+            try! fm.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+            try! file.contents.write(to: url, atomically: true, encoding: .utf8)
+        }
+        var pruneLog = ""
+        let result = SwiftSourcePruner.pruneUnusedSwiftFiles(sourceRoot: pruneSource, projectRoot: pruneRoot, appName: "PruneDemo", log: { pruneLog += $0 })
+        check(result.removed.sorted() == ["Views/OldScreen.swift", "Views/OnlyFromOldScreen.swift", "Views/OrphanView.swift"], "build preflight removes only unused Swift files")
+        check(!fm.fileExists(atPath: pruneSource.appendingPathComponent("Views/OldScreen.swift").path) && fm.fileExists(atPath: pruneSource.appendingPathComponent("Views/UsedScreen.swift").path), "build preflight deletes unused files from the source folder and keeps needed files")
+        if let backup = result.backupFolder {
+            check(fm.fileExists(atPath: backup + "/Views/OldScreen.swift") && fm.fileExists(atPath: backup + "/Views/OrphanView.swift"), "removed Swift files are backed up under .iosbuildassistant-backups")
+        } else {
+            check(false, "unused Swift prune should create a backup folder")
+        }
+        check(pruneLog.contains("removed unused file Views/OldScreen.swift") && pruneLog.contains("kept 6"), "prune log reports removed and kept Swift files")
     }
 
     // MARK: cleanup

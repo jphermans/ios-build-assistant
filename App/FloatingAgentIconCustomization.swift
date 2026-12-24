@@ -1,11 +1,11 @@
 import SwiftUI
 import AppKit
 
-/// Persistent custom artwork for the floating desktop Agent badge. The image is
+/// Persistent custom artwork for the menu bar Agent icon. The image is
 /// normalized to a 256×256 PNG and stored as a BLOB in the protected SQLite
-/// settings database (no extra files in Application Support). Replacing the
-/// badge is done by dropping an image file onto the floating icon or through
-/// its right-click menu; "Reset Agent Icon" restores the default sparkles badge.
+/// settings database (no extra files in Application Support). Replace it from
+/// the menu bar icon's right-click menu; "Reset Agent Icon" restores the
+/// default sparkles icon.
 @MainActor
 final class FloatingAgentIconCustomization: ObservableObject {
     static let shared = FloatingAgentIconCustomization()
@@ -158,13 +158,13 @@ enum FloatingAgentIconError: LocalizedError {
     var errorDescription: String? {
         switch self {
         case .unsupportedType(let name):
-            return "“\(name)” is not a supported image. Drop a PNG, JPEG, HEIC, TIFF, GIF or WebP image onto the floating Agent icon."
+            return "“\(name)” is not a supported image. Drop a PNG, JPEG, HEIC, TIFF, GIF or WebP image onto the menu bar Agent icon."
         case .readFailed(let detail):
             return "Could not read the dropped image: \(detail)"
         case .notImage:
-            return "That file is not a readable image. Drop an image such as a PNG or JPEG onto the floating Agent icon."
+            return "That file is not a readable image. Drop an image such as a PNG or JPEG onto the menu bar Agent icon."
         case .tooLarge(let limit):
-            return "That image is larger than \(limit). Choose a smaller image for the floating Agent icon."
+            return "That image is larger than \(limit). Choose a smaller image for the menu bar Agent icon."
         case .saveFailed:
             return "Could not save the custom Agent icon in settings.sqlite3."
         }

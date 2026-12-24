@@ -3783,11 +3783,28 @@ import UniformTypeIdentifiers
         buildRequest.fastSimulatorBuild = target == .simulator && configuration.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() == "debug" && fastSimulatorDebugBuild
         let request = buildRequest
         let buildStartedAt = Date()
-        busy = true; failure = false; result = nil; log = ""; status = "Checking build tools…"
+        busy = true; failure = false; result = nil; log = ""; status = "Checking build tools and Swift source files…"
         lastBuild = nil; lastSimulatorScreenshotURL = nil; uploadingToTestFlight = false; testFlightUploadMessage = nil; testFlightUploadError = nil; testSummary = nil; uiVerificationReport = nil; uiVerificationError = nil; verifyingUI = false
         buildErrors = []; buildFailureExcerpt = ""; buildFailureSummary = ""; fixOutput = []; fixAppliedSummary = nil; fixError = nil; fixingWithAI = false; fixActivity = nil; fixStartedAt = nil; fixContext = nil
         runDerivedDataBytes = 0
+        let buildRoot = request.project.deletingLastPathComponent().standardizedFileURL
+        let buildAppName = request.project.deletingPathExtension().lastPathComponent
+        var swiftPruneResult = SwiftSourcePruner.PruneResult(removed: [], backupFolder: nil, keptCount: 0)
+        if FileManager.default.fileExists(atPath: buildRoot.appendingPathComponent("project.yml").path),
+           SetupChecker.xcodegenVersion() != nil {
+            let sourceRoot = ProjectAdapter.findSourceRoot(in: buildRoot, appName: buildAppName) ?? buildRoot.appendingPathComponent(buildAppName, isDirectory: true)
+            var pruneMessages = ""
+            swiftPruneResult = SwiftSourcePruner.pruneUnusedSwiftFiles(sourceRoot: sourceRoot, projectRoot: buildRoot, appName: buildAppName, log: { line in pruneMessages += line })
+            if !pruneMessages.isEmpty {
+                log += "\n=== Swift source check ===\n" + pruneMessages
+            }
+        }
+        let prunedUnusedFiles = swiftPruneResult.removed
         DispatchQueue.global(qos: .userInitiated).async {
+            if !prunedUnusedFiles.isEmpty {
+                _ = try? ProjectCreator.regenerateXcodeProject(in: buildRoot, log: { line in DispatchQueue.main.async { log += line + "\n" } })
+                _ = try? ProjectFileStore.syncProject(folder: buildRoot)
+            }
             let details = Result { try tools().build(request) }
             DispatchQueue.main.async {
                 busy = false
