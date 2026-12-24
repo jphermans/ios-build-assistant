@@ -920,7 +920,7 @@ struct ProjectAdapter {
 
     // MARK: - Loading helpers
 
-    private static let skippedDirectories: Set<String> = ["build", ".build", ".build-release", "DerivedData", "Pods", ".git", "xcuserdata", ".iosbuildassistant-backups"]
+    private static let skippedDirectories: Set<String> = ["build", ".build", ".build-release", "DerivedData", "Pods", ".git", "xcuserdata", ".iosbuildassistant-backups", ".iosbuildassistant"]
 
     private static func findSourceRoot(in folder: URL, appName: String) -> URL? {
         let fm = FileManager.default

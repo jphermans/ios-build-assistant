@@ -484,7 +484,7 @@ final class AgentWorkspaceSession {
         guard fm.fileExists(atPath: target.url.path, isDirectory: &isDir), isDir.boolValue else {
             throw AgentWorkspaceError.notFound("Folder not found: \(target.relative)")
         }
-        let skippedDirectories: Set<String> = [".git", ".build", "build", "DerivedData", "node_modules", ".swiftpm", "xcuserdata", ".iosbuildassistant-backups"]
+        let skippedDirectories: Set<String> = [".git", ".build", "build", "DerivedData", "node_modules", ".swiftpm", "xcuserdata", ".iosbuildassistant-backups", ".iosbuildassistant"]
         var lines: [String] = []
         var matchedFiles = 0
         var visitedFiles = 0

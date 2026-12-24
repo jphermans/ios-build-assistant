@@ -30,13 +30,85 @@ enum AgentTerminalSettings {
         url.standardizedFileURL.resolvingSymlinksInPath()
     }
 
-    static func trustedFolders() -> [String] {
-        guard let raw = SettingsDatabase.string(forKey: trustedFoldersKey),
-              let data = raw.data(using: .utf8),
-              let paths = try? JSONDecoder().decode([String].self, from: data) else {
-            return []
+    /// Per-project terminal approval file stored inside the project folder at
+    /// `.iosbuildassistant/terminal-approvals.json`. Choosing **Trust This
+    /// Folder** remembers the approval for this project in this file, so later
+    /// runs (even after restarting the app or resetting settings.sqlite3) do not
+    /// ask again. A new project has its own folder and therefore starts fresh.
+    static let projectApprovalRelativePath = ".iosbuildassistant/terminal-approvals.json"
+
+    static func projectApprovalFileURL(for folder: URL) -> URL {
+        canonicalFolder(folder).appendingPathComponent(projectApprovalRelativePath, isDirectory: false)
+    }
+
+    static func projectApprovals(folder: URL) -> AgentTerminalProjectApprovals? {
+        let url = projectApprovalFileURL(for: folder)
+        guard let data = try? Data(contentsOf: url), !data.isEmpty else { return nil }
+        let decoder = JSONDecoder()
+        decoder.dateDecodingStrategy = .iso8601
+        return try? decoder.decode(AgentTerminalProjectApprovals.self, from: data)
+    }
+
+    @discardableResult
+    static func saveProjectApprovals(_ approvals: AgentTerminalProjectApprovals, folder: URL) -> Bool {
+        let canonical = canonicalFolder(folder)
+        let url = projectApprovalFileURL(for: canonical)
+        let dir = url.deletingLastPathComponent()
+        do {
+            try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+            var updated = approvals
+            updated.project = canonical.path
+            updated.updatedAt = Date()
+            let encoder = JSONEncoder()
+            encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
+            encoder.dateEncodingStrategy = .iso8601
+            let data = try encoder.encode(updated)
+            try data.write(to: url, options: .atomic)
+            return true
+        } catch {
+            return false
         }
-        return paths.map { canonicalFolder(URL(fileURLWithPath: $0)).path }
+    }
+
+    static func isProjectTerminalApproved(folder: URL) -> Bool {
+        projectApprovals(folder: folder)?.terminalApproved == true
+    }
+
+    /// Persists a project-level terminal approval file. Existing approved
+    /// command entries in the file are preserved.
+    static func approveProject(folder: URL) {
+        let canonical = canonicalFolder(folder)
+        var approvals = projectApprovals(folder: canonical) ?? AgentTerminalProjectApprovals(project: canonical.path)
+        approvals.terminalApproved = true
+        if approvals.approvedAt == nil { approvals.approvedAt = Date() }
+        _ = saveProjectApprovals(approvals, folder: canonical)
+    }
+
+    /// Removes the per-project terminal approval while preserving the rest of
+    /// `.iosbuildassistant/` (for example the project-context digest).
+    static func revokeProjectApproval(folder: URL) {
+        try? FileManager.default.removeItem(at: projectApprovalFileURL(for: folder))
+    }
+
+    static func trustedFolders() -> [String] {
+        var paths: [String] = []
+        var seen = Set<String>()
+        if let raw = SettingsDatabase.string(forKey: trustedFoldersKey),
+           let data = raw.data(using: .utf8),
+           let persisted = try? JSONDecoder().decode([String].self, from: data) {
+            for path in persisted.map({ canonicalFolder(URL(fileURLWithPath: $0)).path }) where seen.insert(path).inserted {
+                paths.append(path)
+            }
+        }
+        // Include projects approved through their in-folder approval file even
+        // if settings.sqlite3 trusted-folder state was cleared or reset.
+        for project in ProjectFileStore.projects() {
+            let folder = project.folderURL
+            guard isProjectTerminalApproved(folder: folder) else { continue }
+            let path = canonicalFolder(folder).path
+            if seen.insert(path).inserted { paths.append(path) }
+        }
+        return paths
     }
 
     static func saveTrustedFolders(_ folders: [URL]) {
@@ -52,21 +124,38 @@ enum AgentTerminalSettings {
     }
 
     static func isTrusted(folder: URL) -> Bool {
-        trustedFolders().contains(canonicalFolder(folder).path)
+        let canonical = canonicalFolder(folder)
+        if isProjectTerminalApproved(folder: canonical) { return true }
+        return trustedFolders().contains(canonical.path)
     }
 
     static func trust(folder: URL) {
         let canonical = canonicalFolder(folder)
-        var folders = trustedFolders().map { URL(fileURLWithPath: $0) }
-        if !folders.contains(where: { canonicalFolder($0).path == canonical.path }) {
-            folders.append(canonical)
+        // Save the per-project approval file first; Settings → Terminal and
+        // legacy checks still see the folder in the SQLite trusted list too.
+        approveProject(folder: canonical)
+        if let raw = SettingsDatabase.string(forKey: trustedFoldersKey),
+           let data = raw.data(using: .utf8),
+           let persisted = try? JSONDecoder().decode([String].self, from: data) {
+            var folders = persisted.map { URL(fileURLWithPath: $0) }
+            if !folders.contains(where: { canonicalFolder($0).path == canonical.path }) {
+                folders.append(canonical)
+                saveTrustedFolders(folders)
+            }
+        } else if isProjectTerminalApproved(folder: canonical) {
+            // Ensure a legacy or cleared SQLite trusted list gets the folder for Settings UI.
+            let existing = trustedFolders().map { URL(fileURLWithPath: $0) }
+            let folders = existing.contains(where: { canonicalFolder($0).path == canonical.path }) ? existing : existing + [canonical]
             saveTrustedFolders(folders)
         }
     }
 
     static func untrust(folder: URL) {
         let canonical = canonicalFolder(folder)
-        let folders = trustedFolders().map { URL(fileURLWithPath: $0) }.filter { canonicalFolder($0).path != canonical.path }
+        revokeProjectApproval(folder: canonical)
+        let folders = trustedFolders().map { URL(fileURLWithPath: $0) }
+            .filter { canonicalFolder($0).path != canonical.path }
+            .filter { !isProjectTerminalApproved(folder: $0) }
         saveTrustedFolders(folders)
         SettingsDatabase.remove(forKey: allowedCommandsKey(for: canonical))
     }
@@ -142,6 +231,26 @@ enum AgentTerminalSettings {
         for key in SettingsDatabase.keys() where key.hasPrefix(allowedCommandsPrefix) {
             SettingsDatabase.remove(forKey: key)
         }
+    }
+}
+
+/// Codable contents of a project's `.iosbuildassistant/terminal-approvals.json`.
+/// The file lives inside the project folder, so a new project starts with no
+/// approvals and each existing project keeps its own remembered decision.
+struct AgentTerminalProjectApprovals: Codable, Equatable {
+    var version: Int = 1
+    var project: String
+    var terminalApproved: Bool = false
+    var approvedAt: Date?
+    var updatedAt: Date?
+    var approvedCommands: [String] = []
+
+    init(project: String, terminalApproved: Bool = false, approvedAt: Date? = nil, updatedAt: Date? = nil, approvedCommands: [String] = []) {
+        self.project = project
+        self.terminalApproved = terminalApproved
+        self.approvedAt = approvedAt
+        self.updatedAt = updatedAt
+        self.approvedCommands = approvedCommands
     }
 }
 
@@ -690,7 +799,7 @@ final class AgentTerminalSession {
         let request = AgentToolApprovalRequest(
             toolName: "Terminal · Trust Folder",
             path: rootURL.path,
-            details: "The agent wants to run shell commands in this folder:\n\(rootURL.path)\n\nTrusting lets the persistent terminal tool run commands here. Safe read-only commands run automatically; mutating or risky commands still ask for approval first.",
+            details: "The agent wants to run shell commands in this folder:\n\(rootURL.path)\n\nTrust This Folder saves a project approval file inside this project and lets terminal commands run here without asking again for this project. A new project needs its own approval. Allow Once trusts only for this run; Deny blocks terminal access.",
             source: "Agent Terminal",
             alwaysAllowTitle: "Trust This Folder"
         )
@@ -702,8 +811,8 @@ final class AgentTerminalSession {
         case .allowAlwaysInProject:
             trustForThisRun = true
             AgentTerminalSettings.trust(folder: rootURL)
-            await emitEvent(AgentTerminalEvent(kind: .trustResolved, title: "Folder trusted and saved", detail: "Trusted folders persist in SQLite for future runs.", folder: rootURL.path))
-            await log("Agent terminal: folder trusted — \(rootURL.path)")
+            await emitEvent(AgentTerminalEvent(kind: .trustResolved, title: "Folder trusted and saved for this project", detail: "Terminal approval saved to \(AgentTerminalSettings.projectApprovalRelativePath); this project will not ask again. A new project needs its own approval.", folder: rootURL.path))
+            await log("Agent terminal: project terminal approval saved to \(AgentTerminalSettings.projectApprovalFileURL(for: rootURL).path) — \(rootURL.path)")
             return nil
         case .deny:
             let message = "The user denied terminal access to \(rootURL.path)."
@@ -714,6 +823,10 @@ final class AgentTerminalSession {
 
     private func ensureCommandApproval(command: String) async -> String? {
         if AgentTerminalPolicy.isSafeReadOnlyCommand(command) { return nil }
+        // Once the folder is trusted for this project (via the saved project
+        // approval file or a fresh Trust This Folder decision), do not ask
+        // again for this project.
+        if trustForThisRun || AgentTerminalSettings.isProjectTerminalApproved(folder: rootURL) || AgentTerminalSettings.isTrusted(folder: rootURL) { return nil }
         if AgentTerminalSettings.isCommandAlwaysAllowed(command, folder: rootURL) { return nil }
         guard let approval else {
             let message = "Terminal command requires approval in this folder. Approve it in the app or enable the safe read-only subset."

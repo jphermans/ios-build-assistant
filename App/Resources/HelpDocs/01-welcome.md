@@ -20,6 +20,7 @@ Under the hood the app is a thin, careful layer over tools you already trust: `x
 - **Edit with AI** — keep an existing app and change it in small steps. Every edit is backed up and committed locally, so you can undo it.
 - **Fix with AI** — when the compiler complains, send the errors and the relevant source back to your model for a repair.
 - **Push & Pull on GitHub** — publish a project to a new or existing repository, or clone and pull one straight into Build & Install.
+- **Per-project terminal approvals:** the first terminal command in a project asks Trust This Folder; choosing it writes `.iosbuildassistant/terminal-approvals.json` inside the project, so that project runs terminal commands without asking again. A new project needs new approval; removing trust deletes the file.
 - **Floating Agent icon** — while the app is open, a small animated Agent badge floats above other windows on every Space. Drag it anywhere on any screen; double-click it to bring the app forward. It belongs to the running app and disappears automatically when the app quits (its last position is remembered in `settings.sqlite3`).
 
 ## What you need

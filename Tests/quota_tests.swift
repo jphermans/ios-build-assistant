@@ -2866,7 +2866,9 @@ func runTests() async {
         AgentTerminalSettings.clearAlwaysAllowedCommands()
         check(!AgentTerminalSettings.isCommandAlwaysAllowed("touch allowed.txt", folder: root), "clear always-allowed commands removes saved commands")
 
-        let recorder = ApprovalRecorder([.allowAlwaysInProject, .allowOnce, .deny, .allowOnce, .allowAlwaysInProject])
+        let approvalFile = root.appendingPathComponent(AgentTerminalSettings.projectApprovalRelativePath)
+        check(!fm.fileExists(atPath: approvalFile.path), "new project folder has no terminal approval file yet")
+        let recorder = ApprovalRecorder([.allowAlwaysInProject])
         let session = AgentTerminalSession(rootURL: root, approval: { request in recorder.next(request) })
         defer { session.close() }
         let specs = session.toolSpecs()
@@ -2874,30 +2876,47 @@ func runTests() async {
         check(specs.first?.parameters["properties"] != nil && AgentTerminalSession.promptSection().contains("AGENT TERMINAL"), "terminal tool has a schema and prompt section")
 
         let pwd = await session.execute(AgentToolCall(id: "p1", name: "terminal", arguments: "{\"command\":\"pwd\"}"))
-        check(!pwd.isError && pwd.text.contains(root.path) && recorder.count == 1 && recorder.requests.first?.alwaysAllowTitle == "Trust This Folder", "first terminal command asks Trust This Folder; safe pwd runs automatically after trust")
-        check(AgentTerminalSettings.isTrusted(folder: root), "Allow Always Trust Folder persists the folder in SQLite")
+        check(!pwd.isError && pwd.text.contains(root.path) && recorder.count == 1 && recorder.requests.first?.alwaysAllowTitle == "Trust This Folder", "first terminal command in a new project asks Trust This Folder; safe pwd runs automatically after trust")
+        check(AgentTerminalSettings.isTrusted(folder: root), "Trust This Folder persists the folder")
+        check(fm.fileExists(atPath: approvalFile.path) && AgentTerminalSettings.isProjectTerminalApproved(folder: root) && AgentTerminalSettings.projectApprovals(folder: root)?.terminalApproved == true, "project terminal approval is saved to .iosbuildassistant/terminal-approvals.json inside the project")
+        let savedApproval = AgentTerminalSettings.projectApprovals(folder: root)
+        check(savedApproval?.project == AgentTerminalSettings.canonicalFolder(root).path && savedApproval?.approvedAt != nil, "project approval file records the project folder and approval date")
+        // Even if settings.sqlite3 trusted-folder state is cleared, the project file keeps this project approved.
+        if let rawTrusted = SettingsDatabase.string(forKey: AgentTerminalSettings.trustedFoldersKey),
+           let trustedData = rawTrusted.data(using: .utf8),
+           let trustedPaths = try? JSONDecoder().decode([String].self, from: trustedData) {
+            let remaining = trustedPaths.filter { $0 != AgentTerminalSettings.canonicalFolder(root).path }
+            if let encoded = try? JSONEncoder().encode(remaining), let json = String(data: encoded, encoding: .utf8) {
+                _ = SettingsDatabase.set(json, forKey: AgentTerminalSettings.trustedFoldersKey)
+            }
+        }
+        check(AgentTerminalSettings.isTrusted(folder: root), "project approval file is read back as trusted even when the SQLite trusted list no longer has the folder")
 
         let cd = await session.execute(AgentToolCall(id: "p2", name: "terminal", arguments: "{\"command\":\"cd Sub\"}"))
-        check(!cd.isError && recorder.count == 2 && recorder.requests.last?.alwaysAllowTitle == "Always Allow This Command in This Folder", "non-safe commands ask for command approval")
+        check(!cd.isError && recorder.count == 1, "once a project is approved, other terminal commands run without asking again")
         let pwd2 = await session.execute(AgentToolCall(id: "p3", name: "terminal", arguments: "{\"command\":\"pwd\"}"))
-        check(!pwd2.isError && pwd2.text.contains(root.appendingPathComponent("Sub").path) && recorder.count == 2, "foreground commands share a persistent bash session (cd persists) and safe commands run without prompts")
+        check(!pwd2.isError && pwd2.text.contains(root.appendingPathComponent("Sub").path) && recorder.count == 1, "foreground commands share a persistent bash session (cd persists) and approved projects run without further prompts")
         let cat = await session.execute(AgentToolCall(id: "p4", name: "terminal", arguments: "{\"command\":\"cat ../notes.txt\"}"))
-        check(!cat.isError && cat.text.contains("hello terminal") && recorder.count == 2, "safe read-only cat reads workspace files without approval")
+        check(!cat.isError && cat.text.contains("hello terminal") && recorder.count == 1, "safe read-only cat reads workspace files without approval")
 
-        let deniedTouch = await session.execute(AgentToolCall(id: "p5", name: "terminal", arguments: "{\"command\":\"touch blocked.txt\"}"))
-        check(deniedTouch.isError && deniedTouch.text.lowercased().contains("denied") && !fm.fileExists(atPath: root.appendingPathComponent("Sub/blocked.txt").path) && recorder.count == 3, "denying a mutating terminal command does not execute it")
-        let allowedTouch = await session.execute(AgentToolCall(id: "p6", name: "terminal", arguments: "{\"command\":\"touch allowed.txt\"}"))
-        check(!allowedTouch.isError && fm.fileExists(atPath: root.appendingPathComponent("Sub/allowed.txt").path) && recorder.count == 4, "Allowing a mutating terminal command executes it in the persistent session")
-        let alwaysEcho = await session.execute(AgentToolCall(id: "p7", name: "terminal", arguments: "{\"command\":\"echo persisted\"}"))
-        check(!alwaysEcho.isError && alwaysEcho.text.contains("persisted") && recorder.count == 5, "Always Allow This Command executes and stores the exact command")
+        let touchResult = await session.execute(AgentToolCall(id: "p5", name: "terminal", arguments: "{\"command\":\"touch allowed-after-approval.txt\"}"))
+        check(!touchResult.isError && fm.fileExists(atPath: root.appendingPathComponent("Sub/allowed-after-approval.txt").path) && recorder.count == 1, "mutating commands run in an approved project without another approval sheet")
+        let echoResult = await session.execute(AgentToolCall(id: "p6", name: "terminal", arguments: "{\"command\":\"echo persisted\"}"))
+        check(!echoResult.isError && echoResult.text.contains("persisted") && recorder.count == 1, "approved projects do not re-ask for additional commands")
         session.close()
-        let afterCloseResult = await session.execute(AgentToolCall(id: "p8", name: "terminal", arguments: "{\"command\":\"pwd\"}"))
+        let afterCloseResult = await session.execute(AgentToolCall(id: "p7", name: "terminal", arguments: "{\"command\":\"pwd\"}"))
         check(afterCloseResult.isError, "closed terminal session rejects further commands")
 
         let alwaysSession = AgentTerminalSession(rootURL: root)
         defer { alwaysSession.close() }
-        let alwaysAgain = await alwaysSession.execute(AgentToolCall(id: "p9", name: "terminal", arguments: "{\"command\":\"echo persisted\"}"))
-        check(!alwaysAgain.isError && alwaysAgain.text.contains("persisted"), "trusted folder and Always Allow This Command persist for a later run without approval")
+        let alwaysAgain = await alwaysSession.execute(AgentToolCall(id: "p8", name: "terminal", arguments: "{\"command\":\"echo persisted\"}"))
+        check(!alwaysAgain.isError && alwaysAgain.text.contains("persisted"), "project approval file is read on a later run with no approval recorder and no prompts")
+        let otherProject = fm.temporaryDirectory.appendingPathComponent("iosba-terminal-new-project-\(UUID().uuidString)", isDirectory: true)
+        try fm.createDirectory(at: otherProject, withIntermediateDirectories: true)
+        defer { try? fm.removeItem(at: otherProject) }
+        check(!AgentTerminalSettings.isTrusted(folder: otherProject) && AgentTerminalSettings.projectApprovals(folder: otherProject) == nil, "a new project folder starts with fresh terminal approvals")
+        AgentTerminalSettings.untrust(folder: root)
+        check(!fm.fileExists(atPath: approvalFile.path) && !AgentTerminalSettings.isTrusted(folder: root), "untrusting the folder removes its project approval file")
 
         let timeoutRecorder = ApprovalRecorder([.allowOnce])
         let timeoutSession = AgentTerminalSession(rootURL: root, approval: { request in timeoutRecorder.next(request) })
@@ -2976,10 +2995,10 @@ func runTests() async {
         await terminal.emitSessionStarted()
         check(events.contains { $0.kind == .session && $0.folder == root.path }, "terminal transcript records a session started event with the folder")
         let overwrite = await terminal.execute(AgentToolCall(id: "t1", name: "terminal", arguments: "{\"command\":\"echo updated > notes.txt\"}"))
-        check(!overwrite.isError && approvals.count == 1, "mutating terminal command requires approval and runs")
+        check(!overwrite.isError && approvals.count == 0, "mutating terminal command runs without re-asking in a project with saved approval")
         let touch = await terminal.execute(AgentToolCall(id: "t2", name: "terminal", arguments: "{\"command\":\"touch made.txt\"}"))
-        check(!touch.isError && approvals.count == 2, "second mutating terminal command asks for approval and runs")
-        check(events.contains { $0.kind == .commandApprovalRequired && ($0.command ?? "").contains("notes.txt") }, "terminal transcript records command approval waits")
+        check(!touch.isError && approvals.count == 0, "a second mutating terminal command also runs without another approval in the same project")
+        check(!events.contains { $0.kind == .commandApprovalRequired }, "approved project transcript has no further command approval waits")
         check(events.contains { $0.kind == .commandStarted && ($0.command ?? "").contains("notes.txt") }, "terminal transcript records command start")
         check(events.contains { $0.kind == .commandFinished && $0.exitCode == 0 && ($0.output ?? "").isEmpty == false }, "terminal transcript records command output and exit code")
         check(events.contains { $0.kind == .filesChanged && ($0.detail ?? "").contains("notes.txt") }, "terminal transcript records backed-up terminal file changes")
@@ -3258,15 +3277,17 @@ func runTests() async {
         let resolvedCommand = await AgentTerminalVerification.resolvedBuildCommand(folder: root, scheme: nil)
         check(resolvedCommand?.scheme == "Demo" && resolvedCommand?.containerName == "Demo.xcodeproj", "resolved build command falls back cleanly when a dummy project has no listable schemes")
 
-        AgentTerminalSettings.trust(folder: root)
+        // Untrusted project: denial blocks terminal use and the build check is skipped cleanly.
+        AgentTerminalSettings.untrust(folder: root)
         AgentTerminalSettings.setEnabled(true)
-        let denyRecorder = ApprovalRecorder([.deny])
+        let denyRecorder = ApprovalRecorder([.deny, .deny])
         let deniedSession = AgentTerminalSession(rootURL: root, approval: { request in denyRecorder.next(request) })
         let deniedTool = await deniedSession.execute(AgentToolCall(id: "p5-deny", name: "terminal", arguments: "{\"command\":\"echo should-not-run\"}"))
         deniedSession.close()
-        check(deniedTool.isError && deniedTool.terminalFailure == .approvalNotGranted, "terminal session returns a structured approval denial instead of only output text")
+        check(deniedTool.isError && deniedTool.terminalFailure == .trustNotGranted && denyRecorder.requests.first?.alwaysAllowTitle == "Trust This Folder", "an untrusted project returns a structured folder-trust denial instead of only output text")
         let deniedRun = await AgentTerminalVerification.runBuildCheck(folder: root, scheme: "Demo", approval: { request in denyRecorder.next(request) }, onOutput: { _ in })
-        check(deniedRun.isSuccess && deniedRun.skipped && denyRecorder.count == 2 && denyRecorder.requests.last?.toolName.contains("xcodebuild") == true, "build check asks approval for xcodebuild and reports skipped when denied without running Xcode")
+        check(deniedRun.isSuccess && deniedRun.skipped && denyRecorder.count == 2 && denyRecorder.requests.last?.alwaysAllowTitle == "Trust This Folder", "build check in an untrusted project asks folder trust and reports skipped when denied without running Xcode")
+        AgentTerminalSettings.trust(folder: root)
 
         // Large edit batching: every changed file is covered, not just the first 24.
         let manyRoot = fm.temporaryDirectory.appendingPathComponent("iosba-verify-many-\(UUID().uuidString)", isDirectory: true)

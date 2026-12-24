@@ -57,7 +57,7 @@ import AppKit
                 VStack(alignment: .leading, spacing: 3) {
                     Text("Optional persistent terminal for the coding agent")
                         .appFont(.callout, weight: .semibold)
-                    Text("The optional Agent Terminal adds an a0lite-style terminal tool to Create, Edit and Fix with AI. It is off by default, requires an explicitly trusted folder, and runs inside a sanitized persistent bash session. Safe read-only commands run automatically after trust; every other command requires approval first. It also adds per-folder allowed-command management, Verify with Terminal (swiftc -parse then an approved xcodebuild iOS Simulator build check with an AI correction turn), live background output with Stop All, and saved transcript history.")
+                    Text("The optional Agent Terminal adds an a0lite-style terminal tool to Create, Edit and Fix with AI. It is off by default, requires an explicitly trusted folder, and runs inside a sanitized persistent bash session. Trusting a project folder saves the approval in .iosbuildassistant/terminal-approvals.json inside that project; that project then runs terminal commands without asking again, while a new project asks for its own approval. It also adds per-folder allowed-command management, Verify with Terminal (swiftc -parse then an approved xcodebuild iOS Simulator build check with an AI correction turn), live background output with Stop All, and saved transcript history.")
                         .appFont(.caption)
                         .foregroundStyle(.secondary)
                         .fixedSize(horizontal: false, vertical: true)
@@ -269,7 +269,7 @@ import AppKit
     private var trustedPanel: some View {
         panel("Trusted folders", icon: "folder.badge.plus") {
             VStack(alignment: .leading, spacing: 9) {
-                Text("Explicit folder trust is required before any terminal command runs. Edit with AI and Fix with AI use the loaded project folder; if it is not in this list, the first terminal call shows a Trust This Folder approval. Create with AI uses the first trusted folder listed here.")
+                Text("Explicit folder trust is required before any terminal command runs. Edit with AI and Fix with AI use the loaded project folder; the first terminal call shows a Trust This Folder approval, which is saved in the project's .iosbuildassistant/terminal-approvals.json so this project is not asked again. A new project has its own folder and needs a fresh approval. Create with AI uses the first trusted folder listed here.")
                     .appFont(.caption)
                     .foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
@@ -453,8 +453,8 @@ import AppKit
         panel("Command approval rules", icon: "list.bullet.rectangle") {
             VStack(alignment: .leading, spacing: 7) {
                 bullet("Safe read-only commands run automatically after folder trust: pwd, ls, cat, head, tail, wc, grep, rg, which, uname, date, git status/diff/log/show/rev-parse/ls-files, swift --version, xcodebuild -version, xcrun --find.")
-                bullet("Any shell operator, pipe, redirection or command substitution requires explicit approval.")
-                bullet("Every other command asks with Allow Once / Always Allow This Command in This Folder / Deny. Always-allow stores that exact command for that folder in SQLite.")
+                bullet("Trusting a project folder approves the terminal for that whole project: its commands run without asking again, and the approval is read from .iosbuildassistant/terminal-approvals.json inside the folder so it survives app restarts and a reset settings database. A new project folder starts unapproved.")
+                bullet("Folder trust is still required: Allow Once trusts only for the current run, Trust This Folder saves the approval for the project, and Deny blocks terminal access. Untrusting a folder deletes its project approval file.")
                 bullet("Foreground commands share one persistent bash session, so cd and exported variables persist. Each foreground command has a timeout (default 30s, max 300s); a timeout kills the shell process group and the next command restarts a clean shell.")
                 bullet("Background commands (background=true) run in a detached process group. Inspect with terminal_control action list/output and stop them with action stop; closing the run kills the shell and all background process groups.")
                 bullet("Terminal output is capped at 20,000 characters. Logs show the command summary, duration and result; tokens/keys in arguments are never sent to the shell environment.")
