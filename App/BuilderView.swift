@@ -130,8 +130,6 @@ import UniformTypeIdentifiers
     @State private var gitPushStatus: GitPushStatus = .empty
     @State private var recentProjects: [StoredProject] = []
     @State private var recentlyCreatedProject: URL?
-    @State private var projectAgentOverrides = ProjectAgentOverrides()
-    @State private var showingProjectAgentAccess = false
 
     private enum WizardStep: Int, CaseIterable, Hashable {
         case project = 0, settings, signing, review
@@ -193,11 +191,7 @@ import UniformTypeIdentifiers
     }
 
     private var headerButtonCount: Int {
-        project == nil ? 4 : 8
-    }
-
-    private var builderProjectFolder: URL? {
-        project?.deletingLastPathComponent().standardizedFileURL
+        project == nil ? 4 : 7
     }
 
     @ViewBuilder private var projectHeaderButtons: some View {
@@ -224,15 +218,6 @@ import UniformTypeIdentifiers
                 .help(AgentTerminalSettings.isEnabled
                       ? "Run swiftc -parse on every project Swift file, then an approved xcodebuild iOS Simulator build check with an AI correction turn for any errors."
                       : "Agent Terminal is off — enable it in Settings → Terminal to verify this project.")
-            Button {
-                projectAgentOverrides = ProjectAgentOverridesStore.load(folder: project.deletingLastPathComponent().standardizedFileURL)
-                showingProjectAgentAccess = true
-            } label: {
-                Label("MCP & Skills", systemImage: "puzzlepiece.extension")
-            }
-            .fixedSize(horizontal: true, vertical: false)
-            .help("Activate or deactivate each globally configured MCP server and Agent Skill for this project only — global Settings stay untouched.")
-            .disabled(busy || materializingProjectFile || fixingWithAI)
             Button { openPublishSheet(for: project) } label: { pushButtonLabel() }
                 .fixedSize(horizontal: true, vertical: false)
                 .help(pushButtonHelp)
@@ -439,8 +424,7 @@ import UniformTypeIdentifiers
                 refreshLocalGitState()
                 if let project { loadSchemes(project) }
             }
-            .onChange(of: project) { _, newProject in
-                projectAgentOverrides = newProject.map { ProjectAgentOverridesStore.load(folder: $0.deletingLastPathComponent().standardizedFileURL) } ?? ProjectAgentOverrides()
+            .onChange(of: project) { _, _ in
                 refreshBackupState()
                 refreshLocalGitState()
                 refreshRecentProjects()
@@ -530,15 +514,6 @@ import UniformTypeIdentifiers
                     },
                     onClose: { showingBuildHistory = false }
                 )
-            }
-            .sheet(isPresented: $showingProjectAgentAccess) {
-                if let folder = builderProjectFolder {
-                    ProjectAgentAccessSheet(
-                        projectName: folder.lastPathComponent,
-                        folder: folder,
-                        overrides: $projectAgentOverrides
-                    )
-                }
             }
             .sheet(isPresented: $showingProjectPicker) {
                 ProjectPickerSheet(

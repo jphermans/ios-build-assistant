@@ -71,7 +71,7 @@ Use a skill by mentioning it in the prompt with `/skill-id` or `@skill-id`. Ment
 
 ## Per-project MCP & Skills
 
-Global **Settings → MCP** and **Settings → Skills** are the defaults, but any project can activate or deactivate individual MCP servers and Agent Skills without changing those global settings. In **New Project** and **Edit with AI**, open the **MCP & skills for this project** card in the AI panel and press **Configure for This Project…**. The same sheet is available from **MCP & Skills** in the Build & Install header for a loaded project.
+Global **Settings → MCP** and **Settings → Skills** are the defaults, but any project can activate or deactivate individual MCP servers and Agent Skills without changing those global settings. In **New Project** and **Edit with AI**, open the **MCP & skills for this project** card in the AI panel and press **Configure for This Project…**.
 
 - **MCP servers** — toggle **Use MCP servers in this project** and each server separately. A project can enable a server that is disabled globally, disable one that is enabled globally, or keep following the global value with **Use global**. If MCP is turned off for the project, automatic MCP context, MCP agent tools and `@mcp:` mentions are skipped for that project.
 - **Agent Skills** — toggle each skill for this project. A project can enable a globally disabled skill, disable a globally enabled skill, or follow the global value. A skill turned **off** for the project is excluded from automatic injection and from `/skill-id` or `@skill-id` mentions in that project; a skill turned **on** for the project is included automatically even when it is disabled globally. DeepSeek-only skills still require the DeepSeek provider/model.
