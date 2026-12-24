@@ -72,6 +72,15 @@ That is macOS quarantine, not a corrupted app. After dragging **iOS Build Assist
 
 ## 🆕 What's New
 
+### 🆕 Version 0.88.0 — Self-directed developer agent, floating Agent icon and richer Agent Terminal
+
+- **Acts like a developer on errors:** when `swiftc -parse` rejects generated code, under-indented Swift multiline string literals are repaired automatically before parsing (adding the closing `"""` indent without changing the string value) and logged as **Developer auto-fix**. Other failures now send the exact compiler diagnostic, lines around the offending source line and a directive to act as a self-directed senior developer back to the same provider/model for up to two correction rounds (three attempts total) instead of stopping with “no solution”.
+- **Reasoning like a human:** create/edit/Fix/verification prompts include a self-directed developer operating section — reason privately, decide the next step yourself, take ownership of failures, fix the code and return valid complete files. The Live agent output shows a Claude/Hermes-style working status with an animated spinner, plain-language narrative (“Thinking like a senior developer…”, “Inspecting the project with tools…”, “Reviewing and validating Swift files…”, “Acting as developer — diagnosing and fixing the error…”), latest detail, elapsed time, event count and output size.
+- **Fix with AI uses the same model as the prompt:** the Fix with AI picker now defaults to the provider/model recorded for the project’s most recent prompt — from its `.iosproject` draft (creation/Edit with AI) or External Agent snapshot, with Agent Memory fallback — and logs “same model as the last prompt for this project”. You can still override it in the picker.
+- **Floating movable Agent icon:** while iOS Build Assistant is open, a small animated Agent badge floats above other windows on every Space and can be dragged anywhere on any screen; double-click brings the app forward. It is owned by the running app, so it disappears automatically when the app quits; its last position is stored in SQLite.
+- **Richer, selectable, saveable Agent Terminal:** rows show timestamps, event numbers, kind badges, folder path, session id, full untruncated command output and error status; all text is selectable; direct **Copy** and **Save** header buttons (plus the menu) export the full secret-redacted transcript to a `.txt` file. The Agent Terminal always auto-scrolls to the last line, Live agent output/Agent output gain Copy and Save buttons, and the live logs retain up to 600 lines.
+- **Tests:** 985 assertions pass, including developer auto-fix of an under-indented multiline string literal verified with `swiftc -parse` before/after, and Fix with AI prompt-model selection for saved profiles and External Agents. Version 0.88.0 (131).
+
 ### 🆕 Version 0.87.1 — Restore the Build & Install header layout
 
 - **UI revert:** removed the extra **MCP & Skills** button from the Build & Install header and restored the original two-row header layout and button count because the additional button widened the command row and broke the header layout. Per-project MCP & Skills remain available exactly where requested: **New Project** and **Edit with AI** → **MCP & skills for this project → Configure for This Project…**. Fix with AI and Verify with Terminal still honour the saved per-project overrides.
@@ -86,10 +95,6 @@ That is macOS quarantine, not a corrupted app. After dragging **iOS Build Assist
 - **Sequential Thinking built-in:** added the official Sequential Thinking local stdio MCP server (`npx --yes --package @modelcontextprotocol/server-sequential-thinking mcp-server-sequential-thinking`) as a built-in disabled preset, seeded once on existing installations without touching other servers or tokens, plus a **Sequential Thinking** one-click local preset. It appears in Settings → MCP with an `HTTP`/`Local stdio` badge, starts only on demand and can be toggled globally or per project.
 - **About screen refresh:** the artwork is smaller so more room goes to the product story — Free & open source · MIT, Bring your own AI key and No account · no telemetry pills, a fuller description of the free MIT license, local owner-only data and native SwiftUI Apple Silicon build, plus Website, GitHub and Help links.
 - **Docs and tests:** Help topic MCP, Skills & External Agents gained a Per-project MCP & Skills section with a screenshot; New Project, Edit with AI and Settings & Database topics, README and website updated. 978 tests pass including per-project override round-trip, global isolation, MCP tool eligibility, skill filtering/invocation, draft persistence and duplicate copying; Debug/Release builds have zero source warnings. Version 0.87.0 (129).
-
-### 🆕 Version 0.86.1 — Security cleanup: remove synthetic private-key material from tests
-
-- Replaced the synthetic App Store Connect key fixture with a clearly non-key placeholder body and runtime-assembled PEM markers, so the repository contains no private-key-looking material or token literals. App Store Connect key validation now correctly requires both BEGIN and END markers (`pemBeginMarker` / `pemEndMarker`) and shares them with extension/file-import validation; SecretRedactor patterns are assembled without contiguous PEM headers. Tests pass (956 checks), no secret-pattern hits remain in the tracked tree. Version 0.86.1 (128).
 
 [Full release history in CHANGELOG.md](CHANGELOG.md)
 
@@ -479,7 +484,7 @@ The built app is at `.build/Build/Products/Release/iOS Build Assistant.app`. You
 The script regenerates the project, builds an Apple Silicon (arm64) Release app (`ARCHS=arm64`, verified arm64-only with `lipo`), ad-hoc signs and verifies the app, stages it with an Applications symlink and volume icon, and creates and verifies:
 
 ```text
-dist/iOS-Build-Assistant-0.87.1.dmg
+dist/iOS-Build-Assistant-0.88.0.dmg
 ```
 
 For a Gatekeeper-clean release, sign with your **Developer ID Application** certificate and notarize the DMG (first store a notarytool profile once with `xcrun notarytool store-credentials AC_PASSWORD`):

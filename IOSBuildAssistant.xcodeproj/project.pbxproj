@@ -50,6 +50,7 @@
 		58E93DB4D5BF619D37F32281 /* help-push-badge.png in Resources */ = {isa = PBXBuildFile; fileRef = C9AB512F7E02E24E272E974B /* help-push-badge.png */; };
 		5B0391D1DB318565F4FF1ABD /* help-publish-settings.png in Resources */ = {isa = PBXBuildFile; fileRef = C4CE0D4725BB9DB1CCE0E7F9 /* help-publish-settings.png */; };
 		5C893F5493900F4845965DD1 /* SkillsSettingsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = C7FAB6FC71C38B1DB25F078D /* SkillsSettingsView.swift */; };
+		5D17412792D74444CA578033 /* AgentWorkingStatusView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 219EAF48042EC12EAFCE45F6 /* AgentWorkingStatusView.swift */; };
 		5DD7FFBC876EDE41D4062E35 /* 07-mcp-skills-agents.md in Resources */ = {isa = PBXBuildFile; fileRef = 6019825CEBD432D7618C234C /* 07-mcp-skills-agents.md */; };
 		5DE65F077D3EAA6314CC469E /* CodexCLI.swift in Sources */ = {isa = PBXBuildFile; fileRef = F82A2B23667F7ABCA9893843 /* CodexCLI.swift */; };
 		5F476C3AB0CDBD50E368904D /* ScreenAwake.swift in Sources */ = {isa = PBXBuildFile; fileRef = 491D70ED54B6C49DF130AEA8 /* ScreenAwake.swift */; };
@@ -113,6 +114,7 @@
 		BA2C8CDBDA5AD82332212036 /* BuilderView.swift in Sources */ = {isa = PBXBuildFile; fileRef = DDF43522C50B21EF9A81663C /* BuilderView.swift */; };
 		BBE79BEB7B92B23A6D4B12BC /* BinaryInspector.swift in Sources */ = {isa = PBXBuildFile; fileRef = 495D535CAFAFC607BCF6BB92 /* BinaryInspector.swift */; };
 		BC6B1FD68845813E2D2308AB /* GitHubPublisher.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2C30C89A87B0B018E16DECA7 /* GitHubPublisher.swift */; };
+		BCB98F70A55EF9A485F2663A /* FloatingAgentIcon.swift in Sources */ = {isa = PBXBuildFile; fileRef = 75E7F082305BED500EE07A3F /* FloatingAgentIcon.swift */; };
 		BDB7CD0667E8CCEB83E1FFD4 /* help-simulator-actions.png in Resources */ = {isa = PBXBuildFile; fileRef = AF7FF741D0191E333E29A024 /* help-simulator-actions.png */; };
 		C02C866CD39BF0CDC02B5B3F /* ExternalAgentRunner.swift in Sources */ = {isa = PBXBuildFile; fileRef = F8FE916D2CFB9DEB565C3FCE /* ExternalAgentRunner.swift */; };
 		C1670EE0DF19A2731B470F21 /* 08-github.md in Resources */ = {isa = PBXBuildFile; fileRef = 44EC4205D0021352CB00301B /* 08-github.md */; };
@@ -174,6 +176,7 @@
 		1ABB0EF219330222F29B9DF3 /* Pipeline.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Pipeline.swift; sourceTree = "<group>"; };
 		1C63B0C3C131D9274F9BBFF9 /* UnitTestSupport.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = UnitTestSupport.swift; sourceTree = "<group>"; };
 		1E3F2B69BB19DB74BE692D55 /* SkillsStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SkillsStore.swift; sourceTree = "<group>"; };
+		219EAF48042EC12EAFCE45F6 /* AgentWorkingStatusView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AgentWorkingStatusView.swift; sourceTree = "<group>"; };
 		221DF22CA9CD1ACEA7440DEB /* DeveloperIdentityStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DeveloperIdentityStore.swift; sourceTree = "<group>"; };
 		225EB3CB65619779747BF77C /* help-live-agent.png */ = {isa = PBXFileReference; lastKnownFileType = image.png; path = "help-live-agent.png"; sourceTree = "<group>"; };
 		2638CB9359BB3789C08F65C1 /* help-start-button.png */ = {isa = PBXFileReference; lastKnownFileType = image.png; path = "help-start-button.png"; sourceTree = "<group>"; };
@@ -231,6 +234,7 @@
 		6E9E96C79A2002FE14BC7466 /* help-github-pull.png */ = {isa = PBXFileReference; lastKnownFileType = image.png; path = "help-github-pull.png"; sourceTree = "<group>"; };
 		7340ACEA7BB3E6A7F461BA31 /* ProjectAdapter.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ProjectAdapter.swift; sourceTree = "<group>"; };
 		75DEA29AD193CDA2314BEC69 /* AgentEditBackup.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AgentEditBackup.swift; sourceTree = "<group>"; };
+		75E7F082305BED500EE07A3F /* FloatingAgentIcon.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FloatingAgentIcon.swift; sourceTree = "<group>"; };
 		774B2153701350A352EC1B91 /* AgentVerificationPreferences.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AgentVerificationPreferences.swift; sourceTree = "<group>"; };
 		77EEDECA0396BB5ECA262493 /* LocalGitHistory.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LocalGitHistory.swift; sourceTree = "<group>"; };
 		7BF49CDB7968559B3FF0BBBF /* ProjectFileStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ProjectFileStore.swift; sourceTree = "<group>"; };
@@ -334,6 +338,7 @@
 				314F9240FFC3F932C546BCD7 /* AgentToolRuntime.swift */,
 				774B2153701350A352EC1B91 /* AgentVerificationPreferences.swift */,
 				F00543624A55C22DB8811F43 /* AgentVerificationWorkflow.swift */,
+				219EAF48042EC12EAFCE45F6 /* AgentWorkingStatusView.swift */,
 				E3CC12D3A4D05A4C90EAA531 /* AgentWorkspaceTools.swift */,
 				BD4CF935310072899DDD8600 /* AIProfiles.swift */,
 				B6B3A226EB7491A1AAAC3C11 /* AIProvider.swift */,
@@ -365,6 +370,7 @@
 				F8FE916D2CFB9DEB565C3FCE /* ExternalAgentRunner.swift */,
 				C9B6124B56E9489F62C30341 /* ExternalAgents.swift */,
 				C63C6FB6127D59C2A2D2160C /* ExternalAgentsSettingsView.swift */,
+				75E7F082305BED500EE07A3F /* FloatingAgentIcon.swift */,
 				2C30C89A87B0B018E16DECA7 /* GitHubPublisher.swift */,
 				4D1B405A438E70F31F334930 /* GitHubPublishSheet.swift */,
 				8B2BB9AF108B3F1DF88F1640 /* GitHubPullSheet.swift */,
@@ -631,6 +637,7 @@
 				C6B7AE5F8353B49FDDDA4F64 /* AgentToolRuntime.swift in Sources */,
 				25409068130CAB66150EF992 /* AgentVerificationPreferences.swift in Sources */,
 				A091545BFEC1BCBC986805DA /* AgentVerificationWorkflow.swift in Sources */,
+				5D17412792D74444CA578033 /* AgentWorkingStatusView.swift in Sources */,
 				63721F0E755C877A591F8D57 /* AgentWorkspaceTools.swift in Sources */,
 				90AB438B916B72AF05A6E182 /* AppFont.swift in Sources */,
 				40232AAFC4D982C1A6ED8F41 /* AppIconGenerator.swift in Sources */,
@@ -660,6 +667,7 @@
 				C02C866CD39BF0CDC02B5B3F /* ExternalAgentRunner.swift in Sources */,
 				92FF35176EE4B31C79804DBA /* ExternalAgents.swift in Sources */,
 				3BF6A3A29F5E2B99B01C0F14 /* ExternalAgentsSettingsView.swift in Sources */,
+				BCB98F70A55EF9A485F2663A /* FloatingAgentIcon.swift in Sources */,
 				9321A588EA316F40835B001B /* GitHubPublishSheet.swift in Sources */,
 				BC6B1FD68845813E2D2308AB /* GitHubPublisher.swift in Sources */,
 				3170A81EA99C6958B60F2051 /* GitHubPullSheet.swift in Sources */,
@@ -724,7 +732,7 @@
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
 				ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME = AccentColor;
 				COMBINE_HIDPI_IMAGES = YES;
-				CURRENT_PROJECT_VERSION = 130;
+				CURRENT_PROJECT_VERSION = 131;
 				ENABLE_APP_INTENTS_METADATA = NO;
 				ENABLE_APP_SANDBOX = NO;
 				GENERATE_INFOPLIST_FILE = YES;
@@ -736,7 +744,7 @@
 					"$(inherited)",
 					"@executable_path/../Frameworks",
 				);
-				MARKETING_VERSION = 0.87.1;
+				MARKETING_VERSION = 0.88.0;
 				OTHER_LDFLAGS = "-lsqlite3";
 				PRODUCT_BUNDLE_IDENTIFIER = io.jphsystems.IOSBuildAssistant;
 				PRODUCT_NAME = "iOS Build Assistant";
@@ -815,7 +823,7 @@
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
 				ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME = AccentColor;
 				COMBINE_HIDPI_IMAGES = YES;
-				CURRENT_PROJECT_VERSION = 130;
+				CURRENT_PROJECT_VERSION = 131;
 				ENABLE_APP_INTENTS_METADATA = NO;
 				ENABLE_APP_SANDBOX = NO;
 				GENERATE_INFOPLIST_FILE = YES;
@@ -827,7 +835,7 @@
 					"$(inherited)",
 					"@executable_path/../Frameworks",
 				);
-				MARKETING_VERSION = 0.87.1;
+				MARKETING_VERSION = 0.88.0;
 				OTHER_LDFLAGS = "-lsqlite3";
 				PRODUCT_BUNDLE_IDENTIFIER = io.jphsystems.IOSBuildAssistant;
 				PRODUCT_NAME = "iOS Build Assistant";

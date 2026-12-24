@@ -749,11 +749,12 @@ enum CodingAgent {
         var attemptedTiers: Set<String> = [TierSwitchPolicy.profile(for: settings).key]
         var needFileRounds = 0
         var slowFreeTierPrompted = false
-        for turn in 0..<2 {
+        let maxAttempts = 3
+        for turn in 0..<maxAttempts {
             try Task.checkCancellation()
             if turn > 0 {
                 let retryLabel = externalAgent.map { "\($0.trimmedName) (\($0.transport.displayName))" } ?? "\(activeSettings.provider.rawValue) · \(activeSettings.trimmedModel)"
-                await onOutput?("Retrying with a correction prompt (attempt 2 of 2) using \(retryLabel)…")
+                await onOutput?("Retrying with a correction prompt (attempt \(turn + 1) of \(maxAttempts)) using \(retryLabel)…")
             }
             let started = Date()
             var rawResult: String?
@@ -969,6 +970,11 @@ enum CodingAgent {
                 } else {
                     files = try parseFiles(raw, appName: appName)
                 }
+                let autoRepair = autoRepairSwiftFiles(files)
+                files = autoRepair.files
+                if !autoRepair.repairs.isEmpty {
+                    await onOutput?("Developer auto-fix: repaired Swift syntax formatting before parsing — " + autoRepair.repairs.joined(separator: "; ") + ".")
+                }
                 if let syntaxIssue = await swiftSyntaxIssue(for: files) {
                     await onOutput?("Swift syntax check failed: \(syntaxIssue)")
                     throw AgentError.invalidResponse("Swift syntax check failed: \(syntaxIssue)")
@@ -992,9 +998,11 @@ enum CodingAgent {
                 lastFailure = error.localizedDescription
                 await onOutput?("Response rejected: \(lastFailure)")
                 await onOutput?("Response preview: \(responsePreview(raw))")
-                if turn == 0 {
+                if turn < maxAttempts - 1 {
+                    let failedFiles = (try? (adaptContext != nil ? parseAdaptFiles(raw, appName: appName) : parseFiles(raw, appName: appName))) ?? []
+                    await onOutput?("Acting as developer: sending the diagnostic and affected source context back to the agent for repair (repair round \(turn + 1) of \(maxAttempts - 1)).")
                     messages.append(AgentMessage(role: .assistant, content: String(raw.prefix(60_000))))
-                    messages.append(AgentMessage(role: .user, content: correctionPrompt(failure: lastFailure, appName: appName, adapting: adaptContext != nil)))
+                    messages.append(AgentMessage(role: .user, content: correctionPrompt(failure: lastFailure, appName: appName, adapting: adaptContext != nil, failedFiles: failedFiles)))
                     continue
                 }
                 throw error
@@ -1243,6 +1251,130 @@ enum CodingAgent {
             return cleaned.isEmpty ? nil : cleaned
         }
         return items.isEmpty ? nil : items
+    }
+
+    /// Deterministic developer-style repair pass applied before `swiftc -parse`.
+    /// Swift multiline string literals require every non-blank content line to
+    /// be indented at least as far as the closing `"""` delimiter. Models often
+    /// emit a shorter indent on one content line; adding the closing delimiter's
+    /// indentation preserves the runtime string exactly (Swift strips that same
+    /// indentation from every line) and turns a syntax failure into valid source.
+    static func autoRepairSwiftFiles(_ files: [AgentFile]) -> (files: [AgentFile], repairs: [String]) {
+        var repaired: [AgentFile] = []
+        var repairs: [String] = []
+        for file in files {
+            guard file.path.lowercased().hasSuffix(".swift") else {
+                repaired.append(file)
+                continue
+            }
+            let result = autoRepairMultilineStrings(in: file.contents)
+            if result.changed {
+                repaired.append(AgentFile(path: file.path, contents: result.contents))
+                repairs.append("\(file.path) multiline string indentation at line \(result.lines.map(String.init).joined(separator: ", "))")
+            } else {
+                repaired.append(file)
+            }
+        }
+        return (repaired, repairs)
+    }
+
+    private static func isMultilineDelimiterOpening(_ line: String) -> Bool {
+        let chars = Array(line)
+        var index = 0
+        var found = false
+        while index + 2 < chars.count {
+            if chars[index] == "\\" { index += 2; continue }
+            if chars[index] == "\"" && chars[index + 1] == "\"" && chars[index + 2] == "\"" {
+                if found { return false }
+                found = true
+                let remainder = String(chars[(index + 3)...]).trimmingCharacters(in: .whitespaces)
+                if !remainder.isEmpty && !remainder.hasPrefix("//") { return false }
+                index += 3
+                continue
+            }
+            index += 1
+        }
+        return found
+    }
+
+    private static func isMultilineDelimiterClosing(_ line: String) -> Bool {
+        let trimmed = line.trimmingCharacters(in: .whitespaces)
+        guard trimmed.hasPrefix("\"\"\"") else { return false }
+        // A closing delimiter line starts with """ (no code before it).
+        return true
+    }
+
+    private static func autoRepairMultilineStrings(in source: String) -> (contents: String, lines: [Int], changed: Bool) {
+        let rawLines = source.components(separatedBy: "\n")
+        var out: [String] = []
+        var block: [String] = []
+        var inMultiline = false
+        var blockStartLine = 0
+        var repairedLines: [Int] = []
+        var index = 0
+        while index < rawLines.count {
+            let line = rawLines[index]
+            if !inMultiline {
+                out.append(line)
+                if isMultilineDelimiterOpening(line) {
+                    inMultiline = true
+                    blockStartLine = index + 1
+                    block = []
+                }
+                index += 1
+                continue
+            }
+            if isMultilineDelimiterClosing(line) {
+                let closingIndent = String(line.prefix { $0 == " " || $0 == "\t" })
+                if !closingIndent.isEmpty {
+                    for offset in block.indices {
+                        let contentLine = block[offset]
+                        guard !contentLine.trimmingCharacters(in: .whitespaces).isEmpty else { continue }
+                        if !contentLine.hasPrefix(closingIndent) {
+                            block[offset] = closingIndent + contentLine
+                            repairedLines.append(blockStartLine + offset + 1)
+                        }
+                    }
+                }
+                out.append(contentsOf: block)
+                out.append(line)
+                block = []
+                inMultiline = false
+                index += 1
+                continue
+            }
+            block.append(line)
+            index += 1
+        }
+        if inMultiline { out.append(contentsOf: block) }
+        let repaired = out.joined(separator: "\n")
+        return (repaired, repairedLines, repaired != source)
+    }
+
+    /// Extracts the source lines around compiler diagnostics so the correction
+    /// prompt can show the offending code and fix it like a developer would.
+    private static func diagnosticContext(for failure: String, files: [AgentFile]) -> String {
+        let pattern = #"([A-Za-z0-9_./+\-]+\.swift):(\d+)(?::\d+)?:\s*error:"#
+        guard let regex = try? NSRegularExpression(pattern: pattern) else { return "" }
+        let ns = failure as NSString
+        let matches = regex.matches(in: failure, range: NSRange(location: 0, length: ns.length))
+        var sections: [String] = []
+        for match in matches.prefix(2) {
+            guard match.numberOfRanges >= 3 else { continue }
+            let path = ns.substring(with: match.range(at: 1))
+            guard let lineNumber = Int(ns.substring(with: match.range(at: 2))) else { continue }
+            guard let file = files.first(where: { $0.path.caseInsensitiveCompare(path) == .orderedSame || $0.path.lowercased().hasSuffix("/" + path.lowercased()) }) else { continue }
+            let sourceLines = file.contents.components(separatedBy: "\n")
+            let lower = max(1, lineNumber - 8)
+            let upper = min(sourceLines.count, lineNumber + 8)
+            var snippet: [String] = []
+            for number in lower...upper {
+                let marker = number == lineNumber ? ">>" : "  "
+                snippet.append("\(marker) \(number): \(sourceLines[number - 1])")
+            }
+            sections.append("--- \(file.path) around line \(lineNumber) ---\n" + snippet.joined(separator: "\n"))
+        }
+        return sections.joined(separator: "\n\n")
     }
 
     /// Runs the Swift parser over the generated files so syntax errors are
@@ -1744,10 +1876,15 @@ enum CodingAgent {
         return preview.isEmpty ? "(empty response)" : preview + (collapsed.count > 180 ? "…" : "")
     }
 
-    private static func correctionPrompt(failure: String, appName: String, adapting: Bool = false) -> String {
+    private static func correctionPrompt(failure: String, appName: String, adapting: Bool = false, failedFiles: [AgentFile] = []) -> String {
+        let context = diagnosticContext(for: failure, files: failedFiles)
+        let contextBlock = context.isEmpty ? "" : "\nSource context for the reported diagnostic:\n\(context)\n"
+        let developerRule = "Act as a self-directed senior developer debugging the build: you are autonomous, so decide the fix yourself and do not stop at reporting the error or saying there is no solution. Reason about the diagnostic, locate the exact offending line in your previous code, fix the root cause (for a multiline string literal every content line must be indented at least as far as the closing triple quote), keep the rest of the app intact, and return complete corrected files."
         if adapting {
             return """
             That response could not be used: \(failure)
+            \(developerRule)
+            \(contextBlock)
             Reply again with ONLY the complete new or changed Swift files for the existing app in this exact plain-text format. Do not use JSON, do not wrap anything in Markdown fences, and do not add commentary outside the blocks:
             ===FILE: App/ContentView.swift===
             import SwiftUI
@@ -1761,6 +1898,8 @@ enum CodingAgent {
         }
         return """
         That response could not be used: \(failure)
+        \(developerRule)
+        \(contextBlock)
         Reply again with ONLY the complete app files in this exact plain-text format. Do not use JSON, do not wrap anything in Markdown fences, and do not add commentary outside the blocks:
         ===FILE: App/ContentView.swift===
         import SwiftUI
@@ -1773,6 +1912,17 @@ enum CodingAgent {
         """
     }
 
+    /// Shared autonomy instructions for every coding-agent turn (create, edit,
+    /// repair, verification repair): think and act like a self-directed senior
+    /// developer instead of stopping at the first error or asking the user.
+    private static let selfDirectedDeveloperSection = """
+
+
+    Operating as a self-directed senior developer:
+    - You are autonomous and self-decided: inspect the available project context, tools, diagnostics and instructions, reason privately like an experienced human developer would, choose the next concrete step yourself and carry it through to complete, working code. Do not ask the user clarifying questions or hand back a diagnosis when you can resolve the problem from the available code and error output.
+    - When something fails (Swift syntax check, compiler error, build failure, verification), take ownership like a developer debugging a real app: read the exact diagnostic and source line, identify the root cause, decide the smallest correct fix, apply it to every affected file, and check the result mentally before replying. Never stop with "no solution" on a formatting, syntax or compiler error — iterate until the code is valid and complete.
+    - Reason first, then produce only the concise <plan> and required file blocks; keep internal deliberation private and never dump chain-of-thought, apologies or progress chatter into the reply.
+    """
     private static func adaptSystemPrompt(for request: NewProjectRequest, context: ProjectAdaptContext, mcpContext: String = "", skills: [AgentSkill] = [], memoryNotes: String = "", projectMemory: [AgentMemoryEntry] = [], repair: ProjectRepairContext? = nil, userPrompt: String = "", selectedPermissions: [AppPermission] = [], selectedCapabilities: [AppleCapability] = [], includeTests: Bool = false) -> String {
         let base = """
         You are an expert SwiftUI engineer adapting an EXISTING iOS 18 app in place. The app already works and the user wants to add or change something without starting over. Preserve the original concept, visual identity, screens, data and behaviour; make the smallest coherent set of changes that satisfies the request.
@@ -1809,7 +1959,7 @@ enum CodingAgent {
         - Prefer SwiftUI, Foundation and Observation; no arbitrary network requests, external assets, images or database files. If a third-party Swift package genuinely helps, request it only with the ===PACKAGE:=== declaration described in the Swift Package Manager section; use SF Symbols for icons.
         - Keep modern iOS 18 SwiftUI and adaptive iPhone/iPad/iPhone Duo layout rules: no fixed screen sizes, UIScreen.main.bounds or hard-coded geometry; use @Observable, NavigationStack, size classes/geometry, safe areas and state that survives resizing/folding/rotation. Avoid deprecated ObservableObject/NavigationView and unavailable APIs.
         """
-        var combined = base
+        var combined = base + selfDirectedDeveloperSection
         let permissions = AppPermission.allCases.filter { selectedPermissions.contains($0) || AppPermission.detect(in: userPrompt).contains($0) }
         if let permissionSection = AppPermission.agentSection(for: permissions, appName: context.appName) {
             combined += permissionSection
@@ -1950,7 +2100,7 @@ enum CodingAgent {
         - Avoid unavailable APIs, placeholder TODOs, force unwraps and runtime crashes. Handle empty states and user input carefully.
         - Make the UI polished and genuinely useful: clear hierarchy, generous spacing, system colours/materials, rounded cards, accessible labels and sensible state.
         """
-        var combined = base
+        var combined = base + selfDirectedDeveloperSection
         combined += developerIdentitySection(name: developerIdentityName, hasLogo: developerIdentityHasLogo)
         let permissions = AppPermission.allCases.filter { selectedPermissions.contains($0) || AppPermission.detect(in: userPrompt).contains($0) }
         if let permissionSection = AppPermission.agentSection(for: permissions, appName: request.name) {

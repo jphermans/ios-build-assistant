@@ -3099,6 +3099,26 @@ extension Notification.Name {
         }
     }
 
+    private func agentOutputPlainText() -> String {
+        SecretRedactor.redactAppText(agentOutput.joined(separator: "\n"))
+    }
+
+    private func copyAgentOutput() {
+        NSPasteboard.general.clearContents()
+        NSPasteboard.general.setString(agentOutputPlainText(), forType: .string)
+    }
+
+    private func saveAgentOutput() {
+        let panel = NSSavePanel()
+        panel.title = "Save Live Agent Output"
+        let stamp = ISO8601DateFormatter().string(from: Date()).replacingOccurrences(of: ":", with: "-")
+        panel.nameFieldStringValue = "Agent-Output-\(stamp).txt"
+        panel.allowedContentTypes = [UTType(filenameExtension: "txt") ?? .plainText]
+        panel.canCreateDirectories = true
+        guard panel.runModal() == .OK, let url = panel.url else { return }
+        try? agentOutputPlainText().write(to: url, atomically: true, encoding: .utf8)
+    }
+
     private var agentOutputPanel: some View {
         VStack(alignment: .leading, spacing: 0) {
             VStack(spacing: 0) {
@@ -3181,6 +3201,20 @@ extension Notification.Name {
                     Text("\(agentOutput.count) event\(agentOutput.count == 1 ? "" : "s")")
                         .font(.system(size: 9.5 * appFontScale, design: .monospaced))
                         .foregroundStyle(Color.white.opacity(0.66))
+                    Button { copyAgentOutput() } label: { Image(systemName: "doc.on.doc") }
+                        .buttonStyle(.borderless)
+                        .controlSize(.small)
+                        .foregroundStyle(Color.white.opacity(agentOutput.isEmpty ? 0.28 : 0.72))
+                        .disabled(agentOutput.isEmpty)
+                        .help("Copy the full live agent output to the clipboard")
+                        .accessibilityLabel("Copy live agent output")
+                    Button { saveAgentOutput() } label: { Image(systemName: "square.and.arrow.down") }
+                        .buttonStyle(.borderless)
+                        .controlSize(.small)
+                        .foregroundStyle(Color.white.opacity(agentOutput.isEmpty ? 0.28 : 0.72))
+                        .disabled(agentOutput.isEmpty)
+                        .help("Save the full live agent output to a text file for debugging")
+                        .accessibilityLabel("Save live agent output")
                     Button { toggleAgentOutputSize() } label: {
                         Image(systemName: agentOutputEnlarged ? "arrow.down.right.and.arrow.up.left" : "arrow.up.left.and.arrow.down.right")
                             .font(.system(size: 10 * appFontScale, weight: .semibold))
@@ -3205,6 +3239,11 @@ extension Notification.Name {
                 .padding(.horizontal, 11)
                 .padding(.top, 7)
                 .padding(.bottom, 5)
+                if busy {
+                    AgentWorkingStatusView(activity: activity, lines: agentOutput, startedAt: agentStartedAt)
+                        .padding(.horizontal, 11)
+                        .padding(.bottom, 6)
+                }
                 HStack(spacing: 7) {
                     if busy {
                         ProgressView().controlSize(.mini).tint(Color(red: 0.62, green: 0.80, blue: 0.98))
@@ -3332,6 +3371,7 @@ extension Notification.Name {
                         .foregroundStyle(agentLineColor(last).opacity(0.86))
                         .lineLimit(1)
                         .truncationMode(.tail)
+                        .textSelection(.enabled)
                     Spacer(minLength: 0)
                     if busy { ProgressView().controlSize(.mini).tint(Color(red: 0.62, green: 0.80, blue: 0.98)) }
                 }
@@ -3419,8 +3459,8 @@ extension Notification.Name {
             guard !line.isEmpty else { continue }
             agentOutput.append("\(elapsed)  \(line)")
         }
-        if agentOutput.count > 240 {
-            agentOutput.removeFirst(agentOutput.count - 240)
+        if agentOutput.count > 600 {
+            agentOutput.removeFirst(agentOutput.count - 600)
         }
     }
 

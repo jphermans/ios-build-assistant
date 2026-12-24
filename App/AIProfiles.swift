@@ -224,6 +224,28 @@ enum PromptAgentChoice: Identifiable, Equatable {
     }
 }
 
+/// The provider/model recorded for a project's most recent prompt (creation,
+/// Edit with AI, or Fix with AI). Used to preselect the same model for the next
+/// prompt and for Fix with AI, so a project keeps using the model the user chose
+/// for it instead of silently switching to another global default.
+struct PromptModelPreference: Equatable {
+    var externalAgentID: String?
+    var provider: String
+    var baseURL: String
+    var model: String
+
+    init(externalAgentID: String? = nil, provider: String = "", baseURL: String = "", model: String = "") {
+        self.externalAgentID = externalAgentID
+        self.provider = provider
+        self.baseURL = baseURL
+        self.model = model
+    }
+
+    var isEmpty: Bool {
+        externalAgentID == nil && provider.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && model.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+    }
+}
+
 /// Builds the combined prompt picker list: saved provider/model profiles plus
 /// enabled External Agents from the external_agents SQLite table.
 enum PromptAgentCatalog {
@@ -235,5 +257,35 @@ enum PromptAgentCatalog {
 
     static func choice(forTag tag: String, choices: [PromptAgentChoice]) -> PromptAgentChoice? {
         choices.first { $0.id == tag }
+    }
+
+    /// Resolves the choice matching a project's last prompt model. Prefers an
+    /// enabled External Agent by id or recorded display name, then an exact
+    /// saved profile key, then a provider + model match (case-insensitive) so
+    /// older drafts/projects still map to the saved profile.
+    static func defaultChoice(for preference: PromptModelPreference?, profiles: [AIProfile], externalAgents: [ExternalAgent]) -> PromptAgentChoice? {
+        guard let preference, !preference.isEmpty else { return nil }
+        if let id = preference.externalAgentID, let agent = externalAgents.first(where: { $0.id == id && $0.enabled }) {
+            return .external(agent)
+        }
+        let providerLabel = preference.provider.trimmingCharacters(in: .whitespacesAndNewlines)
+        if providerLabel.hasPrefix("External Agent · ") {
+            let name = String(providerLabel.dropFirst("External Agent · ".count)).trimmingCharacters(in: .whitespacesAndNewlines)
+            if let agent = externalAgents.first(where: { $0.trimmedName.caseInsensitiveCompare(name) == .orderedSame && $0.enabled }) {
+                return .external(agent)
+            }
+        }
+        guard let provider = AIProviderKind(rawValue: providerLabel) else { return nil }
+        let model = preference.model.trimmingCharacters(in: .whitespacesAndNewlines)
+        let base = preference.baseURL.trimmingCharacters(in: .whitespacesAndNewlines)
+        let candidate = AIProfile(provider: provider, baseURL: base.isEmpty ? provider.defaultBaseURL : base, model: model)
+        if let exact = profiles.first(where: { $0.key == candidate.key }) {
+            return .profile(exact)
+        }
+        if !model.isEmpty,
+           let loose = profiles.first(where: { $0.provider == provider && $0.model.trimmingCharacters(in: .whitespacesAndNewlines).caseInsensitiveCompare(model) == .orderedSame }) {
+            return .profile(loose)
+        }
+        return nil
     }
 }

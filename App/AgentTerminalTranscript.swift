@@ -181,10 +181,10 @@ enum AgentTerminalTranscriptHistory {
 
     static func plainText(for events: [AgentTerminalEvent]) -> String {
         let formatter = DateFormatter()
-        formatter.dateFormat = "HH:mm:ss"
+        formatter.dateFormat = "HH:mm:ss.SSS"
         var lines: [String] = ["Agent Terminal transcript — \(events.count) event\(events.count == 1 ? "" : "s")", ""]
         for event in events {
-            var header = "[\(formatter.string(from: event.timestamp))] \(event.title)"
+            var header = "[\(formatter.string(from: event.timestamp))] [\(event.kind.rawValue.uppercased())] \(event.title)"
             if let exitCode = event.exitCode, event.kind == .commandFinished {
                 header += " · exit \(exitCode)"
             }
@@ -193,8 +193,10 @@ enum AgentTerminalTranscriptHistory {
             }
             lines.append(header)
             if let folder = event.folder, !folder.isEmpty { lines.append("  folder: \(folder)") }
+            if let sessionID = event.sessionID, !sessionID.isEmpty { lines.append("  session: \(sessionID)") }
             if let command = event.command, !command.isEmpty { lines.append("  $ \(command)") }
             if let detail = event.detail, !detail.isEmpty { lines.append("  \(detail)") }
+            if event.isError { lines.append("  status: error") }
             if let output = event.output, !output.isEmpty {
                 for line in output.split(whereSeparator: { $0.isNewline }) {
                     lines.append("  | \(line)")
@@ -317,6 +319,12 @@ enum AgentTerminalTranscriptHistory {
         AgentTerminalTranscriptHistory.plainText(for: events)
     }
 
+    /// Project folder the terminal transcript is bound to (shown in the panel
+    /// and included in debugging exports).
+    var boundFolderPath: String? {
+        boundFolder?.path
+    }
+
     /// Background ids that have started and not yet been reported stopped.
     var activeBackgroundIDs: [String] {
         var active: [String] = []
@@ -412,6 +420,20 @@ struct AgentTerminalTranscriptPanel: View {
                     .font(.system(size: 9.5, design: .monospaced))
                     .foregroundStyle(Color.white.opacity(0.60))
 
+                Button { copyTranscript() } label: { Image(systemName: "doc.on.doc") }
+                    .buttonStyle(.borderless)
+                    .controlSize(.mini)
+                    .foregroundStyle(Color.white.opacity(transcript.events.isEmpty ? 0.28 : 0.68))
+                    .disabled(transcript.events.isEmpty)
+                    .help("Copy the complete Agent Terminal transcript (selectable text) to the clipboard")
+                    .accessibilityLabel("Copy Agent Terminal transcript")
+                Button { exportTranscript() } label: { Image(systemName: "square.and.arrow.down") }
+                    .buttonStyle(.borderless)
+                    .controlSize(.mini)
+                    .foregroundStyle(Color.white.opacity(transcript.events.isEmpty ? 0.28 : 0.68))
+                    .disabled(transcript.events.isEmpty)
+                    .help("Save the complete Agent Terminal transcript to a text file for debugging")
+                    .accessibilityLabel("Save Agent Terminal transcript")
                 Menu {
                     Button("Copy Transcript") { copyTranscript() }
                         .disabled(transcript.events.isEmpty)
@@ -464,15 +486,47 @@ struct AgentTerminalTranscriptPanel: View {
                     .padding(10)
                     .frame(maxWidth: .infinity, alignment: .leading)
                 } else {
-                    ScrollView {
-                        LazyVStack(alignment: .leading, spacing: 8) {
-                            ForEach(transcript.events) { event in
-                                eventRow(event)
+                    if let folder = transcript.boundFolderPath, !folder.isEmpty {
+                        HStack(spacing: 5) {
+                            Image(systemName: "folder.fill").font(.system(size: 9))
+                            Text(folder)
+                                .lineLimit(1)
+                                .truncationMode(.middle)
+                                .textSelection(.enabled)
+                                .help(folder)
+                            Spacer(minLength: 4)
+                            Text("selectable text · expands live")
+                                .foregroundStyle(Color.white.opacity(0.38))
+                        }
+                        .font(.system(size: 9, design: .monospaced))
+                        .foregroundStyle(Color.white.opacity(0.56))
+                        .padding(.horizontal, 11)
+                        .padding(.vertical, 5)
+                        .background(Color.white.opacity(0.025))
+                    }
+                    ScrollViewReader { proxy in
+                        ScrollView {
+                            LazyVStack(alignment: .leading, spacing: 8) {
+                                ForEach(Array(transcript.events.enumerated()), id: \.element.id) { index, event in
+                                    eventRow(event, index: index)
+                                        .id(event.id)
+                                }
+                                Color.clear.frame(height: 1).id("agentTerminalBottom")
+                            }
+                            .padding(10)
+                        }
+                        .frame(height: 240)
+                        .onAppear { scrollTerminalToBottom(proxy) }
+                        .onChange(of: transcript.events) { _, _ in scrollTerminalToBottom(proxy) }
+                        .onChange(of: transcript.backgroundStatuses) { _, _ in scrollTerminalToBottom(proxy) }
+                        .onChange(of: expanded) { _, _ in scrollTerminalToBottom(proxy, delay: 0.1) }
+                        .onChange(of: busy) { _, _ in scrollTerminalToBottom(proxy) }
+                        .onReceive(refreshTimer) { _ in
+                            if busy || !transcript.activeBackgroundIDs.isEmpty {
+                                scrollTerminalToBottom(proxy)
                             }
                         }
-                        .padding(10)
                     }
-                    .frame(height: 220)
                 }
             }
         }
@@ -502,18 +556,35 @@ struct AgentTerminalTranscriptPanel: View {
     }
 
     @ViewBuilder
-    private func eventRow(_ event: AgentTerminalEvent) -> some View {
+    private func eventRow(_ event: AgentTerminalEvent, index: Int) -> some View {
         HStack(alignment: .top, spacing: 8) {
-            Image(systemName: icon(for: event))
-                .font(.system(size: 10.5, weight: .semibold))
-                .foregroundStyle(color(for: event))
-                .frame(width: 14)
-                .padding(.top, 1)
+            VStack(spacing: 2) {
+                Image(systemName: icon(for: event))
+                    .font(.system(size: 10.5, weight: .semibold))
+                    .foregroundStyle(color(for: event))
+                    .frame(width: 14)
+                    .padding(.top, 1)
+                Text(String(format: "%02d", index + 1))
+                    .font(.system(size: 8, design: .monospaced))
+                    .foregroundStyle(Color.white.opacity(0.30))
+            }
             VStack(alignment: .leading, spacing: 3) {
                 HStack(alignment: .firstTextBaseline, spacing: 6) {
+                    Text(event.timestamp, format: .dateTime.hour().minute().second())
+                        .font(.system(size: 9, design: .monospaced))
+                        .foregroundStyle(Color.white.opacity(0.44))
+                        .textSelection(.enabled)
+                    Text(event.kind.rawValue.uppercased())
+                        .font(.system(size: 8, weight: .heavy, design: .monospaced))
+                        .foregroundStyle(color(for: event).opacity(0.92))
+                        .padding(.horizontal, 4)
+                        .padding(.vertical, 1)
+                        .background(color(for: event).opacity(0.10), in: RoundedRectangle(cornerRadius: 3))
+                        .textSelection(.enabled)
                     Text(event.title)
                         .font(.system(size: 10.5, weight: .semibold))
                         .foregroundStyle(Color.white.opacity(0.92))
+                        .textSelection(.enabled)
                     if let exitCode = event.exitCode, event.kind == .commandFinished {
                         Text("exit \(exitCode)")
                             .font(.system(size: 9, weight: .semibold, design: .monospaced))
@@ -562,10 +633,10 @@ struct AgentTerminalTranscriptPanel: View {
                     backgroundStatusRow(event: event, sessionID: sid)
                 }
                 if let output = event.output, !output.isEmpty {
-                    Text(output.count > 1800 ? String(output.prefix(1800)) + "\n… truncated in transcript; see Live agent output for full result." : output)
+                    Text(output)
                         .font(.system(size: 10, design: .monospaced))
-                        .foregroundStyle(Color.white.opacity(0.80))
-                        .lineLimit(16)
+                        .foregroundStyle(Color.white.opacity(0.82))
+                        .fixedSize(horizontal: false, vertical: true)
                         .padding(7)
                         .frame(maxWidth: .infinity, alignment: .leading)
                         .background(Color.black.opacity(0.24), in: RoundedRectangle(cornerRadius: 6, style: .continuous))
@@ -598,10 +669,10 @@ struct AgentTerminalTranscriptPanel: View {
                 }
             }
             if let status, !status.output.isEmpty {
-                Text(status.output.count > 1400 ? String(status.output.prefix(1400)) + "\n… truncated; use terminal_control output for more." : status.output)
+                Text(status.output)
                     .font(.system(size: 10, design: .monospaced))
-                    .foregroundStyle(Color.white.opacity(0.78))
-                    .lineLimit(12)
+                    .foregroundStyle(Color.white.opacity(0.80))
+                    .fixedSize(horizontal: false, vertical: true)
                     .padding(7)
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .background(Color.black.opacity(0.24), in: RoundedRectangle(cornerRadius: 6, style: .continuous))
@@ -613,6 +684,16 @@ struct AgentTerminalTranscriptPanel: View {
             }
         }
         .padding(.top, 2)
+    }
+
+    private func scrollTerminalToBottom(_ proxy: ScrollViewProxy, delay: Double = 0) {
+        let work = {
+            withAnimation(.easeOut(duration: 0.12)) { proxy.scrollTo("agentTerminalBottom", anchor: .bottom) }
+        }
+        DispatchQueue.main.async { work() }
+        if delay > 0 {
+            DispatchQueue.main.asyncAfter(deadline: .now() + delay) { work() }
+        }
     }
 
     private func copyTranscript() {

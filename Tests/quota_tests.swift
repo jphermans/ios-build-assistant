@@ -4009,6 +4009,48 @@ func runTests() async {
         check(ProjectAgentOverridesStore.load(folder: folderB) == overrides, "duplicating a project copies its MCP and skill overrides")
     }
 
+    // MARK: Developer-style automatic syntax repair and prompt-model reuse
+    do {
+        let closingIndent = String(repeating: " ", count: 8)
+        let underIndented = String(repeating: " ", count: 6) + "second line"
+        let brokenSource = [
+            "struct SampleView: View {",
+            "    var body: some View {",
+            "        Text(\"\"\"",
+            "        first line",
+            underIndented,
+            "        \"\"\")",
+            "    }",
+            "}",
+            ""
+        ].joined(separator: "\n")
+        let originalIssue = await CodingAgent.swiftSyntaxIssue(for: [AgentFile(path: "Views/SampleView.swift", contents: brokenSource)])
+        check(originalIssue != nil, "under-indented multiline string literal fails swiftc -parse before developer auto-fix")
+        let repaired = CodingAgent.autoRepairSwiftFiles([AgentFile(path: "Views/SampleView.swift", contents: brokenSource)])
+        check(!repaired.repairs.isEmpty && repaired.files[0].contents.contains(closingIndent + underIndented), "developer auto-fix indents the multiline string line to the closing delimiter level")
+        let repairedIssue = await CodingAgent.swiftSyntaxIssue(for: repaired.files)
+        check(repairedIssue == nil, "developer auto-fix makes the generated Swift file pass swiftc -parse")
+        if let repairedIssue { print("auto-repair still failed: \(repairedIssue)") }
+    }
+
+    do {
+        let deepSeekProfile = AIProfile(provider: .deepSeek, baseURL: AIProviderKind.deepSeek.defaultBaseURL, model: "deepseek-flash")
+        let preference = PromptModelPreference(provider: AIProviderKind.deepSeek.rawValue, baseURL: "", model: "deepseek-flash")
+        let matched = PromptAgentCatalog.defaultChoice(for: preference, profiles: [deepSeekProfile], externalAgents: [])
+        check(matched?.profile?.id == deepSeekProfile.id, "Fix with AI resolves the project's last prompt provider and model as its default choice")
+        let otherProfile = AIProfile(provider: .openAI, baseURL: AIProviderKind.openAI.defaultBaseURL, model: "gpt-5")
+        let mismatch = PromptAgentCatalog.defaultChoice(for: PromptModelPreference(provider: AIProviderKind.openAI.rawValue, baseURL: "", model: "different-model"), profiles: [deepSeekProfile, otherProfile], externalAgents: [])
+        check(mismatch == nil, "prompt-model matching does not pick an unrelated model when the saved profile is missing")
+        if let customAgent = ExternalAgentStore.makeCustom(name: "Prompt Agent", transport: .cliSubprocess, executableOrURL: "/tmp/mock-cli", arguments: [], modelOverride: "agent-model", workingDirMode: .isolatedTemp, enabled: true) {
+            let agentPreference = PromptModelPreference(externalAgentID: customAgent.id, provider: "", baseURL: "", model: "agent-model")
+            let agentChoice = PromptAgentCatalog.defaultChoice(for: agentPreference, profiles: [deepSeekProfile], externalAgents: [customAgent])
+            check(agentChoice?.externalAgent?.id == customAgent.id, "Fix with AI resolves an External Agent used for the project's last prompt")
+            let namePreference = PromptModelPreference(provider: "External Agent · Prompt Agent", baseURL: "", model: "agent-model")
+            let nameChoice = PromptAgentCatalog.defaultChoice(for: namePreference, profiles: [deepSeekProfile], externalAgents: [customAgent])
+            check(nameChoice?.externalAgent?.id == customAgent.id, "Fix with AI resolves an External Agent from its recorded display name")
+        }
+    }
+
     // MARK: cleanup
     AIProfileStore.reset()
     ModelCatalogCache.resetAll()

@@ -1,4 +1,6 @@
 import SwiftUI
+import AppKit
+import UniformTypeIdentifiers
 
 /// Dark terminal-style live agent console used by Fix with AI in Build & Install.
 /// Click the header or the log to enlarge it; click again to normalize its size.
@@ -106,6 +108,20 @@ struct AgentLiveConsoleView: View {
                     Text("\(lines.count) event\(lines.count == 1 ? "" : "s")")
                         .font(.system(size: 9.5 * appFontScale, design: .monospaced))
                         .foregroundStyle(Color.white.opacity(0.66))
+                    Button { copyOutput() } label: { Image(systemName: "doc.on.doc") }
+                        .buttonStyle(.borderless)
+                        .controlSize(.mini)
+                        .foregroundStyle(Color.white.opacity(lines.isEmpty ? 0.28 : 0.72))
+                        .disabled(lines.isEmpty)
+                        .help("Copy the full live agent output to the clipboard")
+                        .accessibilityLabel("Copy live agent output")
+                    Button { saveOutput() } label: { Image(systemName: "square.and.arrow.down") }
+                        .buttonStyle(.borderless)
+                        .controlSize(.mini)
+                        .foregroundStyle(Color.white.opacity(lines.isEmpty ? 0.28 : 0.72))
+                        .disabled(lines.isEmpty)
+                        .help("Save the full live agent output to a text file for debugging")
+                        .accessibilityLabel("Save live agent output")
                     HStack(spacing: 3) {
                         Image(systemName: isEnlarged ? "arrow.down.right.and.arrow.up.left" : "arrow.up.left.and.arrow.down.right")
                             .font(.system(size: 8.5 * appFontScale, weight: .bold))
@@ -142,6 +158,10 @@ struct AgentLiveConsoleView: View {
                     if warningCount > 0 {
                         metricBadge("\(warningCount) warning\(warningCount == 1 ? "" : "s")", color: Color(red: 0.98, green: 0.82, blue: 0.40))
                     }
+                }
+                if busy {
+                    AgentWorkingStatusView(activity: activity, lines: lines, startedAt: startedAt)
+                        .padding(.top, 2)
                 }
             }
             .padding(.horizontal, 11)
@@ -239,6 +259,26 @@ struct AgentLiveConsoleView: View {
 
     private func toggleSize() {
         withAnimation(.easeInOut(duration: 0.2)) { isEnlarged.toggle() }
+    }
+
+    private func plainTextOutput() -> String {
+        SecretRedactor.redactAppText(lines.joined(separator: "\n"))
+    }
+
+    private func copyOutput() {
+        NSPasteboard.general.clearContents()
+        NSPasteboard.general.setString(plainTextOutput(), forType: .string)
+    }
+
+    private func saveOutput() {
+        let panel = NSSavePanel()
+        panel.title = "Save Live Agent Output"
+        let stamp = ISO8601DateFormatter().string(from: Date()).replacingOccurrences(of: ":", with: "-")
+        panel.nameFieldStringValue = "Agent-Output-\(stamp).txt"
+        panel.allowedContentTypes = [.plainText]
+        panel.canCreateDirectories = true
+        guard panel.runModal() == .OK, let url = panel.url else { return }
+        try? plainTextOutput().write(to: url, atomically: true, encoding: .utf8)
     }
 
     private func livePill(title: String, color: Color, on: Bool) -> some View {

@@ -4,6 +4,10 @@ Complete release history for **iOS Build Assistant**. The latest releases are hi
 
 ---
 
+## 🆕 Version 0.86.1 — Security cleanup: remove synthetic private-key material from tests
+
+- Replaced the synthetic App Store Connect key fixture with a clearly non-key placeholder body and runtime-assembled PEM markers, so the repository contains no private-key-looking material or token literals. App Store Connect key validation now correctly requires both BEGIN and END markers (`pemBeginMarker` / `pemEndMarker`) and shares them with extension/file-import validation; SecretRedactor patterns are assembled without contiguous PEM headers. Tests pass (956 checks), no secret-pattern hits remain in the tracked tree. Version 0.86.1 (128).
+
 ## 🆕 Version 0.86.0 — Build history, UI baselines, configurable repair turns, interactive PTY, local Apple Foundation Models and project library
 
 - **Build history per project:** every build now records scheme, configuration, destination, export method, minimum iOS, date, duration, success/failure, output folder and a secret-redacted log excerpt in SQLite (`build.history.<folder-hash>`, max 30, 50-project/90-day retention). Press **History** in the Build Log header to compare a build with the previous one (duration delta and result change), **Reuse Settings**, **Rerun Build**, open **Output**, or **Clear History**. The project picker shows each project’s last build status and duration.

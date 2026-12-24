@@ -33,6 +33,13 @@ A few things that make edits go well:
 
 **Edit with AI** uses the same MCP context pipeline as Create with AI. Enabled **Local Command (stdio)** servers — Apple Xcode (`xcrun mcpbridge`), Local Filesystem, Local Git — are started only while gathering context for the edit, then terminated immediately. Mention a specific server with `@mcp:<server-id>` to use it for one edit even if it is disabled, or @mention it from the **Mention…** menu. Local tool errors or a missing command are logged and never block the edit.
 
+### Developer-style self-repair and live working status
+
+- **Acts like a developer on errors:** an under-indented Swift multiline string literal is repaired automatically before `swiftc -parse` (the closing `"""` indentation is added so the runtime string value is unchanged), and the log reports **Developer auto-fix**. Any other syntax or response problem is sent back to the same provider/model with the exact diagnostic, source lines around the reported line and a directive to act as a self-directed senior developer — fix the root cause and return corrected complete files. Edit with AI allows up to three attempts (initial response plus two correction rounds) instead of stopping at the first failure.
+- **Self-directed reasoning:** create, edit, Fix with AI and verification-repair prompts instruct the agent to reason privately like an experienced human developer, decide the next concrete step itself, take ownership of errors and never stop with “no solution” on a syntax or compiler error. Internal deliberation stays private; only the concise `<plan>` and file blocks are shown.
+- **Live working text:** while the agent runs, the Live agent output shows an animated spinner and a Claude/Hermes-style plain-language status such as “Thinking like a senior developer…”, “Inspecting the project with tools…”, “Reviewing and validating Swift files…” or “Acting as developer — diagnosing and fixing the error…”, together with the latest activity detail, elapsed time, event count and output size.
+- **Save or copy the log:** Live agent output and Agent output now have **Copy** and **Save** buttons in the header. All log text is selectable, up to 600 lines are retained for the run, and secret redaction is applied before copying or writing a text file for later debugging.
+
 ### Workspace tools
 
 When you run **Edit with AI** or **Fix with AI** on an existing project with a built-in OpenAI, Anthropic or Gemini provider, the agent also gets a small set of optional workspace tools confined to the project folder:

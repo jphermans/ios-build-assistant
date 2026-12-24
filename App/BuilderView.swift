@@ -428,6 +428,7 @@ import UniformTypeIdentifiers
                 refreshBackupState()
                 refreshLocalGitState()
                 refreshRecentProjects()
+                refreshFixAgentChoices(preferProjectPrompt: true)
             }
             .onReceive(NotificationCenter.default.publisher(for: .appStoreConnectChanged)) { _ in
                 ascConfigured = AppStoreConnectTokenStore.isConfigured()
@@ -1695,7 +1696,7 @@ import UniformTypeIdentifiers
         .padding(16)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .onAppear {
-            refreshFixAgentChoices()
+            refreshFixAgentChoices(preferProjectPrompt: true)
         }
         .onReceive(NotificationCenter.default.publisher(for: .aiProfilesChanged)) { _ in
             refreshFixAgentChoices()
@@ -1743,11 +1744,24 @@ import UniformTypeIdentifiers
         return fixExternalAgents.first(where: { $0.id == id && $0.enabled })
     }
 
-    private func refreshFixAgentChoices() {
+    private func refreshFixAgentChoices(preferProjectPrompt: Bool = false) {
         let stored = AISettingsStore.load()
         let loadedProfiles = AIProfileStore.loadOrSeed(from: stored)
         fixProfiles = loadedProfiles
         fixExternalAgents = ExternalAgentStore.enabledAgents()
+        if preferProjectPrompt,
+           let preference = projectPromptModelPreference(),
+           let choice = PromptAgentCatalog.defaultChoice(for: preference, profiles: loadedProfiles, externalAgents: fixExternalAgents) {
+            switch choice {
+            case .external(let agent):
+                fixExternalAgentID = agent.id
+                fixProfileID = nil
+            case .profile(let profile):
+                fixExternalAgentID = nil
+                fixProfileID = profile.id
+            }
+            return
+        }
         if let id = fixExternalAgentID, !fixExternalAgents.contains(where: { $0.id == id }) {
             fixExternalAgentID = nil
         }
@@ -1762,6 +1776,58 @@ import UniformTypeIdentifiers
         }
     }
 
+    /// The provider/model recorded for this project's most recent prompt.
+    /// Reads the project's `.iosproject` draft first (creation and Edit with AI
+    /// update it), then falls back to the newest Agent Memory entry for the app
+    /// so Fix with AI reuses the exact model that wrote the prompt code.
+    private func projectPromptModelPreference() -> PromptModelPreference? {
+        guard let project else { return nil }
+        let ext = project.pathExtension.lowercased()
+        let folder: URL
+        if ext == "xcodeproj" || ext == "xcworkspace" || ext == ProjectDraft.fileExtension {
+            folder = project.deletingLastPathComponent()
+        } else {
+            folder = project
+        }
+        let projectName = project.deletingPathExtension().lastPathComponent
+        let fm = FileManager.default
+        var draftCandidates: [(URL, Date)] = []
+        for dir in [folder, folder.deletingLastPathComponent()] {
+            let entries = (try? fm.contentsOfDirectory(at: dir, includingPropertiesForKeys: [.contentModificationDateKey], options: [.skipsHiddenFiles])) ?? []
+            for entry in entries where entry.pathExtension.lowercased() == ProjectDraft.fileExtension {
+                let date = (try? entry.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate) ?? .distantPast
+                draftCandidates.append((entry, date))
+            }
+        }
+        var drafts: [(ProjectDraft, Date)] = []
+        for (url, date) in draftCandidates {
+            if let draft = try? ProjectDraft.decode(contentsOf: url) {
+                let matchesName = draft.name.caseInsensitiveCompare(projectName) == .orderedSame
+                let destinationFolder = URL(fileURLWithPath: draft.destinationPath, isDirectory: true)
+                    .appendingPathComponent(draft.name, isDirectory: true).standardizedFileURL
+                let matchesFolder = destinationFolder.path == folder.standardizedFileURL.path
+                if matchesName || matchesFolder {
+                    drafts.append((draft, date))
+                }
+            }
+        }
+        if let (draft, _) = drafts.sorted(by: { $0.1 > $1.1 }).first {
+            if let agent = draft.externalAgent {
+                return PromptModelPreference(externalAgentID: agent.id, provider: "External Agent · \(agent.name)", baseURL: "", model: agent.modelOverride ?? "")
+            }
+            if let provider = draft.aiProvider, !provider.isEmpty {
+                return PromptModelPreference(provider: provider, baseURL: draft.aiBaseURL ?? "", model: draft.aiModel ?? "")
+            }
+            if let adaptation = draft.adaptations?.last, let provider = adaptation.provider, !provider.isEmpty {
+                return PromptModelPreference(provider: provider, baseURL: "", model: adaptation.model ?? "")
+            }
+        }
+        if let entry = AgentMemoryStore().load().first(where: { $0.appName.caseInsensitiveCompare(projectName) == .orderedSame }) {
+            return PromptModelPreference(provider: entry.provider, baseURL: "", model: entry.model)
+        }
+        return nil
+    }
+
     private func appendFixOutput(_ raw: String) {
         let start = fixStartedAt ?? Date()
         let elapsed = String(format: "%5.1fs", max(0, Date().timeIntervalSince(start)))
@@ -1770,7 +1836,7 @@ import UniformTypeIdentifiers
             guard !line.isEmpty else { continue }
             fixOutput.append("\(elapsed)  \(line)")
         }
-        if fixOutput.count > 240 { fixOutput.removeFirst(fixOutput.count - 240) }
+        if fixOutput.count > 600 { fixOutput.removeFirst(fixOutput.count - 600) }
     }
 
     private func fixWithAI() {
@@ -1812,6 +1878,12 @@ import UniformTypeIdentifiers
         }
         let providerLabel = chosenExternal.map { "External Agent · \($0.trimmedName)" } ?? settings.provider.rawValue
         let modelLabel = chosenExternal.map { $0.trimmedModelOverride.isEmpty ? "default" : $0.trimmedModelOverride } ?? settings.trimmedModel
+        let matchesLastPrompt = projectPromptModelPreference().map { preference -> Bool in
+            if let external = chosenExternal {
+                return preference.externalAgentID == external.id || preference.provider == "External Agent · \(external.trimmedName)"
+            }
+            return preference.provider == settings.provider.rawValue && preference.model.caseInsensitiveCompare(settings.trimmedModel) == .orderedSame
+        } ?? false
         fixContext = "\(providerLabel) · \(modelLabel) · \(project.lastPathComponent)"
         let errors = buildErrors
         let isCompilerFailure = !errors.isEmpty
@@ -1832,7 +1904,7 @@ import UniformTypeIdentifiers
         if !isCompilerFailure {
             appendFixOutput("Build failure excerpt:\n\(failureExcerpt)")
         }
-        appendFixOutput("Provider: \(providerLabel) · model: \(modelLabel)")
+        appendFixOutput("Provider: \(providerLabel) · model: \(modelLabel)" + (matchesLastPrompt ? " — same model as the last prompt for this project." : ""))
         fixTask = Task {
             do {
                 let loaded = try await Task.detached(priority: .userInitiated) {

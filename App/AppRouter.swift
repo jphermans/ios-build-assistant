@@ -191,6 +191,7 @@ enum AppPage: Equatable {
         .frame(width: AppWindowMetrics.width, height: AppWindowMetrics.height)
         .background(canvas)
         .background(WindowSizeLock())
+        .onAppear { FloatingAgentIconController.shared.start() }
     }
 }
 
