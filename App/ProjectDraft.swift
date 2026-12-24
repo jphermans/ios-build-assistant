@@ -168,6 +168,9 @@ struct ProjectDraft: Codable, Equatable {
     var githubRepository: String?
     /// Generate Swift Testing unit tests (`<AppName>Tests` target) in New Project/Edit with AI.
     var includeTests: Bool?
+    /// Per-project MCP and Agent Skills activation overrides. Global settings
+    /// remain the defaults; omitted when the project follows them.
+    var projectAgentOverrides: ProjectAgentOverrides?
 
     init(
         name: String,
@@ -206,7 +209,8 @@ struct ProjectDraft: Codable, Equatable {
         adaptations: [AdaptationSnapshot]? = nil,
         packages: [SwiftPackageDependency]? = nil,
         githubRepository: String? = nil,
-        includeTests: Bool? = nil
+        includeTests: Bool? = nil,
+        projectAgentOverrides: ProjectAgentOverrides? = nil
     ) {
         self.schemaVersion = Self.currentSchemaVersion
         self.name = name
@@ -246,6 +250,7 @@ struct ProjectDraft: Codable, Equatable {
         self.packages = packages
         self.githubRepository = githubRepository
         self.includeTests = includeTests
+        self.projectAgentOverrides = projectAgentOverrides
     }
 
     private enum CodingKeys: String, CodingKey {
@@ -287,6 +292,7 @@ struct ProjectDraft: Codable, Equatable {
         case packages
         case githubRepository
         case includeTests
+        case projectAgentOverrides
     }
 
     func encode(to encoder: Encoder) throws {
@@ -329,6 +335,7 @@ struct ProjectDraft: Codable, Equatable {
         try container.encodeIfPresent(packages, forKey: .packages)
         try container.encodeIfPresent(githubRepository, forKey: .githubRepository)
         try container.encodeIfPresent(includeTests, forKey: .includeTests)
+        try container.encodeIfPresent(projectAgentOverrides, forKey: .projectAgentOverrides)
     }
 
     func encoded() throws -> Data {
@@ -524,5 +531,6 @@ extension ProjectDraft {
         packages = try container.decodeIfPresent([SwiftPackageDependency].self, forKey: .packages)
         githubRepository = try container.decodeIfPresent(String.self, forKey: .githubRepository)
         includeTests = try container.decodeIfPresent(Bool.self, forKey: .includeTests)
+        projectAgentOverrides = try container.decodeIfPresent(ProjectAgentOverrides.self, forKey: .projectAgentOverrides)
     }
 }

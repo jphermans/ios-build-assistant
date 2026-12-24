@@ -1493,13 +1493,28 @@ func runTests() async {
     // Fresh MCP storage: GitHub preset is seeded once and disabled by default.
     SettingsDatabase.remove(forKey: MCPStore.storageKey)
     SettingsDatabase.remove(forKey: MCPStore.seededGitHubKey)
+    SettingsDatabase.remove(forKey: MCPStore.seededSequentialThinkingKey)
     AITokenStore.delete(account: "mcp.github")
     AITokenStore.delete(account: "mcp.context7")
     let mcpFresh = MCPStore.load()
     let freshGitHub = mcpFresh.first { $0.id == "github" }
-    check(mcpFresh.map(\.id) == ["context7", "deepwiki", "github"], "fresh MCP storage seeds Context7, DeepWiki and GitHub in canonical order")
+    let freshSequential = mcpFresh.first { $0.id == "sequential-thinking" }
+    check(mcpFresh.map(\.id) == ["context7", "deepwiki", "github", "sequential-thinking"], "fresh MCP storage seeds Context7, DeepWiki, GitHub and Sequential Thinking in canonical order")
     check(freshGitHub?.name == "GitHub" && freshGitHub?.url == "https://api.githubcopilot.com/mcp/" && freshGitHub?.enabled == false && freshGitHub?.builtIn == true, "built-in GitHub MCP preset is fixed, opt-in and uses https://api.githubcopilot.com/mcp/")
     check(SettingsDatabase.bool(forKey: "ai.mcpServers.seededGitHub.v1"), "fresh seeding writes the dedicated ai.mcpServers.seededGitHub.v1 marker")
+    check(freshSequential?.name == "Sequential Thinking" && freshSequential?.enabled == false && freshSequential?.builtIn == true && freshSequential?.transport == .stdio && freshSequential?.command == "npx" && freshSequential?.arguments == ["--yes", "--package", "@modelcontextprotocol/server-sequential-thinking", "mcp-server-sequential-thinking"], "built-in Sequential Thinking MCP preset matches the official npx server config and starts disabled")
+    check(SettingsDatabase.bool(forKey: MCPStore.seededSequentialThinkingKey), "fresh seeding writes the dedicated Sequential Thinking seeding marker")
+
+    // Upgrade path for the Sequential Thinking built-in: existing rows plus a custom server.
+    MCPStore.save([
+        MCPServerConfig(id: "context7", name: "Context7", url: MCPStore.context7URL, enabled: false, builtIn: true),
+        MCPServerConfig(id: "deepwiki", name: "DeepWiki", url: MCPStore.deepWikiURL, enabled: false, builtIn: true),
+        MCPServerConfig(id: "github", name: "GitHub", url: MCPStore.gitHubURL, enabled: false, builtIn: true),
+    ])
+    SettingsDatabase.remove(forKey: MCPStore.seededSequentialThinkingKey)
+    let mcpWithSequential = MCPStore.load()
+    check(mcpWithSequential.map(\.id) == ["context7", "deepwiki", "github", "sequential-thinking"], "Sequential Thinking MCP preset is inserted once after existing built-ins on upgrade")
+    check(SettingsDatabase.bool(forKey: MCPStore.seededSequentialThinkingKey), "upgrade seeding writes the Sequential Thinking marker")
 
     // Upgrade path: an existing database with Context7 (enabled), DeepWiki and a custom server.
     let customMCP = MCPStore.makeCustomServer(name: "My Docs", url: "https://docs.example.com/mcp")!
@@ -1666,6 +1681,7 @@ func runTests() async {
     AITokenStore.delete(account: "mcp.context7")
     SettingsDatabase.remove(forKey: MCPStore.storageKey)
     SettingsDatabase.remove(forKey: MCPStore.seededGitHubKey)
+    SettingsDatabase.remove(forKey: MCPStore.seededSequentialThinkingKey)
 
     // MARK: Local stdio MCP servers (transport, persistence, JSON-RPC handshake, mentions)
     do {
@@ -1702,6 +1718,7 @@ func runTests() async {
         check(MCPLocalPreset.appleXcode.command == "xcrun" && MCPLocalPreset.appleXcode.arguments(folder: nil) == ["mcpbridge"], "Apple Xcode preset pre-fills xcrun mcpbridge")
         check(MCPLocalPreset.filesystem.command == "npx" && MCPLocalPreset.filesystem.arguments(folder: "/tmp/ref") == ["-y", "@modelcontextprotocol/server-filesystem", "/tmp/ref"], "Local Filesystem preset pre-fills npx filesystem server with chosen folder")
         check(MCPLocalPreset.git.command == "uvx" && MCPLocalPreset.git.arguments(folder: "/tmp/repo") == ["mcp-server-git", "--repository", "/tmp/repo"], "Local Git preset pre-fills uvx mcp-server-git with chosen repository")
+        check(MCPLocalPreset.sequentialThinking.command == "npx" && MCPLocalPreset.sequentialThinking.arguments(folder: nil) == ["--yes", "--package", "@modelcontextprotocol/server-sequential-thinking", "mcp-server-sequential-thinking"] && !MCPLocalPreset.sequentialThinking.needsFolder, "Sequential Thinking local preset pre-fills the official npx package without a folder")
 
         // Mention routing for stdio servers (explicit mention selects even if disabled).
         let mentioned = MCPStore.mentionedServers(in: "Use @mcp:\(stdioCustom.id) to inspect this SwiftUI app")
@@ -1823,6 +1840,7 @@ func runTests() async {
 
         SettingsDatabase.remove(forKey: MCPStore.storageKey)
         SettingsDatabase.remove(forKey: MCPStore.seededGitHubKey)
+        SettingsDatabase.remove(forKey: MCPStore.seededSequentialThinkingKey)
     } catch {
         check(false, "stdio MCP test fixture error: \(error)")
     }
@@ -3917,6 +3935,78 @@ func runTests() async {
         let localSettings = AISettings(provider: .appleLocal, baseURL: "", model: "system")
         check(localSettings.validationError(token: "") == nil, "Apple Foundation Models settings validate without a base URL or API key")
         check(!AppleFoundationModelsProvider.statusDescription.isEmpty, "Apple Foundation Models reports an availability status")
+    }
+
+    // MARK: Per-project MCP and Agent Skills activation
+    do {
+        let base = fm.temporaryDirectory.appendingPathComponent("iosba-project-overrides-\(ProcessInfo.processInfo.processIdentifier)", isDirectory: true)
+        let folderA = base.appendingPathComponent("Alpha", isDirectory: true)
+        let folderB = base.appendingPathComponent("Beta", isDirectory: true)
+        try? fm.createDirectory(at: folderA, withIntermediateDirectories: true)
+        try? fm.createDirectory(at: folderB, withIntermediateDirectories: true)
+        let originalUse = MCPStore.useDuringGeneration
+        let originalServers = MCPStore.load()
+        defer {
+            ProjectAgentOverridesStore.clear(folder: folderA)
+            ProjectAgentOverridesStore.clear(folder: folderB)
+            try? fm.removeItem(at: base)
+            MCPStore.setUseDuringGeneration(originalUse)
+            MCPStore.save(originalServers)
+        }
+        let globalServers = [
+            MCPServerConfig(id: "global-on", name: "Global On", url: "https://example.com/on", enabled: true, builtIn: false),
+            MCPServerConfig(id: "global-off", name: "Global Off", url: "https://example.com/off", enabled: false, builtIn: false, allowAgentTools: true),
+            MCPServerConfig(id: "tool-on", name: "Tool On", url: "https://example.com/tool", enabled: true, builtIn: false, allowAgentTools: true)
+        ]
+        MCPStore.setUseDuringGeneration(true)
+        MCPStore.save(globalServers)
+        let overrides = ProjectAgentOverrides(
+            mcpEnabled: true,
+            mcpServers: ["global-on": false, "global-off": true],
+            skills: ["s-on": false, "s-off": true]
+        )
+        ProjectAgentOverridesStore.save(overrides, folder: folderA)
+        check(ProjectAgentOverridesStore.load(folder: folderA) == overrides, "project MCP and skill overrides round-trip in SQLite")
+        check(ProjectAgentOverridesStore.load(folder: folderB).isEmpty, "unconfigured project has no MCP or skill overrides")
+        check(MCPStore.effectiveUseDuringGeneration(folder: folderA) == true && MCPStore.useDuringGeneration == true, "project master switch overrides the global MCP switch without changing it")
+        let effectiveA = overrides.applying(to: globalServers)
+        check(effectiveA.first(where: { $0.id == "global-on" })?.enabled == false && effectiveA.first(where: { $0.id == "global-off" })?.enabled == true, "per-project MCP overrides activate globally disabled servers and deactivate globally enabled servers")
+        check(MCPStore.load().first(where: { $0.id == "global-on" })?.enabled == true && MCPStore.load().first(where: { $0.id == "global-off" })?.enabled == false, "per-project switches never mutate global MCP server settings")
+        let enabledA = MCPStore.effectiveEnabledServers(overrides: overrides, from: globalServers)
+        let enabledB = MCPStore.effectiveEnabledServers(folder: folderB, from: globalServers)
+        check(enabledA.map(\.id).sorted() == ["global-off", "tool-on"], "project A uses its effective enabled MCP servers")
+        check(enabledB.map(\.id).sorted() == ["global-on", "tool-on"], "project B follows the unmodified global MCP servers")
+        let eligibleA = MCPAgentToolSession.eligibleServers(projectFolder: folderA)
+        let eligibleB = MCPAgentToolSession.eligibleServers(projectFolder: folderB)
+        check(eligibleA.map(\.id).sorted() == ["global-off", "tool-on"], "per-project activation includes a globally disabled MCP tool server when enabled for the project")
+        check(eligibleB.map(\.id) == ["tool-on"], "per-project activation excludes a globally disabled MCP tool server for other projects")
+        var masterOff = overrides
+        masterOff.mcpEnabled = false
+        ProjectAgentOverridesStore.save(masterOff, folder: folderA)
+        check(MCPStore.effectiveUseDuringGeneration(folder: folderA) == false && MCPAgentToolSession.eligibleServers(projectFolder: folderA).isEmpty, "per-project MCP master off disables all project MCP use")
+        ProjectAgentOverridesStore.clear(folder: folderA)
+        check(ProjectAgentOverridesStore.load(folder: folderA).isEmpty && MCPStore.effectiveUseDuringGeneration(folder: folderA) == true, "clearing project overrides falls back to global MCP settings")
+        // Restore overrides for skill checks.
+        ProjectAgentOverridesStore.save(overrides, folder: folderA)
+        let skills = [
+            AgentSkill(id: "s-on", name: "S On", description: "enabled globally", instructions: "a", enabled: true, builtIn: false),
+            AgentSkill(id: "s-off", name: "S Off", description: "disabled globally", instructions: "b", enabled: false, builtIn: false),
+            AgentSkill(id: "s-neutral", name: "S Neutral", description: "disabled globally no override", instructions: "c", enabled: false, builtIn: false)
+        ]
+        let skillStore = SkillsStore()
+        let projectActive = skillStore.activeSkills(forPrompt: "please update the screen /s-on", from: skills, projectOverrides: overrides)
+        check(projectActive.map(\.id) == ["s-off"], "per-project skill overrides activate globally disabled skills and deactivate globally enabled skills, overriding mentions")
+        let globalActive = skillStore.activeSkills(forPrompt: "please update the screen /s-neutral", from: skills)
+        check(globalActive.map(\.id).sorted() == ["s-neutral", "s-on"], "without project overrides, global enabled skills and explicit mentions keep existing behavior")
+        let appliedSkills = overrides.applying(toSkills: skills)
+        check(appliedSkills.first(where: { $0.id == "s-on" })?.enabled == false && appliedSkills.first(where: { $0.id == "s-off" })?.enabled == true && appliedSkills.first(where: { $0.id == "s-neutral" })?.enabled == false, "per-project overrides apply only to explicitly overridden skills")
+        let filteredExplicit = SkillsStore.applyingProjectOverrides(skills, overrides: overrides)
+        check(filteredExplicit.map(\.id) == ["s-off", "s-neutral"], "explicit skill lists drop skills turned off for the project")
+        let draft = ProjectDraft(name: "OverrideDraft", organization: "com.example", minimum: "18.0", devices: .universal, destinationPath: base.path, projectAgentOverrides: overrides)
+        let decoded = try? ProjectDraft.decode(draft.encoded())
+        check(decoded?.projectAgentOverrides == overrides, "project drafts preserve per-project MCP and skill overrides")
+        ProjectAgentOverridesStore.copy(from: folderA, to: folderB)
+        check(ProjectAgentOverridesStore.load(folder: folderB) == overrides, "duplicating a project copies its MCP and skill overrides")
     }
 
     // MARK: cleanup

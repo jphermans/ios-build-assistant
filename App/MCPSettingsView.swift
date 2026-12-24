@@ -492,7 +492,7 @@ import AppKit
         Button {
             applyPreset(preset)
         } label: {
-            Label(preset.title, systemImage: preset == .appleXcode ? "hammer" : (preset == .filesystem ? "folder" : "arrow.triangle.branch"))
+            Label(preset.title, systemImage: preset == .appleXcode ? "hammer" : (preset == .filesystem ? "folder" : (preset == .git ? "arrow.triangle.branch" : "lightbulb")))
                 .lineLimit(1)
                 .minimumScaleFactor(0.8)
         }
@@ -509,7 +509,7 @@ import AppKit
                 bullet("The local process is launched only for Test or one context query, with a 20-second per-request timeout, and is terminated immediately afterwards (including when you press Stop). stderr is captured only for error diagnostics; environment values are never logged and secret-looking environment keys are omitted from project drafts and autosave.")
                 bullet("Other remote servers are queried through the first search/docs/context/query tool that accepts a prompt; servers without such a tool are initialized and listed but not called automatically.")
                 bullet("MCP context is added to the system prompt as untrusted reference documentation within the shared 9,000-character budget. Failures are logged in Agent output and never block generation; tokens are sent only to the server they belong to. GitHub without a saved PAT is skipped with a short note; DeepWiki/GitHub without relevant context are skipped quietly.")
-                bullet("Use Test to verify a server and see its tool list — for stdio servers Test starts the command, runs initialize + tools/list, shows the tools and stops the process. Remove custom servers with the trash button and edit custom HTTP/stdio servers with the pencil button. The built-in Context7, DeepWiki and GitHub entries can each be enabled or disabled but not removed.")
+                bullet("Use Test to verify a server and see its tool list — for stdio servers Test starts the command, runs initialize + tools/list, shows the tools and stops the process. Remove custom servers with the trash button and edit custom HTTP/stdio servers with the pencil button. The built-in Context7, DeepWiki, GitHub and Sequential Thinking entries can each be enabled or disabled but not removed. Sequential Thinking runs the official npx package on demand only.")
             }
         }
     }

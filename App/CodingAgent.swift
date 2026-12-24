@@ -460,17 +460,23 @@ enum CodingAgent {
         workspaceRoot: URL? = nil,
         toolApproval: (@MainActor (AgentToolApprovalRequest) async -> AgentToolApprovalDecision)? = nil,
         terminalTranscript: AgentTerminalTranscript? = nil,
+        projectAgentOverrides: ProjectAgentOverrides? = nil,
         onOutput: (@MainActor (String) -> Void)? = nil
     ) async throws -> AgentGenerationResult {
         ScreenAwake.begin(reason: "iOS Build Assistant is creating or editing an iOS app")
         defer { ScreenAwake.end() }
         let trimmedPrompt = ReferenceImageAttachment.resolvedPrompt(prompt, referenceImage: referenceImage, adapting: adaptContext != nil)
             .trimmingCharacters(in: .whitespacesAndNewlines)
+        let projectFolder = adaptContext?.projectFolder ?? workspaceRoot
+        let effectiveProjectOverrides = projectAgentOverrides ?? projectFolder.map { ProjectAgentOverridesStore.load(folder: $0) }
         let skillsStore = SkillsStore()
         let allSkills = skillsStore.load()
         let skillProvider: AIProviderKind? = externalAgent == nil ? settings.provider : nil
         let skillModelID = externalAgent.map { $0.trimmedModelOverride } ?? settings.trimmedModel
-        let requestedSkills = skills ?? skillsStore.activeSkills(forPrompt: trimmedPrompt, from: allSkills)
+        let requestedSkills = SkillsStore.applyingProjectOverrides(
+            skills ?? skillsStore.activeSkills(forPrompt: trimmedPrompt, from: allSkills, projectOverrides: effectiveProjectOverrides),
+            overrides: effectiveProjectOverrides
+        )
         let activeSkills = SkillsStore.filterSkillsForModel(requestedSkills, provider: skillProvider, modelID: skillModelID)
         let activeSkillIDs = Set(activeSkills.map(\.id))
         let skippedDeepSeekSkills = requestedSkills.filter { SkillsStore.isDeepSeekOnlySkill(id: $0.id) && !activeSkillIDs.contains($0.id) }
@@ -537,7 +543,27 @@ enum CodingAgent {
         if !skippedDeepSeekSkills.isEmpty {
             await onOutput?("DeepSeek-only skills skipped for non-DeepSeek model (\(skillModelID.isEmpty ? "default model" : skillModelID)): \(skippedDeepSeekSkills.map { "\($0.name) (/\($0.id))" }.joined(separator: ", "))")
         }
-        let mcpContext = await MCPContextProvider.gather(prompt: skillStrippedPrompt, requestName: appName, onOutput: onOutput, session: session)
+        if let overrides = effectiveProjectOverrides, !overrides.isEmpty {
+            let disabledSkills = allSkills.filter { overrides.skills[$0.id] == false }.map { "\($0.name) (/\($0.id))" }
+            if !disabledSkills.isEmpty {
+                await onOutput?("Project settings disable skills: \(disabledSkills.joined(separator: ", ")).")
+            }
+            let disabledServers = MCPStore.load().filter { overrides.mcpServers[$0.id] == false }.map(\.name)
+            if !disabledServers.isEmpty {
+                await onOutput?("Project settings disable MCP servers: \(disabledServers.joined(separator: ", ")).")
+            }
+            if let mcpOverride = overrides.mcpEnabled {
+                await onOutput?("Project MCP master switch: \(mcpOverride ? "On" : "Off").")
+            }
+        }
+        let mcpContext = await MCPContextProvider.gather(
+            prompt: skillStrippedPrompt,
+            requestName: appName,
+            onOutput: onOutput,
+            session: session,
+            folder: projectFolder,
+            projectOverrides: effectiveProjectOverrides
+        )
         let client = AgentClient(session: session)
         let referenceText = (referenceAnalysisContext ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
         var referenceSection = ""
@@ -646,9 +672,9 @@ enum CodingAgent {
             }
         }
         var mcpAgentSession: MCPAgentToolSession?
-        if externalAgent == nil, !MCPAgentToolSession.eligibleServers().isEmpty {
-            let mcpFolder = adaptContext?.projectFolder ?? workspaceRoot
-            let session = MCPAgentToolSession(projectFolder: mcpFolder, approval: toolApproval, onOutput: onOutput)
+        if externalAgent == nil, !MCPAgentToolSession.eligibleServers(projectFolder: projectFolder, overrides: effectiveProjectOverrides).isEmpty {
+            let mcpFolder = projectFolder
+            let session = MCPAgentToolSession(projectFolder: mcpFolder, approval: toolApproval, onOutput: onOutput, overrides: effectiveProjectOverrides)
             _ = await session.prepare()
             if session.hasTools {
                 mcpAgentSession = session

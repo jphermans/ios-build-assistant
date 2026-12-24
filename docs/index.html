@@ -84,7 +84,7 @@
       <div class="container-wide hero-content">
         <div class="eyebrow reveal">
           <span class="pulse-dot" aria-hidden="true"></span>
-          Native macOS <span class="sep">·</span> Apple Silicon <span class="sep">·</span> <span data-release-version>v0.86.1</span>
+          Native macOS <span class="sep">·</span> Apple Silicon <span class="sep">·</span> <span data-release-version>v0.87.0</span>
         </div>
         <h1 class="hero-title">
           <span class="line"><span>Build iOS apps.</span></span>
@@ -99,7 +99,7 @@
           <a class="btn btn-primary btn-lg shine" data-download href="https://github.com/jphermans/ios-build-assistant/releases/latest" target="_blank" rel="noopener">
             <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3v12m0 0 5-5m-5 5-5-5M5 20h14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>
             Download for macOS
-            <span class="btn-note" data-release-version>v0.86.1</span>
+            <span class="btn-note" data-release-version>v0.87.0</span>
           </a>
           <a class="btn btn-ghost btn-lg" href="#features">
             Explore features
@@ -383,7 +383,7 @@
             </div>
             <h3>Edit &amp; Fix with AI</h3>
             <p>Keep your existing app and ask for changes in place. Approval-gated <strong>workspace and MCP tools</strong> plus an optional persistent <strong>Agent Terminal</strong> run behind folder trust, per-command prompts and a visible transcript. Originals are backed up before writing, and <strong>Revert Last AI Edit</strong> restores workspace-tool and terminal changes alike.</p>
-            <div class="feature-tags"><span>Workspace tools</span><span>MCP agent tools</span><span>Agent Terminal</span><span>Interactive PTY</span><span>Verify with Terminal</span><span>Verify UI baselines</span><span>Build history</span><span>Local Foundation Models</span><span>Project library</span></div>
+            <div class="feature-tags"><span>Workspace tools</span><span>MCP agent tools</span><span>Per-project MCP &amp; Skills</span><span>Agent Terminal</span><span>Interactive PTY</span><span>Verify with Terminal</span><span>Verify UI baselines</span><span>Build history</span><span>Local Foundation Models</span><span>Project library</span></div>
           </article>
 
           <article class="feature-card reveal" style="--delay: 170ms">
@@ -412,7 +412,7 @@
               <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 4h9l4 4v12H6z" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"/><path d="M9 11h7M9 15h5" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg>
             </div>
             <h3>MCP, Skills &amp; local context</h3>
-            <p>Built-in Context7 and DeepWiki, remote HTTP MCP servers, and one-click local <code>stdio</code> presets for Apple Xcode, Filesystem and Git — started only on demand and stopped immediately. Opt in per server to let the agent call its tools with approval. Plus ten built-in Agent Skills and <code>@skill</code> / <code>@mcp</code> mentions.</p>
+            <p>Built-in Context7, DeepWiki, GitHub and Sequential Thinking, remote HTTP MCP servers, and one-click local <code>stdio</code> presets for Apple Xcode, Filesystem, Git and Sequential Thinking — started only on demand and stopped immediately. Opt in per server to let the agent call its tools with approval. Plus ten built-in Agent Skills and <code>@skill</code> / <code>@mcp</code> mentions. Global MCP and Skills can be overridden per project from New Project, Edit with AI or the Build &amp; Install header.</p>
           </article>
 
           <article class="feature-card reveal" style="--delay: 320ms">
@@ -571,7 +571,7 @@
       <div class="container">
         <div class="section-head reveal">
           <span class="kicker">Release notes</span>
-          <h2>What’s new in <span class="grad-text" data-release-version>v0.86.1</span></h2>
+          <h2>What’s new in <span class="grad-text" data-release-version>v0.87.0</span></h2>
           <p>Every release is published on GitHub with a DMG and full notes. The latest release details below stay in sync with GitHub.</p>
         </div>
 
@@ -580,13 +580,17 @@
             <div class="release-glow" aria-hidden="true"></div>
             <div class="release-head">
               <span class="release-badge">Latest release</span>
-              <span class="release-version" data-release-version>v0.86.1</span>
+              <span class="release-version" data-release-version>v0.87.0</span>
             </div>
-            <h3 id="latest-release-title">Build history, UI baselines, interactive PTY, richer library and secret cleanup</h3>
-            <p class="release-date" id="latest-release-date">December 2026 · iOS Build Assistant 0.86.1 (128)</p>
+            <h3 id="latest-release-title">Per-project MCP servers and Agent Skills</h3>
+            <p class="release-date" id="latest-release-date">December 2026 · iOS Build Assistant 0.87.0 (129)</p>
             <ul class="release-list" id="latest-release-highlights">
-              <li><strong>Security cleanup (0.86.1)</strong> — removed synthetic private-key-shaped test material and token literals; PEM validation markers are assembled at runtime, so the repository scans clean.</li>
+              <li><strong>Per-project MCP &amp; Skills (0.87.0)</strong> — configure globally set MCP servers and Agent Skills for each new or existing project from New Project, Edit with AI or the Build &amp; Install header. Enable a globally disabled server or skill for one app, disable a global one, or follow global; a Reset button clears overrides. Global settings are never changed.</li>
+              <li><strong>Stored per project</strong> — switches persist in SQLite keyed by project folder, travel with New Project drafts/autosave until creation, are restored on Edit/Fix with AI, and are copied when duplicating a project. Project-disabled skills and MCP servers are logged and skipped, including mentions.</li>
+              <li><strong>Sequential Thinking MCP built in</strong> — the official <code>@modelcontextprotocol/server-sequential-thinking</code> local stdio server is now a built-in, disabled-by-default preset and a one-click local preset, matching its standard npx command; it starts only on demand and can be toggled globally or per project.</li>
+              <li><strong>About screen refresh</strong> — a smaller hero image leaves space for the free/open-source MIT story, bring-your-own-key and no-account/no-telemetry highlights, local SQLite privacy text and Website, GitHub and Help links.</li>
               <li><strong>Build history per project</strong> — every build records settings, duration and result with a redacted log excerpt; compare with the previous build, Reuse Settings, Rerun Build or open Output from the Build Log → History sheet.</li>
+              <li><strong>Earlier in 0.86.x</strong> — UI baselines, interactive PTY, local Apple Foundation Models, a richer project library and secret cleanup.</li>
               <li><strong>Verify UI baseline comparison</strong> — save a 64×64 local layout fingerprint and flag visual changes over 8% on the report card without uploading the screenshot.</li>
               <li><strong>Interactive PTY + up to 3 AI repair turns</strong> — approval-gated interactive bash shell in trusted folders, plus configurable Verify with Terminal correction attempts and secret-redacted streaming output.</li>
               <li><strong>Local Apple Foundation Models + project library</strong> — optional keyless on-device provider on macOS 26+ with Apple Intelligence, and a project picker with search, tags, pin, archive, sort, last-opened, stats and Duplicate; previous release 0.85.0 added redaction, verification cache and listing upload.</li>
@@ -616,7 +620,7 @@
               </span>
               <div>
                 <h3>Local MCP, on demand</h3>
-                <p>Apple Xcode, Filesystem and Git presets start only during an AI run or Test, then stop immediately.</p>
+                <p>Apple Xcode, Filesystem and Git presets start only during an AI run or Test, then stop immediately — and every project can toggle global MCP servers and skills on or off independently.</p>
               </div>
             </article>
             <article class="update-mini reveal" style="--delay: 200ms">
@@ -795,7 +799,7 @@ keeping the existing game and screens unchanged.</pre>
               <div class="download-top">
                 <div>
                   <span class="mini-label">Latest release</span>
-                  <h3>iOS Build Assistant <span class="version-chip" data-release-version>v0.86.1</span></h3>
+                  <h3>iOS Build Assistant <span class="version-chip" data-release-version>v0.87.0</span></h3>
                   <p>Apple Silicon (arm64) · macOS 14+ · Free &amp; open source</p>
                 </div>
                 <a class="btn btn-primary btn-lg shine" data-download href="https://github.com/jphermans/ios-build-assistant/releases/latest" target="_blank" rel="noopener">
@@ -1015,7 +1019,7 @@ IOS_BUILD_ASSISTANT_NOTARY_PROFILE="AC_PASSWORD" \
           <a class="btn btn-primary btn-lg shine" data-download href="https://github.com/jphermans/ios-build-assistant/releases/latest" target="_blank" rel="noopener">
             <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3v12m0 0 5-5m-5 5-5-5M5 20h14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>
             Download for macOS
-            <span class="btn-note" data-release-version>v0.86.1</span>
+            <span class="btn-note" data-release-version>v0.87.0</span>
           </a>
           <a class="btn btn-ghost btn-lg" href="https://github.com/jphermans/ios-build-assistant" target="_blank" rel="noopener">
             <svg viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M12 .6a11.4 11.4 0 0 0-3.6 22.2c.6.1.8-.2.8-.6v-2c-3.3.7-4-1.4-4-1.4-.5-1.3-1.2-1.7-1.2-1.7-1-.7.1-.7.1-.7 1.1.1 1.7 1.2 1.7 1.2 1 1.7 2.7 1.2 3.3.9.1-.7.4-1.2.7-1.5-2.6-.3-5.4-1.3-5.4-5.8 0-1.3.5-2.3 1.2-3.2-.1-.3-.5-1.5.1-3.1 0 0 1-.3 3.3 1.2a11 11 0 0 1 6 0c2.3-1.5 3.3-1.2 3.3-1.2.6 1.6.2 2.8.1 3.1.7.9 1.2 1.9 1.2 3.2 0 4.5-2.8 5.5-5.4 5.8.4.4.8 1.1.8 2.2v3.3c0 .4.2.7.8.6A11.4 11.4 0 0 0 12 .6Z"/></svg>
@@ -1073,7 +1077,7 @@ IOS_BUILD_ASSISTANT_NOTARY_PROFILE="AC_PASSWORD" \
     </div>
     <div class="container-wide footer-bottom">
       <span>© <span id="year">2026</span> JPHsystems · Built with SwiftUI · MIT License</span>
-      <span class="footer-status"><span class="pulse-dot tiny" aria-hidden="true"></span> Latest release: <span data-release-version>v0.86.1</span></span>
+      <span class="footer-status"><span class="pulse-dot tiny" aria-hidden="true"></span> Latest release: <span data-release-version>v0.87.0</span></span>
     </div>
   </footer>
 

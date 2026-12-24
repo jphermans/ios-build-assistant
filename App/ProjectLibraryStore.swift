@@ -179,6 +179,7 @@ enum ProjectLibraryStore {
             version: project.version
         )
         copyMetadata(from: project.folderPath, to: copied.project.folderPath, tagsSuffix: "copy")
+        ProjectAgentOverridesStore.copy(from: sourceFolder, to: candidate)
         return copied
     }
 }

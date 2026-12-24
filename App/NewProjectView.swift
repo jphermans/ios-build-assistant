@@ -67,6 +67,8 @@ extension Notification.Name {
     @State private var autosaveStatus = "Auto-save on"
     @State private var autosaveTask: Task<Void, Never>?
     @State private var allSkills: [AgentSkill] = []
+    @State private var projectAgentOverrides = ProjectAgentOverrides()
+    @State private var showingProjectAgentAccess = false
     @State private var adaptMode = false
     @State private var adaptedProject: AdaptableProject?
     @State private var adaptLoading = false
@@ -295,7 +297,7 @@ extension Notification.Name {
     private var activeSkills: [AgentSkill] {
         let provider: AIProviderKind? = selectedExternalAgent == nil ? aiSettings.provider : nil
         let modelID: String? = selectedExternalAgent.map { $0.trimmedModelOverride } ?? aiSettings.trimmedModel
-        return SkillsStore().activeSkills(forPrompt: trimmedPrompt, from: allSkills, provider: provider, modelID: modelID)
+        return SkillsStore().activeSkills(forPrompt: trimmedPrompt, from: allSkills, provider: provider, modelID: modelID, projectOverrides: projectAgentOverrides)
     }
     private var promptIssue: String? {
         guard usingAI, effectivePrompt.count < 6 else { return nil }
@@ -426,8 +428,11 @@ extension Notification.Name {
         return !trimmed.isEmpty && trimmed.contains(".") && !trimmed.contains(" ") &&
             trimmed.range(of: #"^[A-Za-z0-9.-]+$"#, options: .regularExpression) != nil
     }
-    private var activeSkillCount: Int { allSkills.filter(\.enabled).count }
-    private var enabledMCPServerCount: Int { MCPStore.load().filter(\.enabled).count }
+    private var activeSkillCount: Int { activeSkills.count }
+    private var effectiveMCPEnabled: Bool { projectAgentOverrides.effectiveMCPEnabled(global: MCPStore.useDuringGeneration) }
+    private var effectiveMCPServers: [MCPServerConfig] { projectAgentOverrides.applying(to: MCPStore.load()) }
+    private var enabledMCPServerCount: Int { effectiveMCPServers.filter { $0.enabled && $0.hasEndpoint }.count }
+    private var projectOverridesFolder: URL? { adaptMode ? adaptedProject?.folder : nil }
     private var previewFolder: URL { destination.appendingPathComponent(previewName, isDirectory: true) }
     private var folderExists: Bool {
         !name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && FileManager.default.fileExists(atPath: previewFolder.path)
@@ -474,6 +479,13 @@ extension Notification.Name {
             }
             .sheet(isPresented: $showDiffSheet) {
                 CodeDiffSheet(diffs: lastDiffs)
+            }
+            .sheet(isPresented: $showingProjectAgentAccess) {
+                ProjectAgentAccessSheet(
+                    projectName: adaptMode ? (adaptedProject?.name ?? previewName) : previewName,
+                    folder: projectOverridesFolder,
+                    overrides: $projectAgentOverrides
+                )
             }
     }
 
@@ -535,6 +547,13 @@ extension Notification.Name {
             refreshSigningTeams()
             refreshSavedIcons()
             refreshDeveloperIdentity()
+            if ProcessInfo.processInfo.environment["IOSBA_DEMO_PROJECT_ACCESS"] == "1" {
+                name = "Demo App"
+                createStep = .ai
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.6) {
+                    showingProjectAgentAccess = true
+                }
+            }
             var focusPromptAfterAdaptLoad = false
             if let pending = AppRouter.shared.adaptProjectURL {
                 let pendingReference = AppRouter.shared.adaptReferenceImageURL
@@ -1093,6 +1112,31 @@ extension Notification.Name {
                 }
 
                 Divider().opacity(0.6).padding(.vertical, 1)
+                VStack(alignment: .leading, spacing: 5) {
+                    HStack(spacing: 6) {
+                        Image(systemName: "slider.horizontal.3")
+                            .appFont(.caption2, weight: .semibold)
+                            .foregroundStyle(appAccent)
+                        Text(adaptMode ? "MCP & skills for this project" : "MCP & skills for this new project")
+                            .appFont(.caption, weight: .semibold)
+                        Spacer(minLength: 4)
+                        Button {
+                            showingProjectAgentAccess = true
+                        } label: {
+                            Label("Configure for This Project…", systemImage: "puzzlepiece.extension")
+                        }
+                        .controlSize(.small)
+                        .help("Activate or deactivate each globally configured MCP server and Agent Skill for this project only — global Settings stay untouched.")
+                    }
+                    Text("Global defaults stay as configured in Settings → MCP and Skills. Override any server or skill for this project only.")
+                        .appFont(.caption2)
+                        .foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                .padding(8)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .background(appAccent.opacity(0.05), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+                .overlay(RoundedRectangle(cornerRadius: 8, style: .continuous).strokeBorder(appAccent.opacity(0.16)))
                 HStack(spacing: 6) {
                     Image(systemName: "book.closed.fill")
                         .appFont(.caption2, weight: .semibold)
@@ -1437,10 +1481,18 @@ extension Notification.Name {
     }
 
     private var activeMCPSummary: String {
+        if projectAgentOverrides.mcpEnabled == false {
+            return "MCP use is off for this project — turn it on in Project MCP & Skills or reset to global."
+        }
         let mentioned = MCPStore.mentionedServers(in: trimmedPrompt)
+        let allowedMentions = mentioned.servers.filter { projectAgentOverrides.mcpServers[$0.id] != false }
+        let blockedMentions = mentioned.servers.filter { projectAgentOverrides.mcpServers[$0.id] == false }
         var parts: [String] = []
-        if !mentioned.servers.isEmpty {
-            parts.append("mentioned: " + mentioned.servers.map(\.name).joined(separator: ", "))
+        if !allowedMentions.isEmpty {
+            parts.append("mentioned: " + allowedMentions.map(\.name).joined(separator: ", "))
+        }
+        if !blockedMentions.isEmpty {
+            parts.append("off for this project: " + blockedMentions.map(\.name).joined(separator: ", "))
         }
         if !mentioned.unknown.isEmpty {
             parts.append("unknown mention: " + mentioned.unknown.map { "@mcp:\($0)" }.joined(separator: ", "))
@@ -1448,12 +1500,12 @@ extension Notification.Name {
         if !parts.isEmpty {
             return "MCP servers used: " + parts.joined(separator: " · ") + "."
         }
-        if !MCPStore.useDuringGeneration {
-            return "MCP use is off — mention @mcp:server-id to use a server for this run."
+        if !effectiveMCPEnabled {
+            return "MCP use is off for this project — open Project MCP & Skills or mention @mcp:server-id."
         }
-        let enabled = MCPStore.enabledServers()
+        let enabled = effectiveMCPServers.filter { $0.enabled && $0.hasEndpoint }
         if enabled.isEmpty {
-            return "No MCP servers enabled — mention @mcp:server-id to use one for this run."
+            return "No MCP servers enabled for this project — open Project MCP & Skills or mention @mcp:server-id."
         }
         return "MCP servers: " + enabled.map(\.name).joined(separator: ", ") + " (mention @mcp:server-id to choose)."
     }
@@ -1461,7 +1513,7 @@ extension Notification.Name {
     private var activeSkillSummary: String {
         let active = activeSkills
         if active.isEmpty {
-            return "No skills active — type /skill-id (or @skill-id) or enable skills in Settings."
+            return "No skills active for this project — open Project MCP & Skills or type /skill-id."
         }
         let invokedTokens = SkillsStore.invocationTokens(in: trimmedPrompt)
         let names = active.map { skill -> String in
@@ -3840,6 +3892,7 @@ extension Notification.Name {
         clearIconPreview()
         iconPreviewError = nil
         iconGenerating = false
+        projectAgentOverrides = ProjectAgentOverrides()
         useDeveloperIdentityInAbout = false
         refreshDeveloperIdentity()
         referenceAnalysisContext = nil
@@ -4163,7 +4216,8 @@ extension Notification.Name {
             adaptations: adaptations.isEmpty ? nil : adaptations,
             packages: selectedPackages.isEmpty ? nil : selectedPackages,
             githubRepository: githubRepository,
-            includeTests: includeTests ? true : nil
+            includeTests: includeTests ? true : nil,
+            projectAgentOverrides: projectAgentOverrides.isEmpty ? nil : projectAgentOverrides
         )
     }
 
@@ -4284,6 +4338,7 @@ extension Notification.Name {
     }
 
     private func restoreDraftEnvironment(_ draft: ProjectDraft) {
+        projectAgentOverrides = draft.projectAgentOverrides ?? ProjectAgentOverrides()
         // Used Agent Skills: restore their definitions and enabled state so the
         // draft can be continued later even if the skill was edited or removed.
         if let skillSnapshots = draft.usedSkills {
@@ -4573,6 +4628,11 @@ extension Notification.Name {
                     )
                 }
                 adaptedProject = loaded
+                projectAgentOverrides = ProjectAgentOverridesStore.load(folder: loaded.folder)
+                if projectAgentOverrides.isEmpty, let savedOverrides = baseDraft.projectAgentOverrides {
+                    projectAgentOverrides = savedOverrides
+                    ProjectAgentOverridesStore.save(savedOverrides, folder: loaded.folder)
+                }
                 terminalTranscript.bind(to: loaded.folder)
                 includeTests = loaded.hasTestTarget
                 if loaded.hasTestTarget {
@@ -4844,6 +4904,7 @@ extension Notification.Name {
                         AgentToolApprovalPrompt.request(request)
                     },
                     terminalTranscript: terminalTranscript,
+                    projectAgentOverrides: projectAgentOverrides,
                     onOutput: { line in
                         appendAgentOutput(line)
                     }
@@ -4925,6 +4986,7 @@ extension Notification.Name {
         draft.usedSkills = activeSkills.map { ProjectDraft.SkillSnapshot(id: $0.id, name: $0.name, description: $0.description, instructions: $0.instructions, enabled: $0.enabled, builtIn: $0.builtIn) }
         draft.usedMCPServers = draftMCPServers
         draft.useMCPServers = MCPStore.useDuringGeneration
+        draft.projectAgentOverrides = projectAgentOverrides.isEmpty ? nil : projectAgentOverrides
         draft.aiProvider = aiSettings.provider.rawValue
         draft.aiBaseURL = aiSettings.baseURL
         draft.aiModel = aiSettings.model
@@ -5224,6 +5286,7 @@ extension Notification.Name {
                     } else {
                         appendAgentOutput("Warning: project created on disk but could not be saved to the database.")
                     }
+                    ProjectAgentOverridesStore.save(projectAgentOverrides, folder: created.folder)
                     finish(.success(created))
                 } catch {
                     if isStopError(error) || Task.isCancelled {
@@ -5287,6 +5350,7 @@ extension Notification.Name {
                         AgentToolApprovalPrompt.request(request)
                     },
                     terminalTranscript: terminalTranscript,
+                    projectAgentOverrides: projectAgentOverrides,
                     onOutput: { line in
                         appendAgentOutput(line)
                     }
@@ -5307,6 +5371,7 @@ extension Notification.Name {
                 } else {
                     appendAgentOutput("Warning: project created on disk but could not be saved to the database.")
                 }
+                ProjectAgentOverridesStore.save(projectAgentOverrides, folder: created.folder)
                 AgentMemoryStore().add(appName: request.name, prompt: idea, files: files, provider: selectedAgent.map { "External Agent · \($0.trimmedName)" } ?? settings.provider.rawValue, model: selectedAgent?.trimmedModelOverride ?? settings.trimmedModel)
                 if let plan = agentResult.plan { AgentPlanStore.save(plan, folder: created.folder) }
                 appendAgentOutput("XcodeGen created \(created.project.lastPathComponent) · scheme \(created.scheme).")

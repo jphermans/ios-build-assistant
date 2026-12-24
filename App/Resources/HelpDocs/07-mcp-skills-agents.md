@@ -11,11 +11,12 @@ Each AI Settings tab starts with a short plain-language guide and live summary p
 
 ## MCP servers
 
-MCP (Model Context Protocol) lets the coding agent pull in live documentation and code context before it answers. Three servers are built in:
+MCP (Model Context Protocol) lets the coding agent pull in live documentation and code context before it answers. Four servers are built in:
 
 - **Context7** — library and framework documentation.
 - **DeepWiki** — repository documentation for a GitHub project.
 - **GitHub** — read-only code and repository lookups using your GitHub PAT. Every request sends `X-MCP-Readonly: true`.
+- **Sequential Thinking** — the official `@modelcontextprotocol/server-sequential-thinking` local stdio server (`npx --yes --package @modelcontextprotocol/server-sequential-thinking mcp-server-sequential-thinking`), for structured step-by-step reasoning. It is disabled by default, needs no token, starts on demand only during an AI run or Test, and stops immediately afterwards.
 
 Built-in servers are opt-in. Save a token where one is needed and the server can be toggled on. Built-ins cannot be deleted, only switched off.
 
@@ -37,6 +38,7 @@ In **Settings → MCP → Add server…** choose **Transport → Local Command (
 1. **Apple Xcode (`xcrun mcpbridge`)** — pre-fills `xcrun` + `mcpbridge` and checks that `xcrun --find mcpbridge` resolves (Xcode 26 or newer). During an AI run it asks Xcode's documentation, symbol, project-search and read tools for context matching keywords in your prompt.
 2. **Local Filesystem** — pre-fills `npx` + `-y @modelcontextprotocol/server-filesystem <folder>`. Press **Choose Folder…** to point it at an existing reference project or design-system folder.
 3. **Local Git** — pre-fills `uvx` + `mcp-server-git --repository <folder>`. Press **Choose Folder…** to choose the repository.
+4. **Sequential Thinking** — pre-fills `npx --yes --package @modelcontextprotocol/server-sequential-thinking mcp-server-sequential-thinking`. No folder is needed.
 
 For Filesystem, Git and other generic stdio servers the app calls the first read-only search/docs/list/read tool that accepts the prompt or the configured folder/repository. Mutating, write, build and run tools are never called automatically — only read-only documentation/search/list/read tools are considered. **Test** starts the command, completes the MCP lifecycle (`initialize` → `notifications/initialized` → `tools/list`), lists the discovered tools and terminates the process immediately. Returned text is injected into the AI system prompt as untrusted reference documentation within the shared 9,000-character budget; a missing command, timeout or tool failure is logged in **Live agent output** and never blocks generation.
 
@@ -66,6 +68,18 @@ Four built-ins are protected so they are always available: **iPhone Duo & Adapti
 Use a skill by mentioning it in the prompt with `/skill-id` or `@skill-id`. Mentioning a skill applies it for that run even if it is switched off by default. Skills you leave enabled are included automatically. The **Mention…** menu beside the example prompt inserts both skills and MCP mentions if you don't want to type them.
 
 ![Agent Skills: reusable instructions you can include automatically or mention in a prompt.](help-skills)
+
+## Per-project MCP & Skills
+
+Global **Settings → MCP** and **Settings → Skills** are the defaults, but any project can activate or deactivate individual MCP servers and Agent Skills without changing those global settings. In **New Project** and **Edit with AI**, open the **MCP & skills for this project** card in the AI panel and press **Configure for This Project…**. The same sheet is available from **MCP & Skills** in the Build & Install header for a loaded project.
+
+- **MCP servers** — toggle **Use MCP servers in this project** and each server separately. A project can enable a server that is disabled globally, disable one that is enabled globally, or keep following the global value with **Use global**. If MCP is turned off for the project, automatic MCP context, MCP agent tools and `@mcp:` mentions are skipped for that project.
+- **Agent Skills** — toggle each skill for this project. A project can enable a globally disabled skill, disable a globally enabled skill, or follow the global value. A skill turned **off** for the project is excluded from automatic injection and from `/skill-id` or `@skill-id` mentions in that project; a skill turned **on** for the project is included automatically even when it is disabled globally. DeepSeek-only skills still require the DeepSeek provider/model.
+- Overrides are stored in `settings.sqlite3` per project folder (`project.agentOverrides.<folder-hash>`), saved immediately for an existing project, and stored with a New Project draft/autosave until the project is created. Loading a New Project draft or opening the project later restores the same per-project choices; duplicating a project copies them. **Reset to Global Settings** removes every override and the project follows Settings → MCP and Skills again. Global settings are never modified by these switches.
+
+Global agent output lists any skills or servers disabled by the project before the run starts, so it is clear what was skipped.
+
+![Per-project MCP & Skills: override globally configured MCP servers and Agent Skills for one app without changing global settings.](help-project-mcp-skills)
 
 ## Token budget
 

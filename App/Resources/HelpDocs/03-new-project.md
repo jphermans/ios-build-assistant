@@ -71,6 +71,8 @@ Things you can attach to a run:
 
 Each run uses exactly the provider and model selected in **Provider & model for this prompt**. There is no automatic routing or silent fallback.
 
+The AI step has a **MCP & skills for this project** card: configure global MCP servers and Agent Skills for this new app only, without changing Settings → MCP or Skills. The choices are saved in the draft and applied to the created project.
+
 ## Reviewing and creating
 
 The wizard ends with a **What will happen next** card before the summary: 1) AI writes your app (or the starter is written), 2) XcodeGen creates the `.xcodeproj` with a shared scheme in the shown folder, and 3) Build & Install opens so you can test on Simulator (no Apple account needed) or install on a real device. **Create Project** builds the starter; **Create with AI** runs the model first. Returned files are validated (Swift paths only, safe relative paths, `App/ContentView.swift` present, syntax checked with `swiftc -parse`) before anything is written.

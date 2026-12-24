@@ -781,15 +781,37 @@ struct SkillsStore {
     /// `@skill-id` in the prompt (invocation works even if the skill's toggle is off).
     /// When a provider/model is supplied, DeepSeek-pack skills are only included
     /// for DeepSeek models.
-    func activeSkills(forPrompt prompt: String, from all: [AgentSkill]? = nil, provider: AIProviderKind? = nil, modelID: String? = nil) -> [AgentSkill] {
+    func activeSkills(
+        forPrompt prompt: String,
+        from all: [AgentSkill]? = nil,
+        provider: AIProviderKind? = nil,
+        modelID: String? = nil,
+        projectOverrides: ProjectAgentOverrides? = nil
+    ) -> [AgentSkill] {
         let skills = all ?? load()
         let tokens = Self.invocationTokens(in: prompt)
-        let invoked = skills.filter { skill in tokens.contains(where: { Self.matchesInvocation(skill, token: $0) }) }
-        let enabled = skills.filter(\.enabled)
+        let invoked = skills.filter { skill in
+            // A per-project OFF switch is strict: it overrides global state and
+            // an invocation mention for this project. Without an override,
+            // invocation works even when the skill is toggled off globally.
+            if projectOverrides?.skills[skill.id] == false { return false }
+            return tokens.contains(where: { Self.matchesInvocation(skill, token: $0) })
+        }
+        let enabled = skills.filter { skill in
+            if let override = projectOverrides?.skills[skill.id] { return override }
+            return skill.enabled
+        }
         var seen = Set<String>()
         let combined = (enabled + invoked).filter { seen.insert($0.id).inserted }
         guard provider != nil || modelID != nil else { return combined }
         return Self.filterSkillsForModel(combined, provider: provider, modelID: modelID)
+    }
+
+    /// Drops skills explicitly turned off for a project from a caller-supplied
+    /// list; skills enabled only for the project are included by activeSkills.
+    static func applyingProjectOverrides(_ skills: [AgentSkill], overrides: ProjectAgentOverrides?) -> [AgentSkill] {
+        guard let overrides, !overrides.skills.isEmpty else { return skills }
+        return skills.filter { overrides.skills[$0.id] != false }
     }
 
     /// Removes `/skill-id` invocation tokens that refer to known skills while

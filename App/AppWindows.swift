@@ -10,8 +10,8 @@ enum AppWindowMetrics {
 }
 
 enum AppWindows {
-    static let marketingVersion = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "0.86.1"
-    static let buildNumber = Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? "128"
+    static let marketingVersion = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "0.87.0"
+    static let buildNumber = Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? "129"
 
     @MainActor private static func focusMainWindow() {
         NSApp.activate(ignoringOtherApps: true)
@@ -84,30 +84,49 @@ struct AboutView: View {
                 .multilineTextAlignment(.center)
                 .foregroundStyle(.secondary)
                 .fixedSize(horizontal: false, vertical: true)
+            HStack(spacing: 8) {
+                aboutPill("Free & open source · MIT", icon: "checkmark.seal.fill")
+                aboutPill("Bring your own AI key", icon: "key.fill")
+                aboutPill("No account · no telemetry", icon: "hand.raised.fill")
+            }
+            .accessibilityElement(children: .combine)
+            Text("iOS Build Assistant is free to use and open source under the MIT license — there is no subscription, no account and no telemetry. Bring your own AI provider key, a local Apple Foundation Models model, Codex or an external agent. Projects, tokens, skills, MCP servers, build history and settings stay in an owner-only SQLite database on your Mac. Built natively with SwiftUI for Apple Silicon by JPHsystems, with updates published on GitHub.")
+                .appFont(.callout)
+                .multilineTextAlignment(.center)
+                .foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+                .frame(maxWidth: 760)
             Divider()
-            VStack(spacing: 4) {
-                Text("JPHsystems").appFont(.headline)
-                Text("Made for developers who build from the terminal.").appFont(.callout).foregroundStyle(.secondary)
-            }.accessibilityElement(children: .combine)
             if let hero = aboutHeroImage {
                 Image(nsImage: hero)
                     .resizable()
                     .scaledToFit()
-                    .clipShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
+                    .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
                     .overlay(
-                        RoundedRectangle(cornerRadius: 18, style: .continuous)
+                        RoundedRectangle(cornerRadius: 16, style: .continuous)
                             .strokeBorder(.primary.opacity(0.12), lineWidth: 1)
                     )
-                    .shadow(color: .black.opacity(0.28), radius: 18, x: 0, y: 8)
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
-                    .padding(.vertical, 4)
+                    .shadow(color: .black.opacity(0.24), radius: 14, x: 0, y: 6)
+                    .frame(maxWidth: 460, maxHeight: 300)
+                    .padding(.vertical, 2)
                     .accessibilityLabel("Futuristic iOS Build Assistant artwork")
-            } else {
-                Spacer(minLength: 0)
             }
-            HStack {
+            VStack(spacing: 4) {
+                Text("JPHsystems").appFont(.headline)
+                Text("Made for developers who build from the terminal.").appFont(.callout).foregroundStyle(.secondary)
+            }.accessibilityElement(children: .combine)
+            HStack(spacing: 14) {
                 Text("© 2026 JPHsystems").appFont(.caption).foregroundStyle(.secondary)
                 Spacer()
+                Button("Website") { openAboutLink("https://jphermans.github.io/ios-build-assistant/") }
+                    .buttonStyle(.link)
+                    .help("Open the iOS Build Assistant website")
+                Button("GitHub") { openAboutLink("https://github.com/jphermans/ios-build-assistant") }
+                    .buttonStyle(.link)
+                    .help("Open the source repository")
+                Button("Help") { AppWindows.showHelp() }
+                    .buttonStyle(.link)
+                    .help("Open the in-app Help Center")
                 Button("Close") { AppWindows.closeWindow("about") }.keyboardShortcut(.cancelAction)
             }
         }
@@ -118,5 +137,20 @@ struct AboutView: View {
     private var aboutHeroImage: NSImage? {
         guard let url = Bundle.main.url(forResource: "AboutHero", withExtension: "png") else { return nil }
         return NSImage(contentsOf: url)
+    }
+
+    private func aboutPill(_ text: String, icon: String) -> some View {
+        Label(text, systemImage: icon)
+            .appFont(.caption, weight: .semibold)
+            .foregroundStyle(appAccent)
+            .padding(.horizontal, 10)
+            .padding(.vertical, 5)
+            .background(appAccent.opacity(0.10), in: Capsule())
+            .overlay(Capsule().strokeBorder(appAccent.opacity(0.20)))
+    }
+
+    private func openAboutLink(_ string: String) {
+        guard let url = URL(string: string) else { return }
+        NSWorkspace.shared.open(url)
     }
 }

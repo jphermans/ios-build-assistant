@@ -133,6 +133,7 @@ enum MCPLocalPreset: String, CaseIterable, Identifiable {
     case appleXcode
     case filesystem
     case git
+    case sequentialThinking
 
     var id: String { rawValue }
 
@@ -141,6 +142,7 @@ enum MCPLocalPreset: String, CaseIterable, Identifiable {
         case .appleXcode: return "Apple Xcode (xcrun mcpbridge)"
         case .filesystem: return "Local Filesystem"
         case .git: return "Local Git"
+        case .sequentialThinking: return "Sequential Thinking"
         }
     }
 
@@ -149,6 +151,7 @@ enum MCPLocalPreset: String, CaseIterable, Identifiable {
         case .appleXcode: return "Apple Xcode"
         case .filesystem: return "Local Filesystem"
         case .git: return "Local Git"
+        case .sequentialThinking: return "Sequential Thinking"
         }
     }
 
@@ -157,10 +160,11 @@ enum MCPLocalPreset: String, CaseIterable, Identifiable {
         case .appleXcode: return "xcrun"
         case .filesystem: return "npx"
         case .git: return "uvx"
+        case .sequentialThinking: return "npx"
         }
     }
 
-    var needsFolder: Bool { self != .appleXcode }
+    var needsFolder: Bool { self == .filesystem || self == .git }
 
     func arguments(folder: String?) -> [String] {
         switch self {
@@ -172,6 +176,8 @@ enum MCPLocalPreset: String, CaseIterable, Identifiable {
         case .git:
             let path = (folder ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
             return ["mcp-server-git", "--repository"] + (path.isEmpty ? [] : [path])
+        case .sequentialThinking:
+            return ["--yes", "--package", "@modelcontextprotocol/server-sequential-thinking", "mcp-server-sequential-thinking"]
         }
     }
 
@@ -183,6 +189,8 @@ enum MCPLocalPreset: String, CaseIterable, Identifiable {
             return "Runs @modelcontextprotocol/server-filesystem via npx, scoped to the folder you choose. It starts only during an AI run or Test and exits afterwards."
         case .git:
             return "Runs the mcp-server-git Python server via uvx, scoped to the repository you choose. It starts only during an AI run or Test and exits afterwards."
+        case .sequentialThinking:
+            return "Runs the official Sequential Thinking MCP server via npx on demand (structured step-by-step reasoning). It starts only during an AI run or Test and exits afterwards."
         }
     }
 
@@ -227,13 +235,31 @@ enum MCPStore {
     static let deepWikiURL = "https://mcp.deepwiki.com/mcp"
     static let gitHubID = "github"
     static let gitHubURL = "https://api.githubcopilot.com/mcp/"
+    static let sequentialThinkingID = "sequential-thinking"
+    static let sequentialThinkingPackage = "@modelcontextprotocol/server-sequential-thinking"
     /// One-time seeding marker so existing installations receive the built-in
     /// GitHub preset without touching existing Context7, DeepWiki or custom
     /// server rows (and without touching any tokens).
     static let seededGitHubKey = "ai.mcpServers.seededGitHub.v1"
+    /// One-time seeding marker for the built-in Sequential Thinking local
+    /// stdio preset; existing projects keep their rows and tokens untouched.
+    static let seededSequentialThinkingKey = "ai.mcpServers.seededSequentialThinking.v1"
 
     static var gitHubDefault: MCPServerConfig {
         MCPServerConfig(id: gitHubID, name: "GitHub", url: gitHubURL, enabled: false, builtIn: true)
+    }
+
+    static var sequentialThinkingDefault: MCPServerConfig {
+        MCPServerConfig(
+            id: sequentialThinkingID,
+            name: "Sequential Thinking",
+            url: "",
+            enabled: false,
+            builtIn: true,
+            transport: .stdio,
+            command: "npx",
+            arguments: ["--yes", "--package", sequentialThinkingPackage, "mcp-server-sequential-thinking"]
+        )
     }
 
     static var defaultServers: [MCPServerConfig] {
@@ -241,6 +267,7 @@ enum MCPStore {
             MCPServerConfig(id: context7ID, name: "Context7", url: context7URL, enabled: false, builtIn: true),
             MCPServerConfig(id: deepWikiID, name: "DeepWiki", url: deepWikiURL, enabled: false, builtIn: true),
             gitHubDefault,
+            sequentialThinkingDefault,
         ]
     }
 
@@ -255,14 +282,30 @@ enum MCPStore {
 
     static func load() -> [MCPServerConfig] {
         seedGitHubIfNeeded()
+        seedSequentialThinkingIfNeeded()
         var servers = storedServers()
         if migrateLegacyGitHubURLIfNeeded(&servers) {
             save(servers)
         }
-        for (index, builtIn) in defaultServers.enumerated() where builtIn.id != gitHubID && !servers.contains(where: { $0.id == builtIn.id }) {
+        for (index, builtIn) in defaultServers.enumerated() where builtIn.id != gitHubID && builtIn.id != sequentialThinkingID && !servers.contains(where: { $0.id == builtIn.id }) {
             servers.insert(builtIn, at: min(index, servers.count))
         }
         return servers
+    }
+
+    /// Adds the built-in local stdio Sequential Thinking server once on existing
+    /// installations, after existing built-in rows and before custom servers.
+    static func seedSequentialThinkingIfNeeded() {
+        guard !SettingsDatabase.bool(forKey: seededSequentialThinkingKey, default: false) else { return }
+        var servers = storedServers()
+        if !servers.contains(where: { $0.id == sequentialThinkingID }) {
+            let builtInIDs = [context7ID, deepWikiID, gitHubID]
+            let lastBuiltInIndex = servers.indices.filter { builtInIDs.contains(servers[$0].id) }.max()
+            let insertIndex = min((lastBuiltInIndex ?? -1) + 1, servers.count)
+            servers.insert(sequentialThinkingDefault, at: insertIndex)
+        }
+        save(servers)
+        SettingsDatabase.set(true, forKey: seededSequentialThinkingKey)
     }
 
     private static func migrateLegacyGitHubURLIfNeeded(_ servers: inout [MCPServerConfig]) -> Bool {
@@ -306,6 +349,29 @@ enum MCPStore {
 
     static func enabledServers() -> [MCPServerConfig] {
         load().filter { $0.enabled && $0.hasEndpoint }
+    }
+
+    /// Effective MCP master switch for one project. A project override wins
+    /// over the global Settings → MCP switch; without an override the global
+    /// value is used unchanged.
+    static func effectiveUseDuringGeneration(folder: URL? = nil, overrides: ProjectAgentOverrides? = nil) -> Bool {
+        let resolved = overrides ?? folder.map { ProjectAgentOverridesStore.load(folder: $0) }
+        return resolved?.effectiveMCPEnabled(global: useDuringGeneration) ?? useDuringGeneration
+    }
+
+    /// Global servers with one project's per-server activation overrides applied
+    /// to `enabled`, including servers disabled globally but enabled for this
+    /// project (and vice versa).
+    static func effectiveServers(folder: URL? = nil, overrides: ProjectAgentOverrides? = nil, from servers: [MCPServerConfig]? = nil) -> [MCPServerConfig] {
+        let list = servers ?? load()
+        guard let resolved = overrides ?? folder.map({ ProjectAgentOverridesStore.load(folder: $0) }) else { return list }
+        return resolved.applying(to: list)
+    }
+
+    /// Enabled, endpoint-valid servers for one project using its activation
+    /// overrides. Callers should also check the effective master switch.
+    static func effectiveEnabledServers(folder: URL? = nil, overrides: ProjectAgentOverrides? = nil, from servers: [MCPServerConfig]? = nil) -> [MCPServerConfig] {
+        effectiveServers(folder: folder, overrides: overrides, from: servers).filter { $0.enabled && $0.hasEndpoint }
     }
 
     static func mentionTokens(in prompt: String) -> [String] {
@@ -1173,10 +1239,15 @@ enum MCPContextProvider {
         prompt: String,
         requestName: String,
         onOutput: (@MainActor (String) -> Void)? = nil,
-        session: URLSession? = nil
+        session: URLSession? = nil,
+        folder: URL? = nil,
+        projectOverrides: ProjectAgentOverrides? = nil
     ) async -> String {
+        let overrides = projectOverrides ?? folder.map { ProjectAgentOverridesStore.load(folder: $0) }
         // Explicit @mcp:<server-id> mentions select servers for this run (even
-        // if disabled); otherwise use enabled servers when the master switch is on.
+        // if disabled globally); a per-project OFF switch still overrides that
+        // mention. Otherwise use effective enabled servers when the master
+        // switch (global or per-project) is on.
         let mentioned = MCPStore.mentionedServers(in: prompt)
         // Always use the mention-stripped prompt so a bare @mcp:github never
         // counts as search context for GitHub/DeepWiki.
@@ -1184,7 +1255,16 @@ enum MCPContextProvider {
         let isMentionRun = !mentioned.servers.isEmpty || !mentioned.unknown.isEmpty
         let servers: [MCPServerConfig]
         if isMentionRun {
-            let usable = mentioned.servers.filter { $0.hasEndpoint }
+            if overrides?.mcpEnabled == false {
+                await onOutput?("MCP: MCP use is turned off for this project — mentions skipped.")
+                return ""
+            }
+            for server in mentioned.servers where overrides?.mcpServers[server.id] == false {
+                await onOutput?("MCP: \(server.name) is turned off for this project — skipped.")
+            }
+            let usable = mentioned.servers.filter { server in
+                server.hasEndpoint && overrides?.mcpServers[server.id] != false
+            }
             for unknownID in mentioned.unknown {
                 await onOutput?("MCP: unknown server mention @mcp:\(unknownID) — skipped.")
             }
@@ -1193,8 +1273,8 @@ enum MCPContextProvider {
             }
             servers = usable
         } else {
-            guard MCPStore.useDuringGeneration else { return "" }
-            servers = MCPStore.enabledServers()
+            guard MCPStore.effectiveUseDuringGeneration(folder: folder, overrides: overrides) else { return "" }
+            servers = MCPStore.effectiveEnabledServers(folder: folder, overrides: overrides)
             guard !servers.isEmpty else { return "" }
         }
         guard !servers.isEmpty else { return "" }

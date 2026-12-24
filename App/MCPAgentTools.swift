@@ -54,6 +54,7 @@ struct MCPAgentToolDescriptor {
 
 final class MCPAgentToolSession {
     private let projectFolder: URL?
+    private let projectOverrides: ProjectAgentOverrides?
     private let approval: (@MainActor (AgentToolApprovalRequest) async -> AgentToolApprovalDecision)?
     private let onOutput: (@MainActor (String) -> Void)?
     private let serversOverride: [MCPServerConfig]?
@@ -79,9 +80,11 @@ final class MCPAgentToolSession {
         onOutput: (@MainActor (String) -> Void)? = nil,
         servers: [MCPServerConfig]? = nil,
         connectionFactory: ((MCPServerConfig) throws -> MCPAgentConnection)? = nil,
-        urlSession: URLSession? = nil
+        urlSession: URLSession? = nil,
+        overrides: ProjectAgentOverrides? = nil
     ) {
         self.projectFolder = projectFolder
+        self.projectOverrides = overrides
         self.approval = approval
         self.onOutput = onOutput
         self.serversOverride = servers
@@ -95,10 +98,14 @@ final class MCPAgentToolSession {
     }
 
     /// Enabled, endpoint-valid servers where the user explicitly opted in to
-    /// exposing tools to the built-in agent. The master MCP switch must be on.
-    static func eligibleServers() -> [MCPServerConfig] {
-        guard MCPStore.useDuringGeneration else { return [] }
-        return MCPStore.load().filter { $0.enabled && $0.allowAgentTools && $0.hasEndpoint }
+    /// exposing tools to the built-in agent, using per-project activation
+    /// overrides when supplied (or loaded from `projectFolder`). The effective
+    /// master MCP switch must be on.
+    static func eligibleServers(projectFolder: URL? = nil, overrides: ProjectAgentOverrides? = nil) -> [MCPServerConfig] {
+        let resolved = overrides ?? projectFolder.map { ProjectAgentOverridesStore.load(folder: $0) }
+        guard MCPStore.effectiveUseDuringGeneration(folder: projectFolder, overrides: resolved) else { return [] }
+        return MCPStore.effectiveEnabledServers(folder: projectFolder, overrides: resolved)
+            .filter { $0.allowAgentTools }
     }
 
     static func promptSection() -> String {
@@ -120,7 +127,7 @@ final class MCPAgentToolSession {
     func prepare() async -> [AgentToolSpec] {
         guard !prepared else { return orderedSpecs }
         prepared = true
-        let servers = serversOverride ?? Self.eligibleServers()
+        let servers = serversOverride ?? Self.eligibleServers(projectFolder: projectFolder, overrides: projectOverrides)
         guard !servers.isEmpty else { return [] }
         var usedNames = Set<String>()
         for server in servers {
