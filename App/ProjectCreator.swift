@@ -79,7 +79,7 @@ struct CreatedProject {
 struct ProjectCreator {
     var log: (String) -> Void = { _ in }
 
-    func create(_ request: NewProjectRequest, generatedFiles: [AgentFile]? = nil, appIconPNG: Data? = nil, allowExistingFolder: Bool = false, permissions: [AppPermission] = [], capabilities: [AppleCapability] = [], packages: [SwiftPackageDependency] = [], developerIdentity: DeveloperIdentity? = nil) throws -> CreatedProject {
+    func create(_ request: NewProjectRequest, generatedFiles: [AgentFile]? = nil, appIconPNG: Data? = nil, allowExistingFolder: Bool = false, permissions: [AppPermission] = [], capabilities: [AppleCapability] = [], packages: [SwiftPackageDependency] = [], lottieFiles: [LottieAnimationUpload] = [], developerIdentity: DeveloperIdentity? = nil) throws -> CreatedProject {
         let fm = FileManager.default
         if let issue = request.validationError(fileManager: fm, allowExistingFolder: allowExistingFolder) { throw BuildError(issue) }
         let folderExisted = fm.fileExists(atPath: request.folder.path)
@@ -153,6 +153,18 @@ struct ProjectCreator {
             let validPackages = SwiftPackageDependency.merged(packages)
             if !validPackages.isEmpty {
                 log("SPM packages added to project.yml: \(validPackages.map { "\($0.name) (\($0.productName)) from \($0.fromVersion)" }.joined(separator: ", "))\n")
+            }
+            if !lottieFiles.isEmpty {
+                let lottiePreset = validPackages.contains { $0.productName.caseInsensitiveCompare("Lottie") == .orderedSame || $0.name.lowercased() == "lottie" }
+                if lottiePreset {
+                    for file in lottieFiles {
+                        let destination = try file.write(to: resourcesFolder)
+                        log("Lottie animation: wrote \(file.resourcePath) (\(ByteCountFormatter.string(fromByteCount: Int64(file.data.count), countStyle: .file))) — bundled as an app resource and referenced by the AI prompt.\n")
+                        _ = destination
+                    }
+                } else {
+                    log("Lottie upload skipped: select the Lottie SPM package to include uploaded animations.\n")
+                }
             }
             try write(templateSpec(request, hasIcon: usableIcon != nil, permissions: allPermissions, capabilities: effectiveCapabilities, hasEntitlements: hasEntitlements, hasWidgetExtension: hasWidgetExtension, hasWidgetEntitlements: hasWidgetEntitlements, hasLiveActivities: hasLiveActivities, packages: validPackages, includeTests: includeTests), to: folder.appendingPathComponent("project.yml"))
             if !allPermissions.isEmpty {

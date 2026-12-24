@@ -4072,6 +4072,36 @@ func runTests() async {
         }
     }
 
+    // MARK: Lottie upload (SPM Lottie package)
+    do {
+        let lottieJSON = Data("{\"v\":\"5.7.4\",\"fr\":30,\"layers\":[]}".utf8)
+        let uploaded = try! LottieAnimationUpload.make(data: lottieJSON, fileName: "Sparkle Banner.json")
+        check(uploaded.fileName == "Sparkle Banner.json" && uploaded.resourcePath == "Resources/Lottie/Sparkle Banner.json" && !uploaded.isDotLottie, "Lottie JSON upload uses a sanitized resource name and Resources/Lottie path")
+        let duplicate = try! LottieAnimationUpload.make(data: lottieJSON, fileName: "Other.json", existing: [uploaded])
+        check(duplicate.resourceName == "Other", "different Lottie filenames keep their own resource names")
+        let sameName = try! LottieAnimationUpload.make(data: lottieJSON, fileName: "Sparkle Banner.json", existing: [uploaded])
+        check(sameName.resourceName == "Sparkle Banner", "updating an uploaded Lottie file replaces the same resource name")
+        let dotLottie = try! LottieAnimationUpload.make(data: Data([0x50, 0x4B, 0x03, 0x04, 0x00]), fileName: "Party.lottie")
+        check(dotLottie.isDotLottie && dotLottie.fileName == "Party.lottie", "dotLottie .lottie archives are accepted when they are ZIP files")
+        check((try? LottieAnimationUpload.make(data: Data("not json".utf8), fileName: "Broken.json")) == nil, "invalid Lottie JSON uploads are rejected")
+        check((try? LottieAnimationUpload.make(data: Data("{\"v\":\"5.7.4\"}".utf8), fileName: "MissingLayers.json")) == nil, "Lottie JSON without a layers array is rejected")
+        check((try? LottieAnimationUpload.make(data: lottieJSON, fileName: "Picture.png")) == nil, "non-Lottie upload extensions are rejected")
+        let prompt = LottieAnimationUpload.promptSection(selected: [uploaded, dotLottie])
+        check(prompt.contains("Resources/Lottie/Sparkle Banner.json") && prompt.contains("LottieView(animation: LottieAnimation.named") && prompt.contains("DotLottieFile.named") && prompt.contains("latest version has been copied into the project folder"), "Lottie prompt section lists bundled resources and instructions to use/update them with the Lottie package")
+        let tempResources = fm.temporaryDirectory.appendingPathComponent("iosba-lottie-\(UUID().uuidString)", isDirectory: true)
+        try! fm.createDirectory(at: tempResources, withIntermediateDirectories: true)
+        defer { try? fm.removeItem(at: tempResources) }
+        let written = try! uploaded.write(to: tempResources)
+        check(fm.fileExists(atPath: written.path) && written.path.hasSuffix("/Lottie/Sparkle Banner.json"), "Lottie upload writes into Resources/Lottie for bundling in the iOS app")
+        let updatedData = Data("{\"v\":\"5.9.0\",\"layers\":[{\"ty\":4}]}".utf8)
+        let updated = try! LottieAnimationUpload.make(data: updatedData, fileName: "Sparkle Banner.json", existing: [uploaded])
+        _ = try! updated.write(to: tempResources)
+        check((try? Data(contentsOf: written)) == updatedData, "updating a Lottie file overwrites the copied file in the project Resources/Lottie folder")
+        let lottieDraft = ProjectDraft(name: "LottieDraft", organization: "com.example", minimum: "18.0", devices: .universal, destinationPath: "/tmp", packages: SwiftPackageDependency.curated.filter { $0.name == "Lottie" }, lottieFiles: [uploaded])
+        let lottieDecoded = try? ProjectDraft.decode(lottieDraft.encoded())
+        check(lottieDecoded?.lottieFiles?.first?.fileName == "Sparkle Banner.json" && lottieDecoded?.lottieFiles?.first?.data == lottieJSON, "Lottie uploads round-trip in .iosproject drafts and autosave")
+    }
+
     // MARK: cleanup
     AIProfileStore.reset()
     ModelCatalogCache.resetAll()

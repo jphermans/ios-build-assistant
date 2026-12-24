@@ -4,6 +4,11 @@ Complete release history for **iOS Build Assistant**. The latest releases are hi
 
 ---
 
+## 🆕 Version 0.87.1 — Restore the Build & Install header layout
+
+- **UI revert:** removed the extra **MCP & Skills** button from the Build & Install header and restored the original two-row header layout and button count because the additional button widened the command row and broke the header layout. Per-project MCP & Skills remain available exactly where requested: **New Project** and **Edit with AI** → **MCP & skills for this project → Configure for This Project…**. Fix with AI and Verify with Terminal still honour the saved per-project overrides.
+- No changes to per-project override behaviour, Sequential Thinking MCP or the refreshed About screen. Version 0.87.1 (130).
+
 ## 🆕 Version 0.86.1 — Security cleanup: remove synthetic private-key material from tests
 
 - Replaced the synthetic App Store Connect key fixture with a clearly non-key placeholder body and runtime-assembled PEM markers, so the repository contains no private-key-looking material or token literals. App Store Connect key validation now correctly requires both BEGIN and END markers (`pemBeginMarker` / `pemEndMarker`) and shares them with extension/file-import validation; SecretRedactor patterns are assembled without contiguous PEM headers. Tests pass (956 checks), no secret-pattern hits remain in the tracked tree. Version 0.86.1 (128).

@@ -33,6 +33,10 @@ A few things that make edits go well:
 
 **Edit with AI** uses the same MCP context pipeline as Create with AI. Enabled **Local Command (stdio)** servers — Apple Xcode (`xcrun mcpbridge`), Local Filesystem, Local Git — are started only while gathering context for the edit, then terminated immediately. Mention a specific server with `@mcp:<server-id>` to use it for one edit even if it is disabled, or @mention it from the **Mention…** menu. Local tool errors or a missing command are logged and never block the edit.
 
+### Lottie animation updates
+
+If the project uses the Lottie SPM package, **Swift Packages (SPM) → Lottie animations** lists the existing animations from `Resources/Lottie`. Upload a replacement `.json` or `.lottie` file to update one: the file is copied into the project's `Resources/Lottie` folder immediately for the iOS app, the change is synced to the project draft/database, and the coding-agent prompt includes the updated resource list plus instructions to use the latest animation with `LottieView`/`LottieAnimation.named` (or the dotLottie API). Removing an animation deletes it from the project's `Resources/Lottie` folder.
+
 ### Developer-style self-repair and live working status
 
 - **Acts like a developer on errors:** an under-indented Swift multiline string literal is repaired automatically before `swiftc -parse` (the closing `"""` indentation is added so the runtime string value is unchanged), and the log reports **Developer auto-fix**. Any other syntax or response problem is sent back to the same provider/model with the exact diagnostic, source lines around the reported line and a directive to act as a self-directed senior developer — fix the root cause and return corrected complete files. Edit with AI allows up to three attempts (initial response plus two correction rounds) instead of stopping at the first failure.

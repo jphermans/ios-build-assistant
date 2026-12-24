@@ -452,6 +452,7 @@ enum CodingAgent {
         selectedPermissions: [AppPermission] = [],
         selectedCapabilities: [AppleCapability] = [],
         selectedPackages: [SwiftPackageDependency] = [],
+        lottieFiles: [LottieAnimationUpload] = [],
         includeTests: Bool = false,
         developerIdentityName: String = "",
         developerIdentityHasLogo: Bool = false,
@@ -534,6 +535,9 @@ enum CodingAgent {
         if !selectedPackageList.isEmpty {
             await onOutput?("Selected SPM packages added to the prompt: \(selectedPackageList.map(\.packageLabel).joined(separator: "; "))")
         }
+        if !lottieFiles.isEmpty {
+            await onOutput?("Uploaded Lottie animations bundled in Resources/Lottie and added to the prompt: \(lottieFiles.map(\.resourcePath).joined(separator: ", "))")
+        }
         if adaptContext == nil, !developerIdentityName.isEmpty || developerIdentityHasLogo {
             await onOutput?("Developer identity included in every created app: \(developerIdentityName.isEmpty ? "logo only" : "\"\(developerIdentityName)\"") \(developerIdentityHasLogo ? "· bundled DeveloperLogo asset" : "· no logo asset").")
         }
@@ -583,6 +587,7 @@ enum CodingAgent {
         if let adaptContext {
             var system = adaptSystemPrompt(for: request, context: adaptContext, mcpContext: mcpContext, skills: activeSkills, memoryNotes: memoryNotes, projectMemory: projectMemory, repair: repairContext, userPrompt: effectivePrompt, selectedPermissions: selectedPermissions, selectedCapabilities: selectedCapabilities, includeTests: includeTests)
             system += SwiftPackageDependency.promptSection(selected: selectedPackageList)
+            system += LottieAnimationUpload.promptSection(selected: lottieFiles)
             if !referenceSection.isEmpty { system += referenceSection }
             systemMessage = AgentMessage(role: .system, content: system)
             adaptAppName = adaptContext.appName
@@ -628,6 +633,7 @@ enum CodingAgent {
         } else {
             var system = systemPrompt(for: request, mcpContext: mcpContext, skills: activeSkills, memoryNotes: memoryNotes, projectMemory: projectMemory, userPrompt: effectivePrompt, selectedPermissions: selectedPermissions, selectedCapabilities: selectedCapabilities, developerIdentityName: developerIdentityName, developerIdentityHasLogo: developerIdentityHasLogo, includeTests: includeTests)
             system += SwiftPackageDependency.promptSection(selected: selectedPackageList)
+            system += LottieAnimationUpload.promptSection(selected: lottieFiles)
             if !referenceSection.isEmpty { system += referenceSection }
             systemMessage = AgentMessage(role: .system, content: system)
             userMessage = AgentMessage(role: .user, content: "App idea:\n\(effectivePromptWithPermissions)")

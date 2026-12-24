@@ -83,6 +83,8 @@ extension Notification.Name {
     @State private var customPackageVersion = ""
     @State private var customPackageProduct = ""
     @State private var packageError: String?
+    @State private var lottieFiles: [LottieAnimationUpload] = []
+    @State private var lottieError: String?
     @State private var extraSigningEnabled = false
     @State private var extraSigningTeam = ""
     @State private var xcodeTeams: [XcodeTeam] = []
@@ -1721,6 +1723,75 @@ extension Notification.Name {
                         .controlSize(.small)
                         .help("\(pkg.url) — written as package \(pkg.name) with product \(pkg.productName) from \(pkg.fromVersion)")
                     }
+                    if lottiePackageSelected {
+                        Divider().opacity(0.5)
+                        VStack(alignment: .leading, spacing: 6) {
+                            HStack(spacing: 6) {
+                                Image(systemName: "sparkles.rectangle.stack.fill")
+                                    .foregroundStyle(appAccent)
+                                Text("Lottie animations")
+                                    .appFont(.caption, weight: .semibold)
+                                Spacer(minLength: 4)
+                                Text(lottieFiles.isEmpty ? "None uploaded" : "\(lottieFiles.count) uploaded")
+                                    .appFont(.caption2)
+                                    .foregroundStyle(.secondary)
+                            }
+                            Text("Upload .json Lottie animations or .lottie dotLottie archives. Files are bundled in Resources/Lottie, added to the AI prompt and displayed with the Lottie SPM package.")
+                                .appFont(.caption2)
+                                .foregroundStyle(.secondary)
+                                .fixedSize(horizontal: false, vertical: true)
+                            HStack(spacing: 8) {
+                                Button { chooseLottieFiles() } label: {
+                                    Label("Upload Lottie File…", systemImage: "square.and.arrow.up")
+                                }
+                                .controlSize(.small)
+                                .fixedSize(horizontal: true, vertical: false)
+                                .disabled(busy || lottieFiles.count >= LottieAnimationUpload.maxFiles)
+                                .help("Choose a Lottie .json or .lottie animation to bundle in Resources/Lottie and use with the Lottie SPM package")
+                                Text("Max \(LottieAnimationUpload.maxFiles) files · up to \(ByteCountFormatter.string(fromByteCount: Int64(LottieAnimationUpload.maxFileBytes), countStyle: .file)) each")
+                                    .appFont(.caption2)
+                                    .foregroundStyle(.secondary)
+                                    .fixedSize(horizontal: false, vertical: true)
+                            }
+                            ForEach(lottieFiles) { file in
+                                HStack(alignment: .center, spacing: 6) {
+                                    Image(systemName: file.isDotLottie ? "shippingbox.fill" : "curlybraces.square.fill")
+                                        .font(.system(size: 11))
+                                        .foregroundStyle(appAccent)
+                                    VStack(alignment: .leading, spacing: 1) {
+                                        Text(file.originalFileName)
+                                            .appFont(.caption2, weight: .semibold)
+                                            .lineLimit(1)
+                                            .truncationMode(.middle)
+                                        Text("\(file.resourcePath) · \(ByteCountFormatter.string(fromByteCount: Int64(file.data.count), countStyle: .file))")
+                                            .appFont(.caption2)
+                                            .foregroundStyle(.secondary)
+                                            .lineLimit(1)
+                                            .truncationMode(.middle)
+                                    }
+                                    Spacer(minLength: 4)
+                                    Button {
+                                        removeLottieFile(file)
+                                    } label: {
+                                        Image(systemName: "trash")
+                                    }
+                                    .buttonStyle(.borderless)
+                                    .controlSize(.small)
+                                    .disabled(busy)
+                                    .help("Remove this uploaded Lottie animation from the project")
+                                    .accessibilityLabel("Remove Lottie animation \(file.originalFileName)")
+                                }
+                                .padding(5)
+                                .background(appAccent.opacity(0.05), in: RoundedRectangle(cornerRadius: 6, style: .continuous))
+                            }
+                            if let lottieError {
+                                Label(lottieError, systemImage: "exclamationmark.triangle.fill")
+                                    .appFont(.caption2)
+                                    .foregroundStyle(.red)
+                                    .fixedSize(horizontal: false, vertical: true)
+                            }
+                        }
+                    }
                     if !customPackages.isEmpty {
                         Divider().opacity(0.5)
                         ForEach(customPackages) { pkg in
@@ -1807,6 +1878,14 @@ extension Notification.Name {
         return selectedPackages.filter { !curatedNames.contains($0.name.lowercased()) }
     }
 
+    private var lottiePackageSelected: Bool {
+        selectedPackages.contains { $0.name.lowercased() == "lottie" || $0.productName.caseInsensitiveCompare("Lottie") == .orderedSame }
+    }
+
+    private var activeLottieFiles: [LottieAnimationUpload] {
+        lottiePackageSelected ? lottieFiles : []
+    }
+
     private func persistSelectedPackages() {
         SwiftPackageSelectionStore.save(selectedPackages)
         if autosaveReady && !adaptMode { scheduleAutosave(currentDraft) }
@@ -1848,8 +1927,113 @@ extension Notification.Name {
 
     private func removePackage(_ pkg: SwiftPackageDependency) {
         selectedPackages.removeAll { $0.name.lowercased() == pkg.name.lowercased() }
+        if pkg.name.lowercased() == "lottie" && !lottieFiles.isEmpty {
+            lottieError = "Uploaded Lottie animations stay in this draft and are included again when the Lottie package is re-selected."
+        }
         packageError = nil
         persistSelectedPackages()
+    }
+
+    private func chooseLottieFiles() {
+        let panel = NSOpenPanel()
+        panel.title = "Upload Lottie Animation"
+        panel.message = "Choose a Lottie .json or .lottie file to bundle in Resources/Lottie"
+        panel.canChooseFiles = true
+        panel.canChooseDirectories = false
+        panel.allowsMultipleSelection = true
+        var types: [UTType] = [.json]
+        if let lottieType = UTType(filenameExtension: "lottie") { types.append(lottieType) }
+        panel.allowedContentTypes = types
+        guard panel.runModal() == .OK else { return }
+        var imported = 0
+        for url in panel.urls {
+            do {
+                let item = try LottieAnimationUpload.make(from: url, existing: lottieFiles)
+                lottieFiles.removeAll { $0.originalFileName.caseInsensitiveCompare(item.originalFileName) == .orderedSame }
+                if adaptMode, let project = adaptedProject {
+                    let resources = project.sourceRoot.appendingPathComponent("Resources", isDirectory: true)
+                    let written = try item.write(to: resources)
+                    appendAgentOutput("Lottie animation updated and copied into the project folder for the iOS app: \(written.path) (resource name \"\(item.resourceName)\").")
+                }
+                lottieFiles.append(item)
+                imported += 1
+                lottieError = nil
+            } catch {
+                lottieError = error.localizedDescription
+                break
+            }
+        }
+        if imported > 0 {
+            lottieError = nil
+            if adaptMode {
+                persistPermissionsToAdaptProject()
+                if let project = adaptedProject { syncAdaptedProjectToDatabase(folder: project.folder) }
+            } else if autosaveReady {
+                scheduleAutosave(currentDraft)
+            }
+        }
+    }
+
+    private func removeLottieFile(_ file: LottieAnimationUpload) {
+        lottieFiles.removeAll { $0.id == file.id }
+        lottieError = nil
+        if adaptMode, let project = adaptedProject {
+            let target = project.sourceRoot.appendingPathComponent("Resources/Lottie", isDirectory: true).appendingPathComponent(file.fileName)
+            if FileManager.default.fileExists(atPath: target.path) {
+                try? FileManager.default.removeItem(at: target)
+                appendAgentOutput("Lottie animation removed from the project folder: \(target.path)")
+                syncAdaptedProjectToDatabase(folder: project.folder)
+            }
+            persistPermissionsToAdaptProject()
+        } else if autosaveReady && !adaptMode {
+            scheduleAutosave(currentDraft)
+        }
+    }
+
+    /// Loads existing Lottie animations from an opened project's
+    /// Resources/Lottie folder, falling back to files saved in its `.iosproject`
+    /// draft when the folder is not materialized yet.
+    private func loadLottieFilesFromProject(_ project: AdaptableProject, fallback: [LottieAnimationUpload]?) -> [LottieAnimationUpload] {
+        let folder = project.sourceRoot.appendingPathComponent("Resources/Lottie", isDirectory: true)
+        let fm = FileManager.default
+        let entries = ((try? fm.contentsOfDirectory(at: folder, includingPropertiesForKeys: nil, options: [.skipsHiddenFiles])) ?? [])
+            .filter { ["json", "lottie"].contains($0.pathExtension.lowercased()) }
+            .sorted { $0.lastPathComponent.localizedStandardCompare($1.lastPathComponent) == .orderedAscending }
+        var loaded: [LottieAnimationUpload] = []
+        for url in entries {
+            if let item = try? LottieAnimationUpload.make(from: url, existing: loaded) {
+                loaded.append(item)
+            }
+        }
+        if loaded.isEmpty, let fallback, !fallback.isEmpty {
+            return fallback
+        }
+        return loaded
+    }
+
+    /// Copies uploaded/updated Lottie animations into the opened project's
+    /// `<sourceRoot>/Resources/Lottie/` folder so the iOS app bundles the latest
+    /// file immediately. The coding-agent prompt lists these resources and the
+    /// Lottie usage instructions; the file is also linked on the next XcodeGen
+    /// run when the project is regenerated.
+    @discardableResult
+    private func syncLottieFilesToProject(_ project: AdaptableProject, files: [LottieAnimationUpload], announce: Bool = true) -> [String] {
+        guard !files.isEmpty else { return [] }
+        let resources = project.sourceRoot.appendingPathComponent("Resources", isDirectory: true)
+        var written: [String] = []
+        for file in files {
+            do {
+                let url = try file.write(to: resources)
+                written.append(file.resourcePath)
+                if announce {
+                    appendAgentOutput("Lottie animation copied into the project folder for the iOS app: \(url.path) (resource name \"\(file.resourceName)\").")
+                }
+            } catch {
+                lottieError = error.localizedDescription
+                appendAgentOutput("Warning: could not copy Lottie animation \(file.fileName) into the project: \(error.localizedDescription)")
+            }
+        }
+        return written
     }
 
     private var capabilitiesPanel: some View {
@@ -3933,6 +4117,8 @@ extension Notification.Name {
         iconPreviewError = nil
         iconGenerating = false
         projectAgentOverrides = ProjectAgentOverrides()
+        lottieFiles = []
+        lottieError = nil
         useDeveloperIdentityInAbout = false
         refreshDeveloperIdentity()
         referenceAnalysisContext = nil
@@ -4255,6 +4441,7 @@ extension Notification.Name {
             referenceImageName: referenceImage?.originalName,
             adaptations: adaptations.isEmpty ? nil : adaptations,
             packages: selectedPackages.isEmpty ? nil : selectedPackages,
+            lottieFiles: lottieFiles.isEmpty ? nil : lottieFiles,
             githubRepository: githubRepository,
             includeTests: includeTests ? true : nil,
             projectAgentOverrides: projectAgentOverrides.isEmpty ? nil : projectAgentOverrides
@@ -4321,6 +4508,8 @@ extension Notification.Name {
         }
         selectedPackages = SwiftPackageDependency.merged(draft.packages ?? [])
         SwiftPackageSelectionStore.save(selectedPackages)
+        lottieFiles = draft.lottieFiles ?? []
+        lottieError = nil
         githubRepository = draft.githubRepository
         let loadedCapabilities = normalizedCapabilities(Set((draft.capabilities ?? []).compactMap { AppleCapability(rawValue: $0) }))
         if let flag = draft.extraSigning {
@@ -4568,6 +4757,7 @@ extension Notification.Name {
         draft.selectedPermissions = selectedPermissions.isEmpty ? nil : selectedPermissions.map(\.rawValue).sorted()
         draft.capabilities = selectedCapabilities.isEmpty ? nil : selectedCapabilities.map(\.rawValue).sorted()
         draft.packages = selectedPackages.isEmpty ? nil : selectedPackages
+        draft.lottieFiles = lottieFiles.isEmpty ? nil : lottieFiles
         if let githubRepository { draft.githubRepository = githubRepository }
         draft.externalAgent = selectedExternalAgent.map { ProjectDraft.ExternalAgentSnapshot(agent: $0) }
         return draft
@@ -4606,6 +4796,8 @@ extension Notification.Name {
         adaptedProject = nil
         adaptResultChanged = []
         adaptChangedSwiftPaths = []
+        lottieFiles = []
+        lottieError = nil
         agentOutput = []
         prompt = ""
         generateIcon = false
@@ -4711,6 +4903,10 @@ extension Notification.Name {
                 if !selectedPackages.isEmpty {
                     appendAgentOutput("Existing SPM packages detected: \(selectedPackages.map(\.packageLabel).joined(separator: "; ")).")
                 }
+                lottieFiles = loadLottieFilesFromProject(loaded, fallback: baseDraft.lottieFiles)
+                if !lottieFiles.isEmpty {
+                    appendAgentOutput("Existing Lottie animations detected in Resources/Lottie: \(lottieFiles.map(\.summary).joined(separator: ", ")).")
+                }
                 githubRepository = GitHubPublisher.linkedRepository(forFolder: loaded.folder)?.fullName ?? baseDraft.githubRepository
                 if !declaredCapabilities.isEmpty {
                     appendAgentOutput("Existing capabilities detected: \(AppleCapability.expanded(selected: declaredCapabilities).map(\.displayName).joined(separator: ", ")). Tick additional capabilities below to add them when applying changes.")
@@ -4759,6 +4955,9 @@ extension Notification.Name {
     }
 
     private func applyPermissionsOnly(for adapted: AdaptableProject) {
+        if !activeLottieFiles.isEmpty {
+            _ = syncLottieFilesToProject(adapted, files: activeLottieFiles)
+        }
         let permissions = effectivePermissions
         let capabilities = Array(selectedCapabilities)
         guard !permissions.isEmpty || !capabilities.isEmpty else { return }
@@ -4837,6 +5036,9 @@ extension Notification.Name {
             agentStartedAt = Date()
             activity = "Replacing the app icon of \(adapted.name)…"
             appendAgentOutput("Starting app icon replacement for \(adapted.name)…")
+            if !activeLottieFiles.isEmpty {
+                _ = syncLottieFilesToProject(adapted, files: activeLottieFiles)
+            }
             let iconPermissions = effectivePermissions
             let iconCapabilities = Array(selectedCapabilities)
             let packagesForIconApply = selectedPackages
@@ -4918,6 +5120,12 @@ extension Notification.Name {
         } else {
             appendAgentOutput("The current app icon stays unchanged.")
         }
+        if !activeLottieFiles.isEmpty {
+            let copied = syncLottieFilesToProject(adapted, files: activeLottieFiles)
+            if !copied.isEmpty {
+                appendAgentOutput("Latest uploaded Lottie animation\(copied.count == 1 ? "" : "s") copied into the project folder before the agent runs: \(copied.joined(separator: ", ")). The prompt instructs the agent to use the latest file with the Lottie SPM package.")
+            }
+        }
         activity = selectedAgent.map { "Asking \($0.trimmedName) to adapt \(adapted.name)…" } ?? "Asking \(settings.provider.rawValue) to adapt \(adapted.name)…"
         agentTask = Task {
             do {
@@ -4936,6 +5144,7 @@ extension Notification.Name {
                     selectedPermissions: adaptPermissions,
                     selectedCapabilities: adaptCapabilities,
                     selectedPackages: selectedPackages,
+                    lottieFiles: activeLottieFiles,
                     includeTests: includeTests,
                     referenceImage: referenceImage,
                     externalAgent: selectedAgent,
@@ -5030,6 +5239,7 @@ extension Notification.Name {
         draft.aiProvider = aiSettings.provider.rawValue
         draft.aiBaseURL = aiSettings.baseURL
         draft.aiModel = aiSettings.model
+        draft.lottieFiles = lottieFiles.isEmpty ? nil : lottieFiles
         draft.developerName = DeveloperIdentityStore().loadName()
         draft.developerLogoPNG = DeveloperIdentityStore().loadLogoPNG() ?? Data()
         draft.selectedPermissions = selectedPermissions.isEmpty ? nil : selectedPermissions.map(\.rawValue).sorted()
@@ -5304,6 +5514,7 @@ extension Notification.Name {
         let permissions = effectivePermissions
         let capabilities = Array(selectedCapabilities)
         let initialPackages = selectedPackages
+        let initialLottieFiles = activeLottieFiles
         if baseIdea.isEmpty {
             busy = true
             activity = iconPNG != nil ? "Creating project with the accepted app icon…" : "Creating project…"
@@ -5319,7 +5530,7 @@ extension Notification.Name {
                     }
                     let created = try await Task.detached(priority: .userInitiated) {
                         try ProjectCreator(log: { message in Task { @MainActor in appendAgentOutput(message) } })
-                            .create(request, appIconPNG: iconPNG, permissions: permissions, capabilities: capabilities, packages: initialPackages, developerIdentity: identity)
+                            .create(request, appIconPNG: iconPNG, permissions: permissions, capabilities: capabilities, packages: initialPackages, lottieFiles: initialLottieFiles, developerIdentity: identity)
                     }.value
                     if let synced = try? ProjectFileStore.saveProject(folder: created.folder, name: request.name, bundleID: request.bundleID, version: request.version) {
                         appendAgentOutput("Saved \(synced.project.fileCount) project files to settings.sqlite3 (project \(synced.project.id), \(synced.inserted) new, \(synced.unchanged) unchanged).")
@@ -5350,6 +5561,7 @@ extension Notification.Name {
         let settings = aiSettings
         let key = aiKey
         let selectedAgent = selectedExternalAgent
+        let lottieFilesForCreation = activeLottieFiles
         busy = true
         agentOutput = []
         terminalTranscript.reset()
@@ -5404,7 +5616,7 @@ extension Notification.Name {
                 appendAgentOutput("Writing \(files.count) Swift files into the scaffold folders…")
                 activity = "Writing \(files.count) Swift files and generating \(previewName).xcodeproj…"
                 let created = try await Task.detached(priority: .userInitiated) {
-                    try ProjectCreator().create(request, generatedFiles: files, appIconPNG: iconPNG, permissions: permissions, capabilities: capabilities, packages: packages, developerIdentity: identity)
+                    try ProjectCreator().create(request, generatedFiles: files, appIconPNG: iconPNG, permissions: permissions, capabilities: capabilities, packages: packages, lottieFiles: lottieFilesForCreation, developerIdentity: identity)
                 }.value
                 if let synced = try? ProjectFileStore.saveProject(folder: created.folder, name: request.name, bundleID: request.bundleID, version: request.version) {
                     appendAgentOutput("Saved \(synced.project.fileCount) project files to settings.sqlite3 (project \(synced.project.id), \(synced.inserted) new, \(synced.unchanged) unchanged).")

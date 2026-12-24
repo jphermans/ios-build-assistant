@@ -163,6 +163,10 @@ struct ProjectDraft: Codable, Equatable {
     /// Swift Package Manager dependencies selected in New Project or requested
     /// by the AI agent. Written into project.yml when the project is created.
     var packages: [SwiftPackageDependency]?
+    /// Uploaded Lottie animations attached to the Lottie SPM preset. Stored as
+    /// base64 in the `.iosproject` draft/autosave and copied into
+    /// `Resources/Lottie/` when the project is created or updated.
+    var lottieFiles: [LottieAnimationUpload]?
     /// Linked GitHub repository (`owner/repo`) recorded after Push to GitHub so
     /// subsequent pushes default to updating the same repository. Never holds a token.
     var githubRepository: String?
@@ -208,6 +212,7 @@ struct ProjectDraft: Codable, Equatable {
         referenceImageName: String? = nil,
         adaptations: [AdaptationSnapshot]? = nil,
         packages: [SwiftPackageDependency]? = nil,
+        lottieFiles: [LottieAnimationUpload]? = nil,
         githubRepository: String? = nil,
         includeTests: Bool? = nil,
         projectAgentOverrides: ProjectAgentOverrides? = nil
@@ -248,6 +253,7 @@ struct ProjectDraft: Codable, Equatable {
         self.referenceImageName = referenceImageName
         self.adaptations = adaptations
         self.packages = packages
+        self.lottieFiles = lottieFiles
         self.githubRepository = githubRepository
         self.includeTests = includeTests
         self.projectAgentOverrides = projectAgentOverrides
@@ -290,6 +296,7 @@ struct ProjectDraft: Codable, Equatable {
         case referenceImageName
         case adaptations
         case packages
+        case lottieFiles
         case githubRepository
         case includeTests
         case projectAgentOverrides
@@ -333,6 +340,7 @@ struct ProjectDraft: Codable, Equatable {
         try container.encodeIfPresent(referenceImageName, forKey: .referenceImageName)
         try container.encodeIfPresent(adaptations, forKey: .adaptations)
         try container.encodeIfPresent(packages, forKey: .packages)
+        try container.encodeIfPresent(lottieFiles, forKey: .lottieFiles)
         try container.encodeIfPresent(githubRepository, forKey: .githubRepository)
         try container.encodeIfPresent(includeTests, forKey: .includeTests)
         try container.encodeIfPresent(projectAgentOverrides, forKey: .projectAgentOverrides)
@@ -529,6 +537,7 @@ extension ProjectDraft {
         referenceImageName = try container.decodeIfPresent(String.self, forKey: .referenceImageName)
         adaptations = try container.decodeIfPresent([AdaptationSnapshot].self, forKey: .adaptations)
         packages = try container.decodeIfPresent([SwiftPackageDependency].self, forKey: .packages)
+        lottieFiles = try container.decodeIfPresent([LottieAnimationUpload].self, forKey: .lottieFiles)
         githubRepository = try container.decodeIfPresent(String.self, forKey: .githubRepository)
         includeTests = try container.decodeIfPresent(Bool.self, forKey: .includeTests)
         projectAgentOverrides = try container.decodeIfPresent(ProjectAgentOverrides.self, forKey: .projectAgentOverrides)
