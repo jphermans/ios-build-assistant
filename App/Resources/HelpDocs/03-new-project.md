@@ -81,6 +81,10 @@ After creation, Build & Install opens the new project with a green **Your projec
 
 The plain starter writes `App/<AppName>App.swift`, `App/ContentView.swift`, empty feature folders, `Assets.xcassets`, `project.yml` and `.gitignore`. XcodeGen is required for this step; the preview panel can install it with Homebrew if it is missing.
 
+## App categories
+
+In the **Target** step an **App categories** dropdown lets you select any App Store categories that fit the app (Books, Business, Developer Tools, Education, Entertainment, Finance, Food & Drink, Games, Graphics & Design, Health & Fitness, Lifestyle, Magazines & Newspapers, Medical, Music, Navigation, News, Photo & Video, Productivity, Reference, Shopping, Social Networking, Sports, Travel, Utilities, Weather). Click categories to toggle them; chosen ones show a checkmark, and **Clear Categories** removes all. The selection — including "none selected" — is saved in the `.iosproject` draft/autosave and in the SQLite `projects.app_categories` column (sorted unique list; empty list when none). In Edit with AI the stored categories load for the project and every toggle updates both the project draft file and the database row immediately.
+
 ## Swift Packages (SPM)
 
 The collapsible **Swift Packages (SPM)** panel adds third-party dependencies. Tick a preset (swift-markdown, Lottie, Kingfisher, Alamofire, KeychainAccess, SQLite.swift) or add your own HTTPS GitHub repository, a semantic version and a product name. Packages are written into `project.yml` before XcodeGen runs, so they link into the app target and compile into the app. The coding agent can also request packages during a run by emitting a `===PACKAGE: url | version | product===` line.

@@ -18,6 +18,14 @@ Complete release history for **iOS Build Assistant**. The latest releases are hi
 - **New project means new approvals:** a new project has a new folder with no `.iosbuildassistant/terminal-approvals.json`, so it asks for its own approval. Untrusting a folder or deleting the file makes the project ask again.
 - Help, Settings → Terminal wording and tests updated for the project approval file and no-repeat terminal approval flow; **990 tests pass**. Version 0.88.1 (132).
 
+## 🆕 Version 0.89.0 — Lottie animation uploads with the SPM Lottie package
+
+- **Upload option with the Lottie preset:** tick **Lottie** in New Project’s **Swift Packages (SPM)** panel and a **Lottie animations** section appears with **Upload Lottie File…**. Pick one or more `.json` Lottie animations or `.lottie` dotLottie archives (up to 6 files, 12 MB each). Files are validated (Lottie JSON must contain a `layers` array; `.lottie` must be a ZIP archive), sanitized to safe resource names, listed in the panel and removable individually.
+- **Bundled in the iOS app:** uploaded animations are stored in the `.iosproject` draft/autosave as base64 data and written to `<App>/Resources/Lottie/` when the project is created. XcodeGen includes them in the app’s Resources build phase, so they are available at runtime in the bundle.
+- **Agent prompt instructions:** the coding-agent prompt gets an **Uploaded Lottie animations** section with resource names and paths plus explicit instructions to `import Lottie` and display them with `LottieView(animation: LottieAnimation.named("…"))` (or the dotLottie API for `.lottie`), with looping, fallbacks and Reduce Motion guidance. The prompt also tells the agent the files are already bundled and must not be returned as `===FILE:` blocks or overwritten.
+- **Edit with AI updates:** opening a project with Lottie animations loads them from `Resources/Lottie` into the same section. Uploading an updated `.json`/`.lottie` file replaces the same resource name and copies it into `<App>/Resources/Lottie` immediately for the iOS app; the prompt then tells the agent to use the latest file. Removing an animation deletes it from the project folder. Drafts and the project database stay in sync.
+- **Tests:** 1001 assertions pass, including Lottie JSON/dotLottie validation, rejection of invalid uploads, resource-name handling, overwriting an updated animation in `Resources/Lottie`, the agent prompt section and `.iosproject` draft round-trip. Version 0.89.0 (133).
+
 ---
 
 ## 🆕 Version 0.87.1 — Restore the Build & Install header layout

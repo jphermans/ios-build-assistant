@@ -75,6 +75,7 @@ extension Notification.Name {
     @State private var showingAdaptPicker = false
     @State private var selectedPermissions: Set<AppPermission> = []
     @State private var selectedCapabilities: Set<AppleCapability> = []
+    @State private var selectedAppCategories: Set<String> = []
     @State private var capabilitiesExpanded = false
     @State private var identityDetailsExpanded = false
     @State private var selectedPackages: [SwiftPackageDependency] = []
@@ -139,6 +140,50 @@ extension Notification.Name {
 
     private var request: NewProjectRequest {
         NewProjectRequest(name: name, organization: organization, minimum: minimum, version: initialVersion, devices: devices, destination: destination, extraSigning: effectiveExtraSigningEnabled, teamID: effectiveExtraSigningEnabled ? extraSigningTeam : "", includeTests: includeTests)
+    }
+
+    private var selectedAppCategoryList: [String] {
+        AppCategory.normalized(Array(selectedAppCategories))
+    }
+
+    private var appCategorySummary: String {
+        let selected = selectedAppCategoryList
+        return selected.isEmpty ? "No categories selected" : selected.joined(separator: ", ")
+    }
+
+    private func toggleAppCategory(_ category: AppCategory) {
+        if selectedAppCategories.contains(category.rawValue) {
+            selectedAppCategories.remove(category.rawValue)
+        } else {
+            selectedAppCategories.insert(category.rawValue)
+        }
+        persistAppCategories()
+    }
+
+    private func clearAppCategories() {
+        selectedAppCategories.removeAll()
+        persistAppCategories()
+    }
+
+    /// Saves category selection to the existing project row/file (Edit with AI)
+    /// or the stored project at the destination, in addition to the autosaved draft.
+    private func persistAppCategories() {
+        let categories = selectedAppCategoryList
+        if adaptMode, let project = adaptedProject {
+            if var draft = try? ProjectDraft.decode(contentsOf: project.projectFileURL) {
+                draft.appCategories = categories
+                try? draft.encoded().write(to: project.projectFileURL, options: .atomic)
+                adaptBaseDraft = draft
+            } else if var draft = adaptBaseDraft {
+                draft.appCategories = categories
+                adaptBaseDraft = draft
+            }
+            if let stored = ProjectFileStore.project(folder: project.folder) {
+                SettingsDatabase.updateProjectCategories(projectID: stored.id, categories: categories)
+            }
+        } else if let stored = ProjectFileStore.project(folder: request.folder) {
+            SettingsDatabase.updateProjectCategories(projectID: stored.id, categories: categories)
+        }
     }
 
     /// Selected capabilities that need extra Apple Developer signing
@@ -1695,6 +1740,49 @@ extension Notification.Name {
                         .fixedSize(horizontal: false, vertical: true)
                         .padding(.bottom, 5)
                     Spacer(minLength: 0)
+                }
+
+                VStack(alignment: .leading, spacing: 5) {
+                    fieldLabel("App categories")
+                    Menu {
+                        ForEach(AppCategory.allCases) { category in
+                            Button {
+                                toggleAppCategory(category)
+                            } label: {
+                                Label(category.displayName, systemImage: selectedAppCategories.contains(category.rawValue) ? "checkmark" : "")
+                            }
+                        }
+                        Divider()
+                        Button("Clear Categories") { clearAppCategories() }
+                            .disabled(selectedAppCategories.isEmpty)
+                    } label: {
+                        HStack(spacing: 6) {
+                            Image(systemName: "tag")
+                                .foregroundStyle(.secondary)
+                            Text(appCategorySummary)
+                                .lineLimit(1)
+                                .truncationMode(.middle)
+                            Spacer(minLength: 4)
+                            Image(systemName: "chevron.up.chevron.down")
+                                .appFont(.caption2)
+                                .foregroundStyle(.secondary)
+                        }
+                        .padding(.horizontal, 8)
+                        .padding(.vertical, 5)
+                        .frame(maxWidth: 360, alignment: .leading)
+                        .background(Color.primary.opacity(0.04), in: RoundedRectangle(cornerRadius: 6, style: .continuous))
+                        .overlay(
+                            RoundedRectangle(cornerRadius: 6, style: .continuous)
+                                .strokeBorder(Color.primary.opacity(0.14), lineWidth: 1)
+                        )
+                    }
+                    .menuStyle(.borderlessButton)
+                    .fixedSize()
+                    .help("Optional App Store categories for this app. Click to select or deselect categories; the selection (including none) is saved in settings.sqlite3 and the .iosproject draft.")
+                    Text("Optional App Store categories. Select any that fit — or leave none; your selection is saved with the project in the database and the .iosproject draft.")
+                        .appFont(.caption)
+                        .foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
                 }
             }
         }
@@ -4441,6 +4529,7 @@ extension Notification.Name {
             useDeveloperIdentityInAbout: useDeveloperIdentityInAbout ? true : nil,
             selectedPermissions: permissionValues,
             capabilities: capabilityValues,
+            appCategories: selectedAppCategoryList,
             extraSigning: effectiveExtraSigningEnabled ? true : (extraSigningCapabilitiesForReview.isEmpty ? nil : false),
             extraSigningTeam: extraSigningTeam.isEmpty ? nil : extraSigningTeam,
             referenceImageData: referenceImage?.data,
@@ -4513,6 +4602,7 @@ extension Notification.Name {
             selectedPermissions = Set(raw.compactMap { AppPermission(rawValue: $0) })
             AppPermissionSelectionStore.save(selectedPermissions)
         }
+        selectedAppCategories = Set(AppCategory.normalized(draft.appCategories ?? []))
         selectedPackages = SwiftPackageDependency.merged(draft.packages ?? [])
         SwiftPackageSelectionStore.save(selectedPackages)
         lottieFiles = draft.lottieFiles ?? []
@@ -4763,6 +4853,7 @@ extension Notification.Name {
         }
         draft.selectedPermissions = selectedPermissions.isEmpty ? nil : selectedPermissions.map(\.rawValue).sorted()
         draft.capabilities = selectedCapabilities.isEmpty ? nil : selectedCapabilities.map(\.rawValue).sorted()
+        draft.appCategories = selectedAppCategoryList
         draft.packages = selectedPackages.isEmpty ? nil : selectedPackages
         draft.lottieFiles = lottieFiles.isEmpty ? nil : lottieFiles
         if let githubRepository { draft.githubRepository = githubRepository }
@@ -4867,6 +4958,8 @@ extension Notification.Name {
                     )
                 }
                 adaptedProject = loaded
+                let savedCategories = baseDraft.appCategories ?? ProjectFileStore.project(folder: loaded.folder)?.appCategories ?? []
+                selectedAppCategories = Set(AppCategory.normalized(savedCategories))
                 projectAgentOverrides = ProjectAgentOverridesStore.load(folder: loaded.folder)
                 if projectAgentOverrides.isEmpty, let savedOverrides = baseDraft.projectAgentOverrides {
                     projectAgentOverrides = savedOverrides
@@ -5251,6 +5344,7 @@ extension Notification.Name {
         draft.developerLogoPNG = DeveloperIdentityStore().loadLogoPNG() ?? Data()
         draft.selectedPermissions = selectedPermissions.isEmpty ? nil : selectedPermissions.map(\.rawValue).sorted()
         draft.capabilities = selectedCapabilities.isEmpty ? nil : selectedCapabilities.map(\.rawValue).sorted()
+        draft.appCategories = selectedAppCategoryList
         draft.externalAgent = selectedExternalAgent.map { ProjectDraft.ExternalAgentSnapshot(agent: $0) }
         if let appliedIconPNG, AppIconGenerator.isUsableIconPNG(appliedIconPNG) {
             draft.generateIcon = true
@@ -5522,6 +5616,7 @@ extension Notification.Name {
         let capabilities = Array(selectedCapabilities)
         let initialPackages = selectedPackages
         let initialLottieFiles = activeLottieFiles
+        let initialAppCategories = selectedAppCategoryList
         if baseIdea.isEmpty {
             busy = true
             activity = iconPNG != nil ? "Creating project with the accepted app icon…" : "Creating project…"
@@ -5539,7 +5634,7 @@ extension Notification.Name {
                         try ProjectCreator(log: { message in Task { @MainActor in appendAgentOutput(message) } })
                             .create(request, appIconPNG: iconPNG, permissions: permissions, capabilities: capabilities, packages: initialPackages, lottieFiles: initialLottieFiles, developerIdentity: identity)
                     }.value
-                    if let synced = try? ProjectFileStore.saveProject(folder: created.folder, name: request.name, bundleID: request.bundleID, version: request.version) {
+                    if let synced = try? ProjectFileStore.saveProject(folder: created.folder, name: request.name, bundleID: request.bundleID, version: request.version, appCategories: initialAppCategories) {
                         appendAgentOutput("Saved \(synced.project.fileCount) project files to settings.sqlite3 (project \(synced.project.id), \(synced.inserted) new, \(synced.unchanged) unchanged).")
                     } else {
                         appendAgentOutput("Warning: project created on disk but could not be saved to the database.")
@@ -5625,7 +5720,7 @@ extension Notification.Name {
                 let created = try await Task.detached(priority: .userInitiated) {
                     try ProjectCreator().create(request, generatedFiles: files, appIconPNG: iconPNG, permissions: permissions, capabilities: capabilities, packages: packages, lottieFiles: lottieFilesForCreation, developerIdentity: identity)
                 }.value
-                if let synced = try? ProjectFileStore.saveProject(folder: created.folder, name: request.name, bundleID: request.bundleID, version: request.version) {
+                if let synced = try? ProjectFileStore.saveProject(folder: created.folder, name: request.name, bundleID: request.bundleID, version: request.version, appCategories: initialAppCategories) {
                     appendAgentOutput("Saved \(synced.project.fileCount) project files to settings.sqlite3 (project \(synced.project.id), \(synced.inserted) new, \(synced.unchanged) unchanged).")
                 } else {
                     appendAgentOutput("Warning: project created on disk but could not be saved to the database.")

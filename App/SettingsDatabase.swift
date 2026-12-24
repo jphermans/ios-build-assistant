@@ -98,6 +98,7 @@ enum SettingsDatabase {
         exec(db, "CREATE TABLE IF NOT EXISTS tokens (account TEXT PRIMARY KEY NOT NULL, value TEXT NOT NULL, updated_at REAL NOT NULL);")
         exec(db, "CREATE TABLE IF NOT EXISTS skills (id TEXT PRIMARY KEY NOT NULL, name TEXT NOT NULL, description TEXT NOT NULL DEFAULT '', instructions TEXT NOT NULL, enabled INTEGER NOT NULL DEFAULT 1, built_in INTEGER NOT NULL DEFAULT 0, updated_at REAL NOT NULL);")
         exec(db, "CREATE TABLE IF NOT EXISTS projects (id TEXT PRIMARY KEY NOT NULL, name TEXT NOT NULL, bundle_id TEXT NOT NULL DEFAULT '', version TEXT NOT NULL DEFAULT '', folder_path TEXT NOT NULL DEFAULT '', created_at REAL NOT NULL, updated_at REAL NOT NULL);")
+        ensureProjectColumn(db, name: "app_categories", definition: "TEXT NOT NULL DEFAULT ''")
         exec(db, "CREATE TABLE IF NOT EXISTS project_files (project_id TEXT NOT NULL, path TEXT NOT NULL, data BLOB NOT NULL, is_binary INTEGER NOT NULL DEFAULT 0, byte_count INTEGER NOT NULL DEFAULT 0, sha256 TEXT NOT NULL DEFAULT '', updated_at REAL NOT NULL, PRIMARY KEY (project_id, path));")
         exec(db, "CREATE TABLE IF NOT EXISTS saved_icons (id TEXT PRIMARY KEY NOT NULL, app_name TEXT NOT NULL DEFAULT '', description TEXT NOT NULL DEFAULT '', variation INTEGER NOT NULL DEFAULT 0, png BLOB NOT NULL, saved_at REAL NOT NULL, updated_at REAL NOT NULL);")
         exec(db, "CREATE TABLE IF NOT EXISTS external_agents (id TEXT PRIMARY KEY NOT NULL, name TEXT NOT NULL, transport TEXT NOT NULL, executable_or_url TEXT NOT NULL, arguments_json TEXT NOT NULL, model_override TEXT, working_dir_mode TEXT NOT NULL, enabled INTEGER NOT NULL DEFAULT 1, built_in INTEGER NOT NULL DEFAULT 0, updated_at REAL NOT NULL);")
@@ -117,6 +118,35 @@ enum SettingsDatabase {
 
     private static func exec(_ db: OpaquePointer, _ sql: String) {
         sqlite3_exec(db, sql, nil, nil, nil)
+    }
+
+    private static func ensureProjectColumn(_ db: OpaquePointer, name: String, definition: String) {
+        var exists = false
+        var statement: OpaquePointer?
+        if sqlite3_prepare_v2(db, "PRAGMA table_info(projects);", -1, &statement, nil) == SQLITE_OK, let statement {
+            defer { sqlite3_finalize(statement) }
+            while sqlite3_step(statement) == SQLITE_ROW {
+                if let cString = sqlite3_column_text(statement, 1), String(cString: cString) == name {
+                    exists = true
+                    break
+                }
+            }
+        }
+        if !exists {
+            exec(db, "ALTER TABLE projects ADD COLUMN \(name) \(definition);")
+        }
+    }
+
+    private static func encodeAppCategories(_ categories: [String]) -> String {
+        let normalized = AppCategory.normalized(categories)
+        let data = (try? JSONEncoder().encode(normalized)) ?? Data("[]".utf8)
+        return String(data: data, encoding: .utf8) ?? "[]"
+    }
+
+    private static func decodeAppCategories(_ raw: String) -> [String] {
+        guard let data = raw.data(using: .utf8),
+              let decoded = try? JSONDecoder().decode([String].self, from: data) else { return [] }
+        return AppCategory.normalized(decoded)
     }
 
     // MARK: - Settings API
@@ -419,6 +449,7 @@ enum SettingsDatabase {
         var folderPath: String
         var createdAt: Double
         var updatedAt: Double
+        var appCategories: [String]
     }
 
     struct ProjectFileRecord: Equatable {
@@ -439,7 +470,7 @@ enum SettingsDatabase {
     static func allProjects() -> [ProjectRecord] {
         lock.lock(); defer { lock.unlock() }
         guard let db = openIfNeeded() else { return [] }
-        let sql = "SELECT id, name, bundle_id, version, folder_path, created_at, updated_at FROM projects ORDER BY updated_at DESC, name COLLATE NOCASE;"
+        let sql = "SELECT id, name, bundle_id, version, folder_path, created_at, updated_at, app_categories FROM projects ORDER BY updated_at DESC, name COLLATE NOCASE;"
         var statement: OpaquePointer?
         guard sqlite3_prepare_v2(db, sql, -1, &statement, nil) == SQLITE_OK, let statement else { return [] }
         defer { sqlite3_finalize(statement) }
@@ -452,7 +483,8 @@ enum SettingsDatabase {
                 version: columnText(statement, 3),
                 folderPath: columnText(statement, 4),
                 createdAt: sqlite3_column_double(statement, 5),
-                updatedAt: sqlite3_column_double(statement, 6)
+                updatedAt: sqlite3_column_double(statement, 6),
+                appCategories: decodeAppCategories(columnText(statement, 7))
             ))
         }
         return rows
@@ -461,7 +493,7 @@ enum SettingsDatabase {
     static func project(id: String) -> ProjectRecord? {
         lock.lock(); defer { lock.unlock() }
         guard let db = openIfNeeded() else { return nil }
-        let sql = "SELECT id, name, bundle_id, version, folder_path, created_at, updated_at FROM projects WHERE id = ? LIMIT 1;"
+        let sql = "SELECT id, name, bundle_id, version, folder_path, created_at, updated_at, app_categories FROM projects WHERE id = ? LIMIT 1;"
         var statement: OpaquePointer?
         guard sqlite3_prepare_v2(db, sql, -1, &statement, nil) == SQLITE_OK, let statement else { return nil }
         defer { sqlite3_finalize(statement) }
@@ -470,14 +502,15 @@ enum SettingsDatabase {
         return ProjectRecord(
             id: columnText(statement, 0), name: columnText(statement, 1), bundleID: columnText(statement, 2),
             version: columnText(statement, 3), folderPath: columnText(statement, 4),
-            createdAt: sqlite3_column_double(statement, 5), updatedAt: sqlite3_column_double(statement, 6)
+            createdAt: sqlite3_column_double(statement, 5), updatedAt: sqlite3_column_double(statement, 6),
+            appCategories: decodeAppCategories(columnText(statement, 7))
         )
     }
 
     static func project(folderPath: String) -> ProjectRecord? {
         lock.lock(); defer { lock.unlock() }
         guard let db = openIfNeeded() else { return nil }
-        let sql = "SELECT id, name, bundle_id, version, folder_path, created_at, updated_at FROM projects WHERE folder_path = ? LIMIT 1;"
+        let sql = "SELECT id, name, bundle_id, version, folder_path, created_at, updated_at, app_categories FROM projects WHERE folder_path = ? LIMIT 1;"
         var statement: OpaquePointer?
         guard sqlite3_prepare_v2(db, sql, -1, &statement, nil) == SQLITE_OK, let statement else { return nil }
         defer { sqlite3_finalize(statement) }
@@ -486,15 +519,21 @@ enum SettingsDatabase {
         return ProjectRecord(
             id: columnText(statement, 0), name: columnText(statement, 1), bundleID: columnText(statement, 2),
             version: columnText(statement, 3), folderPath: columnText(statement, 4),
-            createdAt: sqlite3_column_double(statement, 5), updatedAt: sqlite3_column_double(statement, 6)
+            createdAt: sqlite3_column_double(statement, 5), updatedAt: sqlite3_column_double(statement, 6),
+            appCategories: decodeAppCategories(columnText(statement, 7))
         )
     }
 
     @discardableResult
-    static func upsertProject(id: String, name: String, bundleID: String, version: String, folderPath: String) -> Bool {
+    static func upsertProject(id: String, name: String, bundleID: String, version: String, folderPath: String, appCategories: [String]? = nil) -> Bool {
         lock.lock(); defer { lock.unlock() }
         guard let db = openIfNeeded() else { return false }
-        let sql = "INSERT INTO projects (id, name, bundle_id, version, folder_path, created_at, updated_at) VALUES (?, ?, ?, ?, ?, strftime('%s','now'), strftime('%s','now')) ON CONFLICT(id) DO UPDATE SET name = excluded.name, bundle_id = excluded.bundle_id, version = excluded.version, folder_path = excluded.folder_path, updated_at = excluded.updated_at;"
+        let sql: String
+        if appCategories != nil {
+            sql = "INSERT INTO projects (id, name, bundle_id, version, folder_path, created_at, updated_at, app_categories) VALUES (?, ?, ?, ?, ?, strftime('%s','now'), strftime('%s','now'), ?) ON CONFLICT(id) DO UPDATE SET name = excluded.name, bundle_id = excluded.bundle_id, version = excluded.version, folder_path = excluded.folder_path, app_categories = excluded.app_categories, updated_at = excluded.updated_at;"
+        } else {
+            sql = "INSERT INTO projects (id, name, bundle_id, version, folder_path, created_at, updated_at) VALUES (?, ?, ?, ?, ?, strftime('%s','now'), strftime('%s','now')) ON CONFLICT(id) DO UPDATE SET name = excluded.name, bundle_id = excluded.bundle_id, version = excluded.version, folder_path = excluded.folder_path, updated_at = excluded.updated_at;"
+        }
         var statement: OpaquePointer?
         guard sqlite3_prepare_v2(db, sql, -1, &statement, nil) == SQLITE_OK, let statement else { return false }
         defer { sqlite3_finalize(statement) }
@@ -503,7 +542,29 @@ enum SettingsDatabase {
         sqlite3_bind_text(statement, 3, bundleID, -1, settingsSQLiteTransient)
         sqlite3_bind_text(statement, 4, version, -1, settingsSQLiteTransient)
         sqlite3_bind_text(statement, 5, folderPath, -1, settingsSQLiteTransient)
+        if let appCategories {
+            sqlite3_bind_text(statement, 6, encodeAppCategories(appCategories), -1, settingsSQLiteTransient)
+        }
         return sqlite3_step(statement) == SQLITE_DONE
+    }
+
+    /// Persists the selected App Store categories for a stored project. An
+    /// empty array explicitly saves "no categories selected".
+    @discardableResult
+    static func updateProjectCategories(projectID: String, categories: [String]) -> Bool {
+        lock.lock(); defer { lock.unlock() }
+        guard let db = openIfNeeded() else { return false }
+        let sql = "UPDATE projects SET app_categories = ?, updated_at = strftime('%s','now') WHERE id = ?;"
+        var statement: OpaquePointer?
+        guard sqlite3_prepare_v2(db, sql, -1, &statement, nil) == SQLITE_OK, let statement else { return false }
+        defer { sqlite3_finalize(statement) }
+        sqlite3_bind_text(statement, 1, encodeAppCategories(categories), -1, settingsSQLiteTransient)
+        sqlite3_bind_text(statement, 2, projectID, -1, settingsSQLiteTransient)
+        return sqlite3_step(statement) == SQLITE_DONE
+    }
+
+    static func projectCategories(projectID: String) -> [String] {
+        project(id: projectID)?.appCategories ?? []
     }
 
     @discardableResult

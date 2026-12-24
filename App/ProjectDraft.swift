@@ -149,6 +149,9 @@ struct ProjectDraft: Codable, Equatable {
     var useDeveloperIdentityInAbout: Bool?
     var selectedPermissions: [String]?
     var capabilities: [String]?
+    /// Optional App Store categories selected for the app. Always persisted as a
+    /// sorted unique array; an empty array means no categories selected.
+    var appCategories: [String]?
     /// Extra signing choice made at project creation: include entitlement-backed
     /// capabilities (iCloud, Push, App Groups, …) and keep them for device builds.
     var extraSigning: Bool?
@@ -205,6 +208,7 @@ struct ProjectDraft: Codable, Equatable {
         useDeveloperIdentityInAbout: Bool? = nil,
         selectedPermissions: [String]? = nil,
         capabilities: [String]? = nil,
+        appCategories: [String]? = nil,
         extraSigning: Bool? = nil,
         extraSigningTeam: String? = nil,
         referenceImageData: Data? = nil,
@@ -246,6 +250,7 @@ struct ProjectDraft: Codable, Equatable {
         self.useDeveloperIdentityInAbout = useDeveloperIdentityInAbout
         self.selectedPermissions = selectedPermissions
         self.capabilities = capabilities
+        self.appCategories = appCategories
         self.extraSigning = extraSigning
         self.extraSigningTeam = extraSigningTeam
         self.referenceImageData = referenceImageData
@@ -289,6 +294,7 @@ struct ProjectDraft: Codable, Equatable {
         case useDeveloperIdentityInAbout
         case selectedPermissions
         case capabilities
+        case appCategories
         case extraSigning
         case extraSigningTeam
         case referenceImageData
@@ -333,6 +339,7 @@ struct ProjectDraft: Codable, Equatable {
         try container.encodeIfPresent(useDeveloperIdentityInAbout, forKey: .useDeveloperIdentityInAbout)
         try container.encodeIfPresent(selectedPermissions, forKey: .selectedPermissions)
         try container.encodeIfPresent(capabilities, forKey: .capabilities)
+        try container.encodeIfPresent(appCategories, forKey: .appCategories)
         try container.encodeIfPresent(extraSigning, forKey: .extraSigning)
         try container.encodeIfPresent(extraSigningTeam, forKey: .extraSigningTeam)
         try container.encodeIfPresent(referenceImageData, forKey: .referenceImageData)
@@ -530,6 +537,7 @@ extension ProjectDraft {
         useDeveloperIdentityInAbout = try container.decodeIfPresent(Bool.self, forKey: .useDeveloperIdentityInAbout)
         selectedPermissions = try container.decodeIfPresent([String].self, forKey: .selectedPermissions)
         capabilities = try container.decodeIfPresent([String].self, forKey: .capabilities)
+        appCategories = try container.decodeIfPresent([String].self, forKey: .appCategories)
         extraSigning = try container.decodeIfPresent(Bool.self, forKey: .extraSigning)
         extraSigningTeam = try container.decodeIfPresent(String.self, forKey: .extraSigningTeam)
         referenceImageData = try container.decodeIfPresent(Data.self, forKey: .referenceImageData)

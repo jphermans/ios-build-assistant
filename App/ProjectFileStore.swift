@@ -35,6 +35,7 @@ struct StoredProject: Identifiable, Equatable {
     let updatedAt: Date
     let fileCount: Int
     let totalBytes: Int
+    let appCategories: [String]
 
     var folderURL: URL { URL(fileURLWithPath: folderPath, isDirectory: true) }
     var updatedLabel: String {
@@ -101,7 +102,8 @@ enum ProjectFileStore {
                 createdAt: Date(timeIntervalSince1970: record.createdAt),
                 updatedAt: Date(timeIntervalSince1970: record.updatedAt),
                 fileCount: SettingsDatabase.projectFileCount(projectID: record.id),
-                totalBytes: SettingsDatabase.projectFileTotalBytes(projectID: record.id)
+                totalBytes: SettingsDatabase.projectFileTotalBytes(projectID: record.id),
+                appCategories: record.appCategories
             )
         }
     }
@@ -114,7 +116,8 @@ enum ProjectFileStore {
             createdAt: Date(timeIntervalSince1970: record.createdAt),
             updatedAt: Date(timeIntervalSince1970: record.updatedAt),
             fileCount: SettingsDatabase.projectFileCount(projectID: record.id),
-            totalBytes: SettingsDatabase.projectFileTotalBytes(projectID: record.id)
+            totalBytes: SettingsDatabase.projectFileTotalBytes(projectID: record.id),
+            appCategories: record.appCategories
         )
     }
 
@@ -133,7 +136,7 @@ enum ProjectFileStore {
     /// files (by SHA-256), and deletes rows for files no longer on disk. Creates
     /// the project row when needed.
     @discardableResult
-    static func saveProject(folder: URL, name: String? = nil, bundleID: String? = nil, version: String? = nil) throws -> ProjectSyncResult {
+    static func saveProject(folder: URL, name: String? = nil, bundleID: String? = nil, version: String? = nil, appCategories: [String]? = nil) throws -> ProjectSyncResult {
         let fm = FileManager.default
         let folderURL = folder.standardizedFileURL
         var isDirectory: ObjCBool = false
@@ -146,8 +149,9 @@ enum ProjectFileStore {
         let existing = SettingsDatabase.project(folderPath: folderURL.path)
         let projectID = existing?.id ?? UUID().uuidString.lowercased()
         let meta = projectMetadata(folder: folderURL, explicitName: name, explicitBundleID: bundleID, explicitVersion: version)
+        let categories = appCategories ?? existing?.appCategories ?? []
 
-        guard SettingsDatabase.upsertProject(id: projectID, name: meta.name, bundleID: meta.bundleID, version: meta.version, folderPath: folderURL.path) else {
+        guard SettingsDatabase.upsertProject(id: projectID, name: meta.name, bundleID: meta.bundleID, version: meta.version, folderPath: folderURL.path, appCategories: categories) else {
             throw ProjectFileStoreError.writeFailed("could not upsert project row")
         }
 
@@ -173,7 +177,7 @@ enum ProjectFileStore {
             if SettingsDatabase.deleteProjectFile(projectID: projectID, path: old.path) { deleted += 1 }
         }
         // Touch updated_at even when only metadata changed.
-        _ = SettingsDatabase.upsertProject(id: projectID, name: meta.name, bundleID: meta.bundleID, version: meta.version, folderPath: folderURL.path)
+        _ = SettingsDatabase.upsertProject(id: projectID, name: meta.name, bundleID: meta.bundleID, version: meta.version, folderPath: folderURL.path, appCategories: categories)
         guard let saved = project(id: projectID) else { throw ProjectFileStoreError.writeFailed("project row missing after save") }
         return ProjectSyncResult(project: saved, inserted: inserted, updated: updated, deleted: deleted, unchanged: unchanged)
     }

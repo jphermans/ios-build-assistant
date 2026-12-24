@@ -72,6 +72,12 @@ That is macOS quarantine, not a corrupted app. After dragging **iOS Build Assist
 
 ## 🆕 What's New
 
+### 🆕 Version 0.92.0 — App categories dropdown saved in SQLite
+
+- **App categories dropdown:** the New Project **Target** step (and Edit with AI) now has an **App categories** dropdown with 25 App Store categories. Click categories to select/deselect them (checkmarks show the chosen ones) or **Clear Categories** to select none.
+- **Saved in SQLite:** selections are stored as a sorted unique JSON list in the new `projects.app_categories` column (migrated automatically for existing databases) and in the `.iosproject` draft/autosave. An empty list is saved explicitly when no categories are selected. Toggling in Edit with AI updates the project draft file and database row immediately; saving project files preserves the stored selection.
+- **Tests:** 1031 assertions pass, including category normalization, SQLite project save/update/read, empty/none persistence, preserving categories on project saves, and `.iosproject` draft round-trip. Version 0.92.0 (137).
+
 ### 🆕 Version 0.91.0 — Menu bar Agent icon (floating window removed), animated only while working
 
 - **Floating desktop button removed:** the borderless floating Agent window/panel is gone. The Agent icon now lives in the macOS **menu bar** as a standard status item while the app is running.
@@ -88,14 +94,6 @@ That is macOS quarantine, not a corrupted app. After dragging **iOS Build Assist
 - **Animate only while working:** the floating badge stays completely still when the app is just open; it animates only while the app is actually working — building/installing, running Create/Edit/Fix with AI, Verify UI, generating an icon, loading a project or materializing the project database. Work reasons are tracked in a shared `AppWorkState` counter so the badge keeps animating while any operation is active and stops as soon as all finish.
 - **Click to front, drag to move:** a plain click brings the app window to the front; dragging moves the badge anywhere on any screen. It remains owned by the running app and disappears when the app quits.
 - Help and tests updated; **1011 tests pass**. Version 0.90.0 (135).
-
-### 🆕 Version 0.89.0 — Lottie animation uploads with the SPM Lottie package
-
-- **Upload option with the Lottie preset:** tick **Lottie** in New Project’s **Swift Packages (SPM)** panel and a **Lottie animations** section appears with **Upload Lottie File…**. Pick one or more `.json` Lottie animations or `.lottie` dotLottie archives (up to 6 files, 12 MB each). Files are validated (Lottie JSON must contain a `layers` array; `.lottie` must be a ZIP archive), sanitized to safe resource names, listed in the panel and removable individually.
-- **Bundled in the iOS app:** uploaded animations are stored in the `.iosproject` draft/autosave as base64 data and written to `<App>/Resources/Lottie/` when the project is created. XcodeGen includes them in the app’s Resources build phase, so they are available at runtime in the bundle.
-- **Agent prompt instructions:** the coding-agent prompt gets an **Uploaded Lottie animations** section with resource names and paths plus explicit instructions to `import Lottie` and display them with `LottieView(animation: LottieAnimation.named("…"))` (or the dotLottie API for `.lottie`), with looping, fallbacks and Reduce Motion guidance. The prompt also tells the agent the files are already bundled and must not be returned as `===FILE:` blocks or overwritten.
-- **Edit with AI updates:** opening a project with Lottie animations loads them from `Resources/Lottie` into the same section. Uploading an updated `.json`/`.lottie` file replaces the same resource name and copies it into `<App>/Resources/Lottie` immediately for the iOS app; the prompt then tells the agent to use the latest file. Removing an animation deletes it from the project folder. Drafts and the project database stay in sync.
-- **Tests:** 1001 assertions pass, including Lottie JSON/dotLottie validation, rejection of invalid uploads, resource-name handling, overwriting an updated animation in `Resources/Lottie`, the agent prompt section and `.iosproject` draft round-trip. Version 0.89.0 (133).
 
 ### 🆕 Version 0.87.0 — Per-project MCP servers and Agent Skills (New Project & Edit with AI)
 
@@ -495,7 +493,7 @@ The built app is at `.build/Build/Products/Release/iOS Build Assistant.app`. You
 The script regenerates the project, builds an Apple Silicon (arm64) Release app (`ARCHS=arm64`, verified arm64-only with `lipo`), ad-hoc signs and verifies the app, stages it with an Applications symlink and volume icon, and creates and verifies:
 
 ```text
-dist/iOS-Build-Assistant-0.91.0.dmg
+dist/iOS-Build-Assistant-0.92.0.dmg
 ```
 
 For a Gatekeeper-clean release, sign with your **Developer ID Application** certificate and notarize the DMG (first store a notarytool profile once with `xcrun notarytool store-credentials AC_PASSWORD`):

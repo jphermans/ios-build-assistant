@@ -4192,6 +4192,47 @@ func runTests() async {
         check(pruneLog.contains("removed unused file Views/OldScreen.swift") && pruneLog.contains("kept 6"), "prune log reports removed and kept Swift files")
     }
 
+    // MARK: App categories dropdown persistence
+    do {
+        check(AppCategory.allCases.count >= 20 && AppCategory.allCases.contains(.utilities) && AppCategory.allCases.contains(.productivity), "App categories dropdown offers App Store categories")
+        check(AppCategory.normalized(["Utilities", "Productivity", "Utilities", "Unknown Category"]) == ["Productivity", "Utilities"], "App categories normalize to known unique sorted values")
+        let categoryRoot = fm.temporaryDirectory.appendingPathComponent("iosba-categories-\(UUID().uuidString)", isDirectory: true)
+        let appFolder = categoryRoot.appendingPathComponent("CategoryDemo", isDirectory: true)
+        try! fm.createDirectory(at: appFolder.appendingPathComponent("App"), withIntermediateDirectories: true)
+        try! "struct CategoryDemoApp { }".write(to: appFolder.appendingPathComponent("App/CategoryDemoApp.swift"), atomically: true, encoding: .utf8)
+        defer {
+            if let id = SettingsDatabase.project(folderPath: categoryRoot.standardizedFileURL.path)?.id { _ = SettingsDatabase.deleteProject(id: id) }
+            try? fm.removeItem(at: categoryRoot)
+        }
+        let savedProject = try? ProjectFileStore.saveProject(folder: categoryRoot, name: "CategoryDemo", bundleID: "com.example.CategoryDemo", version: "1.0", appCategories: ["Utilities", "Productivity", "Utilities", "Bogus"])
+        check(savedProject != nil, "projects can be saved with selected app categories")
+        let storedProject = SettingsDatabase.project(folderPath: categoryRoot.standardizedFileURL.path)
+        check(storedProject?.appCategories == ["Productivity", "Utilities"], "selected app categories are saved in the SQLite projects table")
+        check(ProjectFileStore.project(folder: categoryRoot)?.appCategories == ["Productivity", "Utilities"], "stored project exposes saved app categories")
+        if let id = storedProject?.id {
+            check(SettingsDatabase.updateProjectCategories(projectID: id, categories: ["Games"]), "app category selection updates the stored project")
+            check(SettingsDatabase.project(id: id)?.appCategories == ["Games"], "updated app category selection is read back from SQLite")
+            check(SettingsDatabase.updateProjectCategories(projectID: id, categories: []), "empty app category selection can be saved (none selected)")
+            check(SettingsDatabase.project(id: id)?.appCategories.isEmpty == true, "none selected is persisted as an empty category list in SQLite")
+            _ = SettingsDatabase.updateProjectCategories(projectID: id, categories: ["Education"])
+            _ = try? ProjectFileStore.saveProject(folder: categoryRoot, name: "CategoryDemo", bundleID: "com.example.CategoryDemo", version: "1.0")
+            check(SettingsDatabase.project(id: id)?.appCategories == ["Education"], "saving project files preserves the saved app category selection")
+        }
+        var categoryDraft = ProjectDraft(name: "CategoryDemo", organization: "com.example", minimum: "18.0", devices: .universal, destinationPath: categoryRoot.path)
+        categoryDraft.appCategories = ["Productivity", "Utilities"]
+        if let data = try? categoryDraft.encoded(), let decoded = try? ProjectDraft.decode(data) {
+            check(decoded.appCategories == ["Productivity", "Utilities"], "app categories round-trip in the .iosproject draft")
+            categoryDraft.appCategories = []
+            if let emptyData = try? categoryDraft.encoded(), let decodedEmpty = try? ProjectDraft.decode(emptyData) {
+                check(decodedEmpty.appCategories == [], "none selected app categories round-trip as an empty list in the .iosproject draft")
+            } else {
+                check(false, "empty app categories draft encodes/decodes")
+            }
+        } else {
+            check(false, "app categories draft encodes/decodes")
+        }
+    }
+
     // MARK: cleanup
     AIProfileStore.reset()
     ModelCatalogCache.resetAll()
