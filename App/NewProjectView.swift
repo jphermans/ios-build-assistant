@@ -26,6 +26,8 @@ extension Notification.Name {
     @State private var xcodegenBusy = false
     @State private var brewPath: String?
     @State private var prompt = ""
+    @State private var slashCommands: [AgentSlashCommand] = AgentSlashCommandStore.load()
+    @State private var reviewPlanBeforeWriting = SettingsDatabase.bool(forKey: "agent.planApproval.v1", default: true)
     @State private var promptFileError: String?
     @State private var promptFileNotice: String?
     @State private var keepPromptAfterApply = SettingsDatabase.bool(forKey: "adapt.keepPromptAfterApply", default: false)
@@ -270,11 +272,38 @@ extension Notification.Name {
     private var adaptUnitTestDefaultPrompt: String {
         "Generate or update focused Swift Testing unit tests for this app's models and @Observable stores without changing the app's behaviour."
     }
+    /// Slash command at the start of the prompt, if it matches an enabled command.
+    private var activeSlashExpansion: AgentSlashExpansion {
+        AgentSlashCommandStore.expand(trimmedPrompt, commands: slashCommands)
+    }
+
     /// The app idea / reference fallback without the developer identity text.
     private var generationBasePrompt: String {
-        let base = ReferenceImageAttachment.resolvedPrompt(trimmedPrompt, referenceImage: referenceImage, adapting: adaptMode)
+        let expanded = activeSlashExpansion.expandedPrompt
+        let base = ReferenceImageAttachment.resolvedPrompt(expanded, referenceImage: referenceImage, adapting: adaptMode)
         if adaptMode, base.isEmpty, includeTests { return adaptUnitTestDefaultPrompt }
         return base
+    }
+
+    private func insertSlashCommand(_ command: AgentSlashCommand) {
+        prompt = "/\(command.name) " + (prompt.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? "" : prompt)
+        focusedField = .prompt
+    }
+
+    /// Shows the plan approval gate when enabled; returns true when the user
+    /// approves writing the generated files.
+    private func approvePlanIfNeeded(_ result: AgentGenerationResult, projectName: String, adapting: Bool) async -> Bool {
+        guard reviewPlanBeforeWriting else { return true }
+        let request = AgentPlanApprovalRequest(projectName: projectName, adapting: adapting, plan: result.plan ?? [], files: result.files.map(\.path))
+        let decision = await MainActor.run { AgentPlanApprovalPrompt.request(request) }
+        switch decision {
+        case .approve:
+            appendAgentOutput("Plan approved — writing/applying \(result.files.count) file\(result.files.count == 1 ? "" : "s").")
+            return true
+        case .cancel:
+            appendAgentOutput("Plan cancelled — nothing was written. Adjust your prompt and try again.")
+            return false
+        }
     }
     /// App idea plus the attached reference image fallback and the automatic
     /// About-screen instruction for every created app.
@@ -587,6 +616,7 @@ extension Notification.Name {
             AppWorkState.shared.setWorking(working, reason: "new-project")
         }
         .task {
+            slashCommands = AgentSlashCommandStore.load()
             selectedCapabilities = normalizedCapabilities(AppleCapabilitySelectionStore.load())
             selectedPermissions = AppPermissionSelectionStore.load()
             selectedPackages = SwiftPackageSelectionStore.load()
@@ -1030,6 +1060,25 @@ extension Notification.Name {
                     .controlSize(.small)
                     .disabled(busy)
                     .help("Insert a skill mention (/skill-id or @skill-id) or an MCP server mention (@mcp:server-id) into your prompt")
+                    Menu {
+                        let available = slashCommands.filter { $0.enabled }
+                        if available.isEmpty {
+                            Button("No slash commands enabled") {}.disabled(true)
+                        } else {
+                            ForEach(available) { command in
+                                Button {
+                                    insertSlashCommand(command)
+                                } label: {
+                                    Label("/\(command.name) — \(command.description.isEmpty ? "Custom command" : command.description)", systemImage: "terminal")
+                                }
+                            }
+                        }
+                    } label: {
+                        Label("Commands…", systemImage: "terminal")
+                    }
+                    .controlSize(.small)
+                    .disabled(busy)
+                    .help("Insert a custom slash command at the start of the prompt. Use /command-name arguments; $ARGUMENTS in the template receives the rest. Manage commands in Settings → Automation.")
                         Spacer(minLength: 4)
                     }
                 }
@@ -1057,6 +1106,24 @@ extension Notification.Name {
                 .frame(height: 148)
                 .background(.primary.opacity(0.04), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
                 .overlay(RoundedRectangle(cornerRadius: 8, style: .continuous).strokeBorder(.primary.opacity(0.10)))
+
+                if let command = activeSlashExpansion.command {
+                    Label("Slash command /\(command.name) will expand before sending — \(command.description.isEmpty ? "custom template" : command.description) — \(activeSlashExpansion.expandedPrompt.count) characters.", systemImage: "terminal")
+                        .appFont(.caption)
+                        .foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                Toggle(isOn: $reviewPlanBeforeWriting) {
+                    Text("Review plan before writing files")
+                        .appFont(.caption)
+                }
+                .toggleStyle(.switch)
+                .controlSize(.small)
+                .disabled(busy)
+                .help("When enabled, the coding agent shows its plan and the files it wants to write and asks Approve or Cancel before anything is written. Configure default in Settings → Automation.")
+                .onChange(of: reviewPlanBeforeWriting) { _, newValue in
+                    SettingsDatabase.set(newValue, forKey: "agent.planApproval.v1")
+                }
 
                 if let promptFileError {
                     Label(promptFileError, systemImage: "exclamationmark.triangle.fill")
@@ -5207,6 +5274,9 @@ extension Notification.Name {
         terminalTranscript.reset()
         agentStartedAt = Date()
         appendAgentOutput("Starting adaptation of \(adapted.name)…")
+        if let command = activeSlashExpansion.command {
+            appendAgentOutput("Slash command /\(command.name) expanded\(activeSlashExpansion.arguments.isEmpty ? "" : " with arguments: \(activeSlashExpansion.arguments)") — prompt now \(idea.count) characters.")
+        }
         appendAgentOutput("Request: \(idea)")
         if trimmedPrompt.isEmpty, referenceImage != nil {
             appendAgentOutput("Using the default visual-polish prompt for the attached screenshot (empty change request).")
@@ -5258,6 +5328,14 @@ extension Notification.Name {
                         appendAgentOutput(line)
                     }
                 )
+                let approved = await approvePlanIfNeeded(agentResult, projectName: adapted.name, adapting: true)
+                guard approved else {
+                    agentTask = nil
+                    busy = false
+                    activity = nil
+                    agentStartedAt = nil
+                    return
+                }
                 let files = agentResult.files
                 let generatedTests = files.contains { UnitTestSupport.isTestFilePath($0.path, appName: adapted.name) }
                 let shouldIncludeTests = includeTests || generatedTests
@@ -5664,6 +5742,9 @@ extension Notification.Name {
         let key = aiKey
         let selectedAgent = selectedExternalAgent
         let lottieFilesForCreation = activeLottieFiles
+        if let command = activeSlashExpansion.command {
+            appendAgentOutput("Slash command /\(command.name) expanded\(activeSlashExpansion.arguments.isEmpty ? "" : " with arguments: \(activeSlashExpansion.arguments)") — prompt now \(idea.count) characters.")
+        }
         busy = true
         agentOutput = []
         terminalTranscript.reset()
@@ -5709,6 +5790,14 @@ extension Notification.Name {
                         appendAgentOutput(line)
                     }
                 )
+                let approved = await approvePlanIfNeeded(agentResult, projectName: request.name, adapting: false)
+                guard approved else {
+                    agentTask = nil
+                    busy = false
+                    activity = nil
+                    agentStartedAt = nil
+                    return
+                }
                 let files = agentResult.files
                 if files.contains(where: { UnitTestSupport.isTestFilePath($0.path, appName: request.name) }), !includeTests {
                     includeTests = true

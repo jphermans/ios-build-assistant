@@ -1,0 +1,295 @@
+---
+id: automation
+title: Automation, hooks, commands & usage
+subtitle: Approve AI plans, hook into agent tools, define slash commands, load project instructions and track token usage per project.
+icon: gearshape.2
+category: AI tools
+order: 20
+---
+
+## Overview
+
+**Settings → Automation** collects five features inspired by modern terminal coding agents:
+
+1. **Plan approval gate** — review the agent's plan before any file is written.
+2. **Agent hooks** — custom shell commands around tool calls (validate, format, block, log).
+3. **Custom slash commands** — reusable prompts such as `/review` or `/localize`.
+4. **Project instruction files** — `AGENTS.md`, `CLAUDE.md`, `.cursorrules` loaded into Edit/Fix with AI.
+5. **Token usage & context tracking** — tokens, estimated cost and a context-window meter, including **total tokens used per project saved in SQLite**.
+
+All settings live in `settings.sqlite3` and apply to the next AI run.
+
+## Plan approval gate
+
+### What it does
+
+When enabled, **Create with AI** and **Edit with AI** do not write files immediately. The coding agent first returns its `<plan>` and the files it wants to write; the app opens an approval dialog listing the plan and file names. You choose:
+
+- **Approve & Write Files / Approve & Apply Changes** — the normal flow continues (scaffold, validation, XcodeGen, backups, version bump, project database).
+- **Cancel** — nothing is written or changed. The agent output keeps the plan for reference and your prompt stays in the editor so you can adjust it and try again.
+
+### How to use it
+
+- Toggle **Review plan before writing files** under the prompt in New Project or Edit with AI, or set the default in **Settings → Automation**.
+- The setting is saved immediately as `agent.planApproval.v1` and remembered for future runs.
+- **Icon-only edits** skip the gate because no AI plan is generated.
+- **Fix with AI** and **Verify with Terminal** repair turns skip the gate so compiler-error repair stays automatic.
+- The stored plan is still saved to the project's verification plan after approval and is used by **Verify UI**.
+
+### When to use it
+
+Turn it on for large Create/Edit prompts or unfamiliar models. Turn it off when you want the fastest loop for small changes and already rely on **Revert Last AI Edit** backups.
+
+## Custom slash commands
+
+### Built-in commands
+
+Open the **Commands…** menu beside **Mention…** above the prompt, or type a command as the first word of the prompt:
+
+| Command | What it does |
+| --- | --- |
+| `/review` | Review for bugs, reliability, accessibility and edge cases; fix concrete problems without changing the concept/design. |
+| `/tests` | Add or update focused Swift Testing unit tests without changing app behaviour. |
+| `/fix-build` | Diagnose compiler/build errors at the root cause and apply minimal correct fixes. |
+| `/polish-ui` | Improve spacing, hierarchy, contrast, typography and adaptive layout while keeping every feature. |
+| `/commit` | Inspect git status/diff and create clean logical commits; never commit secrets. |
+| `/app-store` | Review App Store readiness: title, subtitle, description, keywords, screenshots guidance, privacy/category fit. |
+
+### How invocation works
+
+- A command expands only when it is the **first token** of the prompt: `/review focus on dark mode`.
+- Everything after the command is passed as **arguments**:
+  - If the template contains `$ARGUMENTS`, each `$ARGUMENTS` is replaced with the arguments.
+  - If the template has no `$ARGUMENTS` and arguments were typed, they are appended under **Additional instructions:**.
+- Typing only `/review` leaves `$ARGUMENTS` empty; the rest of the template still applies.
+- **Agent Skills keep working:** `/skill-id` or `@skill-id` mentions in the middle of a prompt are not treated as slash commands. A command name only matches when it is the first token and matches an enabled command.
+- Unknown `/name` tokens are left untouched.
+- Slash commands work in both **New Project / Create with AI** and **Edit with AI**, with API providers and External Agents.
+
+### Create your own
+
+In **Settings → Automation → Custom slash commands**:
+
+1. Press **Add Command**. A `/my-command` entry is added.
+2. Edit the name (lowercase letters, digits and hyphens; max 32 characters), description and template.
+3. Press **Reset Built-ins** to restore the default commands; delete any command with the trash button; toggle commands on/off with the switch.
+
+Useful custom examples:
+
+- `/localize` — "Audit all user-facing strings, add missing `Localizable.xcstrings` keys for the project's languages, keep placeholders identical across languages and check Right-to-Left layout for Arabic."
+- `/privacy` — "Add a clear privacy policy screen and App Store privacy notes for the data this app uses; never add trackers or analytics."
+- `/design` — "Refactor spacing, typography and colour tokens into one `Theme` file; keep the visual concept and all features."
+- `/release` — "Bump version and build number, update What's New/README text, verify the build and summarize release notes."
+- `/darkmode` — "Check every screen in light and dark mode, fix hardcoded colours and verify text contrast."
+
+Templates are stored in SQLite under `agent.slashCommands.v1`. The prompt panel shows a preview line when a command will expand, including the expanded character count.
+
+## Agent hooks
+
+### What hooks are
+
+Hooks are shell commands (`/bin/zsh -lc`) that run around the coding agent's tools. They are **opt-in**: nothing runs unless a hook is enabled in **Settings → Automation → Agent hooks**. Hooks apply to the built-in agent's workspace, MCP and Agent Terminal tools (and the Stop event after a completed generation); External Agents use their own tools.
+
+### Events
+
+- **PreToolUse** — before a tool runs. Exit code **2** blocks the tool call and returns stderr to the agent as an error result. Other non-zero exits are logged but do not block.
+- **PostToolUse** — after a tool returns. Output/exit status is logged; non-empty stdout/stderr or non-zero exit is appended to the tool result as a warning for the model.
+- **Stop** — when the agent finishes a generation (after files are validated). Output is logged; exit code 2 flags an issue in the Agent output but does not discard files. Useful for notifications, logging or running a quick final check.
+
+### Tool matching
+
+The **Tools** field supports:
+
+- empty, `any` or `*` — every tool;
+- exact names such as `terminal`, `terminal_control`, `write_file`, `move_path`, `delete_path`, `read_file`, `search_files`, `create_folder`, `list_directory`, or `mcp_` qualified MCP tool names;
+- comma-separated lists: `write_file,move_path,delete_path`;
+- prefixes by omitting the suffix (`write` matches `write_file`) or with a wildcard (`mcp_*` matches every MCP tool).
+
+### Input available to hooks
+
+Hooks receive JSON on **stdin** and the same information in environment variables:
+
+| Environment variable | Meaning |
+| --- | --- |
+| `IOSBA_HOOK_EVENT` | `PreToolUse`, `PostToolUse` or `Stop` |
+| `IOSBA_HOOK_NAME` | Hook name |
+| `IOSBA_TOOL_NAME` | Tool being called (empty for Stop) |
+| `IOSBA_TOOL_ARGUMENTS` | Raw JSON arguments string of the tool call |
+| `IOSBA_TOOL_PATH` | Best-effort path extracted from arguments (`path`, `file_path`, `target`, `source`, `destination`, `relative_path`) |
+| `IOSBA_TOOL_RESULT` | Tool result text (truncated to 8,000 characters; PostToolUse/Stop) |
+| `IOSBA_PROJECT_FOLDER` | Current project working folder |
+| `IOSBA_PROJECT_NAME` | Current app/project name |
+
+Stdin JSON looks like:
+
+```json
+{
+  "hook_event_name": "PreToolUse",
+  "hook_name": "Block destructive rm -rf commands",
+  "project_name": "DemoApp",
+  "cwd": "/Users/you/Developer/DemoApp",
+  "tool_name": "terminal",
+  "tool_arguments": "{\"command\":\"rm -rf build\"}",
+  "tool_input": { "command": "rm -rf build" },
+  "timestamp": "2026-12-24T12:00:00Z"
+}
+```
+
+### Exit codes, timeouts and safety
+
+- **0** — success; stdout is logged as hook output.
+- **2** — block (PreToolUse only); stderr is shown to the agent as `Blocked by PreToolUse hook “name”: …`.
+- Any other non-zero exit or timeout — logged as a warning, never blocks the tool.
+- Default timeout is **30 seconds**, adjustable per hook from 2 to 120 seconds; timed-out hooks are terminated (`SIGTERM`, then `SIGKILL`).
+- Hooks run with your normal user permissions and are **not sandboxed**. Only enable hooks you trust and review commands before enabling them.
+
+### Built-in presets
+
+Use **Add Preset…** to add any of these (existing presets are not duplicated):
+
+- **Format written Swift files (swift-format)** — PostToolUse on `write_file`: runs `swift-format format --in-place` on `.swift` files when `swift-format` or `xcrun swift-format` is installed.
+- **Block destructive rm -rf commands** — PreToolUse on `terminal`/`terminal_control`: blocks `rm -rf` patterns.
+- **Block writes to secret files** — PreToolUse on `write_file`, `move_path`, `delete_path`: blocks `.env`, `*.pem`, `*.p12`, `*.key`, `*id_rsa*`, `*token*`, `*secret*` paths.
+- **Validate Swift syntax after write** — PostToolUse: runs `xcrun swiftc -parse` on a written Swift file (disabled by default).
+- **Log finished agent run** — Stop: writes a timestamped line to Agent output.
+
+### Custom hook examples
+
+Block dangerous package manager commands and Windows/Unix destructive commands:
+
+```sh
+if printf '%s' "$IOSBA_TOOL_ARGUMENTS" | grep -Eiq 'rm[[:space:]]+-rf|sudo[[:space:]]+rm|git[[:space:]]+clean[[:space:]]+-[a-z]*f'; then
+  echo "Blocked: destructive command requires a manual run." >&2
+  exit 2
+fi
+```
+
+Run SwiftLint after a Swift file write (only if installed):
+
+```sh
+if [ "${IOSBA_TOOL_PATH##*.}" = "swift" ] && command -v swiftlint >/dev/null 2>&1; then
+  swiftlint lint --path "$IOSBA_PROJECT_FOLDER/$IOSBA_TOOL_PATH" --quiet || true
+fi
+```
+
+Protect a project file:
+
+```sh
+case "$IOSBA_TOOL_PATH" in
+  project.yml|*.xcodeproj/*|Info.plist|*.entitlements)
+    echo "Blocked by project hook: $IOSBA_TOOL_PATH is protected." >&2
+    exit 2
+    ;;
+esac
+```
+
+Notify when an agent run finishes (macOS):
+
+```sh
+osascript -e "display notification \"Agent finished $IOSBA_PROJECT_NAME\" with title \"iOS Build Assistant\""
+```
+
+Hooks are stored in SQLite under `agent.hooks.v1`. Edits save immediately.
+
+## Project instruction files
+
+When **Load project instruction files** is enabled (default: on), **Edit with AI** and **Fix with AI** read standard instruction files from the project folder and add them to the coding agent's system prompt.
+
+### Which files are loaded
+
+Root files, in this order:
+
+1. `AGENTS.md`
+2. `CLAUDE.md`
+3. `.cursorrules`
+4. `.claude/CLAUDE.md`
+5. `.github/copilot-instructions.md`
+
+Then nested `AGENTS.md` and `CLAUDE.md` files up to three path components deep (shallowest first), skipping hidden/build/dependency folders such as `.git`, `build`, `.build`, `DerivedData`, `Pods`, `node_modules` and `.iosbuildassistant-backups`.
+
+### Limits
+
+- Up to **8 files**.
+- **12,000 characters per file**.
+- **24,000 characters total**.
+
+When a file or the total is truncated, the Agent output reports a warning and the prompt notes the truncation. The loaded file names and character count are logged at the start of every Edit/Fix run so you can confirm what was applied.
+
+### How to use it
+
+Add an `AGENTS.md` (or `CLAUDE.md`) at the project root for project-wide conventions, and nested `AGENTS.md` in feature folders for local rules. Example:
+
+```markdown
+# Project instructions
+
+- SwiftUI iOS 18+, @Observable stores, NavigationStack.
+- Keep every existing screen and feature when editing.
+- UI text goes through Localizable.xcstrings for all supported languages.
+- Use the project's Theme tokens; support light and dark mode.
+- Never hardcode secrets or API keys.
+- Run swiftc -parse on changed Swift files before reporting done.
+```
+
+- Project instruction files are only read for existing projects (Edit with AI / Fix with AI); New Project has no project folder yet, so put creation rules in a **Skill** or your prompt.
+- All loaded files are combined in the order above; if two instructions conflict, the more specific nested file appears later and should win, but avoid contradictions.
+- Toggle off in **Settings → Automation** (stored as `agent.projectInstructions.v1`) to ignore these files.
+
+## Token usage, cost and context
+
+### What is tracked
+
+Every built-in provider API request records:
+
+- timestamp, provider, model and current project name;
+- input (prompt) tokens and output (completion) tokens;
+- whether the numbers came from the provider or were estimated;
+- estimated cost in USD.
+
+**Actual usage** is read from provider response fields:
+
+- OpenAI-compatible: `usage.prompt_tokens`, `usage.completion_tokens`;
+- Anthropic: `usage.input_tokens`, `usage.output_tokens`;
+- Google: `usageMetadata.promptTokenCount`, `usageMetadata.candidatesTokenCount`.
+
+If a provider omits usage, the app estimates tokens from request/response size (4 bytes ≈ 1 token) and marks the request **est.** Local/free models cost $0. Codex CLI, External Agents and Apple Foundation Models on-device calls are not counted.
+
+No prompt text, file contents or responses are stored in usage records — only counts and metadata.
+
+### Dashboard
+
+**Settings → Automation → Token usage & context** shows:
+
+- total requests, input/output/total tokens and estimated cost;
+- **Context window estimate** from the latest request's input tokens versus the model family's context window (4k on-device, 128k GPT-4/o/4.1 defaults, 200k Claude, 1M Gemini, 400k GPT-5/o3/o4; Claude 200k unless a 1m variant; other models default to 128k). This is an estimate from one request, not a live tokenizer count;
+- totals **by provider · model**;
+- **Total tokens per project (saved in SQLite)** — persistent per-project totals;
+- the 12 most recent requests;
+- **Reset Usage History** — clears both recent records and per-project totals.
+
+### Cost estimates
+
+Costs use approximate public list prices per 1 million tokens and are estimates only — your provider plan, caching, reasoning tokens or custom endpoint pricing can differ. Known model families include GPT-4o/4.1/5/o3/o4-mini, Claude Opus/Sonnet/Haiku, Gemini Pro/Flash and DeepSeek; unknown models show `cost —`. Free models (`:free`, local, Horde) show $0.
+
+### Saved in SQLite per project
+
+- Recent request records: `settings` table under `agent.usage.v1` (up to 500 entries).
+- **Per-project totals:** SQLite table `project_usage` with columns `project`, `requests`, `input_tokens`, `output_tokens`, `cost_usd`, `updated_at`. Every recorded request adds to the row for the active project name (from the running Create/Edit/Fix job), so totals survive app restarts and are independent of the recent-record cap.
+- Earlier versions' project data remains untouched; the table is created automatically.
+
+You can inspect totals directly:
+
+```sh
+sqlite3 "$HOME/Library/Application Support/iOS Build Assistant/settings.sqlite3" \
+  "SELECT project, requests, input_tokens, output_tokens, (input_tokens + output_tokens) AS total_tokens FROM project_usage ORDER BY total_tokens DESC;"
+```
+
+## Settings keys quick reference
+
+| Setting | SQLite key / table |
+| --- | --- |
+| Plan approval gate | `agent.planApproval.v1` |
+| Project instruction files | `agent.projectInstructions.v1` |
+| Agent hooks | `agent.hooks.v1` |
+| Custom slash commands | `agent.slashCommands.v1` |
+| Recent usage records | `agent.usage.v1` |
+| Per-project token totals | `project_usage` table |

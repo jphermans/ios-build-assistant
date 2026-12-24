@@ -33,6 +33,12 @@ A few things that make edits go well:
 
 **Edit with AI** uses the same MCP context pipeline as Create with AI. Enabled **Local Command (stdio)** servers — Apple Xcode (`xcrun mcpbridge`), Local Filesystem, Local Git — are started only while gathering context for the edit, then terminated immediately. Mention a specific server with `@mcp:<server-id>` to use it for one edit even if it is disabled, or @mention it from the **Mention…** menu. Local tool errors or a missing command are logged and never block the edit.
 
+### Plan approval, custom commands and project instructions
+
+- **Plan approval:** with **Review plan before writing files** on (default; toggle under the prompt or in Settings → Automation), Edit with AI shows the agent's plan and the files it wants to change before applying anything. **Approve & Apply Changes** continues normally; **Cancel** leaves the project untouched (Lottie uploads already copied into Resources/Lottie before the run remain) and keeps your change request for editing.
+- **Slash commands:** put `/review`, `/tests`, `/fix-build`, `/polish-ui`, `/commit`, `/app-store` or a custom command as the first token of the change request — for example `/polish-ui keep the current colour palette but tighten spacing`. The template is expanded before the request is sent; create commands in Settings → Automation.
+- **Project instruction files:** when enabled (default), `AGENTS.md`, `CLAUDE.md`, `.cursorrules`, `.claude/CLAUDE.md` and `.github/copilot-instructions.md` (plus nested `AGENTS.md`/`CLAUDE.md`) in the project folder are loaded into the agent prompt for Edit and Fix with AI. Limits: 12,000 characters per file, 24,000 total, 8 files. The Agent output lists loaded files and warns about truncation. See **Automation, hooks, commands & usage** for examples.
+
 ### Lottie animation updates
 
 If the project uses the Lottie SPM package, **Swift Packages (SPM) → Lottie animations** lists the existing animations from `Resources/Lottie`. Upload a replacement `.json` or `.lottie` file to update one: the file is copied into the project's `Resources/Lottie` folder immediately for the iOS app, the change is synced to the project draft/database, and the coding-agent prompt includes the updated resource list plus instructions to use the latest animation with `LottieView`/`LottieAnimation.named` (or the dotLottie API). Removing an animation deletes it from the project's `Resources/Lottie` folder.

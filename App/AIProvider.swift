@@ -1020,6 +1020,7 @@ struct AgentClient {
             guard (200..<300).contains(http.statusCode) else {
                 throw AgentError.providerHTTP(Self.providerHTTPError(from: data, response: http))
             }
+            AgentUsageStore.recordResponse(data: data, settings: settings, requestBodyBytes: request.httpBody?.count)
             return data
         } catch let error as AgentError {
             throw error

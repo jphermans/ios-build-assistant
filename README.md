@@ -72,6 +72,16 @@ That is macOS quarantine, not a corrupted app. After dragging **iOS Build Assist
 
 ## 🆕 What's New
 
+### 🆕 Version 0.93.0 — Plan approval, hooks, slash commands, project instructions and token usage
+
+- **Plan approval gate:** Create with AI and Edit with AI now show the agent's `<plan>` and file list before writing anything — Approve & Write/Apply or Cancel (nothing written, prompt stays editable). Toggle below the prompt or in **Settings → Automation**; saved in `agent.planApproval.v1` (on by default). Fix with AI and icon-only updates stay automatic.
+- **Agent hooks:** opt-in PreToolUse, PostToolUse and Stop shell hooks in **Settings → Automation → Agent hooks** with tool matchers (`terminal`, `write_file`, `write*`, comma lists, `mcp_*`), stdin JSON + environment variables (`IOSBA_TOOL_ARGUMENTS`, `IOSBA_TOOL_PATH`, `IOSBA_PROJECT_FOLDER`, …), timeout 2–120s and Claude Code-style exit code 2 blocking for PreToolUse. Built-in presets: swift-format after Swift writes, block destructive `rm -rf`, block writes to secret files, validate Swift syntax, log finished runs. Stored in `agent.hooks.v1`.
+- **Custom slash commands:** `/review`, `/tests`, `/fix-build`, `/polish-ui`, `/commit`, `/app-store` plus your own commands in **Settings → Automation → Custom slash commands**. Invoked as the first prompt token with arguments (`/review focus on dark mode`), `$ARGUMENTS` substitution, Commands… menu above the prompt, expansion preview, name validation and reset built-ins. Mid-prompt `/skill-id` mentions keep working; stored in `agent.slashCommands.v1`.
+- **Project instruction files:** Edit/Fix with AI load `AGENTS.md`, `CLAUDE.md`, `.cursorrules`, `.claude/CLAUDE.md`, `.github/copilot-instructions.md` and nested `AGENTS.md`/`CLAUDE.md` up to three path levels, skipping build/dependency folders. Capped at 8 files, 12,000 chars each and 24,000 total with truncation warnings and loaded-file logging; toggle in Settings → Automation (`agent.projectInstructions.v1`).
+- **Token usage, cost and context:** every provider API request records actual usage from OpenAI-compatible, Anthropic and Google responses (or estimates when usage is missing), estimated cost, context-window estimate and current project. **Settings → Automation → Token usage & context** shows totals, recent requests, model breakdown and context meter; reset clears history.
+- **Total tokens per project saved in SQLite:** persistent `project_usage` table (`project`, `requests`, `input_tokens`, `output_tokens`, `cost_usd`, `updated_at`) accumulates every request per active project across app restarts and is shown in the dashboard; `agent.usage.v1` keeps up to 500 recent records. No prompt/response content is stored.
+- **Help:** new **Automation, hooks, commands & usage** topic plus updates to New Project, Edit with AI, Fix with AI and Settings/Database. **1067 tests pass.** Version 0.93.0 (138).
+
 ### 🆕 Version 0.92.0 — App categories dropdown saved in SQLite
 
 - **App categories dropdown:** the New Project **Target** step (and Edit with AI) now has an **App categories** dropdown with 25 App Store categories. Click categories to select/deselect them (checkmarks show the chosen ones) or **Clear Categories** to select none.
@@ -86,14 +96,6 @@ That is macOS quarantine, not a corrupted app. After dragging **iOS Build Assist
 - **Custom icon:** choose a PNG, JPEG, HEIC, TIFF, GIF or WebP image via the right-click menu; it is normalized to 256×256 and stored in `settings.sqlite3` (`ui.floatingAgentIcon.customImage.v1`). Reset restores the default sparkles menu bar icon.
 - **Unused Swift file cleanup before build:** pressing **Build** now runs a Swift source check before XcodeGen/xcodebuild. It keeps entry files (`@main` / `<App>App.swift`), `App/` and `Capabilities/` files, extension/top-level helper files, files referenced from project config, and every file transitively referenced by declared types from those roots. Unreachable Swift files are moved to `.iosbuildassistant-backups/unused-swift-<timestamp>/` and removed from the source folder, then the Xcode project is regenerated and SQLite is synced. Removed and kept files are written to the Build Log.
 - Help, README, website and tests updated; **1019 tests pass**. Version 0.91.0 (136).
-
-### 🆕 Version 0.90.0 — Replaceable floating Agent icon (drag & drop), animated only while working
-
-- **Replace the floating icon:** drag an image file (PNG, JPEG, HEIC, TIFF, GIF or WebP) from the desktop/Finder and drop it onto the floating Agent icon — the image is validated, center-cropped and normalized to a 256×256 PNG and shown as the badge artwork immediately. Right-click the floating icon for **Choose Agent Icon Image…** or **Reset to Default Agent Icon**.
-- **Stored in SQLite:** the custom icon PNG lives in `settings.sqlite3` (`ui.floatingAgentIcon.customImage.v1`), so it survives restarts and no extra files are written to Application Support; resetting removes it and restores the sparkles badge.
-- **Animate only while working:** the floating badge stays completely still when the app is just open; it animates only while the app is actually working — building/installing, running Create/Edit/Fix with AI, Verify UI, generating an icon, loading a project or materializing the project database. Work reasons are tracked in a shared `AppWorkState` counter so the badge keeps animating while any operation is active and stops as soon as all finish.
-- **Click to front, drag to move:** a plain click brings the app window to the front; dragging moves the badge anywhere on any screen. It remains owned by the running app and disappears when the app quits.
-- Help and tests updated; **1011 tests pass**. Version 0.90.0 (135).
 
 ### 🆕 Version 0.87.0 — Per-project MCP servers and Agent Skills (New Project & Edit with AI)
 
@@ -493,7 +495,7 @@ The built app is at `.build/Build/Products/Release/iOS Build Assistant.app`. You
 The script regenerates the project, builds an Apple Silicon (arm64) Release app (`ARCHS=arm64`, verified arm64-only with `lipo`), ad-hoc signs and verifies the app, stages it with an Applications symlink and volume icon, and creates and verifies:
 
 ```text
-dist/iOS-Build-Assistant-0.92.0.dmg
+dist/iOS-Build-Assistant-0.93.0.dmg
 ```
 
 For a Gatekeeper-clean release, sign with your **Developer ID Application** certificate and notarize the DMG (first store a notarytool profile once with `xcrun notarytool store-credentials AC_PASSWORD`):

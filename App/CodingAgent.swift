@@ -469,6 +469,10 @@ enum CodingAgent {
         let trimmedPrompt = ReferenceImageAttachment.resolvedPrompt(prompt, referenceImage: referenceImage, adapting: adaptContext != nil)
             .trimmingCharacters(in: .whitespacesAndNewlines)
         let projectFolder = adaptContext?.projectFolder ?? workspaceRoot
+        AgentUsageStore.setActiveProject(request.name)
+        defer { AgentUsageStore.clearActiveProject() }
+        let loadProjectInstructions = adaptContext != nil && ProjectInstructionStore.isEnabled
+        let projectInstructions = loadProjectInstructions ? ProjectInstructionStore.load(folder: projectFolder) : ProjectInstructions(files: [], totalChars: 0, truncated: false)
         let effectiveProjectOverrides = projectAgentOverrides ?? projectFolder.map { ProjectAgentOverridesStore.load(folder: $0) }
         let skillsStore = SkillsStore()
         let allSkills = skillsStore.load()
@@ -498,6 +502,16 @@ enum CodingAgent {
         let effectivePromptWithPermissions = effectivePrompt
             + AppPermission.promptSection(for: selectedPermissionList)
             + AppleCapability.promptSection(for: selectedCapabilityList, appName: appName)
+        if loadProjectInstructions {
+            if projectInstructions.isEmpty {
+                await onOutput?("Project instructions: no AGENTS.md, CLAUDE.md or .cursorrules found for this project.")
+            } else {
+                await onOutput?("Project instructions loaded: \(projectInstructions.fileList.joined(separator: ", ")) (\(projectInstructions.totalChars) chars).")
+                if projectInstructions.truncated {
+                    await onOutput?("Warning: project instruction files were truncated to \(ProjectInstructionStore.maxTotalChars) total characters / \(ProjectInstructionStore.maxFileChars) per file.")
+                }
+            }
+        }
         if let externalAgent {
             await onOutput?("Provider: External Agent · \(externalAgent.trimmedName) · \(externalAgent.transport.displayName) · model: \(externalAgent.trimmedModelOverride.isEmpty ? "default" : externalAgent.trimmedModelOverride)")
             await onOutput?("Endpoint: \(externalAgent.endpointSummary)")
@@ -586,6 +600,7 @@ enum CodingAgent {
         var adaptSourceText = ""
         if let adaptContext {
             var system = adaptSystemPrompt(for: request, context: adaptContext, mcpContext: mcpContext, skills: activeSkills, memoryNotes: memoryNotes, projectMemory: projectMemory, repair: repairContext, userPrompt: effectivePrompt, selectedPermissions: selectedPermissions, selectedCapabilities: selectedCapabilities, includeTests: includeTests)
+            system += projectInstructions.promptSection()
             system += SwiftPackageDependency.promptSection(selected: selectedPackageList)
             system += LottieAnimationUpload.promptSection(selected: lottieFiles)
             if !referenceSection.isEmpty { system += referenceSection }
@@ -731,7 +746,7 @@ enum CodingAgent {
         }
         var toolRuntime: AgentToolRuntime?
         if workspaceSession != nil || mcpAgentSession != nil || terminalSession != nil {
-            let runtime = AgentToolRuntime(workspace: workspaceSession, mcp: mcpAgentSession, terminal: terminalSession)
+            let runtime = AgentToolRuntime(workspace: workspaceSession, mcp: mcpAgentSession, terminal: terminalSession, hookProjectFolder: projectFolder, hookProjectName: request.name, hooks: AgentHooksStore.load(), onOutput: onOutput)
             if runtime.hasTools {
                 toolRuntime = runtime
                 systemMessage = AgentMessage(role: .system, content: systemMessage.content + runtime.promptSection())
@@ -998,6 +1013,18 @@ enum CodingAgent {
                 let packages = SwiftPackageDependency.merged(packageDeclarations.packages)
                 if !packages.isEmpty {
                     await onOutput?("SPM dependencies requested by the AI: \(packages.map(\.packageLabel).joined(separator: "; "))")
+                }
+                let stopResults = await AgentHookRunner.runHooks(event: .stop, projectFolder: projectFolder, projectName: request.name, hooks: AgentHooksStore.load())
+                for hookResult in stopResults {
+                    if hookResult.timedOut {
+                        await onOutput?("Stop hook “\(hookResult.hookName)” timed out after \(Int(hookResult.durationSeconds))s.")
+                    } else if hookResult.exitCode == 2 {
+                        await onOutput?("Stop hook “\(hookResult.hookName)” flagged an issue: \(hookResult.message)")
+                    } else if hookResult.exitCode != 0 {
+                        await onOutput?("Stop hook “\(hookResult.hookName)” warning (exit \(hookResult.exitCode)): \(hookResult.message)")
+                    } else if !hookResult.stdout.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                        await onOutput?("Stop hook “\(hookResult.hookName)”: \(hookResult.message)")
+                    }
                 }
                 return AgentGenerationResult(files: files, packages: packages, plan: extractPlan(from: raw))
             } catch {

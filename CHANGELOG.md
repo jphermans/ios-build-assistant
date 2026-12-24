@@ -26,6 +26,14 @@ Complete release history for **iOS Build Assistant**. The latest releases are hi
 - **Edit with AI updates:** opening a project with Lottie animations loads them from `Resources/Lottie` into the same section. Uploading an updated `.json`/`.lottie` file replaces the same resource name and copies it into `<App>/Resources/Lottie` immediately for the iOS app; the prompt then tells the agent to use the latest file. Removing an animation deletes it from the project folder. Drafts and the project database stay in sync.
 - **Tests:** 1001 assertions pass, including Lottie JSON/dotLottie validation, rejection of invalid uploads, resource-name handling, overwriting an updated animation in `Resources/Lottie`, the agent prompt section and `.iosproject` draft round-trip. Version 0.89.0 (133).
 
+## 🆕 Version 0.90.0 — Replaceable floating Agent icon (drag & drop), animated only while working
+
+- **Replace the floating icon:** drag an image file (PNG, JPEG, HEIC, TIFF, GIF or WebP) from the desktop/Finder and drop it onto the floating Agent icon — the image is validated, center-cropped and normalized to a 256×256 PNG and shown as the badge artwork immediately. Right-click the floating icon for **Choose Agent Icon Image…** or **Reset to Default Agent Icon**.
+- **Stored in SQLite:** the custom icon PNG lives in `settings.sqlite3` (`ui.floatingAgentIcon.customImage.v1`), so it survives restarts and no extra files are written to Application Support; resetting removes it and restores the sparkles badge.
+- **Animate only while working:** the floating badge stays completely still when the app is just open; it animates only while the app is actually working — building/installing, running Create/Edit/Fix with AI, Verify UI, generating an icon, loading a project or materializing the project database. Work reasons are tracked in a shared `AppWorkState` counter so the badge keeps animating while any operation is active and stops as soon as all finish.
+- **Click to front, drag to move:** a plain click brings the app window to the front; dragging moves the badge anywhere on any screen. It remains owned by the running app and disappears when the app quits.
+- Help and tests updated; **1011 tests pass**. Version 0.90.0 (135).
+
 ---
 
 ## 🆕 Version 0.87.1 — Restore the Build & Install header layout

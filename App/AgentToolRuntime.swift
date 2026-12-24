@@ -11,11 +11,19 @@ final class AgentToolRuntime {
     private let mcpToolNames: Set<String>
     private let terminalToolNames: Set<String>
     private let workspaceToolNames: Set<String>
+    private let hookProjectFolder: URL?
+    private let hookProjectName: String
+    private let hooks: [AgentHook]
+    private let onOutput: (@MainActor (String) -> Void)?
 
-    init(workspace: AgentWorkspaceSession?, mcp: MCPAgentToolSession?, terminal: AgentTerminalSession? = nil) {
+    init(workspace: AgentWorkspaceSession?, mcp: MCPAgentToolSession?, terminal: AgentTerminalSession? = nil, hookProjectFolder: URL? = nil, hookProjectName: String = "", hooks: [AgentHook]? = nil, onOutput: (@MainActor (String) -> Void)? = nil) {
         self.workspace = workspace
         self.mcp = mcp
         self.terminal = terminal
+        self.hookProjectFolder = hookProjectFolder
+        self.hookProjectName = hookProjectName
+        self.hooks = hooks ?? AgentHooksStore.load()
+        self.onOutput = onOutput
         let workspaceSpecs = workspace?.toolSpecs() ?? []
         let mcpSpecs = mcp?.toolSpecs() ?? []
         let terminalSpecs = terminal?.toolSpecs() ?? []
@@ -42,17 +50,41 @@ final class AgentToolRuntime {
         return section
     }
 
+    private func emit(_ line: String) async {
+        guard let onOutput else { return }
+        await MainActor.run { onOutput(line) }
+    }
+
     func execute(_ call: AgentToolCall) async -> AgentWorkspaceToolResult {
+        let preHooks = await AgentHookRunner.runHooks(event: .preToolUse, toolName: call.name, toolArguments: call.arguments, projectFolder: hookProjectFolder, projectName: hookProjectName, hooks: hooks)
+        for result in preHooks {
+            await emit("Hook “\(result.hookName)” (\(result.exitCode == 0 ? "ok" : "exit \(result.exitCode)")" + (result.timedOut ? ", timed out" : "") + "): " + result.message)
+            if result.blocked {
+                return AgentWorkspaceToolResult(text: "Blocked by PreToolUse hook “\(result.hookName)”: \(result.message)", isError: true)
+            }
+        }
+        let result: AgentWorkspaceToolResult
         if terminalToolNames.contains(call.name), let terminal {
-            return await terminal.execute(call)
+            result = await terminal.execute(call)
+        } else if mcpToolNames.contains(call.name), let mcp {
+            result = await mcp.execute(call)
+        } else if workspaceToolNames.contains(call.name), let workspace {
+            result = await workspace.execute(call)
+        } else {
+            result = AgentWorkspaceToolResult(text: "Unknown workspace/MCP/terminal tool: \(call.name)", isError: true)
         }
-        if mcpToolNames.contains(call.name), let mcp {
-            return await mcp.execute(call)
+        let postHooks = await AgentHookRunner.runHooks(event: .postToolUse, toolName: call.name, toolArguments: call.arguments, projectFolder: hookProjectFolder, projectName: hookProjectName, toolResultText: result.text, hooks: hooks)
+        var extra = ""
+        for hookResult in postHooks {
+            await emit("Hook “\(hookResult.hookName)” (\(hookResult.exitCode == 0 ? "ok" : "exit \(hookResult.exitCode)")" + (hookResult.timedOut ? ", timed out" : "") + "): " + hookResult.message)
+            if !hookResult.stdout.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || hookResult.exitCode != 0 {
+                extra += "\n\nPostToolUse hook “\(hookResult.hookName)” output:\n" + hookResult.message
+            }
         }
-        if workspaceToolNames.contains(call.name), let workspace {
-            return await workspace.execute(call)
+        if !extra.isEmpty {
+            return AgentWorkspaceToolResult(text: result.text + extra, isError: result.isError, terminalFailure: result.terminalFailure)
         }
-        return AgentWorkspaceToolResult(text: "Unknown workspace/MCP/terminal tool: \(call.name)", isError: true)
+        return result
     }
 
     /// Stops local stdio MCP processes and the terminal shell/background process

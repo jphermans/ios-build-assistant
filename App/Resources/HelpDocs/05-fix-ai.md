@@ -53,3 +53,11 @@ Fix with AI has the same workspace tools as Edit with AI, confined to the loaded
 ## MCP context during repairs
 
 **Fix with AI** also uses enabled MCP servers, including local **Local Command (stdio)** servers. A local server is started on demand for the repair context lookup and terminated immediately afterwards — no background process is left running. If a local command is missing, times out or returns no usable tool result, the repair continues without it and the reason is shown in the agent output. File/test changes made by Fix with AI remain backed up and revertible with **Revert Last AI Fix**.
+
+## Automation in Fix with AI
+
+Fix with AI uses the same coding agent infrastructure:
+
+- **Project instruction files** (`AGENTS.md`, `CLAUDE.md`, `.cursorrules`, `.claude/CLAUDE.md`, `.github/copilot-instructions.md`, plus nested AGENTS.md/CLAUDE.md) are included when Settings → Automation → Load project instruction files is on, so the repair follows your project conventions.
+- **Agent hooks** run around workspace/MCP/terminal tools and when the run finishes; a PreToolUse hook exiting with code 2 blocks a tool call and sends stderr back to the agent.
+- **Token usage** from every provider API turn is recorded in Settings → Automation → Token usage & context and added to the per-project totals in SQLite (`project_usage`). Fix with AI repair rounds do not show the plan approval dialog so build-error repair stays automatic; use Revert Last AI Fix to undo applied fixes.

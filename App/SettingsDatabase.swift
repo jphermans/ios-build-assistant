@@ -101,6 +101,7 @@ enum SettingsDatabase {
         ensureProjectColumn(db, name: "app_categories", definition: "TEXT NOT NULL DEFAULT ''")
         exec(db, "CREATE TABLE IF NOT EXISTS project_files (project_id TEXT NOT NULL, path TEXT NOT NULL, data BLOB NOT NULL, is_binary INTEGER NOT NULL DEFAULT 0, byte_count INTEGER NOT NULL DEFAULT 0, sha256 TEXT NOT NULL DEFAULT '', updated_at REAL NOT NULL, PRIMARY KEY (project_id, path));")
         exec(db, "CREATE TABLE IF NOT EXISTS saved_icons (id TEXT PRIMARY KEY NOT NULL, app_name TEXT NOT NULL DEFAULT '', description TEXT NOT NULL DEFAULT '', variation INTEGER NOT NULL DEFAULT 0, png BLOB NOT NULL, saved_at REAL NOT NULL, updated_at REAL NOT NULL);")
+        exec(db, "CREATE TABLE IF NOT EXISTS project_usage (project TEXT PRIMARY KEY NOT NULL, requests INTEGER NOT NULL DEFAULT 0, input_tokens INTEGER NOT NULL DEFAULT 0, output_tokens INTEGER NOT NULL DEFAULT 0, cost_usd REAL NOT NULL DEFAULT 0, updated_at REAL NOT NULL);")
         exec(db, "CREATE TABLE IF NOT EXISTS external_agents (id TEXT PRIMARY KEY NOT NULL, name TEXT NOT NULL, transport TEXT NOT NULL, executable_or_url TEXT NOT NULL, arguments_json TEXT NOT NULL, model_override TEXT, working_dir_mode TEXT NOT NULL, enabled INTEGER NOT NULL DEFAULT 1, built_in INTEGER NOT NULL DEFAULT 0, updated_at REAL NOT NULL);")
         if !isIsolatedTestProcess {
             try? fm.setAttributes([.posixPermissions: 0o600], ofItemAtPath: path)
@@ -437,6 +438,86 @@ enum SettingsDatabase {
         guard sqlite3_prepare_v2(db, sql, -1, &statement, nil) == SQLITE_OK, let statement else { return 0 }
         defer { sqlite3_finalize(statement) }
         return sqlite3_step(statement) == SQLITE_ROW ? Int(sqlite3_column_int(statement, 0)) : 0
+    }
+
+    // MARK: - Per-project token totals (project_usage table)
+
+    struct ProjectUsageRecord: Equatable {
+        var project: String
+        var requests: Int
+        var inputTokens: Int
+        var outputTokens: Int
+        var costUSD: Double
+        var updatedAt: Double
+        var totalTokens: Int { inputTokens + outputTokens }
+    }
+
+    /// Adds one AI request's token totals to the persistent per-project total
+    /// stored in SQLite (`project_usage`). Survives restarts and usage-history
+    /// resets unless Reset Usage History is pressed.
+    @discardableResult
+    static func addProjectUsage(project: String, inputTokens: Int, outputTokens: Int, costUSD: Double) -> Bool {
+        let name = project.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !name.isEmpty else { return false }
+        lock.lock(); defer { lock.unlock() }
+        guard let db = openIfNeeded() else { return false }
+        let sql = "INSERT INTO project_usage (project, requests, input_tokens, output_tokens, cost_usd, updated_at) VALUES (?, 1, ?, ?, ?, strftime('%s','now')) ON CONFLICT(project) DO UPDATE SET requests = requests + 1, input_tokens = input_tokens + excluded.input_tokens, output_tokens = output_tokens + excluded.output_tokens, cost_usd = cost_usd + excluded.cost_usd, updated_at = excluded.updated_at;"
+        var statement: OpaquePointer?
+        guard sqlite3_prepare_v2(db, sql, -1, &statement, nil) == SQLITE_OK, let statement else { return false }
+        defer { sqlite3_finalize(statement) }
+        sqlite3_bind_text(statement, 1, name, -1, settingsSQLiteTransient)
+        sqlite3_bind_int64(statement, 2, Int64(max(0, inputTokens)))
+        sqlite3_bind_int64(statement, 3, Int64(max(0, outputTokens)))
+        sqlite3_bind_double(statement, 4, max(0, costUSD))
+        return sqlite3_step(statement) == SQLITE_DONE
+    }
+
+    static func projectUsage(project: String) -> ProjectUsageRecord? {
+        lock.lock(); defer { lock.unlock() }
+        guard let db = openIfNeeded() else { return nil }
+        let sql = "SELECT project, requests, input_tokens, output_tokens, cost_usd, updated_at FROM project_usage WHERE project = ? LIMIT 1;"
+        var statement: OpaquePointer?
+        guard sqlite3_prepare_v2(db, sql, -1, &statement, nil) == SQLITE_OK, let statement else { return nil }
+        defer { sqlite3_finalize(statement) }
+        sqlite3_bind_text(statement, 1, project, -1, settingsSQLiteTransient)
+        guard sqlite3_step(statement) == SQLITE_ROW else { return nil }
+        return ProjectUsageRecord(
+            project: columnText(statement, 0),
+            requests: Int(sqlite3_column_int64(statement, 1)),
+            inputTokens: Int(sqlite3_column_int64(statement, 2)),
+            outputTokens: Int(sqlite3_column_int64(statement, 3)),
+            costUSD: sqlite3_column_double(statement, 4),
+            updatedAt: sqlite3_column_double(statement, 5)
+        )
+    }
+
+    static func allProjectUsage() -> [ProjectUsageRecord] {
+        lock.lock(); defer { lock.unlock() }
+        guard let db = openIfNeeded() else { return [] }
+        let sql = "SELECT project, requests, input_tokens, output_tokens, cost_usd, updated_at FROM project_usage ORDER BY (input_tokens + output_tokens) DESC, project COLLATE NOCASE;"
+        var statement: OpaquePointer?
+        guard sqlite3_prepare_v2(db, sql, -1, &statement, nil) == SQLITE_OK, let statement else { return [] }
+        defer { sqlite3_finalize(statement) }
+        var rows: [ProjectUsageRecord] = []
+        while sqlite3_step(statement) == SQLITE_ROW {
+            rows.append(ProjectUsageRecord(
+                project: columnText(statement, 0),
+                requests: Int(sqlite3_column_int64(statement, 1)),
+                inputTokens: Int(sqlite3_column_int64(statement, 2)),
+                outputTokens: Int(sqlite3_column_int64(statement, 3)),
+                costUSD: sqlite3_column_double(statement, 4),
+                updatedAt: sqlite3_column_double(statement, 5)
+            ))
+        }
+        return rows
+    }
+
+    @discardableResult
+    static func resetProjectUsage() -> Bool {
+        lock.lock(); defer { lock.unlock() }
+        guard let db = openIfNeeded() else { return false }
+        exec(db, "DELETE FROM project_usage;")
+        return true
     }
 
     // MARK: - Projects + project files API (BLOB storage for save/update/delete)
