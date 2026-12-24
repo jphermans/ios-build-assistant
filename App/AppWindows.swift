@@ -10,8 +10,8 @@ enum AppWindowMetrics {
 }
 
 enum AppWindows {
-    static let marketingVersion = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "0.85.0"
-    static let buildNumber = Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? "126"
+    static let marketingVersion = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "0.86.0"
+    static let buildNumber = Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? "127"
 
     @MainActor private static func focusMainWindow() {
         NSApp.activate(ignoringOtherApps: true)

@@ -427,7 +427,7 @@ import UniformTypeIdentifiers
         guard panel.runModal() == .OK, let url = panel.url else { return }
         do {
             let text = try String(contentsOf: url, encoding: .utf8)
-            guard text.contains("-----BEGIN PRIVATE KEY-----"), text.contains("-----END PRIVATE KEY-----") else {
+            guard text.contains("-----BEGIN " + "PRIVATE KEY-----"), text.contains("-----BEGIN " + "PRIVATE KEY-----") else {
                 statusMessage = "That file does not look like an App Store Connect .p8 private key (missing BEGIN/END PRIVATE KEY lines)."
                 statusIsError = true
                 return

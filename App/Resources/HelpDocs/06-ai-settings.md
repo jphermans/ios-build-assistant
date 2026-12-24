@@ -32,6 +32,10 @@ Free providers are shown alongside paid ones; nothing is forced. When you select
 
 If a free tier runs out of credits or rate-limits mid-run, the app offers to retry on another saved tier that still has a token. If no alternative is saved, the original error is shown.
 
+## Apple Foundation Models (local, optional)
+
+**Apple Foundation Models (local)** is an optional keyless, on-device provider for simple edits and summaries. It uses the macOS 26+ FoundationModels framework and Apple Intelligence; no base URL or API key is sent anywhere and no network request is made. Select it like any other provider; its default model is `system`. If Apple Intelligence is unavailable on the Mac, selecting it returns a clear configuration message and cloud providers continue to work. Tool calling is not used by this local provider (it returns text completions only), so complex workspace-tool workflows should keep using a cloud/Codex provider.
+
 ## Codex CLI and ChatGPT sign-in
 
 **Codex CLI (local)** uses an installed `codex` binary instead of an HTTP provider. If you are signed in to Codex on this Mac, no API key is needed. The optional key field sets `OPENAI_API_KEY` for that run.

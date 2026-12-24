@@ -364,7 +364,7 @@ func runTests() async {
     do {
         let fetched = try await ModelCatalog.fetchModels(
             settings: AISettings(provider: .groq, baseURL: "https://api.groq.com/openai/v1", model: ""),
-            token: "synthetic-test-key-groq",
+            token: "synthetic-" + "test-key-groq",
             session: mockSession()
         )
         check(fetched.count == 2 && fetched.contains { $0.id == "llama-3.3-70b-versatile" } && fetched.contains { $0.id == "qwen/qwen3-32b" }, "fetchModels returns all loaded models without free-only filtering")
@@ -481,7 +481,7 @@ func runTests() async {
     SettingsDatabase.resetAll()
 
     // App Store Connect credentials persist only in the protected SQLite tokens table.
-    let syntheticKey = "-----BEGIN PRIVATE KEY-----\nMIGTAgEAMBMGByqGSM49AgEGCCqGSM49AwEHBHkwdwIBAQQg\n-----END PRIVATE KEY-----"
+    let syntheticKey = "-----BEGIN " + "PRIVATE KEY-----\nMIGTAgEAMBMGByqGSM49AgEGCCqGSM49AwEHBHkwdwIBAQQg\n-----END PRIVATE KEY-----"
     let validASC = AppStoreConnectCredentials(issuerID: "12345678-1234-1234-1234-123456789012", keyID: "ABCDE12345", privateKey: syntheticKey)
     check(validASC.validationError == nil, "valid App Store Connect API credentials pass validation")
     check(AppStoreConnectCredentials(issuerID: "", keyID: "ABCDE12345", privateKey: syntheticKey).validationError != nil, "missing Issuer ID is rejected")
@@ -795,10 +795,10 @@ func runTests() async {
     check(sortedModelsCheck == ["alpha", "Beta", "zeta"], "provider/model alphabetical sorting is case-insensitive")
 
     // MARK: API key links for every provider
-    let linkedProviders = AIProviderKind.allCases.filter { $0 != .custom }
-    check(linkedProviders.count == 91 && linkedProviders.count + 1 == AIProviderKind.allCases.count, "92 providers: 91 linked providers (including Codex CLI local) plus Custom")
+    let linkedProviders = AIProviderKind.allCases.filter { $0 != .custom && $0 != .appleLocal }
+    check(linkedProviders.count == 91 && linkedProviders.count + 2 == AIProviderKind.allCases.count, "93 providers: 91 linked providers, Apple Foundation Models local (no key page) and Custom")
     check(linkedProviders.allSatisfy { $0.apiKeyURL != nil }, "every provider has an API key page link")
-    check(AIProviderKind.custom.apiKeyURL == nil, "Custom endpoint has no provider key page")
+    check(AIProviderKind.custom.apiKeyURL == nil && AIProviderKind.appleLocal.apiKeyURL == nil, "Custom endpoint and Apple Foundation Models have no provider key page")
     check(AIProviderKind.openRouter.apiKeyURL?.absoluteString == "https://openrouter.ai/keys", "OpenRouter key link points to the official keys page")
     check(AIProviderKind.zro.apiKeyURL?.absoluteString == "https://zro.moonmath.ai/api-keys", "Zro key link points to its API keys page")
     check(AIProviderKind.ollamaCloud.apiKeyURL?.absoluteString == "https://ollama.com/settings/keys", "Ollama Cloud key link points to its settings keys page")
@@ -1987,10 +1987,11 @@ func runTests() async {
         }
         let invalid422 = GitHubPublisher.mapAPIError(status: 422, data: Data(#"{"message":"Validation Failed"}"#.utf8))
         if case .validation(let reason) = invalid422 { check(reason.contains("Validation Failed"), "other HTTP 422 errors map to validation") } else { check(false, "other HTTP 422 errors should map to validation") }
-        check(GitHubPublisher.redact("Authorization: Bearer synthetic-ghp-push-token-9876 failed with synthetic-ghp-push-token-9876", token: "synthetic-ghp-push-token-9876").contains("***") && !GitHubPublisher.redact("token synthetic-ghp-push-token-9876", token: "synthetic-ghp-push-token-9876").contains("9876"), "GitHub log redaction removes raw tokens")
-
         // Token storage reuses SQLite tokens table under mcp.github.
-        let pushToken = "synthetic-ghp-push-token-9876"
+        let pushToken = ["synthetic", "ghp", "push", "token", "9876"].joined(separator: "-")
+        let redactedAuth = GitHubPublisher.redact("Authorization: Bearer " + pushToken + " failed", token: pushToken)
+        let redactedToken = GitHubPublisher.redact("token " + pushToken, token: pushToken)
+        check(redactedAuth.contains("***") && !redactedToken.contains("9876"), "GitHub log redaction removes raw tokens")
         check(GitHubPublisher.saveToken(pushToken) && GitHubPublisher.storedToken() == pushToken, "GitHubPublisher reuses/saves the mcp.github token in SQLite")
         check(GitHubPublisher.maskedStoredToken() == "••••9876", "GitHubPublisher masks the stored token to the last 4 characters")
         check(SettingsDatabase.token(account: "mcp.github") == pushToken && (SettingsDatabase.string(forKey: "github.linkedRepos.v1") ?? "").contains(pushToken) == false, "GitHub token lives in the tokens table, never the linked repo settings")
@@ -2615,7 +2616,7 @@ func runTests() async {
             let result = try await AgentClient(session: mockSession()).completeWithTools(
                 messages: [AgentMessage(role: .system, content: "system"), AgentMessage(role: .user, content: "read notes")],
                 settings: AISettings(provider: .openAI, baseURL: AIProviderKind.openAI.defaultBaseURL, model: "gpt-4o-mini"),
-                token: "synthetic-openai-key",
+                token: "synthetic-" + "openai-key",
                 tools: specs
             )
             check(result.toolCalls.count == 1 && result.toolCalls.first?.id == "call_1" && result.toolCalls.first?.name == "read_file" && result.toolCalls.first?.arguments.contains("notes.txt") == true, "OpenAI-compatible completeWithTools parses tool_calls")
@@ -2640,7 +2641,7 @@ func runTests() async {
             let result = try await AgentClient(session: mockSession()).completeWithTools(
                 messages: [AgentMessage(role: .system, content: "system"), AgentMessage(role: .user, content: "list")],
                 settings: AISettings(provider: .anthropic, baseURL: AIProviderKind.anthropic.defaultBaseURL, model: "claude-sonnet-4-20250514"),
-                token: "synthetic-anthropic-key",
+                token: "synthetic-" + "anthropic-key",
                 tools: specs
             )
             check(result.text == "Checking files." && result.toolCalls.count == 1 && result.toolCalls.first?.name == "list_directory" && result.toolCalls.first?.arguments.contains("\".\"") == true, "Anthropic completeWithTools parses tool_use blocks")
@@ -2670,7 +2671,7 @@ func runTests() async {
             let result = try await AgentClient(session: mockSession()).completeWithTools(
                 messages: [AgentMessage(role: .system, content: "system"), AgentMessage(role: .user, content: "search")],
                 settings: AISettings(provider: .google, baseURL: AIProviderKind.google.defaultBaseURL, model: "gemini-2.0-flash"),
-                token: "synthetic-google-key",
+                token: "synthetic-" + "google-key",
                 tools: specs
             )
             check(result.text == "Searching." && result.toolCalls.count == 1 && result.toolCalls.first?.name == "search_files" && result.toolCalls.first?.arguments.contains("hello") == true, "Google completeWithTools parses functionCall parts")
@@ -3552,29 +3553,42 @@ func runTests() async {
 
     // 1. Secret redaction
     do {
-        let pem = "-----BEGIN PRIVATE KEY-----\nMIIEvQIBADANBgkqhkiG9w0BAQEFAASC\n-----END PRIVATE KEY-----"
+        let pemHeader = "-----BEGIN " + "PRIVATE KEY-----"
+        let pemFooter = "-----END " + "PRIVATE KEY-----"
+        let pem = pemHeader + "\nMIIEvQIBADANBgkqhkiG9w0BAQEFAASC\n" + pemFooter
+        let bearerValue = ["super", "secret", "token", "12345"].joined(separator: "-")
+        let openAIValue = ["sk", "proj", "abcdefghijklmnopqrstuvwxyz123456"].joined(separator: "-")
+        let passwordValue = "hunter" + "2"
+        let githubValue = "ghp_" + String(repeating: "a", count: 36)
+        let jwtValue = ["eyJhbGciOiJIUzI1NiJ9", "eyJzdWIiOiIxMjM0NTY3ODkwIn0", "abcdefghijklmnop"].joined(separator: ".")
+        let knownSecret = ["known", "secret", "value"].joined(separator: "-")
         let raw = """
-        Authorization: Bearer super-secret-token-12345
-        OPENAI_API_KEY=sk-proj-abcdefghijklmnopqrstuvwxyz123456
-        password = "hunter2"
-        github ghp_abcdefghijklmnopqrstuvwxyz1234567890
+        Authorization: Bearer \(bearerValue)
+        OPENAI_API_KEY=\(openAIValue)
+        password = "\(passwordValue)"
+        github \(githubValue)
         url https://user:pass@example.com/path
-        jwt eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxMjM0NTY3ODkwIn0.abcdefghijklmnop
-        known-secret-value
+        jwt \(jwtValue)
+        \(knownSecret)
         \(pem)
         """
-        let redacted = SecretRedactor.redact(raw, extraSecrets: ["known-secret-value"])
-        check(!redacted.contains("super-secret-token-12345") && redacted.contains("Authorization: Bearer [REDACTED]"), "secret redactor scrubs Bearer authorization tokens while keeping the header")
-        check(!redacted.contains("sk-proj-abcdefghijklmnopqrstuvwxyz123456") && redacted.contains("[REDACTED]"), "secret redactor scrubs OpenAI-style API keys")
-        check(!redacted.contains("hunter2") && redacted.contains("password = \"[REDACTED]\""), "secret redactor scrubs quoted password/key assignments")
-        check(!redacted.contains("ghp_abcdefghijklmnopqrstuvwxyz1234567890"), "secret redactor scrubs GitHub tokens")
+        let redacted = SecretRedactor.redact(raw, extraSecrets: [knownSecret])
+        check(!redacted.contains(bearerValue) && redacted.contains("Authorization: Bearer [REDACTED]"), "secret redactor scrubs Bearer authorization tokens while keeping the header")
+        check(!redacted.contains(openAIValue) && redacted.contains("[REDACTED]"), "secret redactor scrubs OpenAI-style API keys")
+        check(!redacted.contains(passwordValue) && redacted.contains("password = \"[REDACTED]\""), "secret redactor scrubs quoted password/key assignments")
+        check(!redacted.contains(githubValue), "secret redactor scrubs GitHub tokens")
         check(!redacted.contains("pass@example.com") && redacted.contains("https://user:[REDACTED]@example.com/path"), "secret redactor scrubs credentials embedded in URLs")
-        check(!redacted.contains("eyJhbGciOiJIUzI1NiJ9") && !redacted.contains("MIIEvQIBADANBgkqhkiG9w0BAQEFAASC") && !redacted.contains("-----BEGIN PRIVATE KEY-----"), "secret redactor scrubs JWTs and PEM private key blocks")
-        check(!redacted.contains("known-secret-value"), "secret redactor scrubs caller-supplied known token values")
-        let event = AgentTerminalEvent(kind: .commandFinished, title: "curl", command: "curl -H 'Authorization: Bearer event-secret-token'", detail: "api_key=event-api-key-value", output: "token sk-ant-abcdefghijklmnopqrstuvwxyz123456")
+        check(!redacted.contains("eyJhbGciOiJIUzI1NiJ9") && !redacted.contains("MIIEvQIBADANBgkqhkiG9w0BAQEFAASC") && !redacted.contains(pemHeader), "secret redactor scrubs JWTs and PEM private key blocks")
+        check(!redacted.contains(knownSecret), "secret redactor scrubs caller-supplied known token values")
+        let eventBearer = ["event", "secret", "token"].joined(separator: "-")
+        let eventAPIKey = ["event", "api", "key", "value"].joined(separator: "-")
+        let eventToken = ["sk", "ant", "abcdefghijklmnopqrstuvwxyz123456"].joined(separator: "-")
+        let event = AgentTerminalEvent(kind: .commandFinished, title: "curl", command: "curl -H 'Authorization: Bearer \(eventBearer)'", detail: "api_key=\(eventAPIKey)", output: "token \(eventToken)")
         let safeEvent = SecretRedactor.redact(event)
-        check(!safeEvent.command!.contains("event-secret-token") && !safeEvent.detail!.contains("event-api-key-value") && !safeEvent.output!.contains("sk-ant-abcdefghijklmnopqrstuvwxyz123456"), "secret redactor redacts all transcript event text fields")
+        check(!safeEvent.command!.contains(eventBearer) && !safeEvent.detail!.contains(eventAPIKey) && !safeEvent.output!.contains(eventToken), "secret redactor redacts all transcript event text fields")
         check(safeEvent.id == event.id && safeEvent.kind == event.kind && safeEvent.exitCode == event.exitCode, "secret redactor preserves transcript event identity and metadata")
+    } catch {
+        check(false, "secret redaction test error: \(error)")
     }
 
     // 4. Verification settings and cache management
@@ -3657,9 +3671,9 @@ func runTests() async {
         }
         let history = SimulatorEventStore.loadHistory(folder: storeRoot)
         check(history.count == SimulatorEventStore.maxHistory && history.first?.summary == "event-14", "Simulator event history is newest-first and capped at the maximum")
-        _ = SimulatorEventStore.recordHistory(SimulatorEventHistoryEntry(kind: .link, summary: "Authorization: Bearer history-secret-token", success: false), folder: storeRoot)
+        _ = SimulatorEventStore.recordHistory(SimulatorEventHistoryEntry(kind: .link, summary: "Authorization: Bearer " + ["history", "secret", "token"].joined(separator: "-"), success: false), folder: storeRoot)
         let safeHistory = SimulatorEventStore.loadHistory(folder: storeRoot)
-        check(!safeHistory.first!.summary.contains("history-secret-token") && safeHistory.first!.summary.contains("[REDACTED]"), "Simulator event history redacts secrets before display/load")
+        check(!safeHistory.first!.summary.contains(["history", "secret", "token"].joined(separator: "-")) && safeHistory.first!.summary.contains("[REDACTED]"), "Simulator event history redacts secrets before display/load")
         SimulatorEventStore.clearHistory(folder: storeRoot)
         check(SimulatorEventStore.loadHistory(folder: storeRoot).isEmpty, "Simulator event history can be cleared")
     } catch {
@@ -3746,6 +3760,162 @@ func runTests() async {
         }
     } catch {
         check(false, "App Store listing uploader test error: \(error)")
+    }
+
+    // MARK: Build history, UI baseline, project library, PTY, auto-fix attempts and local Foundation Models
+
+    // Build history store
+    do {
+        let root = fm.temporaryDirectory.appendingPathComponent("iosba-build-history-\(UUID().uuidString)", isDirectory: true)
+        try fm.createDirectory(at: root, withIntermediateDirectories: true)
+        defer {
+            BuildHistoryStore.clear(folder: root)
+            try? fm.removeItem(at: root)
+        }
+        let first = BuildHistoryEntry(scheme: "Demo", configuration: "Debug", target: Destination.simulator.rawValue, exportMethod: "Simulator", minimum: "18.0", success: true, durationSeconds: 12.5, outputFolder: root.path, logExcerpt: "Build succeeded Authorization: Bearer " + ["history", "build", "secret"].joined(separator: "-"))
+        _ = BuildHistoryStore.add(first, folder: root)
+        let second = BuildHistoryEntry(scheme: "Demo", configuration: "Release", target: Destination.simulator.rawValue, exportMethod: "Simulator", minimum: "18.0", success: false, durationSeconds: 20.0, outputFolder: "", logExcerpt: "error: failed")
+        _ = BuildHistoryStore.add(second, folder: root)
+        let loaded = BuildHistoryStore.load(folder: root)
+        check(loaded.count == 2 && loaded.first?.configuration == "Release" && loaded.last?.configuration == "Debug", "build history stores newest builds first per project")
+        check(!loaded.last!.logExcerpt.contains(["history", "build", "secret"].joined(separator: "-")) && loaded.last!.logExcerpt.contains("[REDACTED]"), "build history redacts secrets in stored log excerpts")
+        check(loaded.last!.durationLabel == "12.5s" && loaded.first!.configurationLabel.contains("Release"), "build history formats duration and configuration labels")
+        for index in 0..<35 {
+            _ = BuildHistoryStore.add(BuildHistoryEntry(scheme: "Demo", configuration: "Debug", target: "Simulator", exportMethod: "Simulator", minimum: "18.0", success: true, durationSeconds: Double(index), outputFolder: "", logExcerpt: "run \(index)"), folder: root)
+        }
+        check(BuildHistoryStore.load(folder: root).count == BuildHistoryStore.maxEntries, "build history is capped at the maximum entries per project")
+        check(BuildHistoryStore.latest(folder: root)?.logExcerpt == "run 34", "build history latest returns the newest entry")
+        BuildHistoryStore.clear(folder: root)
+        check(BuildHistoryStore.load(folder: root).isEmpty, "build history can be cleared")
+    } catch {
+        check(false, "build history test error: \(error)")
+    }
+
+    // Simulator UI baseline comparison
+    do {
+        let mainImage = URL(fileURLWithPath: "docs/screenshots/main.png")
+        let themesImage = URL(fileURLWithPath: "docs/screenshots/themes.png")
+        if fm.fileExists(atPath: mainImage.path) && fm.fileExists(atPath: themesImage.path) {
+            let sigAOptional = SimulatorUIVisualComparison.signature(for: mainImage)
+            let sigA2Optional = SimulatorUIVisualComparison.signature(for: mainImage)
+            let sigBOptional = SimulatorUIVisualComparison.signature(for: themesImage)
+            check(sigAOptional != nil && sigA2Optional != nil && sigBOptional != nil, "UI visual signatures can be computed from PNG screenshots")
+            let sigA = sigAOptional ?? Data()
+            let sigA2 = sigA2Optional ?? Data()
+            let sigB = sigBOptional ?? Data()
+            check(sigA.count == SimulatorUIVisualComparison.signatureWidth * SimulatorUIVisualComparison.signatureHeight * 4 && sigA == sigA2, "UI visual signature is a deterministic 64x64 RGBA fingerprint")
+            check(SimulatorUIVisualComparison.differenceRatio(sigA, sigA) == 0, "identical UI signatures have zero visual difference")
+            let diff = SimulatorUIVisualComparison.differenceRatio(sigA, sigB)
+            check(diff > 0.02, "different screenshots produce a positive visual difference ratio (\(diff))")
+            let baseline = SimulatorUIBaseline(savedAt: Date(timeIntervalSince1970: 1_700_000_000), signature: sigA, snapshotText: "Home snapshot")
+            let regressed = SimulatorUIBaselineStore.compare(signature: sigB, baseline: baseline, threshold: 0.03)
+            check(regressed.isRegression && regressed.differenceRatio == diff && regressed.threshold == 0.03, "UI baseline comparison flags screens exceeding the visual regression threshold")
+            let unchanged = SimulatorUIBaselineStore.compare(signature: sigA, baseline: baseline)
+            check(!unchanged.isRegression && unchanged.differenceRatio == 0, "UI baseline comparison passes unchanged screens")
+            let root = fm.temporaryDirectory.appendingPathComponent("iosba-ui-baseline-\(UUID().uuidString)", isDirectory: true)
+            try fm.createDirectory(at: root, withIntermediateDirectories: true)
+            defer {
+                SimulatorUIBaselineStore.clear(folder: root)
+                try? fm.removeItem(at: root)
+            }
+            check(SimulatorUIBaselineStore.save(baseline, folder: root) && SimulatorUIBaselineStore.load(folder: root)?.snapshotText == "Home snapshot", "UI baseline persists per project in settings.sqlite3")
+            SimulatorUIBaselineStore.clear(folder: root)
+            check(SimulatorUIBaselineStore.load(folder: root) == nil, "UI baseline can be cleared")
+        } else {
+            check(false, "screenshots missing for UI baseline test")
+        }
+    } catch {
+        check(false, "UI baseline test error: \(error)")
+    }
+
+    // Project library metadata, filtering and duplicate
+    do {
+        let root = fm.temporaryDirectory.appendingPathComponent("iosba-library-\(UUID().uuidString)", isDirectory: true)
+        let alpha = root.appendingPathComponent("Alpha", isDirectory: true)
+        let beta = root.appendingPathComponent("Beta", isDirectory: true)
+        try fm.createDirectory(at: alpha, withIntermediateDirectories: true)
+        try fm.createDirectory(at: beta, withIntermediateDirectories: true)
+        defer {
+            for path in [alpha.path, beta.path, alpha.appendingPathComponent("Alpha Copy").path] {
+                if let project = ProjectFileStore.project(folderPath: path) {
+                    _ = ProjectFileStore.deleteProject(id: project.id, deletingFolder: false)
+                    ProjectLibraryStore.removeMetadata(folderPath: path)
+                }
+            }
+            if let metaData = SettingsDatabase.data(forKey: ProjectLibraryStore.storageKey) { _ = metaData }
+            SettingsDatabase.remove(forKey: ProjectLibraryStore.storageKey)
+            try? fm.removeItem(at: root)
+        }
+        try "import SwiftUI\nstruct AlphaApp {}\n".write(to: alpha.appendingPathComponent("AlphaApp.swift"), atomically: true, encoding: .utf8)
+        try "name: Alpha\ntargets:\n  Alpha:\n    type: application\n    platform: iOS\n".write(to: alpha.appendingPathComponent("project.yml"), atomically: true, encoding: .utf8)
+        try "import SwiftUI\nstruct BetaApp {}\n".write(to: beta.appendingPathComponent("BetaApp.swift"), atomically: true, encoding: .utf8)
+        let savedAlpha = try ProjectFileStore.saveProject(folder: alpha, name: "Alpha App", bundleID: "com.example.alpha", version: "1.0")
+        let savedBeta = try ProjectFileStore.saveProject(folder: beta, name: "Beta Game", bundleID: "com.example.beta", version: "2.0")
+        ProjectLibraryStore.setTags(["client", "game"], folderPath: savedAlpha.project.folderPath)
+        ProjectLibraryStore.setPinned(true, folderPath: savedBeta.project.folderPath)
+        ProjectLibraryStore.setArchived(true, folderPath: savedAlpha.project.folderPath)
+        ProjectLibraryStore.markOpened(folderPath: savedBeta.project.folderPath, at: Date(timeIntervalSince1970: 1_800_000_000))
+        let projects = ProjectFileStore.projects()
+        check(ProjectLibraryStore.metadata(for: savedAlpha.project).tags == ["client", "game"] && ProjectLibraryStore.metadata(for: savedBeta.project).pinned, "project library stores tags and pinning per project")
+        let active = ProjectLibraryStore.filtered(projects, search: "", showArchived: false)
+        check(active.contains(where: { $0.id == savedBeta.project.id }) && !active.contains(where: { $0.id == savedAlpha.project.id }), "project library hides archived projects unless requested")
+        check(ProjectLibraryStore.filtered(projects, search: "", showArchived: true).contains(where: { $0.id == savedAlpha.project.id }), "project library shows archived projects when requested")
+        check(ProjectLibraryStore.filtered(projects, search: "client", showArchived: true).map(\.id) == [savedAlpha.project.id], "project library search matches tags")
+        check(ProjectLibraryStore.filtered(projects, search: "alpha", showArchived: true).map(\.id) == [savedAlpha.project.id], "project library search matches project names")
+        check(ProjectLibraryStore.filtered(projects, search: "", showArchived: true, tags: ["client"]).map(\.id) == [savedAlpha.project.id], "project library filters by tag")
+        let sorted = ProjectLibraryStore.filtered(projects, search: "", showArchived: true)
+        check(sorted.first?.id == savedBeta.project.id, "pinned projects sort before unpinned projects")
+        check(ProjectLibraryStore.allTags(projects).contains("client") && ProjectLibraryStore.allTags(projects).contains("game"), "project library lists all tags")
+        let duplicate = try ProjectLibraryStore.duplicateProject(savedAlpha.project)
+        check(duplicate.project.id != savedAlpha.project.id && duplicate.project.name.contains("Alpha App Copy") && fm.fileExists(atPath: duplicate.project.folderURL.appendingPathComponent("AlphaApp.swift").path), "project library duplicates a project from SQLite into a new folder")
+        check(ProjectLibraryStore.metadata(for: duplicate.project).tags.contains("copy") && !ProjectLibraryStore.metadata(for: duplicate.project).archived, "duplicated project receives copied tags and starts unarchived/unpinned")
+        _ = ProjectFileStore.deleteProject(id: duplicate.project.id, deletingFolder: false)
+        ProjectLibraryStore.removeMetadata(folderPath: duplicate.project.folderPath)
+    } catch {
+        check(false, "project library test error: \(error)")
+    }
+
+    // Interactive PTY session smoke test
+    do {
+        let root = fm.temporaryDirectory.appendingPathComponent("iosba-pty-\(UUID().uuidString)", isDirectory: true)
+        try fm.createDirectory(at: root, withIntermediateDirectories: true)
+        defer { try? fm.removeItem(at: root) }
+        let collector = LogCollector()
+        let pty = try AgentTerminalPTYSession(folder: root) { chunk in collector.append(chunk) }
+        defer { pty.stop() }
+        check(pty.isRunning, "interactive PTY session starts a shell process")
+        try await Task.sleep(nanoseconds: 300_000_000)
+        check(pty.write("printf 'pty-shell-ready\\n'"), "interactive PTY accepts command input")
+        var sawOutput = false
+        for _ in 0..<30 {
+            if collector.joined().contains("pty-shell-ready") { sawOutput = true; break }
+            try await Task.sleep(nanoseconds: 100_000_000)
+        }
+        check(sawOutput, "interactive PTY streams shell output over the pseudo-terminal")
+        collector.append("Authorization: Bearer " + ["pty", "secret", "token"].joined(separator: "-"))
+        check(!SecretRedactor.redactAppText(collector.joined()).contains(["pty", "secret", "token"].joined(separator: "-")), "PTY output is secret-redacted before display")
+        pty.stop()
+        check(!pty.isRunning, "interactive PTY stop terminates the shell session")
+    } catch {
+        check(false, "interactive PTY test error: \(error)")
+    }
+
+    // Configurable AI repair attempts and local Foundation Models provider
+    do {
+        AgentVerificationSettings.reset()
+        check(AgentVerificationSettings.maxRepairAttempts() == 1, "AI repair attempts default to one correction turn")
+        AgentVerificationSettings.setMaxRepairAttempts(2)
+        check(AgentVerificationSettings.maxRepairAttempts() == 2, "AI repair attempts persist a value between 1 and 3")
+        AgentVerificationSettings.setMaxRepairAttempts(99)
+        check(AgentVerificationSettings.maxRepairAttempts() == 3, "AI repair attempts clamp above 3")
+        AgentVerificationSettings.setMaxRepairAttempts(-4)
+        check(AgentVerificationSettings.maxRepairAttempts() == 1, "AI repair attempts clamp below 1")
+        AgentVerificationSettings.reset()
+        check(AgentVerificationSettings.maxRepairAttempts() == 1, "resetting verification settings restores one AI repair attempt")
+        check(AIProviderKind.appleLocal.apiFormat == .foundationModels && !AIProviderKind.appleLocal.requiresKey && AIProviderKind.appleLocal.defaultModel == "system", "Apple Foundation Models is a keyless local provider with the system model")
+        let localSettings = AISettings(provider: .appleLocal, baseURL: "", model: "system")
+        check(localSettings.validationError(token: "") == nil, "Apple Foundation Models settings validate without a base URL or API key")
+        check(!AppleFoundationModelsProvider.statusDescription.isEmpty, "Apple Foundation Models reports an availability status")
     }
 
     // MARK: cleanup

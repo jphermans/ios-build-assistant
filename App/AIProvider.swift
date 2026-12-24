@@ -4,6 +4,7 @@ enum AIAPIFormat {
     case openAI
     case anthropic
     case google
+    case foundationModels
 }
 
 enum AIProviderKind: String, CaseIterable, Identifiable, Codable {
@@ -98,6 +99,7 @@ enum AIProviderKind: String, CaseIterable, Identifiable, Codable {
     case beatAPI = "BeatAPI"
     case blazeAPI = "BlazeAPI"
     case codex = "Codex CLI (local)"
+    case appleLocal = "Apple Foundation Models (local)"
     case custom = "Custom (OpenAI-compatible)"
 
     var id: String { rawValue }
@@ -116,7 +118,7 @@ enum AIProviderKind: String, CaseIterable, Identifiable, Codable {
     /// Providers that work without an API key (keyless public tiers).
     var isKeylessProvider: Bool {
         switch self {
-        case .kilo, .ovhAI, .aiHorde, .codex:
+        case .kilo, .ovhAI, .aiHorde, .codex, .appleLocal:
             return true
         default:
             return false
@@ -146,6 +148,7 @@ enum AIProviderKind: String, CaseIterable, Identifiable, Codable {
         switch self {
         case .anthropic: return .anthropic
         case .google: return .google
+        case .appleLocal: return .foundationModels
         default: return .openAI
         }
     }
@@ -243,6 +246,7 @@ enum AIProviderKind: String, CaseIterable, Identifiable, Codable {
         case .beatAPI: return "https://api.beatapi.io/v1"
         case .blazeAPI: return "https://api.blazeapi.org/paid/v1"
         case .codex: return "codex-cli://local"
+        case .appleLocal: return ""
         case .custom: return "http://localhost:11434/v1"
         }
     }
@@ -259,6 +263,7 @@ enum AIProviderKind: String, CaseIterable, Identifiable, Codable {
              .zhipuAI, .cloudflareWorkersAI, .cohere, .huggingFace, .siliconFlow:
             return ""
         case .codex: return ""
+        case .appleLocal: return "system"
         case .custom: return ""
         default: return ""
         }
@@ -318,6 +323,7 @@ enum AIProviderKind: String, CaseIterable, Identifiable, Codable {
         case .huggingFace: return "hf_…"
         case .siliconFlow: return "sk-…"
         case .codex: return "Optional — uses Codex CLI login"
+        case .appleLocal: return "Not required — on-device model"
         case .custom: return "Optional for local servers"
         case .kilo, .ovhAI: return "Optional — keyless free tier"
         case .aiHorde: return "Optional — anonymous key used when empty"
@@ -419,6 +425,7 @@ enum AIProviderKind: String, CaseIterable, Identifiable, Codable {
         case .beatAPI: return URL(string: "https://beatapi.io/")
         case .blazeAPI: return URL(string: "https://blazeapi.org/")
         case .codex: return URL(string: "https://platform.openai.com/api-keys")
+        case .appleLocal: return nil
         case .custom: return nil
         }
     }
@@ -442,6 +449,7 @@ enum AIProviderKind: String, CaseIterable, Identifiable, Codable {
         case .huggingFace: return "Hugging Face Inference OpenAI-compatible API: /chat/completions and /models (free inference tier when available)."
         case .siliconFlow: return "SiliconFlow OpenAI-compatible API: /chat/completions and /models ($0 open-weight free models)."
         case .codex: return "Local Codex CLI backend — no base URL is used."
+        case .appleLocal: return "On-device Apple Foundation Models (Apple Intelligence) — no base URL or API key is used."
         case .custom: return "Any OpenAI-compatible /chat/completions endpoint; key is optional."
         default: return "OpenAI-compatible base URL, usually ending in /v1."
         }
@@ -459,6 +467,9 @@ struct AISettings: Codable, Equatable {
     var trimmedModel: String { model.trimmingCharacters(in: .whitespacesAndNewlines) }
 
     func validationError(token: String) -> String? {
+        if provider == .appleLocal {
+            return nil
+        }
         if provider == .codex {
             if CodexOAuth.isConnected() { return nil }
             let status = CodexCLI.status()
@@ -781,6 +792,8 @@ struct AgentClient {
             return try await completeAnthropic(messages: messages, settings: settings, base: base, key: key, maxOutputTokens: maxOutputTokens)
         case .google:
             return try await completeGoogle(messages: messages, settings: settings, base: base, key: key, maxOutputTokens: maxOutputTokens)
+        case .foundationModels:
+            return try await AppleFoundationModelsProvider.complete(messages: messages, maxOutputTokens: maxOutputTokens)
         }
     }
 
@@ -804,6 +817,9 @@ struct AgentClient {
             return try await completeAnthropicWithTools(messages: messages, settings: settings, base: base, key: key, tools: tools, maxOutputTokens: maxOutputTokens)
         case .google:
             return try await completeGoogleWithTools(messages: messages, settings: settings, base: base, key: key, tools: tools, maxOutputTokens: maxOutputTokens)
+        case .foundationModels:
+            let text = try await AppleFoundationModelsProvider.complete(messages: messages, maxOutputTokens: maxOutputTokens)
+            return AgentToolCompletion(text: text, toolCalls: [])
         }
     }
 

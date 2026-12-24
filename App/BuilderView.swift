@@ -70,6 +70,11 @@ import UniformTypeIdentifiers
     @State private var uiVerificationTask: Task<Void, Never>?
     @State private var fastSimulatorDebugBuild = SettingsDatabase.bool(forKey: "build.fastSimulatorDebug", default: true)
     @State private var runDerivedDataBytes: Int64 = 0
+    @State private var buildHistory: [BuildHistoryEntry] = []
+    @State private var showingBuildHistory = false
+    @State private var uiBaselineComparison: SimulatorUIBaselineComparison?
+    @State private var currentUISnapshotSignature: Data?
+    @State private var currentUISnapshotText: String?
     @State private var lastBuild: LastBuildInfo?
     @State private var projectHasTests = false
     @State private var runningTests = false
@@ -487,6 +492,28 @@ import UniformTypeIdentifiers
                         status = isError ? message : "Simulator event sent: \(message)"
                     }
                 }
+            }
+            .sheet(isPresented: $showingBuildHistory) {
+                BuildHistorySheet(
+                    projectName: project.map { $0.deletingLastPathComponent().lastPathComponent } ?? "Project",
+                    entries: buildHistory,
+                    onRerun: { entry in
+                        showingBuildHistory = false
+                        applyBuildHistory(entry)
+                        DispatchQueue.main.asyncAfter(deadline: .now() + 0.15) { startBuild() }
+                    },
+                    onReuse: { entry in
+                        showingBuildHistory = false
+                        applyBuildHistory(entry)
+                    },
+                    onClear: {
+                        if let project {
+                            BuildHistoryStore.clear(folder: project.deletingLastPathComponent())
+                            buildHistory = []
+                        }
+                    },
+                    onClose: { showingBuildHistory = false }
+                )
             }
             .sheet(isPresented: $showingProjectPicker) {
                 ProjectPickerSheet(
@@ -1223,6 +1250,16 @@ import UniformTypeIdentifiers
                     .truncationMode(.middle)
                 Spacer(minLength: 6)
                 simulatorQuickActionButtons
+                if let project {
+                    Button {
+                        openBuildHistory(for: project)
+                    } label: {
+                        Label("History", systemImage: "clock.arrow.circlepath")
+                    }
+                    .controlSize(.small)
+                    .help("Show recent builds for this project from settings.sqlite3, compare with the previous build, reuse settings or rerun.")
+                    .accessibilityLabel("Build History")
+                }
                 if projectHasTests {
                     Button { runTestsOnSimulator() } label: {
                         Label(runningTests ? "Running Tests…" : "Run Tests", systemImage: "checkmark.diamond")
@@ -1517,6 +1554,39 @@ import UniformTypeIdentifiers
                                     .fixedSize(horizontal: false, vertical: true)
                                     .textSelection(.enabled)
                             }
+                        }
+                    }
+                    if let comparison = uiBaselineComparison {
+                        VStack(alignment: .leading, spacing: 4) {
+                            Label(
+                                "Visual comparison with baseline: \(String(format: "%.1f%%", comparison.differenceRatio * 100)) changed (threshold \(String(format: "%.0f%%", comparison.threshold * 100)))",
+                                systemImage: comparison.isRegression ? "exclamationmark.triangle.fill" : "checkmark.circle.fill"
+                            )
+                            .appFont(.caption, weight: .semibold)
+                            .foregroundStyle(comparison.isRegression ? Color.orange : Color.green)
+                            Text("Baseline saved \(comparison.savedAt.formatted(date: .abbreviated, time: .shortened)). \(comparison.isRegression ? "Review the screenshot for an unintended visual regression." : "The rendered screen is within the expected visual change range.")")
+                                .appFont(.caption2)
+                                .foregroundStyle(.secondary)
+                                .fixedSize(horizontal: false, vertical: true)
+                            HStack(spacing: 6) {
+                                Button("Update Baseline") { saveUIBaseline() }
+                                    .controlSize(.small)
+                                    .disabled(currentUISnapshotSignature == nil)
+                                Button("Clear Baseline") { clearUIBaseline() }
+                                    .controlSize(.small)
+                            }
+                        }
+                        .padding(8)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .background(.primary.opacity(0.035), in: RoundedRectangle(cornerRadius: 7, style: .continuous))
+                    } else if currentUISnapshotSignature != nil {
+                        HStack(spacing: 6) {
+                            Text("No UI baseline saved for this project yet.")
+                                .appFont(.caption)
+                                .foregroundStyle(.secondary)
+                            Button("Save as Baseline") { saveUIBaseline() }
+                                .controlSize(.small)
+                                .help("Store this screenshot's 64x64 layout signature so future Verify UI runs can flag visual regressions")
                         }
                     }
                     DisclosureGroup("Compact UI snapshot sent to the AI (\(report.snapshotText.components(separatedBy: .newlines).count) lines)") {
@@ -3394,6 +3464,9 @@ import UniformTypeIdentifiers
         simulatorActionBusy = true
         uiVerificationReport = nil
         uiVerificationError = nil
+        uiBaselineComparison = nil
+        currentUISnapshotSignature = nil
+        currentUISnapshotText = nil
         fixOutput = []
         fixActivity = "Capturing a compact Simulator UI snapshot…"
         fixStartedAt = Date()
@@ -3410,6 +3483,22 @@ import UniformTypeIdentifiers
                 }.value
                 try Task.checkCancellation()
                 lastSimulatorScreenshotURL = snapshot.screenshotURL
+                if let shot = snapshot.screenshotURL, let signature = SimulatorUIVisualComparison.signature(for: shot) {
+                    currentUISnapshotSignature = signature
+                    currentUISnapshotText = snapshot.text
+                    if let baseline = SimulatorUIBaselineStore.load(folder: projectRoot) {
+                        let comparison = SimulatorUIBaselineStore.compare(signature: signature, baseline: baseline)
+                        uiBaselineComparison = comparison
+                        let baselineLine = "UI baseline comparison: \(String(format: "%.1f%%", comparison.differenceRatio * 100)) visual difference vs baseline saved \(comparison.savedAt.formatted(date: .abbreviated, time: .shortened))\(comparison.isRegression ? " — possible visual regression" : "")."
+                        log += baselineLine + "\n"
+                        appendFixOutput(baselineLine)
+                    } else {
+                        uiBaselineComparison = nil
+                        let baselineLine = "No UI baseline saved for this project yet — use Save as Baseline after this report to compare future Verify UI runs."
+                        log += baselineLine + "\n"
+                        appendFixOutput(baselineLine)
+                    }
+                }
                 status = "Asking AI to verify the Simulator UI snapshot…"
                 fixActivity = "Asking AI to verify the Simulator UI snapshot…"
                 log += "Captured compact UI snapshot: \(snapshot.elementCount) text element\(snapshot.elementCount == 1 ? "" : "s")\(snapshot.hasCrashReport ? " · crash report detected" : ""). Local screenshot: \(snapshot.screenshotURL?.path ?? "none")\n"
@@ -3569,6 +3658,43 @@ import UniformTypeIdentifiers
         AppWindows.showAdaptProject(url: project, initialPrompt: prompt, focusPrompt: true)
     }
 
+    private func openBuildHistory(for project: URL) {
+        let folder = project.deletingLastPathComponent()
+        buildHistory = BuildHistoryStore.load(folder: folder)
+        showingBuildHistory = true
+    }
+
+    private func applyBuildHistory(_ entry: BuildHistoryEntry) {
+        if schemes.contains(entry.scheme) { scheme = entry.scheme }
+        if !entry.configuration.isEmpty { configuration = entry.configuration }
+        if !entry.minimum.isEmpty { minimum = entry.minimum }
+        if let restored = Destination(rawValue: entry.target) { target = restored }
+        if let restoredExport = Export(rawValue: entry.exportMethod) { export = restoredExport }
+        status = "Restored build settings from \(entry.date.formatted(date: .abbreviated, time: .shortened))"
+    }
+
+    private func saveUIBaseline() {
+        guard let info = lastBuild, let signature = currentUISnapshotSignature else { return }
+        let baseline = SimulatorUIBaseline(
+            savedAt: Date(),
+            signature: signature,
+            snapshotText: currentUISnapshotText ?? ""
+        )
+        if SimulatorUIBaselineStore.save(baseline, folder: info.projectRoot) {
+            uiBaselineComparison = SimulatorUIBaselineComparison(savedAt: baseline.savedAt, differenceRatio: 0, isRegression: false, threshold: SimulatorUIBaselineStore.visualRegressionThreshold)
+            appendFixOutput("Saved UI baseline for \(info.appName).")
+            log += "\nSaved UI baseline for \(info.appName) (64x64 layout signature stored locally).\n"
+        }
+    }
+
+    private func clearUIBaseline() {
+        guard let info = lastBuild else { return }
+        SimulatorUIBaselineStore.clear(folder: info.projectRoot)
+        uiBaselineComparison = nil
+        appendFixOutput("Cleared UI baseline for \(info.appName).")
+        log += "\nCleared UI baseline for \(info.appName).\n"
+    }
+
     private func startBuild() {
         guard canStart, let project, let output = output ?? defaultOutput else { return }
         showingWizard = false
@@ -3576,6 +3702,7 @@ import UniformTypeIdentifiers
         buildRequest.extraSigning = target != .simulator && extraSigning
         buildRequest.fastSimulatorBuild = target == .simulator && configuration.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() == "debug" && fastSimulatorDebugBuild
         let request = buildRequest
+        let buildStartedAt = Date()
         busy = true; failure = false; result = nil; log = ""; status = "Checking build tools…"
         lastBuild = nil; lastSimulatorScreenshotURL = nil; uploadingToTestFlight = false; testFlightUploadMessage = nil; testFlightUploadError = nil; testSummary = nil; uiVerificationReport = nil; uiVerificationError = nil; verifyingUI = false
         buildErrors = []; buildFailureExcerpt = ""; buildFailureSummary = ""; fixOutput = []; fixAppliedSummary = nil; fixError = nil; fixingWithAI = false; fixActivity = nil; fixStartedAt = nil; fixContext = nil
@@ -3608,6 +3735,17 @@ import UniformTypeIdentifiers
                         appName: appName
                     )
                     status = request.installID == nil ? "Build completed" : "Build completed and installed"
+                    _ = BuildHistoryStore.add(BuildHistoryEntry(
+                        scheme: request.scheme,
+                        configuration: request.configuration,
+                        target: request.target.rawValue,
+                        exportMethod: request.target == .simulator ? "Simulator" : request.export.rawValue,
+                        minimum: request.minimum,
+                        success: true,
+                        durationSeconds: Date().timeIntervalSince(buildStartedAt),
+                        outputFolder: folder.path,
+                        logExcerpt: SecretRedactor.redactAppText(log)
+                    ), folder: projectRoot)
                     if autoOpenOutput { NSWorkspace.shared.open(folder) }
                     if request.target != .simulator, request.export == .appStore, uploadAfterExport, ascConfigured, ipa != nil {
                         uploadLastBuildToTestFlight()
@@ -3627,6 +3765,17 @@ import UniformTypeIdentifiers
                         }
                     }
                 case .failure(let error):
+                    _ = BuildHistoryStore.add(BuildHistoryEntry(
+                        scheme: request.scheme,
+                        configuration: request.configuration,
+                        target: request.target.rawValue,
+                        exportMethod: request.target == .simulator ? "Simulator" : request.export.rawValue,
+                        minimum: request.minimum,
+                        success: false,
+                        durationSeconds: Date().timeIntervalSince(buildStartedAt),
+                        outputFolder: "",
+                        logExcerpt: SecretRedactor.redactAppText(log)
+                    ), folder: request.project.deletingLastPathComponent())
                     let parsed = BuildCompilerError.parse(log, projectDirectory: project.deletingLastPathComponent())
                     buildErrors = parsed
                     fixAppliedSummary = nil

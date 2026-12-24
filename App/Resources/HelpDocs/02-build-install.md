@@ -42,6 +42,10 @@ When **Destination** is **Simulator** and **Configuration** is **Debug**, the Bu
 
 After a successful build, the completion card shows **Run DerivedData: …** with **Clear Run DerivedData** when that run created a `DerivedData` folder. Clearing it frees disk space without removing the installed app, `.xcarchive` or `.ipa` in the run folder; the next build recompiles. Verify with Terminal caches are managed separately in **Settings → Terminal → Verification cache**.
 
+### Build History
+
+Press **History** in the Build Log header to open the project's recent builds from SQLite (up to 30, newest first, 90-day/50-project retention). Each entry shows scheme, configuration, destination, export method, date, duration, success/failure, a secret-redacted log excerpt and its output folder. Select a build to compare it with the previous one (duration delta and result change); **Reuse Settings** loads its scheme, configuration, destination, minimum iOS and export method into the form, **Rerun Build** restores those settings and starts a build, **Output** opens the run folder, and **Clear History** removes the project's history. History also powers the “Last build passed/failed” stat and sort in the project library.
+
 ### Reset App
 
 After a Simulator install, press **Reset App** in the Build Log header/bottom bar. It terminates the running app, uninstalls it (`simctl uninstall`), reinstalls the built `.app` from the last build folder, and launches it — a clean sandbox for testing onboarding, first-run screens, UserDefaults, SwiftData stores and permission prompts.
@@ -63,6 +67,10 @@ After a Simulator install, press **Verify UI** to run an optional AI UI check:
 2. Visible text/controls are converted into a compact numbered snapshot (reading order, max 80 elements), and recent Simulator/host crash reports for the app are checked.
 3. The compact text snapshot is sent with the project's latest stored AI `<plan>` checklist to the selected AI provider/model (or enabled External Agent) in **Live agent output**. The verifier returns **VERDICT: PASS/FAIL**, a one-line summary and issue bullets.
 4. The pass/fail report appears as a card in the Build Log with **Copy Report**, **Dismiss** and a disclosure showing the compact snapshot; the report is also appended to the Build Log and agent output. Use **Stop** in the Build Log header to cancel while it runs.
+
+### UI baseline comparison
+
+Verify UI also runs a local visual regression check: the screenshot is reduced to a deterministic 64×64 RGB fingerprint (never uploaded) and compared with a per-project baseline stored in SQLite under `verify.ui.baseline.<folder-hash>`. When a baseline exists, the report card shows “Visual comparison with baseline: X% changed (threshold 8%)”; changes above 8% are flagged orange as a possible regression for review. Use **Save as Baseline** after a report (or **Update Baseline** / **Clear Baseline**) to set the reference screen; a saved baseline stores only the tiny signature and snapshot text, not the full screenshot.
 
 The verifier only judges what the snapshot/crash report proves: it fails on crashes, blank/loading/error/placeholder screens or missing expected plan screens, and passes coherent screens consistent with the last plan. If no plan was stored (for example an older project), it checks for real app UI rather than a specific planned screen. Plan checklists come from Create with AI and Edit with AI and are stored per project in SQLite under `agent.uiplan.<project-hash>`.
 

@@ -17,15 +17,18 @@ import AppKit
     @State private var verifySyntaxEnabled = AgentVerificationSettings.isSyntaxEnabled()
     @State private var verifyBuildEnabled = AgentVerificationSettings.isBuildEnabled()
     @State private var verifyTimeoutSeconds = Int(AgentVerificationSettings.buildTimeout())
+    @State private var verifyMaxRepairAttempts = AgentVerificationSettings.maxRepairAttempts()
     @State private var verifyCacheEntries: [VerificationCacheEntry] = []
     @State private var verifyCacheBytes: Int64 = 0
     @State private var verifyCacheMessage: String?
+    @State private var showingInteractivePTY = false
 
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 14) {
                 guide
                 controlsPanel
+                interactivePTYPanel
                 verificationPanel
                 verifyCachePanel
                 trustedPanel
@@ -38,6 +41,9 @@ import AppKit
             .frame(maxWidth: .infinity)
         }
         .onAppear { reload() }
+        .sheet(isPresented: $showingInteractivePTY) {
+            InteractiveTerminalSheet(initialFolder: trustedFolders.first.map { URL(fileURLWithPath: $0, isDirectory: true) }, onClose: { showingInteractivePTY = false })
+        }
     }
 
     private var guide: some View {
@@ -102,6 +108,25 @@ import AppKit
         }
     }
 
+    private var interactivePTYPanel: some View {
+        panel("Interactive PTY terminal", icon: "terminal") {
+            VStack(alignment: .leading, spacing: 8) {
+                Text("Open a real interactive bash shell over a pseudo-terminal in a trusted folder. Commands are still gated: safe read-only commands run after folder trust, always-allowed commands run directly, and every other command asks for approval before it is sent to the shell. Output is secret-redacted and transcripts follow the saved-transcript retention rules.")
+                    .appFont(.caption)
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+                Button {
+                    showingInteractivePTY = true
+                } label: {
+                    Label("Open Interactive PTY…", systemImage: "terminal.fill")
+                }
+                .controlSize(.small)
+                .disabled(!enabled)
+                .help(enabled ? "Open an approval-gated interactive PTY shell in a trusted folder" : "Enable Agent Terminal first")
+            }
+        }
+    }
+
     private var verificationPanel: some View {
         panel("Verify with Terminal settings", icon: "checkmark.shield") {
             VStack(alignment: .leading, spacing: 9) {
@@ -149,12 +174,28 @@ import AppKit
                     Button("Reset Verification Settings") {
                         AgentVerificationSettings.reset()
                         reload()
-                        statusMessage = "Verify with Terminal settings reset to defaults (both stages on, 300s timeout)."
+                        statusMessage = "Verify with Terminal settings reset to defaults (both stages on, 300s timeout, 1 AI repair attempt)."
                         statusIsError = false
                     }
                     .controlSize(.small)
                 }
-                Text("Timeout is clamped to \(Int(AgentVerificationSettings.minimumBuildTimeout))–\(Int(AgentVerificationSettings.maximumBuildTimeout)) seconds. Syntax checks and the build check still use folder trust and command approval; timeout, missing scheme/Xcode or denied approval are reported as setup failures without AI code repair.")
+                HStack(spacing: 8) {
+                    Text("AI repair attempts")
+                        .appFont(.caption, weight: .semibold)
+                    Stepper(value: Binding(
+                        get: { verifyMaxRepairAttempts },
+                        set: { value in
+                            verifyMaxRepairAttempts = min(max(value, AgentVerificationSettings.minimumRepairAttempts), AgentVerificationSettings.maximumRepairAttempts)
+                            AgentVerificationSettings.setMaxRepairAttempts(verifyMaxRepairAttempts)
+                        }
+                    ), in: AgentVerificationSettings.minimumRepairAttempts...AgentVerificationSettings.maximumRepairAttempts) {
+                        Text("\(verifyMaxRepairAttempts) correction turn\(verifyMaxRepairAttempts == 1 ? "" : "s")")
+                            .font(.system(size: 12 * appFontScale, design: .monospaced))
+                    }
+                    .controlSize(.small)
+                    Spacer(minLength: 4)
+                }
+                Text("Timeout is clamped to \(Int(AgentVerificationSettings.minimumBuildTimeout))–\(Int(AgentVerificationSettings.maximumBuildTimeout)) seconds. AI repair attempts allow 1–3 sequential correction turns when verification still finds diagnostics (default 1). Syntax checks and the build check still use folder trust and command approval; timeout, missing scheme/Xcode or denied approval are reported as setup failures without AI code repair.")
                     .appFont(.caption2)
                     .foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
@@ -466,6 +507,7 @@ import AppKit
         verifySyntaxEnabled = AgentVerificationSettings.isSyntaxEnabled()
         verifyBuildEnabled = AgentVerificationSettings.isBuildEnabled()
         verifyTimeoutSeconds = Int(AgentVerificationSettings.buildTimeout())
+        verifyMaxRepairAttempts = AgentVerificationSettings.maxRepairAttempts()
         reloadVerifyCache()
     }
 

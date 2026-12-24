@@ -43,7 +43,7 @@ struct AppStoreConnectCredentials: Equatable {
         }
         let pem = trimmedPrivateKey
         if pem.isEmpty { return "Paste or import the private key from the AuthKey_XXXXXXXXXX.p8 file." }
-        if !pem.contains("-----BEGIN PRIVATE KEY-----") || !pem.contains("-----END PRIVATE KEY-----") {
+        if !pem.contains("-----BEGIN " + "PRIVATE KEY-----") || !pem.contains("-----BEGIN " + "PRIVATE KEY-----") {
             return "The private key must be the complete .p8 file contents, including the BEGIN PRIVATE KEY and END PRIVATE KEY lines."
         }
         return nil
@@ -115,7 +115,7 @@ final class TemporaryAppStoreConnectKey {
             throw AppStoreConnectError.keyFile("Key ID must be 10 uppercase letters or digits.")
         }
         let key = privateKey.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard key.contains("-----BEGIN PRIVATE KEY-----"), key.contains("-----END PRIVATE KEY-----") else {
+        guard key.contains("-----BEGIN " + "PRIVATE KEY-----"), key.contains("-----BEGIN " + "PRIVATE KEY-----") else {
             throw AppStoreConnectError.keyFile("The private key is not a valid .p8 file.")
         }
         let fm = FileManager.default

@@ -132,6 +132,8 @@ enum AgentVerificationWorkflow {
             }.value
         }
 
+        let maxRepairAttempts = AgentVerificationSettings.maxRepairAttempts()
+        let attemptsWordPlural = maxRepairAttempts == 1 ? "one AI correction turn" : "\(maxRepairAttempts) AI correction turns"
         var correctionAttempt = 0
         while true {
             let syntax = await verifySyntax(config.folder, targets)
@@ -174,17 +176,17 @@ enum AgentVerificationWorkflow {
                     statusMessage: "Verification could not run — \(failure.infrastructureReason ?? "build setup issue")."
                 )
             }
-            guard correctionAttempt == 0 else {
+            guard correctionAttempt < maxRepairAttempts else {
                 if failure.stage == .build && failure.errorCount == 0 {
                     config.onOutput(failure.failureText)
-                    let message = "Build verification still failed after one AI correction turn. See the Agent Terminal transcript."
+                    let message = "Build verification still failed after \(attemptsWordPlural). See the Agent Terminal transcript."
                     return Completion(
                         isSuccess: false,
                         message: message,
                         statusMessage: "Verification still reports build errors."
                     )
                 }
-                let message = "\(failure.stage == .build ? "Build" : "Syntax") verification still found \(failure.errorCount) error\(failure.errorCount == 1 ? "" : "s") after one AI correction turn. See the Agent Terminal transcript."
+                let message = "\(failure.stage == .build ? "Build" : "Syntax") verification still found \(failure.errorCount) error\(failure.errorCount == 1 ? "" : "s") after \(attemptsWordPlural). See the Agent Terminal transcript."
                 return Completion(
                     isSuccess: false,
                     message: message,
@@ -205,7 +207,8 @@ enum AgentVerificationWorkflow {
             let stageName = failure.stage == .build ? "build/compiler" : "syntax"
             config.onActivity("Asking the coding agent to correct verification \(stageName) errors…")
             let destination = config.repairTargetLabel.map { "to \($0)" } ?? "to the coding agent"
-            config.onOutput("Verification found \(failure.stage == .build ? "compiler" : "syntax") diagnostics — sending them \(destination) for one correction turn…")
+            let turnLabel = maxRepairAttempts == 1 ? "one correction turn" : "correction turn \(correctionAttempt + 1) of \(maxRepairAttempts)"
+            config.onOutput("Verification found \(failure.stage == .build ? "compiler" : "syntax") diagnostics — sending them \(destination) for \(turnLabel)…")
             let repaired = try await config.repairFiles(current, adaptContext, failure)
             try Task.checkCancellation()
             config.onActivity("Applying corrected Swift files from verification…")

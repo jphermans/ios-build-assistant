@@ -4,6 +4,16 @@ Complete release history for **iOS Build Assistant**. The latest releases are hi
 
 ---
 
+## 🆕 Version 0.83.0 — Hardened Verify with Terminal, shared verification workflow and transcript retention
+
+- **Shared verification workflow:** Edit with AI and Fix with AI now use the same `AgentVerificationWorkflow` for syntax check → approved xcodebuild → one AI correction turn → apply with backup → re-verify. This removes duplicated orchestration and adds tests for success, infrastructure stop, repair success, missing AI provider and final failure paths.
+- **Scheme discovery and safer failures:** Verify with Terminal resolves the actual Xcode scheme from the project (`xcodebuild -list -json`) before building, preferring the selected Builder scheme. Missing scheme, unavailable iOS Simulator destination, Xcode not selected, unreadable project/workspace, timeout, interrupted session and denied approval are classified as setup/infrastructure failures — they never trigger AI source edits or a patch version bump, and the UI states that no code was sent to the AI.
+- **No silent file truncation:** `swiftc -parse` verification now checks every changed Swift file in batches of 24 (one persistent terminal session) instead of stopping after the first 24 files. Summaries report the total files and batch count.
+- **Structured terminal outcomes:** approval denial, folder-trust denial, timeout and session interruption come back as structured `AgentTerminalFailureKind` values instead of text matching, so a real build error containing “denied” is never mistaken for an approval denial.
+- **Faster, cleaner build checks:** full build verification uses an isolated per-project DerivedData cache under `~/Library/Caches/iOS Build Assistant/VerifyDerivedData` and opts out of workspace snapshotting because it only reads/builds project sources. Transcript history writes are serialized off the main actor, and the Agent Terminal timer only updates when busy or background sessions are active.
+- **Transcript retention and Clear All:** saved Agent Terminal transcripts keep only the 20 most recently used project transcripts and prune records untouched for 30 days. New **Settings → Terminal → Saved terminal transcripts** panel shows the count and has **Clear All Saved Transcripts**. Help sidebar cursor handling is balanced on hover/disappear.
+- **Zero-warning builds:** removed pre-existing Swift 6/concurrency warnings in Codex CLI and External Agent Runner output handling; Debug and Release builds now complete with zero source warnings. Tests pass (856 checks), Help/README and the website are updated. Version 0.83.0 (124).
+
 ## 🆕 Version 0.82.0 — Verify with Terminal full compiler check and project-wide verification
 
 - **Two-stage verification:** after **Edit with AI** or **Fix with AI**, **Verify with Terminal** now runs a fast `swiftc -parse` syntax check on the changed Swift files, then an approved quiet `xcodebuild build` for the project scheme (Debug, generic iOS Simulator destination, code signing disabled, 300-second timeout) through the same Agent Terminal engine and transcript.

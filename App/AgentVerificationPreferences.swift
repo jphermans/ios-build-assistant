@@ -5,9 +5,13 @@ enum AgentVerificationSettings {
     static let syntaxEnabledKey = "verify.syntaxEnabled"
     static let buildEnabledKey = "verify.buildEnabled"
     static let buildTimeoutKey = "verify.buildTimeoutSeconds"
+    static let maxRepairAttemptsKey = "verify.maxRepairAttempts"
     static let defaultBuildTimeout: TimeInterval = 300
     static let minimumBuildTimeout: TimeInterval = 60
     static let maximumBuildTimeout: TimeInterval = 1200
+    static let defaultMaxRepairAttempts = 1
+    static let minimumRepairAttempts = 1
+    static let maximumRepairAttempts = 3
 
     static func isSyntaxEnabled() -> Bool {
         SettingsDatabase.bool(forKey: syntaxEnabledKey, default: true)
@@ -37,10 +41,23 @@ enum AgentVerificationSettings {
         SettingsDatabase.set(String(Int(clamped)), forKey: buildTimeoutKey)
     }
 
+    static func maxRepairAttempts() -> Int {
+        guard let raw = SettingsDatabase.string(forKey: maxRepairAttemptsKey), let value = Int(raw) else {
+            return defaultMaxRepairAttempts
+        }
+        return min(max(value, minimumRepairAttempts), maximumRepairAttempts)
+    }
+
+    static func setMaxRepairAttempts(_ attempts: Int) {
+        let clamped = min(max(attempts, minimumRepairAttempts), maximumRepairAttempts)
+        SettingsDatabase.set(String(clamped), forKey: maxRepairAttemptsKey)
+    }
+
     static func reset() {
         SettingsDatabase.remove(forKey: syntaxEnabledKey)
         SettingsDatabase.remove(forKey: buildEnabledKey)
         SettingsDatabase.remove(forKey: buildTimeoutKey)
+        SettingsDatabase.remove(forKey: maxRepairAttemptsKey)
     }
 }
 

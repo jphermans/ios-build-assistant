@@ -57,6 +57,11 @@ enum ModelCatalog {
 
     static func fetchModels(settings: AISettings, token: String, session: URLSession? = nil) async throws -> [ProviderModel] {
         let provider = settings.provider
+        if provider == .appleLocal {
+            let result = [ProviderModel(id: "system", name: "Apple Intelligence (on-device)", isFree: true, category: .code)]
+            ModelCatalogCache.save(provider: .appleLocal, baseURL: "", models: result)
+            return result
+        }
         if provider == .codex {
             guard CodexOAuth.isConnected() else {
                 throw AgentError.configuration("Sign in with ChatGPT in AI Settings → Codex CLI (local) to load Codex subscription models, or type a model ID (default \(CodexOAuth.defaultModel)).")
@@ -84,6 +89,8 @@ enum ModelCatalog {
             return try await fetchAnthropic(base: base, key: key, session: session)
         case .google:
             return try await fetchGoogle(base: base, key: key, session: session)
+        case .foundationModels:
+            return [ProviderModel(id: "system", name: "Apple Intelligence (on-device)", isFree: true, category: .code)]
         }
     }
 

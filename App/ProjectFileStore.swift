@@ -9,6 +9,7 @@ enum ProjectFileStoreError: LocalizedError {
     case materializeFailed(String)
     case missingProject(String)
     case importFailed(String)
+    case duplicateFailed(String)
 
     var errorDescription: String? {
         switch self {
@@ -19,6 +20,7 @@ enum ProjectFileStoreError: LocalizedError {
         case .materializeFailed(let detail): return "Could not load the project from the database: \(detail)"
         case .missingProject(let id): return "No project with id \(id) exists in the database."
         case .importFailed(let detail): return "Could not import the project: \(detail)"
+        case .duplicateFailed(let detail): return "Could not duplicate the project: \(detail)"
         }
     }
 }
