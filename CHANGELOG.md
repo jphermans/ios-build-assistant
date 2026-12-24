@@ -2,6 +2,15 @@
 
 Complete release history for **iOS Build Assistant**. The latest releases are highlighted in the [README](README.md#-whats-new); the older release notes below are preserved verbatim from the README, newest first.
 
+## 🆕 Version 0.88.0 — Self-directed developer agent, floating Agent icon and richer Agent Terminal
+
+- **Acts like a developer on errors:** when `swiftc -parse` rejects generated code, under-indented Swift multiline string literals are repaired automatically before parsing (adding the closing `"""` indent without changing the string value) and logged as **Developer auto-fix**. Other failures now send the exact compiler diagnostic, lines around the offending source line and a directive to act as a self-directed senior developer back to the same provider/model for up to two correction rounds (three attempts total) instead of stopping with “no solution”.
+- **Reasoning like a human:** create/edit/Fix/verification prompts include a self-directed developer operating section — reason privately, decide the next step yourself, take ownership of failures, fix the code and return valid complete files. The Live agent output shows a Claude/Hermes-style working status with an animated spinner, plain-language narrative (“Thinking like a senior developer…”, “Inspecting the project with tools…”, “Reviewing and validating Swift files…”, “Acting as developer — diagnosing and fixing the error…”), latest detail, elapsed time, event count and output size.
+- **Fix with AI uses the same model as the prompt:** the Fix with AI picker now defaults to the provider/model recorded for the project’s most recent prompt — from its `.iosproject` draft (creation/Edit with AI) or External Agent snapshot, with Agent Memory fallback — and logs “same model as the last prompt for this project”. You can still override it in the picker.
+- **Floating movable Agent icon:** while iOS Build Assistant is open, a small animated Agent badge floats above other windows on every Space and can be dragged anywhere on any screen; double-click brings the app forward. It is owned by the running app, so it disappears automatically when the app quits; its last position is stored in SQLite.
+- **Richer, selectable, saveable Agent Terminal:** rows show timestamps, event numbers, kind badges, folder path, session id, full untruncated command output and error status; all text is selectable; direct **Copy** and **Save** header buttons (plus the menu) export the full secret-redacted transcript to a `.txt` file. The Agent Terminal always auto-scrolls to the last line, Live agent output/Agent output gain Copy and Save buttons, and the live logs retain up to 600 lines.
+- **Tests:** 985 assertions pass, including developer auto-fix of an under-indented multiline string literal verified with `swiftc -parse` before/after, and Fix with AI prompt-model selection for saved profiles and External Agents. Version 0.88.0 (131).
+
 ---
 
 ## 🆕 Version 0.87.1 — Restore the Build & Install header layout

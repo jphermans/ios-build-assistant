@@ -4102,6 +4102,54 @@ func runTests() async {
         check(lottieDecoded?.lottieFiles?.first?.fileName == "Sparkle Banner.json" && lottieDecoded?.lottieFiles?.first?.data == lottieJSON, "Lottie uploads round-trip in .iosproject drafts and autosave")
     }
 
+    // MARK: Floating Agent icon activity gating
+    await MainActor.run {
+        let work = AppWorkState.shared
+        work.reset()
+        check(!work.isWorking, "floating Agent icon starts idle and static when the app is just open")
+        work.setWorking(true, reason: "test-build")
+        check(work.isWorking, "building/an app work marks the floating Agent icon active")
+        work.setWorking(true, reason: "test-agent")
+        work.setWorking(false, reason: "test-build")
+        check(work.isWorking, "floating Agent icon stays active while another work reason is still running")
+        work.setWorking(false, reason: "test-agent")
+        check(!work.isWorking, "floating Agent icon stops animating when all app work is finished")
+        work.reset()
+    }
+
+    // MARK: Floating Agent icon custom artwork
+    await MainActor.run {
+        let custom = FloatingAgentIconCustomization.shared
+        custom.resetToDefault()
+        check(!custom.hasCustomImage && custom.customImage == nil, "floating Agent icon starts with the default artwork")
+        if let rep = NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: 80, pixelsHigh: 40, bitsPerSample: 8, samplesPerPixel: 4, hasAlpha: true, isPlanar: false, colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0),
+           let sourceImage = NSImage(size: NSSize(width: 80, height: 40)) as NSImage? {
+            sourceImage.lockFocus()
+            NSColor.systemPurple.setFill()
+            NSRect(x: 0, y: 0, width: 80, height: 40).fill()
+            sourceImage.unlockFocus()
+            if let tiff = rep.representation(using: .png, properties: [:]) { _ = tiff }
+            let sourcePNG = NSBitmapImageRep(data: sourceImage.tiffRepresentation ?? Data())?.representation(using: .png, properties: [:]) ?? Data()
+            do {
+                try custom.replace(withImageData: sourcePNG)
+                check(custom.hasCustomImage, "dropping/chosen image replaces the floating Agent icon artwork")
+                if let stored = custom.customPNG, let storedImage = NSImage(data: stored), let normalizedRep = NSBitmapImageRep(data: stored) {
+                    check(storedImage.size == NSSize(width: 256, height: 256) && normalizedRep.pixelsWide == 256 && normalizedRep.pixelsHigh == 256, "custom floating Agent icon is normalized to a 256x256 PNG")
+                } else {
+                    check(false, "custom floating Agent icon PNG decodes")
+                }
+                check(SettingsDatabase.data(forKey: FloatingAgentIconCustomization.customImageKey) == custom.customPNG, "custom floating Agent icon is persisted in SQLite settings")
+                custom.resetToDefault()
+                check(!custom.hasCustomImage && SettingsDatabase.data(forKey: FloatingAgentIconCustomization.customImageKey) == nil, "reset restores the default floating Agent icon and removes the stored image")
+            } catch {
+                check(false, "custom floating Agent icon error: \(error)")
+            }
+        } else {
+            check(false, "could create test image for floating Agent icon")
+        }
+        check((try? custom.replace(withImageData: Data("definitely not an image".utf8))) == nil, "invalid dropped image data is rejected for the floating Agent icon")
+    }
+
     // MARK: cleanup
     AIProfileStore.reset()
     ModelCatalogCache.resetAll()

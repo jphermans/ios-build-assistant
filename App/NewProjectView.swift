@@ -538,6 +538,9 @@ extension Notification.Name {
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background(canvas)
+        .onChange(of: appWorking, initial: true) { _, working in
+            AppWorkState.shared.setWorking(working, reason: "new-project")
+        }
         .task {
             selectedCapabilities = normalizedCapabilities(AppleCapabilitySelectionStore.load())
             selectedPermissions = AppPermissionSelectionStore.load()
@@ -1876,6 +1879,10 @@ extension Notification.Name {
     private var customPackages: [SwiftPackageDependency] {
         let curatedNames = Set(SwiftPackageDependency.curated.map { $0.name.lowercased() })
         return selectedPackages.filter { !curatedNames.contains($0.name.lowercased()) }
+    }
+
+    private var appWorking: Bool {
+        busy || adaptLoading || xcodegenBusy || iconGenerating || inspectingReference
     }
 
     private var lottiePackageSelected: Bool {

@@ -194,6 +194,10 @@ import UniformTypeIdentifiers
         project == nil ? 4 : 7
     }
 
+    private var appWorking: Bool {
+        busy || materializingProjectFile || fixingWithAI || verifyingUI || loadingSchemes
+    }
+
     @ViewBuilder private var projectHeaderButtons: some View {
         Button { AppWindows.showNewProject() } label: { Label("New Project…", systemImage: "plus") }
             .buttonStyle(.bordered)
@@ -285,6 +289,9 @@ import UniformTypeIdentifiers
             }.padding(.horizontal, 17).padding(.vertical, 12)
         }.frame(maxWidth: .infinity, maxHeight: .infinity)
             .background(canvas)
+            .onChange(of: appWorking, initial: true) { _, working in
+                AppWorkState.shared.setWorking(working, reason: "builder")
+            }
             .task {
                 checkSetup()
                 loadXcodeSigning()

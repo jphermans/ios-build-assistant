@@ -72,6 +72,14 @@ That is macOS quarantine, not a corrupted app. After dragging **iOS Build Assist
 
 ## 🆕 What's New
 
+### 🆕 Version 0.90.0 — Replaceable floating Agent icon (drag & drop), animated only while working
+
+- **Replace the floating icon:** drag an image file (PNG, JPEG, HEIC, TIFF, GIF or WebP) from the desktop/Finder and drop it onto the floating Agent icon — the image is validated, center-cropped and normalized to a 256×256 PNG and shown as the badge artwork immediately. Right-click the floating icon for **Choose Agent Icon Image…** or **Reset to Default Agent Icon**.
+- **Stored in SQLite:** the custom icon PNG lives in `settings.sqlite3` (`ui.floatingAgentIcon.customImage.v1`), so it survives restarts and no extra files are written to Application Support; resetting removes it and restores the sparkles badge.
+- **Animate only while working:** the floating badge stays completely still when the app is just open; it animates only while the app is actually working — building/installing, running Create/Edit/Fix with AI, Verify UI, generating an icon, loading a project or materializing the project database. Work reasons are tracked in a shared `AppWorkState` counter so the badge keeps animating while any operation is active and stops as soon as all finish.
+- **Click to front, drag to move:** a plain click brings the app window to the front; dragging moves the badge anywhere on any screen. It remains owned by the running app and disappears when the app quits.
+- Help and tests updated; **1011 tests pass**. Version 0.90.0 (135).
+
 ### 🆕 Version 0.89.0 — Lottie animation uploads with the SPM Lottie package
 
 - **Upload option with the Lottie preset:** tick **Lottie** in New Project’s **Swift Packages (SPM)** panel and a **Lottie animations** section appears with **Upload Lottie File…**. Pick one or more `.json` Lottie animations or `.lottie` dotLottie archives (up to 6 files, 12 MB each). Files are validated (Lottie JSON must contain a `layers` array; `.lottie` must be a ZIP archive), sanitized to safe resource names, listed in the panel and removable individually.
@@ -86,15 +94,6 @@ That is macOS quarantine, not a corrupted app. After dragging **iOS Build Assist
 - **Read from the file:** every terminal session reads that approval file back, including the project path, terminal approval flag and approval date; approving, untrusting and clearing Always-Allow commands keep the file in sync. The file is ignored by project SQLite sync, GitHub publishing and agent workspace listings.
 - **New project means new approvals:** a new project has a new folder with no `.iosbuildassistant/terminal-approvals.json`, so it asks for its own approval. Untrusting a folder or deleting the file makes the project ask again.
 - Help, Settings → Terminal wording and tests updated for the project approval file and no-repeat terminal approval flow; **990 tests pass**. Version 0.88.1 (132).
-
-### 🆕 Version 0.88.0 — Self-directed developer agent, floating Agent icon and richer Agent Terminal
-
-- **Acts like a developer on errors:** when `swiftc -parse` rejects generated code, under-indented Swift multiline string literals are repaired automatically before parsing (adding the closing `"""` indent without changing the string value) and logged as **Developer auto-fix**. Other failures now send the exact compiler diagnostic, lines around the offending source line and a directive to act as a self-directed senior developer back to the same provider/model for up to two correction rounds (three attempts total) instead of stopping with “no solution”.
-- **Reasoning like a human:** create/edit/Fix/verification prompts include a self-directed developer operating section — reason privately, decide the next step yourself, take ownership of failures, fix the code and return valid complete files. The Live agent output shows a Claude/Hermes-style working status with an animated spinner, plain-language narrative (“Thinking like a senior developer…”, “Inspecting the project with tools…”, “Reviewing and validating Swift files…”, “Acting as developer — diagnosing and fixing the error…”), latest detail, elapsed time, event count and output size.
-- **Fix with AI uses the same model as the prompt:** the Fix with AI picker now defaults to the provider/model recorded for the project’s most recent prompt — from its `.iosproject` draft (creation/Edit with AI) or External Agent snapshot, with Agent Memory fallback — and logs “same model as the last prompt for this project”. You can still override it in the picker.
-- **Floating movable Agent icon:** while iOS Build Assistant is open, a small animated Agent badge floats above other windows on every Space and can be dragged anywhere on any screen; double-click brings the app forward. It is owned by the running app, so it disappears automatically when the app quits; its last position is stored in SQLite.
-- **Richer, selectable, saveable Agent Terminal:** rows show timestamps, event numbers, kind badges, folder path, session id, full untruncated command output and error status; all text is selectable; direct **Copy** and **Save** header buttons (plus the menu) export the full secret-redacted transcript to a `.txt` file. The Agent Terminal always auto-scrolls to the last line, Live agent output/Agent output gain Copy and Save buttons, and the live logs retain up to 600 lines.
-- **Tests:** 985 assertions pass, including developer auto-fix of an under-indented multiline string literal verified with `swiftc -parse` before/after, and Fix with AI prompt-model selection for saved profiles and External Agents. Version 0.88.0 (131).
 
 ### 🆕 Version 0.87.0 — Per-project MCP servers and Agent Skills (New Project & Edit with AI)
 
@@ -494,7 +493,7 @@ The built app is at `.build/Build/Products/Release/iOS Build Assistant.app`. You
 The script regenerates the project, builds an Apple Silicon (arm64) Release app (`ARCHS=arm64`, verified arm64-only with `lipo`), ad-hoc signs and verifies the app, stages it with an Applications symlink and volume icon, and creates and verifies:
 
 ```text
-dist/iOS-Build-Assistant-0.89.0.dmg
+dist/iOS-Build-Assistant-0.90.0.dmg
 ```
 
 For a Gatekeeper-clean release, sign with your **Developer ID Application** certificate and notarize the DMG (first store a notarytool profile once with `xcrun notarytool store-credentials AC_PASSWORD`):
