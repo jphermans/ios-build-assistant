@@ -10,12 +10,13 @@ enum AppWindowMetrics {
 }
 
 enum AppWindows {
-    static let marketingVersion = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "0.93.0"
-    static let buildNumber = Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? "138"
+    static let marketingVersion = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "0.94.0"
+    static let buildNumber = Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? "140"
 
     @MainActor private static func focusMainWindow() {
         NSApp.activate(ignoringOtherApps: true)
-        if let window = NSApp.windows.first(where: { $0.title == "iOS Build Assistant" && $0.isVisible }) {
+        if let window = NSApp.windows.first(where: { $0.title == "iOS Build Assistant" && !($0 is NSPanel) }) {
+            if window.isMiniaturized { window.deminiaturize(nil) }
             window.makeKeyAndOrderFront(nil)
         }
     }
@@ -27,7 +28,9 @@ enum AppWindows {
 
     @MainActor static func showHelp() {
         AppRouter.shared.showHelp()
-        focusMainWindow()
+        if let window = NSApp.windows.first(where: { $0.title == HelpWindowController.shared.windowTitle }) {
+            window.makeKeyAndOrderFront(nil)
+        }
     }
 
     @MainActor static func showNewProject() {
@@ -50,7 +53,9 @@ enum AppWindows {
     }
 
     @MainActor static func closeCurrentPage() {
-        if AppRouter.shared.page != nil {
+        if HelpWindowController.shared.isKeyWindow {
+            HelpWindowController.shared.close()
+        } else if AppRouter.shared.page != nil {
             AppRouter.shared.closeCurrentPage()
         } else {
             NSApp.keyWindow?.performClose(nil)

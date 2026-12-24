@@ -73,8 +73,9 @@ enum AppPage: Equatable {
     }
 
     func showHelp() {
-        page = .help
-        settingsReturnPage = nil
+        // Help is a separate window so it can be read beside the running
+        // Build & Install / New Project page without covering it.
+        HelpWindowController.shared.show()
     }
 
     func showAbout() {
@@ -99,6 +100,7 @@ enum AppPage: Equatable {
         adaptFocusPrompt = false
         settingsReturnPage = nil
         page = nil
+        HelpWindowController.shared.close()
         NotificationCenter.default.post(name: .returnToStartScreen, object: nil)
     }
 
@@ -131,6 +133,7 @@ enum AppPage: Equatable {
             if page == .newProject { page = nil }
         case "help":
             if page == .help { page = nil }
+            HelpWindowController.shared.close()
         case "about":
             if page == .about { page = nil }
         case "devices":
@@ -174,7 +177,7 @@ enum AppPage: Equatable {
 
             if router.page == .about {
                 ZStack {
-                    canvas.ignoresSafeArea()
+                    canvas
                     AboutView()
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -195,10 +198,11 @@ enum AppPage: Equatable {
     }
 }
 
-/// Keeps the single main window at exactly one content size for every page.
-/// The SwiftUI window scene also uses `.windowResizability(.contentSize)`;
-/// this AppKit guard removes any resizing toolbar (for example Help's split
-/// view toolbar) and re-applies the fixed content size after page switches.
+/// Keeps the single main window at exactly one content size for every page and
+/// restores the standard opaque title bar after switching between Builder and
+/// overlay pages (Help / About) while a build or AI task is running. It never
+/// changes the window's styleMask or removes its title bar chrome, because
+/// that made content slide under the title when returning to a running build.
 private struct WindowSizeLock: NSViewRepresentable {
     private static let delays: [Double] = [0.0, 0.08, 0.2, 0.45, 0.9]
 
@@ -223,17 +227,26 @@ private struct WindowSizeLock: NSViewRepresentable {
     private func apply(to window: NSWindow?) {
         guard let window else { return }
         let size = NSSize(width: AppWindowMetrics.width, height: AppWindowMetrics.height)
-        if window.styleMask.contains(.resizable) {
-            window.styleMask.remove(.resizable)
+        // Restore normal title bar presentation. About used to call
+        // .ignoresSafeArea() and older code stripped styleMask/toolbar; both
+        // could leave the title bar drawn over the Build & Install header.
+        if window.titleVisibility != .visible {
+            window.titleVisibility = .visible
         }
-        if window.toolbar != nil {
-            window.toolbar = nil
+        if window.titlebarAppearsTransparent {
+            window.titlebarAppearsTransparent = false
+        }
+        if window.styleMask.contains(.fullSizeContentView) {
+            window.styleMask.remove(.fullSizeContentView)
         }
         window.contentMinSize = size
         window.contentMaxSize = size
         let current = window.contentRect(forFrameRect: window.frame).size
         if abs(current.width - size.width) > 0.5 || abs(current.height - size.height) > 0.5 {
             window.setContentSize(size)
+            window.contentView?.needsLayout = true
+            window.contentView?.layoutSubtreeIfNeeded()
+            window.displayIfNeeded()
         }
     }
 }

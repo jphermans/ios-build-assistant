@@ -34,6 +34,21 @@ Complete release history for **iOS Build Assistant**. The latest releases are hi
 - **Click to front, drag to move:** a plain click brings the app window to the front; dragging moves the badge anywhere on any screen. It remains owned by the running app and disappears when the app quits.
 - Help and tests updated; **1011 tests pass**. Version 0.90.0 (135).
 
+## 🆕 Version 0.91.0 — Menu bar Agent icon (floating window removed), animated only while working
+
+- **Floating desktop button removed:** the borderless floating Agent window/panel is gone. The Agent icon now lives in the macOS **menu bar** as a standard status item while the app is running.
+- **Animated only when working:** the menu bar icon is static when the app is just open and animates (gentle pulse/rotation) only while the app is actually working — building/installing, running Create/Edit/Fix with AI, Verify UI, generating an icon, loading a project or materializing the project database.
+- **Click and right-click:** left-click brings the iOS Build Assistant window to the front. Right-click opens a menu with **Show iOS Build Assistant**, **New iOS Project…**, **Choose Agent Icon Image…**, **Reset to Default Agent Icon** and **Quit iOS Build Assistant**.
+- **Custom icon:** choose a PNG, JPEG, HEIC, TIFF, GIF or WebP image via the right-click menu; it is normalized to 256×256 and stored in `settings.sqlite3` (`ui.floatingAgentIcon.customImage.v1`). Reset restores the default sparkles menu bar icon.
+- **Unused Swift file cleanup before build:** pressing **Build** now runs a Swift source check before XcodeGen/xcodebuild. It keeps entry files (`@main` / `<App>App.swift`), `App/` and `Capabilities/` files, extension/top-level helper files, files referenced from project config, and every file transitively referenced by declared types from those roots. Unreachable Swift files are moved to `.iosbuildassistant-backups/unused-swift-<timestamp>/` and removed from the source folder, then the Xcode project is regenerated and SQLite is synced. Removed and kept files are written to the Build Log.
+- Help, README, website and tests updated; **1019 tests pass**. Version 0.91.0 (136).
+
+## 🆕 Version 0.92.0 — App categories dropdown saved in SQLite
+
+- **App categories dropdown:** the New Project **Target** step (and Edit with AI) now has an **App categories** dropdown with 25 App Store categories. Click categories to select/deselect them (checkmarks show the chosen ones) or **Clear Categories** to select none.
+- **Saved in SQLite:** selections are stored as a sorted unique JSON list in the new `projects.app_categories` column (migrated automatically for existing databases) and in the `.iosproject` draft/autosave. An empty list is saved explicitly when no categories are selected. Toggling in Edit with AI updates the project draft file and database row immediately; saving project files preserves the stored selection.
+- **Tests:** 1031 assertions pass, including category normalization, SQLite project save/update/read, empty/none persistence, preserving categories on project saves, and `.iosproject` draft round-trip. Version 0.92.0 (137).
+
 ---
 
 ## 🆕 Version 0.87.1 — Restore the Build & Install header layout

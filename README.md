@@ -72,6 +72,20 @@ That is macOS quarantine, not a corrupted app. After dragging **iOS Build Assist
 
 ## 🆕 What's New
 
+### 🆕 Version 0.94.0 — Help Center opens in its own window so it can be read while building
+
+- **Separate Help window:** Help now opens as its own resizable macOS window (default 1120×780, minimum 760×520) instead of covering the Build & Install page. Keep it open beside the main window — or on another display/Space — while an app is building, an AI run is working or verification is in progress. Size and position are remembered via window frame autosave.
+- **Build keeps running:** opening/closing Help never resets or pauses Builder state; closing Help leaves the running project and log untouched. Help is opened from the header menu, Help buttons in Settings/About, the Help menu and `⌘?`; `⌘W` closes the Help window when it is key.
+- **About and title-bar fix:** About stays a main-window page and keeps the 0.93.1 fix (Build & Install continues; closing returns to the running task with a normal opaque title bar and fixed window size).
+- **Docs:** Welcome and Build & Install Help explain the separate Help window and reading Help during a build. **1067 tests pass.** Version 0.94.0 (140).
+
+### 🆕 Version 0.93.1 — Return to a running build from Help or About without UI corruption
+
+- **Open Help/About during a build:** the running build, Fix with AI or verification keeps going while Help/About covers Build & Install; closing Help/About (Close or Start) returns to the same running task instead of resetting it.
+- **Fixed title-bar overlap:** removed the `.ignoresSafeArea()` window background from About and stopped stripping the window styleMask/toolbar in the size lock. The window now explicitly restores a visible, opaque title bar and fixed content size after page switches, so “iOS Build Assistant” no longer overlaps the Build & Install header or leaves content under the title bar.
+- **Help updated:** Build & Install Help explains what happens when opening Help or About while a build is running.
+- **Tests:** 1067 tests pass. Version 0.93.1 (139).
+
 ### 🆕 Version 0.93.0 — Plan approval, hooks, slash commands, project instructions and token usage
 
 - **Plan approval gate:** Create with AI and Edit with AI now show the agent's `<plan>` and file list before writing anything — Approve & Write/Apply or Cancel (nothing written, prompt stays editable). Toggle below the prompt or in **Settings → Automation**; saved in `agent.planApproval.v1` (on by default). Fix with AI and icon-only updates stay automatic.
@@ -81,21 +95,6 @@ That is macOS quarantine, not a corrupted app. After dragging **iOS Build Assist
 - **Token usage, cost and context:** every provider API request records actual usage from OpenAI-compatible, Anthropic and Google responses (or estimates when usage is missing), estimated cost, context-window estimate and current project. **Settings → Automation → Token usage & context** shows totals, recent requests, model breakdown and context meter; reset clears history.
 - **Total tokens per project saved in SQLite:** persistent `project_usage` table (`project`, `requests`, `input_tokens`, `output_tokens`, `cost_usd`, `updated_at`) accumulates every request per active project across app restarts and is shown in the dashboard; `agent.usage.v1` keeps up to 500 recent records. No prompt/response content is stored.
 - **Help:** new **Automation, hooks, commands & usage** topic plus updates to New Project, Edit with AI, Fix with AI and Settings/Database. **1067 tests pass.** Version 0.93.0 (138).
-
-### 🆕 Version 0.92.0 — App categories dropdown saved in SQLite
-
-- **App categories dropdown:** the New Project **Target** step (and Edit with AI) now has an **App categories** dropdown with 25 App Store categories. Click categories to select/deselect them (checkmarks show the chosen ones) or **Clear Categories** to select none.
-- **Saved in SQLite:** selections are stored as a sorted unique JSON list in the new `projects.app_categories` column (migrated automatically for existing databases) and in the `.iosproject` draft/autosave. An empty list is saved explicitly when no categories are selected. Toggling in Edit with AI updates the project draft file and database row immediately; saving project files preserves the stored selection.
-- **Tests:** 1031 assertions pass, including category normalization, SQLite project save/update/read, empty/none persistence, preserving categories on project saves, and `.iosproject` draft round-trip. Version 0.92.0 (137).
-
-### 🆕 Version 0.91.0 — Menu bar Agent icon (floating window removed), animated only while working
-
-- **Floating desktop button removed:** the borderless floating Agent window/panel is gone. The Agent icon now lives in the macOS **menu bar** as a standard status item while the app is running.
-- **Animated only when working:** the menu bar icon is static when the app is just open and animates (gentle pulse/rotation) only while the app is actually working — building/installing, running Create/Edit/Fix with AI, Verify UI, generating an icon, loading a project or materializing the project database.
-- **Click and right-click:** left-click brings the iOS Build Assistant window to the front. Right-click opens a menu with **Show iOS Build Assistant**, **New iOS Project…**, **Choose Agent Icon Image…**, **Reset to Default Agent Icon** and **Quit iOS Build Assistant**.
-- **Custom icon:** choose a PNG, JPEG, HEIC, TIFF, GIF or WebP image via the right-click menu; it is normalized to 256×256 and stored in `settings.sqlite3` (`ui.floatingAgentIcon.customImage.v1`). Reset restores the default sparkles menu bar icon.
-- **Unused Swift file cleanup before build:** pressing **Build** now runs a Swift source check before XcodeGen/xcodebuild. It keeps entry files (`@main` / `<App>App.swift`), `App/` and `Capabilities/` files, extension/top-level helper files, files referenced from project config, and every file transitively referenced by declared types from those roots. Unreachable Swift files are moved to `.iosbuildassistant-backups/unused-swift-<timestamp>/` and removed from the source folder, then the Xcode project is regenerated and SQLite is synced. Removed and kept files are written to the Build Log.
-- Help, README, website and tests updated; **1019 tests pass**. Version 0.91.0 (136).
 
 ### 🆕 Version 0.87.0 — Per-project MCP servers and Agent Skills (New Project & Edit with AI)
 
@@ -495,7 +494,7 @@ The built app is at `.build/Build/Products/Release/iOS Build Assistant.app`. You
 The script regenerates the project, builds an Apple Silicon (arm64) Release app (`ARCHS=arm64`, verified arm64-only with `lipo`), ad-hoc signs and verifies the app, stages it with an Applications symlink and volume icon, and creates and verifies:
 
 ```text
-dist/iOS-Build-Assistant-0.93.0.dmg
+dist/iOS-Build-Assistant-0.94.0.dmg
 ```
 
 For a Gatekeeper-clean release, sign with your **Developer ID Application** certificate and notarize the DMG (first store a notarytool profile once with `xcrun notarytool store-credentials AC_PASSWORD`):
