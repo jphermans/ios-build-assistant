@@ -164,6 +164,61 @@ enum SwiftSourcePruner {
         return PruneResult(removed: removed, backupFolder: removed.isEmpty ? nil : backup.path, keptCount: result.needed.count)
     }
 
+    /// Dry-run only: inspects the source tree and reports which Swift files are
+    /// needed and which are unused without moving or deleting anything.
+    static func preview(sourceRoot: URL, projectRoot: URL, appName: String) -> AnalysisResult {
+        let fm = FileManager.default
+        let rootURL = sourceRoot.standardizedFileURL
+        guard fm.fileExists(atPath: rootURL.path) else { return AnalysisResult(needed: [], unused: []) }
+        let enumerator = fm.enumerator(at: rootURL, includingPropertiesForKeys: [.isRegularFileKey], options: [.skipsHiddenFiles])
+        var files: [(path: String, contents: String)] = []
+        while let url = enumerator?.nextObject() as? URL {
+            guard url.pathExtension.lowercased() == "swift" else { continue }
+            let components = Set(url.pathComponents)
+            if components.contains(".build") || components.contains("build") || components.contains("DerivedData") || components.contains("Pods") || components.contains("node_modules") || components.contains(".swiftpm") || components.contains("xcuserdata") { continue }
+            let relative = String(url.standardizedFileURL.path.dropFirst(rootURL.path.count + 1))
+            if relative.split(separator: "/").contains(where: { $0.lowercased().hasSuffix("tests") }) { continue }
+            guard let contents = try? String(contentsOf: url, encoding: .utf8) else { continue }
+            files.append((relative, contents))
+        }
+        guard files.count >= 2 else { return AnalysisResult(needed: files.map(\.path).sorted(), unused: []) }
+        var configParts: [String] = []
+        for name in ["project.yml", "Info.plist", "InfoPlist.strings"] {
+            if let text = try? String(contentsOf: projectRoot.appendingPathComponent(name), encoding: .utf8) { configParts.append(text) }
+        }
+        for part in (try? fm.contentsOfDirectory(at: projectRoot, includingPropertiesForKeys: nil)) ?? [] where ["entitlements", "plist", "xcconfig"].contains(part.pathExtension.lowercased()) {
+            if let text = try? String(contentsOf: part, encoding: .utf8) { configParts.append(text) }
+        }
+        return analyze(files: files, appName: appName, configText: configParts.joined(separator: "\n"))
+    }
+
+    /// Restores Swift files from a previous `unused-swift-...` backup folder,
+    /// undoing the last prune while leaving the backup folder in place.
+    @discardableResult
+    static func restoreUnusedFiles(backupFolder: URL, sourceRoot: URL) -> [String] {
+        let fm = FileManager.default
+        let root = sourceRoot.standardizedFileURL.resolvingSymlinksInPath()
+        let backup = backupFolder.standardizedFileURL.resolvingSymlinksInPath()
+        guard let enumerator = fm.enumerator(at: backup, includingPropertiesForKeys: [.isRegularFileKey], options: []) else { return [] }
+        var restored: [String] = []
+        for case let url as URL in enumerator {
+            guard url.pathExtension.lowercased() == "swift" else { continue }
+            let resolvedURL = url.resolvingSymlinksInPath()
+            guard resolvedURL.path.hasPrefix(backup.path + "/") else { continue }
+            let relative = String(resolvedURL.path.dropFirst(backup.path.count + 1))
+            guard !relative.contains("..") else { continue }
+            let destination = root.appendingPathComponent(relative).standardizedFileURL
+            guard destination.path.hasPrefix(root.path + "/") else { continue }
+            do {
+                try fm.createDirectory(at: destination.deletingLastPathComponent(), withIntermediateDirectories: true)
+                if fm.fileExists(atPath: destination.path) { try? fm.removeItem(at: destination) }
+                try fm.copyItem(at: url, to: destination)
+                restored.append(relative)
+            } catch { continue }
+        }
+        return restored.sorted()
+    }
+
     // MARK: - Lightweight Swift declaration scanner
 
     private static func declaredTypeNames(in source: String) -> Set<String> {

@@ -32,9 +32,11 @@ func match(_ pattern: String, in text: String) -> String? {
 func containsVersion(_ text: String, _ version: String) -> Bool {
     let pattern = version
         .split(separator: ".")
-        .enumerated()
-        .map { index, part in
-            index == 0 ? "[0Oo]" : NSRegularExpression.escapedPattern(for: String(part))
+        .map { part in
+            let value = String(part)
+            if value == "0" { return "[0Oo]" }
+            if value == "1" { return "[1Il]" }
+            return NSRegularExpression.escapedPattern(for: value)
         }
         .joined(separator: "\\s*\\.\\s*")
     return text.range(of: pattern, options: .regularExpression) != nil

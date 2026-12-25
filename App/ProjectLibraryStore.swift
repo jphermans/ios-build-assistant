@@ -104,6 +104,7 @@ enum ProjectLibraryStore {
         search: String,
         showArchived: Bool,
         tags: Set<String> = [],
+        categories: Set<String> = [],
         sort: ProjectLibrarySort = .lastOpened
     ) -> [StoredProject] {
         let query = search.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
@@ -117,6 +118,10 @@ enum ProjectLibraryStore {
             if !tags.isEmpty {
                 let projectTags = Set(item.tags.map { $0.lowercased() })
                 if !tags.allSatisfy({ projectTags.contains($0.lowercased()) }) { return false }
+            }
+            if !categories.isEmpty {
+                let projectCategories = Set(project.appCategories.map { $0.lowercased() })
+                if !categories.contains(where: { projectCategories.contains($0.lowercased()) }) { return false }
             }
             if query.isEmpty { return true }
             let haystack = ([project.name, project.bundleID] + item.tags).joined(separator: " ").lowercased()
@@ -139,6 +144,17 @@ enum ProjectLibraryStore {
             }
             return lhs.name.localizedCaseInsensitiveCompare(rhs.name) == .orderedAscending
         }
+    }
+
+    static func allCategories(_ projects: [StoredProject]) -> [String] {
+        var seen = Set<String>()
+        var result: [String] = []
+        for project in projects {
+            for category in project.appCategories {
+                if seen.insert(category.lowercased()).inserted { result.append(category) }
+            }
+        }
+        return result.sorted { $0.localizedCaseInsensitiveCompare($1) == .orderedAscending }
     }
 
     static func allTags(_ projects: [StoredProject]) -> [String] {

@@ -13,6 +13,7 @@ enum SettingsTab: String, CaseIterable, Identifiable {
     case skills = "Skills"
     case externalAgents = "External Agents"
     case automation = "Automation"
+    case tools = "Tools"
     case publish = "Publish"
 
     var id: String { rawValue }
@@ -142,6 +143,8 @@ enum SettingsTab: String, CaseIterable, Identifiable {
                         ExternalAgentsSettingsView()
                     } else if selectedTab == .automation {
                         AutomationSettingsView()
+                    } else if selectedTab == .tools {
+                        WorkspaceToolsSettingsView()
                     } else if selectedTab == .publish {
                         PublishSettingsView()
                     }
@@ -287,6 +290,7 @@ enum SettingsTab: String, CaseIterable, Identifiable {
         case .skills: return "Agent Skills"
         case .externalAgents: return "External Agents"
         case .automation: return "Automation"
+        case .tools: return "Tools"
         case .publish: return "App Store Publishing"
         }
     }
@@ -300,6 +304,7 @@ enum SettingsTab: String, CaseIterable, Identifiable {
         case .skills: return "Reusable SKILL.md instructions injected into the coding agent during Create with AI."
         case .externalAgents: return "Local CLI/ACP agents and HTTP endpoints you can select per prompt alongside provider/model profiles."
         case .automation: return "Plan approval, project instructions, hooks, custom slash commands and token/usage tracking."
+        case .tools: return "Doctor diagnostics, preset bundles, MCP prompts, shared slash commands and safe unused Swift cleanup."
         case .publish: return "App Store Connect API key for TestFlight and App Store uploads, stored only in the protected SQLite tokens table."
         }
     }
@@ -313,6 +318,7 @@ enum SettingsTab: String, CaseIterable, Identifiable {
         case .skills: return "Skills"
         case .externalAgents: return "Agents"
         case .automation: return "Auto"
+        case .tools: return "Tools"
         case .publish: return "Publish"
         }
     }
@@ -326,6 +332,7 @@ enum SettingsTab: String, CaseIterable, Identifiable {
         case .skills: return "book.closed.fill"
         case .externalAgents: return "terminal.fill"
         case .automation: return "gearshape.2.fill"
+        case .tools: return "wrench.and.screwdriver.fill"
         case .publish: return "paperplane.fill"
         }
     }
@@ -339,6 +346,7 @@ enum SettingsTab: String, CaseIterable, Identifiable {
         case .skills: return "SKILL.md files are saved immediately; toggles apply to the next generation."
         case .externalAgents: return "Profiles live in the external_agents table; tokens stay masked under agent.<id>."
         case .automation: return "Saved in settings.sqlite3: plan approval, instruction files, hooks, slash commands and usage."
+        case .tools: return "Doctor, presets, MCP prompts and source cleanup — actions run only when you press a button."
         case .publish: return "App Store Connect API credentials live in the protected tokens table and power TestFlight uploads."
         }
     }
@@ -1450,7 +1458,7 @@ enum SettingsTab: String, CaseIterable, Identifiable {
                     .lineLimit(2)
                     .help(status.message)
             } else {
-                Image(systemName: selectedTab == .app || selectedTab == .terminal || selectedTab == .skills || selectedTab == .externalAgents || selectedTab == .automation || selectedTab == .publish ? "checkmark.circle" : "lock.shield").foregroundStyle(.secondary)
+                Image(systemName: selectedTab == .app || selectedTab == .terminal || selectedTab == .skills || selectedTab == .externalAgents || selectedTab == .automation || selectedTab == .tools || selectedTab == .publish ? "checkmark.circle" : "lock.shield").foregroundStyle(.secondary)
                 Text(footerHint).appFont(.callout).foregroundStyle(.secondary)
             }
         }
@@ -1465,6 +1473,7 @@ enum SettingsTab: String, CaseIterable, Identifiable {
         case .terminal: return "Agent terminal is off by default; folder trust and command approvals apply."
         case .externalAgents: return "Profiles are saved in settings.sqlite3; tokens are protected and masked."
         case .automation: return "Plan approval, hooks and slash commands apply to the next AI run."
+        case .tools: return "Presets, diagnostics and source cleanup are saved locally; deleting a preset never deletes your commands or hooks."
         case .publish: return "App Store Connect key is stored in the protected SQLite tokens table."
         }
     }

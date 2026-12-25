@@ -1,0 +1,129 @@
+import Foundation
+
+/// Collects a support-friendly diagnostics report without exposing tokens or
+/// API keys. Used by the Tools tab Doctor card and saved as a text bundle.
+enum AgentDoctor {
+    struct Check: Equatable, Identifiable {
+        let id: String
+        let title: String
+        let status: String
+        let detail: String
+        var ok: Bool { status.lowercased().contains("ok") || status.lowercased().contains("found") || status.lowercased().contains("ready") }
+    }
+
+    struct Report {
+        let generatedAt: Date
+        let text: String
+        let checks: [Check]
+        let warnings: [String]
+    }
+
+    private static func toolOutput(_ executable: String, _ arguments: [String], timeout: TimeInterval = 8) -> String? {
+        guard let path = ExternalAgentRunner.resolveExecutable(executable) else { return nil }
+        let process = Process()
+        process.executableURL = URL(fileURLWithPath: path)
+        process.arguments = arguments
+        process.standardInput = FileHandle.nullDevice
+        let pipe = Pipe()
+        process.standardOutput = pipe
+        process.standardError = pipe
+        do { try process.run() } catch { return nil }
+        let deadline = Date().addingTimeInterval(timeout)
+        while process.isRunning && Date() < deadline {
+            Thread.sleep(forTimeInterval: 0.05)
+        }
+        if process.isRunning {
+            process.terminate()
+            return nil
+        }
+        let data = pipe.fileHandleForReading.readDataToEndOfFile()
+        let text = String(decoding: data, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines)
+        return text.isEmpty ? nil : text
+    }
+
+    static func firstLine(_ text: String?) -> String {
+        guard let text, let line = text.components(separatedBy: .newlines).map({ $0.trimmingCharacters(in: .whitespaces) }).first(where: { !$0.isEmpty }) else { return "not found" }
+        return line
+    }
+
+    static func run() -> Report {
+        let now = Date()
+        var checks: [Check] = []
+        var warnings: [String] = []
+        let xcodePath = toolOutput("xcode-select", ["-p"]) ?? "not found"
+        checks.append(Check(id: "xcode", title: "Xcode developer directory", status: xcodePath == "not found" ? "Missing" : "OK", detail: xcodePath))
+        if xcodePath == "not found" { warnings.append("Full Xcode is required for builds and Simulator verification.") }
+        let xcodeVersion = firstLine(toolOutput("xcodebuild", ["-version"]))
+        checks.append(Check(id: "xcodebuild", title: "xcodebuild", status: xcodeVersion == "not found" ? "Missing" : "OK", detail: xcodeVersion))
+        let swiftVersion = firstLine(toolOutput("swift", ["--version"]))
+        checks.append(Check(id: "swift", title: "Swift compiler", status: swiftVersion == "not found" ? "Missing" : "OK", detail: swiftVersion))
+        let xcodegen = firstLine(toolOutput("xcodegen", ["--version"]))
+        checks.append(Check(id: "xcodegen", title: "XcodeGen", status: xcodegen == "not found" ? "Optional missing" : "Found", detail: xcodegen))
+        if xcodegen == "not found" { warnings.append("XcodeGen is optional for existing .xcodeproj projects but recommended for project.yml regeneration.") }
+        let git = firstLine(toolOutput("git", ["--version"]))
+        checks.append(Check(id: "git", title: "Git", status: git == "not found" ? "Missing" : "OK", detail: git))
+        for tool in ["node", "npx", "uv", "uvx"] {
+            let version = firstLine(toolOutput(tool, ["--version"]))
+            checks.append(Check(id: tool, title: tool, status: version == "not found" ? "Optional missing" : "Found", detail: version))
+        }
+        let dbPath = SettingsDatabase.fileURL.path
+        let dbExists = FileManager.default.fileExists(atPath: dbPath)
+        let perms = SettingsDatabase.filePermissions ?? "unknown"
+        checks.append(Check(id: "settings-db", title: "Settings database", status: dbExists ? "OK" : "Missing", detail: "\(dbPath) · permissions \(perms)"))
+        if !dbExists { warnings.append("The settings database does not exist yet; it is created on first save.") }
+        let tokenAccounts = AITokenStore.accountsWithTokens().sorted()
+        checks.append(Check(id: "tokens", title: "Stored API keys", status: "OK", detail: tokenAccounts.isEmpty ? "none saved" : "\(tokenAccounts.count) saved: \(tokenAccounts.joined(separator: ", "))"))
+        let servers = MCPStore.load()
+        let enabledServers = servers.filter { $0.enabled }
+        checks.append(Check(id: "mcp", title: "MCP servers", status: enabledServers.isEmpty ? "OK" : "OK", detail: "\(enabledServers.count) enabled of \(servers.count) total"))
+        let skills = SkillsStore().load()
+        checks.append(Check(id: "skills", title: "Agent skills", status: "OK", detail: "\(skills.count) available, \(skills.filter { $0.enabled }.count) enabled"))
+        let terminal = AgentTerminalSettings.isEnabled
+        let trusted = AgentTerminalSettings.trustedFolders().count
+        checks.append(Check(id: "terminal", title: "Agent Terminal", status: "OK", detail: "\(terminal ? "enabled" : "disabled") · \(trusted) trusted folder\(trusted == 1 ? "" : "s")"))
+        let hooks = AgentHooksStore.load()
+        let commands = AgentSlashCommandStore.load()
+        let rules = AgentPermissionRules.load()
+        checks.append(Check(id: "automation", title: "Automation", status: "OK", detail: "\(commands.count) commands · \(hooks.count) hooks · \(rules.count) permission rules · auto mode \(AgentPermissionRules.autoMode ? "on" : "off") · workspace rounds \(AgentWorkspaceToolSettings.maxRounds)"))
+        let memory = AgentLessonStore.load()
+        checks.append(Check(id: "memory", title: "Session memory", status: "OK", detail: "\(memory.count) stored memories · learning \(AgentLessonStore.isEnabled ? "on" : "off") · distillation \(AgentLessonStore.distillerEnabled ? "on" : "off")"))
+        if warnings.isEmpty { warnings.append("No blocking environment issues detected.") }
+        var text = ""
+        text += "iOS Build Assistant — Doctor & Diagnostics\n"
+        text += "Generated: \(ISO8601DateFormatter().string(from: now))\n"
+        text += "App: \(AppWindows.marketingVersion) (build \(AppWindows.buildNumber))\n"
+        text += "macOS: \(ProcessInfo.processInfo.operatingSystemVersionString)\n"
+        text += "Architecture: \(ProcessInfo.processInfo.machineHardwareName)\n\n"
+        text += "CHECKS\n"
+        for check in checks {
+            text += "• [\(check.status)] \(check.title): \(check.detail)\n"
+        }
+        text += "\nWARNINGS / NOTES\n"
+        for warning in warnings { text += "• \(warning)\n" }
+        text += "\nPrivacy: this report lists saved token account names only — never token values, API keys or full prompts.\n"
+        return Report(generatedAt: now, text: SecretRedactor.redactAppText(text), checks: checks, warnings: warnings)
+    }
+
+    static func exportData(_ report: Report = run()) -> Data {
+        Data(report.text.utf8)
+    }
+
+    @discardableResult
+    static func export(to url: URL, report: Report = run()) throws -> URL {
+        try report.text.write(to: url, atomically: true, encoding: .utf8)
+        return url
+    }
+}
+
+private extension ProcessInfo {
+    var machineHardwareName: String {
+        var info = utsname()
+        uname(&info)
+        let mirror = Mirror(reflecting: info.machine)
+        return mirror.children.reduce(into: "") { result, element in
+            if let value = element.value as? Int8, value != 0 {
+                result.append(Character(UnicodeScalar(UInt8(value))))
+            }
+        }
+    }
+}

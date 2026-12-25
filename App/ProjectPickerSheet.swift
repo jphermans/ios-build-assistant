@@ -22,6 +22,7 @@ struct ProjectPickerSheet: View {
     @State private var showArchived = false
     @State private var sort: ProjectLibrarySort = .lastOpened
     @State private var activeTags: Set<String> = []
+    @State private var activeCategories: Set<String> = []
     @State private var editingTagsProject: StoredProject?
     @State private var tagDraft = ""
 
@@ -30,7 +31,7 @@ struct ProjectPickerSheet: View {
     }
 
     private var visibleProjects: [StoredProject] {
-        ProjectLibraryStore.filtered(projects, search: searchText, showArchived: showArchived, tags: activeTags, sort: sort)
+        ProjectLibraryStore.filtered(projects, search: searchText, showArchived: showArchived, tags: activeTags, categories: activeCategories, sort: sort)
     }
 
     private var selectedProject: StoredProject? {
@@ -40,6 +41,10 @@ struct ProjectPickerSheet: View {
 
     private var allTags: [String] {
         ProjectLibraryStore.allTags(projects)
+    }
+
+    private var allCategories: [String] {
+        ProjectLibraryStore.allCategories(projects)
     }
 
     var body: some View {
@@ -159,6 +164,26 @@ struct ProjectPickerSheet: View {
                 Toggle("Archived", isOn: $showArchived)
                     .toggleStyle(.checkbox)
                     .controlSize(.small)
+            }
+            if !allCategories.isEmpty {
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack(spacing: 5) {
+                        ForEach(allCategories, id: \.self) { category in
+                            let active = activeCategories.contains(category)
+                            Button {
+                                if active { activeCategories.remove(category) } else { activeCategories.insert(category) }
+                            } label: {
+                                Text(category)
+                                    .appFont(.caption2, weight: .semibold)
+                                    .padding(.horizontal, 7)
+                                    .padding(.vertical, 3)
+                                    .background(active ? appAccent.opacity(0.22) : Color.primary.opacity(0.06), in: Capsule())
+                            }
+                            .buttonStyle(.plain)
+                            .help("Filter projects by App Store category \(category)")
+                        }
+                    }
+                }
             }
             if !allTags.isEmpty {
                 ScrollView(.horizontal, showsIndicators: false) {

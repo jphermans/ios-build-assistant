@@ -4,6 +4,19 @@ import SwiftUI
     @MainActor
     static func main() {
         let args = CommandLine.arguments
+        if args.count == 3 && args[1] == "--export-help-pdf" {
+            let url = URL(fileURLWithPath: args[2])
+            let docs = HelpMarkdown.loadDocs()
+            let data = HelpPDFExporter.pdfData(docs: docs)
+            do {
+                try data.write(to: url, options: .atomic)
+                print("Exported \(docs.count) help topics to \(url.path) (\(data.count) bytes)")
+                exit(docs.isEmpty || data.count < 1000 ? 1 : 0)
+            } catch {
+                print("Could not export Help PDF: \(error.localizedDescription)")
+                exit(1)
+            }
+        }
         if args.count == 3 && args[1] == "--db-import-project" {
             do {
                 let sync = try ProjectFileStore.importProject(from: URL(fileURLWithPath: args[2], isDirectory: true), log: { print($0, terminator: "") })
@@ -675,6 +688,10 @@ struct IOSBuildAssistant: App {
             Task { @MainActor in
                 try? await Task.sleep(nanoseconds: 1_200_000_000)
                 AppWindows.showSettings(tab: .terminal)
+            }
+        } else if args.contains("--show-tools-settings") {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 1.2) {
+                AppWindows.showSettings(tab: .tools)
             }
         } else if args.contains("--show-automation-settings") {
             Task { @MainActor in

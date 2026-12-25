@@ -11,13 +11,16 @@ final class AgentToolRuntime {
     private let mcpToolNames: Set<String>
     private let terminalToolNames: Set<String>
     private let workspaceToolNames: Set<String>
+    private let subagentToolNames: Set<String>
+    private let subagentRunner: ((String) async -> AgentWorkspaceToolResult)?
     private let hookProjectFolder: URL?
     private let hookProjectName: String
     private let hooks: [AgentHook]
     private let onOutput: (@MainActor (String) -> Void)?
 
-    init(workspace: AgentWorkspaceSession?, mcp: MCPAgentToolSession?, terminal: AgentTerminalSession? = nil, hookProjectFolder: URL? = nil, hookProjectName: String = "", hooks: [AgentHook]? = nil, onOutput: (@MainActor (String) -> Void)? = nil) {
+    init(workspace: AgentWorkspaceSession?, mcp: MCPAgentToolSession?, terminal: AgentTerminalSession? = nil, subagentRunner: ((String) async -> AgentWorkspaceToolResult)? = nil, hookProjectFolder: URL? = nil, hookProjectName: String = "", hooks: [AgentHook]? = nil, onOutput: (@MainActor (String) -> Void)? = nil) {
         self.workspace = workspace
+        self.subagentRunner = subagentRunner
         self.mcp = mcp
         self.terminal = terminal
         self.hookProjectFolder = hookProjectFolder
@@ -27,8 +30,10 @@ final class AgentToolRuntime {
         let workspaceSpecs = workspace?.toolSpecs() ?? []
         let mcpSpecs = mcp?.toolSpecs() ?? []
         let terminalSpecs = terminal?.toolSpecs() ?? []
-        self.specs = workspaceSpecs + mcpSpecs + terminalSpecs
+        let subagentSpecs = subagentRunner == nil ? [] : [AgentSubagentTool.spec()]
+        self.specs = workspaceSpecs + mcpSpecs + terminalSpecs + subagentSpecs
         self.workspaceToolNames = Set(workspaceSpecs.map(\.name))
+        self.subagentToolNames = Set(subagentSpecs.map(\.name))
         self.mcpToolNames = Set(mcpSpecs.map(\.name))
         self.terminalToolNames = Set(terminalSpecs.map(\.name))
     }
@@ -46,6 +51,9 @@ final class AgentToolRuntime {
         }
         if terminal != nil, !terminalToolNames.isEmpty {
             section += AgentTerminalSession.promptSection()
+        }
+        if subagentRunner != nil {
+            section += "\n\n=== SUBAGENT TOOL ===\nYou can call `delegate_subagent` with a focused task to ask a read-only child agent with a fresh context for investigation, explanation or a plan. Use it for focused research without editing; it returns concise text only. The main agent remains responsible for all file changes and the final answer."
         }
         return section
     }
@@ -66,7 +74,7 @@ final class AgentToolRuntime {
             arguments: parsedArgs,
             projectFolder: hookProjectFolder,
             isMCPTool: mcpToolNames.contains(call.name),
-            isWorkspaceTool: workspaceToolNames.contains(call.name),
+            isWorkspaceTool: workspaceToolNames.contains(call.name) || subagentToolNames.contains(call.name),
             isTerminalTool: terminalToolNames.contains(call.name)
         )
         switch permission {
@@ -87,7 +95,12 @@ final class AgentToolRuntime {
             }
         }
         let result: AgentWorkspaceToolResult
-        if terminalToolNames.contains(call.name), let terminal {
+        if call.name == AgentSubagentTool.name, let subagentRunner {
+            let task = (parsedArgs["task"] as? String) ?? ""
+            let focus = (parsedArgs["focus"] as? String) ?? ""
+            let combined = focus.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? task : task + "\nFocus: " + focus
+            result = await subagentRunner(combined)
+        } else if terminalToolNames.contains(call.name), let terminal {
             result = await terminal.execute(call)
         } else if mcpToolNames.contains(call.name), let mcp {
             result = await mcp.execute(call)

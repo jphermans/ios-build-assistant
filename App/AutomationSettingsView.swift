@@ -1,4 +1,5 @@
 import SwiftUI
+import AppKit
 
 /// Settings → Automation: plan approval gate, project instruction files, agent
 /// hooks, custom slash commands and the token/usage dashboard.
@@ -7,6 +8,7 @@ import SwiftUI
     @Environment(\.appTheme) private var appTheme
     @Environment(\.appFontScale) private var appFontScale
     @State private var planApproval = SettingsDatabase.bool(forKey: "agent.planApproval.v1", default: true)
+    @State private var planOnly = AgentPlanPolicy.planOnly
     @State private var workspaceToolMaxRounds = AgentWorkspaceToolSettings.maxRounds
     @State private var projectInstructions = ProjectInstructionStore.isEnabled
     @State private var hooks: [AgentHook] = AgentHooksStore.load()
@@ -51,6 +53,20 @@ import SwiftUI
                 .onChange(of: projectInstructions) { _, value in
                     SettingsDatabase.set(value, forKey: ProjectInstructionStore.enabledKey)
                     notice = value ? "Project instruction files will be loaded on the next Edit/Fix with AI run." : "Project instruction files are ignored."
+                }
+                Divider().opacity(0.4)
+                Toggle(isOn: $planOnly) {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("Plan only — never write files until this is turned off").font(.system(size: 15 * appFontScale, weight: .semibold))
+                        Text("Create/Edit with AI still asks the agent for its plan and prepared files, but nothing is written; the full plan and file list are shown in the live output so you can review or copy it first.")
+                            .font(.system(size: 13 * appFontScale)).foregroundStyle(.secondary)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                }
+                .toggleStyle(.switch)
+                .onChange(of: planOnly) { _, value in
+                    AgentPlanPolicy.planOnly = value
+                    notice = value ? "Plan only is on — AI runs will not write files until you turn it off." : "Plan only is off — AI runs can write files normally."
                 }
             }
 
@@ -222,6 +238,9 @@ import SwiftUI
                         notice = "Added custom slash command /my-command — rename it and edit the template."
                     } label: { Label("Add Command", systemImage: "plus") }.controlSize(.small)
                     Button("Reset Built-ins") { AgentSlashCommandStore.resetToDefaults(); commands = AgentSlashCommandStore.load(); notice = "Slash commands reset to the built-in defaults." }.controlSize(.small)
+                    Button { saveCommandsToProject() } label: { Label("Save to Project Folder…", systemImage: "folder") }.controlSize(.small)
+                        .help("Write custom commands as .iosbuildassistant/commands/<name>.md so the project can keep them in git")
+                    Button { importCommandsFromProject() } label: { Label("Load from Project Folder…", systemImage: "square.and.arrow.down") }.controlSize(.small)
                     Spacer()
                 }
                 ForEach($commands) { $command in
@@ -427,6 +446,44 @@ import SwiftUI
             Text(label).font(.system(size: 11 * appFontScale, weight: .semibold)).foregroundStyle(.secondary)
             Text(value).font(.system(size: 16 * appFontScale, weight: .bold)).monospacedDigit()
         }
+    }
+
+    private func saveCommandsToProject() {
+        let panel = NSOpenPanel()
+        panel.canChooseFiles = false
+        panel.canChooseDirectories = true
+        panel.allowsMultipleSelection = false
+        panel.message = "Choose the project folder that should contain .iosbuildassistant/commands/*.md"
+        guard panel.runModal() == .OK, let folder = panel.url else { return }
+        AgentSlashCommandStore.save(commands)
+        ProjectSlashCommandStore.syncSQLiteCommands(to: folder)
+        notice = "Saved custom commands to \(ProjectSlashCommandStore.folderName) in \(folder.lastPathComponent)."
+    }
+
+    private func importCommandsFromProject() {
+        let panel = NSOpenPanel()
+        panel.canChooseFiles = false
+        panel.canChooseDirectories = true
+        panel.allowsMultipleSelection = false
+        panel.message = "Choose a project folder to load .iosbuildassistant/commands/*.md commands from"
+        guard panel.runModal() == .OK, let folder = panel.url else { return }
+        let disk = ProjectSlashCommandStore.load(projectFolder: folder)
+        guard !disk.isEmpty else {
+            notice = "No Markdown commands found in \(ProjectSlashCommandStore.folderName) inside \(folder.lastPathComponent)."
+            return
+        }
+        var merged = AgentSlashCommandStore.load()
+        for item in disk {
+            let imported = AgentSlashCommand(name: item.name, description: item.description, template: item.template, enabled: true, builtIn: false)
+            if let index = merged.firstIndex(where: { $0.name == imported.name }) {
+                merged[index] = imported
+            } else {
+                merged.append(imported)
+            }
+        }
+        AgentSlashCommandStore.save(merged)
+        commands = AgentSlashCommandStore.load()
+        notice = "Loaded \(disk.count) project command\(disk.count == 1 ? "" : "s") from \(folder.lastPathComponent)."
     }
 
     private func addHook() {

@@ -65,3 +65,7 @@ Fix with AI uses the same coding agent infrastructure:
 ## Verify with Terminal — quick check after a fix
 
 After a fix is applied, the green **AI fix applied** card has **Verify with Terminal**. Pressing it runs a quick read-only `swiftc -parse` syntax check on the changed Swift files, then an approved quiet `xcodebuild` Debug build for the iOS Simulator, with one AI correction turn by default if syntax or compiler errors remain. It uses the Agent Terminal engine, so **Settings → Terminal → Agent Terminal** must be enabled and the project folder trusted (the first call asks **Trust This Folder**). Setup problems such as a missing scheme, simulator or Xcode are reported without sending code to the AI. Use it to catch a quick typo/compiler error without leaving Fix with AI; use **Rebuild Now** or the normal **Build** button for a full build. See **Agent Terminal → Verify with Terminal — what it does and when to use** for stage switches, timeout, repair attempts and cache controls.
+
+## Steering and stopping a fix
+
+While Fix with AI is running, the **Steer Fix with AI** field lets you queue a follow-up instruction; it is passed to the agent at its next tool/model step when workspace tools are active. Press **Stop** to cancel the in-flight request; the status changes to **Stopping Fix with AI — cancelling the in-flight request…** and then **AI fix stopped by user**, with no further models tried. The fix output keeps everything already streamed so you can see where it stopped.

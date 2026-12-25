@@ -219,7 +219,7 @@ enum AgentPermissionRules {
             let target = command.isEmpty ? toolName : command
             return evaluate(scope: .shell, action: command.isEmpty ? toolName : command, target: target, projectFolder: projectFolder)
         }
-        if isWorkspaceTool || ["write_file", "create_folder", "move_path", "delete_path", "read_file", "list_directory", "search_files"].contains(lower) {
+        if isWorkspaceTool || ["write_file", "create_folder", "move_path", "delete_path", "read_file", "list_directory", "search_files", "delegate_subagent"].contains(lower) {
             if ["write_file", "create_folder", "move_path", "delete_path"].contains(lower) {
                 let target = path.isEmpty ? compactArgs : path
                 return evaluate(scope: .writeEdit, action: toolName, target: target, projectFolder: projectFolder)

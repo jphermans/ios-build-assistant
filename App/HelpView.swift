@@ -1,5 +1,6 @@
 import SwiftUI
 import AppKit
+import UniformTypeIdentifiers
 
 struct HelpView: View {
     private static let bundledDocs: [HelpDoc] = HelpMarkdown.loadDocs()
@@ -148,6 +149,14 @@ struct HelpView: View {
                         Text("iOS Build Assistant").appFont(.caption2).foregroundStyle(.secondary)
                     }
                     Spacer(minLength: 4)
+                    Button { exportHelpPDF() } label: {
+                        Image(systemName: "doc.richtext")
+                            .font(.system(size: 12, weight: .semibold))
+                            .foregroundStyle(.secondary)
+                    }
+                    .buttonStyle(.plain)
+                    .help("Save the complete Help Center as a PDF manual")
+                    .accessibilityLabel("Save complete Help as PDF")
                     Button {
                         withAnimation(.easeInOut(duration: 0.18)) {
                             sidebarCollapsed = true
@@ -463,6 +472,12 @@ struct HelpView: View {
                     .appFont(.caption)
                     .foregroundStyle(.secondary)
                 Spacer()
+                Button { exportHelpPDF() } label: {
+                    Label("Save Complete Help as PDF…", systemImage: "doc.richtext")
+                }
+                .controlSize(.small)
+                .fixedSize(horizontal: true, vertical: false)
+                .help("Save every Help topic into one PDF manual that can be printed or shared offline")
                 Button { AppWindows.showStartScreen() } label: {
                     Label("Start", systemImage: "house")
                 }
@@ -473,6 +488,29 @@ struct HelpView: View {
                     .keyboardShortcut(.cancelAction)
             }
             .padding(.top, 14)
+        }
+    }
+
+    private func exportHelpPDF() {
+        let panel = NSSavePanel()
+        panel.nameFieldStringValue = "iOS-Build-Assistant-Help-\(AppWindows.marketingVersion).pdf"
+        panel.message = "Save the complete Help Center as a PDF manual"
+        panel.allowedContentTypes = [.pdf]
+        guard panel.runModal() == .OK, let url = panel.url else { return }
+        let data = HelpPDFExporter.pdfData(docs: docs)
+        do {
+            try data.write(to: url, options: .atomic)
+            let alert = NSAlert()
+            alert.messageText = "Complete Help saved"
+            alert.informativeText = "Saved \(docs.count) help topics to \(url.path).\n\nFile size: \(ByteCountFormatter.string(fromByteCount: Int64(data.count), countStyle: .file))"
+            alert.addButton(withTitle: "OK")
+            alert.runModal()
+        } catch {
+            let alert = NSAlert()
+            alert.messageText = "Could not save Help PDF"
+            alert.informativeText = error.localizedDescription
+            alert.addButton(withTitle: "OK")
+            alert.runModal()
         }
     }
 

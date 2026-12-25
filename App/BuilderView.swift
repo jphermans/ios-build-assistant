@@ -109,6 +109,8 @@ import UniformTypeIdentifiers
     @State private var fixingWithAI = false
     @State private var fixTask: Task<Void, Never>?
     @State private var fixOutput: [String] = []
+    @State private var fixSteeringQueue = AgentSteeringQueue()
+    @State private var fixSteeringDraft = ""
     @State private var fixStartedAt: Date?
     @State private var fixActivity: String?
     @State private var fixContext: String?
@@ -1348,6 +1350,20 @@ import UniformTypeIdentifiers
                                 .accessibilityLabel("Stop Fix with AI")
                         }
                         .help("The AI agent is repairing the compiler errors and streaming its progress in the console below.")
+                        HStack(spacing: 6) {
+                            Image(systemName: "arrowshape.turn.up.right.fill").foregroundStyle(.orange).font(.system(size: 11))
+                            TextField("Steer Fix with AI while it works…", text: $fixSteeringDraft)
+                                .textFieldStyle(.roundedBorder)
+                                .font(.system(size: 12 * appFontScale))
+                                .onSubmit { enqueueFixSteering() }
+                            Button("Queue") { enqueueFixSteering() }
+                                .controlSize(.small)
+                                .disabled(fixSteeringDraft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                            if fixSteeringQueue.pendingCount > 0 {
+                                Text("\(fixSteeringQueue.pendingCount) queued").appFont(.caption2).foregroundStyle(.secondary)
+                            }
+                        }
+                        .help("Follow-up steering is injected at the next agent tool/model step in workspace-tool runs.")
                     }
                     Button("Change setup") {
                         withAnimation(.easeInOut(duration: 0.16)) {
@@ -1985,6 +2001,7 @@ import UniformTypeIdentifiers
                         AgentToolApprovalPrompt.request(request)
                     },
                     terminalTranscript: terminalTranscript,
+                    steering: fixSteeringQueue,
                     onOutput: { line in
                         appendFixOutput(line)
                     }
@@ -2066,13 +2083,22 @@ import UniformTypeIdentifiers
         }
     }
 
+    private func enqueueFixSteering() {
+        let message = fixSteeringDraft.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !message.isEmpty else { return }
+        fixSteeringQueue.enqueue(message)
+        fixSteeringDraft = ""
+        appendFixOutput("Steering update queued (\(fixSteeringQueue.pendingCount) pending) — injected at the next agent step when workspace tools are active.")
+    }
+
     private func stopFixWithAI() {
         guard fixingWithAI || fixTask != nil else { return }
+        status = "Stopping Fix with AI — cancelling the in-flight request…"
+        fixActivity = "Stopping — waiting for the in-flight request to cancel…"
         appendFixOutput("Stop requested — cancelling the in-flight AI fix request and stopping the request…")
         fixTask?.cancel()
         fixTask = nil
         fixingWithAI = false
-        fixActivity = nil
         fixStartedAt = nil
         fixError = "Stopped by user."
         status = "AI fix stopped by user."
@@ -2190,6 +2216,7 @@ import UniformTypeIdentifiers
                         workspaceRoot: current.folder,
                         toolApproval: { request in AgentToolApprovalPrompt.request(request) },
                         terminalTranscript: terminalTranscript,
+                        steering: fixSteeringQueue,
                         onOutput: { line in appendFixOutput(line) }
                     )
                 }

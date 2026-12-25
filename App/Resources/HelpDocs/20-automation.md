@@ -358,3 +358,9 @@ sqlite3 "$HOME/Library/Application Support/iOS Build Assistant/settings.sqlite3"
 - `agent.backgroundNotifications.v1` — completion/failure notification toggle (default on).
 - `agent.checkpoints.v1` — checkpoint timeline records per project.
 - `ai.fallbackChain.v1` — ordered fallback saved-profile IDs.
+
+## Plan only and related tools
+
+- **Plan only — never write files until this is turned off** (top card in Settings → Automation, and also available below the prompt) runs Create/Edit with AI in review mode: the plan and prepared files are shown, nothing is written. Turn it off and run again to apply.
+- **Custom slash commands on disk:** use **Save to Project Folder…** to write custom commands to `.iosbuildassistant/commands/<name>.md`, or **Load from Project Folder…** to import them. When editing that project, folder commands load automatically and override global commands with the same name.
+- **Preset bundles**, **Doctor & diagnostics**, **MCP prompts discovery**, **unused Swift cleanup** and the **active instructions/context inspector** live in **Settings → Tools**. See the **Tools — Doctor, presets, MCP prompts & cleanup** Help topic for plain-language steps.

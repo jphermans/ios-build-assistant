@@ -620,6 +620,28 @@ final class MCPHTTPClient: MCPToolCalling {
         }
     }
 
+    /// Performs the initialize handshake and returns prompts/list entries.
+    func connectForPrompts() async throws -> [MCPPromptInfo] {
+        let initParams: [String: Any] = [
+            "protocolVersion": "2025-03-26",
+            "capabilities": [String: Any](),
+            "clientInfo": ["name": "iOS Build Assistant", "version": "1.0"],
+        ]
+        _ = try await request(method: "initialize", params: initParams)
+        try await notification(method: "notifications/initialized")
+        return try await listPrompts()
+    }
+
+    func listPrompts() async throws -> [MCPPromptInfo] {
+        let object = try await request(method: "prompts/list", params: [:])
+        return MCPPromptDiscovery.parsePrompts(object)
+    }
+
+    func getPrompt(name: String, arguments: [String: String]) async throws -> String {
+        let object = try await request(method: "prompts/get", params: ["name": name, "arguments": arguments])
+        return MCPPromptDiscovery.renderPromptText(object)
+    }
+
     func callTool(_ name: String, arguments: [String: Any]) async throws -> String {
         let object = try await request(method: "tools/call", params: ["name": name, "arguments": arguments])
         if let result = object["result"] as? [String: Any] {
@@ -955,6 +977,30 @@ final class MCPStdioClient: MCPToolCalling {
             let schema = (item["inputSchema"] as? [String: Any]) ?? (item["input_schema"] as? [String: Any])
             return MCPToolInfo(name: name, description: description, inputSchema: schema)
         }
+    }
+
+    /// Performs the initialize handshake and returns prompts/list entries.
+    func connectForPrompts() async throws -> [MCPPromptInfo] {
+        try startIfNeeded()
+        let version = (Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String) ?? "1.0"
+        let initParams: [String: Any] = [
+            "protocolVersion": "2024-11-05",
+            "capabilities": [String: Any](),
+            "clientInfo": ["name": "iOS Build Assistant", "version": version],
+        ]
+        _ = try await request(method: "initialize", params: initParams)
+        try await notification(method: "notifications/initialized")
+        return try await listPrompts()
+    }
+
+    func listPrompts() async throws -> [MCPPromptInfo] {
+        let object = try await request(method: "prompts/list", params: [:])
+        return MCPPromptDiscovery.parsePrompts(object)
+    }
+
+    func getPrompt(name: String, arguments: [String: String]) async throws -> String {
+        let object = try await request(method: "prompts/get", params: ["name": name, "arguments": arguments])
+        return MCPPromptDiscovery.renderPromptText(object)
     }
 
     func callTool(_ name: String, arguments: [String: Any]) async throws -> String {

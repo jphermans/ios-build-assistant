@@ -169,6 +169,7 @@ enum CodingAgent {
         token: String,
         runtime: AgentToolRuntime,
         timeout: TimeInterval?,
+        steering: AgentSteeringQueue? = nil,
         onOutput: (@MainActor (String) -> Void)?
     ) async -> (task: Task<String, Error>, timedOut: Bool) {
         let task = Task {
@@ -178,6 +179,7 @@ enum CodingAgent {
                 settings: settings,
                 token: token,
                 runtime: runtime,
+                steering: steering,
                 onOutput: onOutput
             )
         }
@@ -210,6 +212,7 @@ enum CodingAgent {
         settings: AISettings,
         token: String,
         runtime: AgentToolRuntime,
+        steering: AgentSteeringQueue? = nil,
         onOutput: (@MainActor (String) -> Void)?
     ) async throws -> String {
         let tools = runtime.toolSpecs
@@ -218,6 +221,10 @@ enum CodingAgent {
         let maxRounds = AgentWorkspaceToolSettings.maxRounds
         for round in 0..<maxRounds {
             try Task.checkCancellation()
+            if let steering, let update = steering.dequeue() {
+                conversation.append(AgentMessage(role: .user, content: "User steering update (follow this now): " + update))
+                await onOutput?("Steering update queued for the next step: \(update.prefix(180))")
+            }
             if round > 0 {
                 await onOutput?("Workspace tools: asking the agent for the next step (round \(round + 1))…")
             }
@@ -271,6 +278,7 @@ enum CodingAgent {
         settings: AISettings,
         token: String,
         runtime: AgentToolRuntime,
+        steering: AgentSteeringQueue? = nil,
         onOutput: (@MainActor (String) -> Void)?
     ) async throws -> String {
         let tools = runtime.toolSpecs
@@ -280,6 +288,10 @@ enum CodingAgent {
         var useTextProtocol = !usingOAuth
         for round in 0..<maxRounds {
             try Task.checkCancellation()
+            if let steering, let update = steering.dequeue() {
+                conversation.append(AgentMessage(role: .user, content: "User steering update (follow this now): " + update))
+                await onOutput?("Steering update queued for the next step: \(update.prefix(180))")
+            }
             if round > 0 {
                 await onOutput?("Workspace tools: asking Codex for the next step (round \(round + 1))…")
             }
@@ -485,6 +497,7 @@ enum CodingAgent {
         toolApproval: (@MainActor (AgentToolApprovalRequest) async -> AgentToolApprovalDecision)? = nil,
         terminalTranscript: AgentTerminalTranscript? = nil,
         projectAgentOverrides: ProjectAgentOverrides? = nil,
+        steering: AgentSteeringQueue? = nil,
         onOutput: (@MainActor (String) -> Void)? = nil
     ) async throws -> AgentGenerationResult {
         ScreenAwake.begin(reason: "iOS Build Assistant is creating or editing an iOS app")
@@ -492,6 +505,10 @@ enum CodingAgent {
         let trimmedPrompt = ReferenceImageAttachment.resolvedPrompt(prompt, referenceImage: referenceImage, adapting: adaptContext != nil)
             .trimmingCharacters(in: .whitespacesAndNewlines)
         let projectFolder = adaptContext?.projectFolder ?? workspaceRoot
+        let estimatedInputChars = trimmedPrompt.count + (adaptContext?.files.reduce(0) { $0 + $1.contents.count } ?? 0)
+        if estimatedInputChars > 180_000 {
+            await onOutput?("Context warning: the prompt plus project sources is about \(estimatedInputChars.formatted()) characters; the model may truncate older context. Focus the request, exclude unrelated files, or use workspace tools to inspect files on demand.")
+        }
         AgentUsageStore.setActiveProject(request.name)
         defer { AgentUsageStore.clearActiveProject() }
         let loadProjectInstructions = adaptContext != nil && ProjectInstructionStore.isEnabled
@@ -777,7 +794,8 @@ enum CodingAgent {
         }
         var toolRuntime: AgentToolRuntime?
         if workspaceSession != nil || mcpAgentSession != nil || terminalSession != nil {
-            let runtime = AgentToolRuntime(workspace: workspaceSession, mcp: mcpAgentSession, terminal: terminalSession, hookProjectFolder: projectFolder, hookProjectName: request.name, hooks: AgentHooksStore.load(), onOutput: onOutput)
+            let subagentRunner = externalAgent == nil ? AgentSubagentTool.makeRunner(projectName: request.name, adaptContext: adaptContext, settings: settings, token: token, session: session, onOutput: onOutput) : nil
+            let runtime = AgentToolRuntime(workspace: workspaceSession, mcp: mcpAgentSession, terminal: terminalSession, subagentRunner: subagentRunner, hookProjectFolder: projectFolder, hookProjectName: request.name, hooks: AgentHooksStore.load(), onOutput: onOutput)
             if runtime.hasTools {
                 toolRuntime = runtime
                 systemMessage = AgentMessage(role: .system, content: systemMessage.content + runtime.promptSection())
@@ -830,6 +848,7 @@ enum CodingAgent {
                                 settings: activeSettings,
                                 token: activeToken,
                                 runtime: toolRuntime,
+                                steering: steering,
                                 onOutput: onOutput
                             )
                         } else if slowEligible {
@@ -841,6 +860,7 @@ enum CodingAgent {
                                 token: activeToken,
                                 runtime: toolRuntime,
                                 timeout: delay,
+                                steering: steering,
                                 onOutput: onOutput
                             )
                             if startedRequest.timedOut {
@@ -882,6 +902,7 @@ enum CodingAgent {
                                 settings: activeSettings,
                                 token: activeToken,
                                 runtime: toolRuntime,
+                                steering: steering,
                                 onOutput: onOutput
                             )
                         }
@@ -1165,6 +1186,7 @@ enum CodingAgent {
         workspaceRoot: URL? = nil,
         toolApproval: (@MainActor (AgentToolApprovalRequest) async -> AgentToolApprovalDecision)? = nil,
         terminalTranscript: AgentTerminalTranscript? = nil,
+        steering: AgentSteeringQueue? = nil,
         onOutput: (@MainActor (String) -> Void)? = nil
     ) async throws -> [AgentFile] {
         let excerpt = buildFailureExcerpt.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -1211,6 +1233,7 @@ enum CodingAgent {
             workspaceRoot: workspaceRoot,
             toolApproval: toolApproval,
             terminalTranscript: terminalTranscript,
+            steering: steering,
             onOutput: onOutput
         )
         return result.files

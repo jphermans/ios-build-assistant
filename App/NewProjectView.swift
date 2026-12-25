@@ -28,6 +28,12 @@ extension Notification.Name {
     @State private var prompt = ""
     @State private var slashCommands: [AgentSlashCommand] = AgentSlashCommandStore.load()
     @State private var reviewPlanBeforeWriting = SettingsDatabase.bool(forKey: "agent.planApproval.v1", default: true)
+    @State private var planOnlyMode = AgentPlanPolicy.planOnly
+    @State private var planOnlyStopped = false
+    @State private var editedPlanOverride: [String]?
+    @State private var steeringQueue = AgentSteeringQueue()
+    @State private var steeringDraft = ""
+    @State private var lottiePreviewFile: LottieAnimationUpload?
     @State private var promptFileError: String?
     @State private var promptFileNotice: String?
     @State private var keepPromptAfterApply = SettingsDatabase.bool(forKey: "adapt.keepPromptAfterApply", default: false)
@@ -275,7 +281,9 @@ extension Notification.Name {
     }
     /// Slash command at the start of the prompt, if it matches an enabled command.
     private var activeSlashExpansion: AgentSlashExpansion {
-        AgentSlashCommandStore.expand(trimmedPrompt, commands: slashCommands)
+        let folder = adaptedProject?.folder
+        let commands = ProjectSlashCommandStore.merged(sqliteCommands: slashCommands, projectFolder: folder)
+        return AgentSlashCommandStore.expand(trimmedPrompt, commands: commands)
     }
 
     /// The app idea / reference fallback without the developer identity text.
@@ -294,17 +302,77 @@ extension Notification.Name {
     /// Shows the plan approval gate when enabled; returns true when the user
     /// approves writing the generated files.
     private func approvePlanIfNeeded(_ result: AgentGenerationResult, projectName: String, adapting: Bool) async -> Bool {
+        planOnlyStopped = false
+        editedPlanOverride = nil
+        let originalPlan = result.plan ?? []
+        func formatPlan(_ plan: [String]) -> String {
+            plan.isEmpty ? "(no <plan> block was returned)" : plan.map { "• \($0)" }.joined(separator: "\n")
+        }
+        if AgentPlanPolicy.planOnly || planOnlyMode {
+            appendAgentOutput("Plan only — nothing was written. Ask for the same prompt again after turning Plan only off to apply it.\nPlan:\n" + formatPlan(originalPlan) + "\nFiles the agent prepared (\(result.files.count)): " + result.files.map(\.path).joined(separator: ", "))
+            planOnlyStopped = true
+            return false
+        }
         guard reviewPlanBeforeWriting else { return true }
-        let request = AgentPlanApprovalRequest(projectName: projectName, adapting: adapting, plan: result.plan ?? [], files: result.files.map(\.path))
+        let request = AgentPlanApprovalRequest(projectName: projectName, adapting: adapting, plan: originalPlan, files: result.files.map(\.path))
         let decision = await MainActor.run { AgentPlanApprovalPrompt.request(request) }
         switch decision {
-        case .approve:
-            appendAgentOutput("Plan approved — writing/applying \(result.files.count) file\(result.files.count == 1 ? "" : "s").")
+        case .approve(let editedPlan):
+            if editedPlan != originalPlan { editedPlanOverride = editedPlan }
+            appendAgentOutput("Plan approved — writing/applying \(result.files.count) file\(result.files.count == 1 ? "" : "s")." + (editedPlan != originalPlan ? " Edited plan saved for verification:\(editedPlan.count) step(s)." : ""))
             return true
+        case .planOnly(let editedPlan):
+            if editedPlan != originalPlan { editedPlanOverride = editedPlan }
+            appendAgentOutput("Plan only — nothing was written. You can edit the plan and re-run the prompt later.\nPlan:\n" + formatPlan(editedPlan))
+            planOnlyStopped = true
+            return false
         case .cancel:
             appendAgentOutput("Plan cancelled — nothing was written. Adjust your prompt and try again.")
             return false
         }
+    }
+
+    @ViewBuilder
+    private func activeInstructionsPanel(_ project: AdaptableProject) -> some View {
+        let instructions = ProjectInstructionStore.load(folder: project.folder)
+        let sourceChars = project.swiftFiles.reduce(0) { $0 + $1.contents.count }
+        DisclosureGroup {
+            VStack(alignment: .leading, spacing: 5) {
+                if instructions.files.isEmpty {
+                    Text("No AGENTS.md, CLAUDE.md, .cursorrules or .github/copilot-instructions.md files were found in \(project.folder.lastPathComponent). The agent uses the built-in SwiftUI baseline and your global skills.")
+                        .appFont(.caption2).foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                } else {
+                    ForEach(instructions.files, id: \.relativePath) { file in
+                        HStack(alignment: .top, spacing: 6) {
+                            Image(systemName: "doc.text.fill").foregroundStyle(appAccent).font(.system(size: 11))
+                            VStack(alignment: .leading, spacing: 1) {
+                                Text(file.relativePath).appFont(.caption2, weight: .semibold)
+                                Text("\(file.contents.count.formatted()) characters\(file.truncated ? " (truncated to \(ProjectInstructionStore.maxFileChars) max)" : "")")
+                                    .appFont(.caption2).foregroundStyle(.secondary)
+                            }
+                        }
+                    }
+                    Text("Total instructions: \(instructions.totalChars.formatted()) of \(ProjectInstructionStore.maxTotalChars.formatted()) characters\(instructions.truncated ? " (truncated)" : ""). Project sources sent as context: \(project.swiftFiles.count) files · about \(sourceChars.formatted()) characters. If the total is very large the app logs a context warning and may truncate older context.")
+                        .appFont(.caption2).foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+            }
+            .padding(.top, 4)
+        } label: {
+            Label("Active instructions & context — \(instructions.files.count) instruction file\(instructions.files.count == 1 ? "" : "s"), \(project.swiftFiles.count) Swift files", systemImage: "doc.text.magnifyingglass")
+                .appFont(.caption, weight: .semibold)
+        }
+        .padding(8)
+        .background(appAccent.opacity(0.045), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+    }
+
+    private func enqueueSteeringMessage() {
+        let message = steeringDraft.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !message.isEmpty else { return }
+        steeringQueue.enqueue(message)
+        steeringDraft = ""
+        appendAgentOutput("Steering update queued (\(steeringQueue.pendingCount) pending) — injected at the next agent step when workspace tools are active.")
     }
     /// App idea plus the attached reference image fallback and the automatic
     /// About-screen instruction for every created app.
@@ -571,6 +639,9 @@ extension Notification.Name {
                     prompt = text
                     appendAgentOutput("Forked from checkpoint “\(checkpoint.title)” — prompt placed back in the editor for a new attempt.")
                 })
+            }
+            .sheet(item: $lottiePreviewFile) { file in
+                LottiePreviewSheet(file: file)
             }
             .sheet(isPresented: $showingProjectAgentAccess) {
                 ProjectAgentAccessSheet(
@@ -1139,6 +1210,40 @@ extension Notification.Name {
                 .help("When enabled, the coding agent shows its plan and the files it wants to write and asks Approve or Cancel before anything is written. Configure default in Settings → Automation.")
                 .onChange(of: reviewPlanBeforeWriting) { _, newValue in
                     SettingsDatabase.set(newValue, forKey: "agent.planApproval.v1")
+                }
+                Toggle(isOn: $planOnlyMode) {
+                    Text("Plan only — show the plan and don't write files")
+                        .appFont(.caption)
+                }
+                .toggleStyle(.switch)
+                .controlSize(.small)
+                .disabled(busy)
+                .help("When enabled, the agent returns its plan and prepared files but nothing is written until you turn Plan only off and run again. Useful to review large changes first.")
+                .onChange(of: planOnlyMode) { _, newValue in
+                    AgentPlanPolicy.planOnly = newValue
+                }
+                if busy {
+                    VStack(alignment: .leading, spacing: 4) {
+                        HStack(spacing: 6) {
+                            Image(systemName: "arrowshape.turn.up.right.fill").foregroundStyle(appAccent)
+                            TextField("Steer the agent while it works…", text: $steeringDraft)
+                                .textFieldStyle(.roundedBorder)
+                                .font(.system(size: 12 * appFontScale))
+                                .onSubmit { enqueueSteeringMessage() }
+                            Button("Queue") { enqueueSteeringMessage() }
+                                .controlSize(.small)
+                                .disabled(steeringDraft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                            if steeringQueue.pendingCount > 0 {
+                                Text("\(steeringQueue.pendingCount) queued").appFont(.caption2).foregroundStyle(.secondary)
+                            }
+                        }
+                        Text("Follow-up messages are injected at the next agent tool/model step in workspace-tool runs. They never interrupt an in-flight network request.")
+                            .appFont(.caption2).foregroundStyle(.secondary)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                }
+                if adaptMode, let adapted = adaptedProject {
+                    activeInstructionsPanel(adapted)
                 }
 
                 if let promptFileError {
@@ -1944,6 +2049,15 @@ extension Notification.Name {
                                             .truncationMode(.middle)
                                     }
                                     Spacer(minLength: 4)
+                                    Button {
+                                        lottiePreviewFile = file
+                                    } label: {
+                                        Image(systemName: "eye")
+                                    }
+                                    .buttonStyle(.borderless)
+                                    .controlSize(.small)
+                                    .help("Preview this Lottie animation before building")
+                                    .accessibilityLabel("Preview Lottie animation \(file.originalFileName)")
                                     Button {
                                         removeLottieFile(file)
                                     } label: {
@@ -5352,6 +5466,7 @@ extension Notification.Name {
                     },
                     terminalTranscript: terminalTranscript,
                     projectAgentOverrides: projectAgentOverrides,
+                    steering: steeringQueue,
                     onOutput: { line in
                         appendAgentOutput(line)
                     }
@@ -5362,7 +5477,11 @@ extension Notification.Name {
                     busy = false
                     activity = nil
                     agentStartedAt = nil
-                    BackgroundSessionCenter.shared.finish(id: editSessionID, status: .cancelled, summary: "Cancelled at plan approval.", outputTail: agentOutput.joined(separator: "\n"))
+                    if planOnlyStopped {
+                        BackgroundSessionCenter.shared.finish(id: editSessionID, status: .completed, summary: "Plan only — nothing written.", outputTail: agentOutput.joined(separator: "\n"))
+                    } else {
+                        BackgroundSessionCenter.shared.finish(id: editSessionID, status: .cancelled, summary: "Cancelled at plan approval.", outputTail: agentOutput.joined(separator: "\n"))
+                    }
                     return
                 }
                 let files = agentResult.files
@@ -5382,7 +5501,7 @@ extension Notification.Name {
                 let agentProvider = selectedAgent.map { "External Agent · \($0.trimmedName)" } ?? settings.provider.rawValue
                 let agentModel = selectedAgent?.trimmedModelOverride ?? settings.trimmedModel
                 AgentMemoryStore().add(appName: adapted.name, prompt: idea, files: files, provider: agentProvider, model: agentModel)
-                if let plan = agentResult.plan { AgentPlanStore.save(plan, folder: adapted.folder) }
+                if let plan = editedPlanOverride ?? agentResult.plan { AgentPlanStore.save(plan, folder: adapted.folder) }
                 finishAdapt(result, project: adapted, iconOnly: false, appliedPrompt: idea, appliedIconPNG: iconPNG, appliedIconDescription: iconPNG != nil ? (iconPreviewDescription.isEmpty ? trimmedIconDescription : iconPreviewDescription) : "", appliedIconVariation: iconPreviewVariation, provider: agentProvider, model: agentModel)
                 BackgroundSessionCenter.shared.finish(id: editSessionID, status: .completed, summary: "Done: \(result.summary). Existing features were kept.", outputTail: agentOutput.joined(separator: "\n"))
                 if selectedAgent == nil {
@@ -5845,6 +5964,7 @@ extension Notification.Name {
                     },
                     terminalTranscript: terminalTranscript,
                     projectAgentOverrides: projectAgentOverrides,
+                    steering: steeringQueue,
                     onOutput: { line in
                         appendAgentOutput(line)
                     }
@@ -5855,7 +5975,11 @@ extension Notification.Name {
                     busy = false
                     activity = nil
                     agentStartedAt = nil
-                    BackgroundSessionCenter.shared.finish(id: createSessionID, status: .cancelled, summary: "Cancelled at plan approval.", outputTail: agentOutput.joined(separator: "\n"))
+                    if planOnlyStopped {
+                        BackgroundSessionCenter.shared.finish(id: createSessionID, status: .completed, summary: "Plan only — nothing written.", outputTail: agentOutput.joined(separator: "\n"))
+                    } else {
+                        BackgroundSessionCenter.shared.finish(id: createSessionID, status: .cancelled, summary: "Cancelled at plan approval.", outputTail: agentOutput.joined(separator: "\n"))
+                    }
                     return
                 }
                 let files = agentResult.files
@@ -5876,7 +6000,7 @@ extension Notification.Name {
                 }
                 ProjectAgentOverridesStore.save(projectAgentOverrides, folder: created.folder)
                 AgentMemoryStore().add(appName: request.name, prompt: idea, files: files, provider: selectedAgent.map { "External Agent · \($0.trimmedName)" } ?? settings.provider.rawValue, model: selectedAgent?.trimmedModelOverride ?? settings.trimmedModel)
-                if let plan = agentResult.plan { AgentPlanStore.save(plan, folder: created.folder) }
+                if let plan = editedPlanOverride ?? agentResult.plan { AgentPlanStore.save(plan, folder: created.folder) }
                 appendAgentOutput("XcodeGen created \(created.project.lastPathComponent) · scheme \(created.scheme).")
                 BackgroundSessionCenter.shared.finish(id: createSessionID, status: .completed, summary: "Created \(created.project.lastPathComponent) · scheme \(created.scheme).", outputTail: agentOutput.joined(separator: "\n"))
                 AgentLessonStore.captureFromApply(projectFolder: created.folder, projectName: request.name, prompt: idea, files: files, changedFiles: files.map(\.path), profileName: selectedAgent.map { "External Agent · \($0.trimmedName)" } ?? "\(settings.provider.rawValue) · \(settings.trimmedModel)")

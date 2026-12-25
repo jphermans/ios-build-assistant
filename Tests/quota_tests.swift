@@ -4810,6 +4810,159 @@ func runTests() async {
     AgentLessonStore.reset()
     try? FileManager.default.removeItem(at: lessonRoot)
 
+    // MARK: 1.0 batch — steering, subagents, presets, doctor, MCP prompts, PDF help, plan/disk commands, prune undo
+    do {
+        let steering = AgentSteeringQueue()
+        steering.enqueue("  ")
+        steering.enqueue("use flat colors")
+        steering.enqueue("keep existing screens")
+        check(steering.pendingCount == 2 && steering.dequeue() == "use flat colors" && steering.pendingCount == 1, "steering queue keeps follow-up messages in order and ignores blanks")
+        steering.clear()
+        check(steering.dequeue() == nil && steering.pendingCount == 0, "steering queue clear removes pending messages")
+
+        check(AgentSubagentTool.spec().name == "delegate_subagent" && AgentSubagentTool.spec().parameters["required"] as? [String] == ["task"], "subagent tool advertises a required task parameter")
+        let subagentContext = ProjectAdaptContext(appName: "Demo", bundleID: "com.example.demo", minimum: "18.0", devices: "iPhone + iPad", files: [
+            AgentFile(path: "Views/UnrelatedView.swift", contents: String(repeating: "let unrelated = 1\n", count: 300)),
+            AgentFile(path: "Models/RecipeStore.swift", contents: "final class RecipeStore { let recipes = [Recipe]() }")
+        ])
+        let snippet = AgentSubagentTool.contextSnippet(task: "Inspect RecipeStore recipes", adaptContext: subagentContext)
+        check(snippet.contains("RecipeStore.swift") && snippet.count <= AgentSubagentTool.maxContextChars + 200, "subagent context snippet is bounded and prioritizes matching files")
+        let subagentCounter = RequestCounter()
+        MockURLProtocol.handler = { request in
+            subagentCounter.value += 1
+            let body = String(decoding: mockRequestBody(request), as: UTF8.self)
+            check(body.contains("Inspect RecipeStore recipes") && body.contains("Project: Demo"), "subagent request includes the task and project context")
+            let response = HTTPURLResponse(url: request.url!, statusCode: 200, httpVersion: nil, headerFields: ["Content-Type": "application/json"])!
+            let data = try JSONSerialization.data(withJSONObject: ["choices": [["message": ["content": "RecipeStore owns the recipe array."]]]])
+            return (response, data)
+        }
+        let subagentSettings = AISettings(provider: .custom, baseURL: "http://subagent.test/v1", model: "test-model")
+        let subagentResult = await AgentSubagentTool.run(task: "Inspect RecipeStore recipes", projectName: "Demo", adaptContext: subagentContext, settings: subagentSettings, token: "synthetic-subagent-key", session: mockSession())
+        check(subagentCounter.value == 1 && !subagentResult.isError && subagentResult.text.contains("RecipeStore owns the recipe array"), "subagent runs a read-only chat call and returns its findings")
+        MockURLProtocol.handler = nil
+
+        let steeringRuntime = AgentToolRuntime(workspace: nil, mcp: nil, subagentRunner: { task in
+            AgentWorkspaceToolResult(text: "child handled: \(task.prefix(30))", isError: false)
+        })
+        check(steeringRuntime.toolSpecs.contains(where: { $0.name == AgentSubagentTool.name }), "tool runtime exposes delegate_subagent when a runner is configured")
+        let subagentCall = AgentToolCall(id: "call-1", name: "delegate_subagent", arguments: "{\"task\":\"check layout\",\"focus\":\"dark mode\"}")
+        let subagentRuntimeResult = await steeringRuntime.execute(subagentCall)
+        check(!subagentRuntimeResult.isError && subagentRuntimeResult.text.contains("child handled"), "runtime routes delegate_subagent calls to the subagent runner")
+
+        let parsedPlan = AgentPlanApprovalPrompt.parsePlanText("• Step one\n1. Step two\n- Step three\n\n", fallback: ["fallback"])
+        check(parsedPlan == ["Step one", "Step two", "Step three"], "editable plan text parses bullets and numbered lines")
+        AgentPlanPolicy.planOnly = true
+        check(AgentPlanPolicy.planOnly, "plan-only policy persists in SQLite")
+        AgentPlanPolicy.planOnly = false
+        check(!AgentPlanPolicy.planOnly, "plan-only policy can be turned off")
+
+        let originalCommands = AgentSlashCommandStore.load()
+        let originalHooks = AgentHooksStore.load()
+        let originalRules = AgentPermissionRules.load()
+        let originalAutoMode = AgentPermissionRules.autoMode
+        defer {
+            AgentSlashCommandStore.save(originalCommands)
+            AgentHooksStore.save(originalHooks)
+            AgentPermissionRules.save(originalRules)
+            AgentPermissionRules.autoMode = originalAutoMode
+        }
+        check(AgentPresetBundleStore.load().contains(where: { $0.name == "Require build/test before finishing" }), "built-in preset bundles include the build/test before finishing preset")
+        let customBundle = AgentPresetBundle(name: "Test preset", description: "Unit test bundle", commands: [AgentSlashCommand(name: "test-bundle-cmd", description: "Test", template: "Do test $ARGUMENTS")], hooks: [AgentHook(name: "Test bundle hook", event: .stop, command: "echo done")], permissionRules: [AgentPermissionRule(name: "Test bundle rule", effect: .ask, scope: .shell, pattern: "rm *")], autoMode: true)
+        let applySummary = AgentPresetBundleStore.apply(customBundle)
+        check(applySummary.contains("Applied preset") && AgentSlashCommandStore.load().contains(where: { $0.name == "test-bundle-cmd" }) && AgentHooksStore.load().contains(where: { $0.name == "Test bundle hook" }) && AgentPermissionRules.load().contains(where: { $0.name == "Test bundle rule" }) && AgentPermissionRules.autoMode, "preset bundle apply merges commands, hooks, rules and auto mode")
+        if let exportData = try? AgentPresetBundleStore.exportData(customBundle), let decoded = AgentPresetBundleStore.decodeBundles(exportData).first {
+            check(decoded.name == "Test preset" && decoded.commands.first?.name == "test-bundle-cmd", "preset bundle JSON export round-trips")
+        } else { check(false, "preset bundle JSON export works") }
+        AgentPresetBundleStore.importBundle(customBundle)
+        check(AgentPresetBundleStore.load().contains(where: { $0.name == "Test preset" }), "imported preset is listed")
+        if let index = AgentPresetBundleStore.load().firstIndex(where: { $0.name == "Test preset" }) {
+            AgentPresetBundleStore.delete(id: AgentPresetBundleStore.load()[index].id)
+        }
+
+        let commandRoot = fm.temporaryDirectory.appendingPathComponent("iosba-command-files-\(UUID().uuidString)", isDirectory: true)
+        defer { try? fm.removeItem(at: commandRoot) }
+        let onDisk = AgentSlashCommand(name: "disk-check", description: "From disk", template: "Check disk things: $ARGUMENTS")
+        if let written = try? ProjectSlashCommandStore.write(onDisk, projectFolder: commandRoot) {
+            check(written.path.contains(".iosbuildassistant/commands/disk-check.md"), "project slash command writes under .iosbuildassistant/commands")
+        } else { check(false, "project slash command can be written") }
+        let loadedDisk = ProjectSlashCommandStore.load(projectFolder: commandRoot)
+        check(loadedDisk.count == 1 && loadedDisk.first?.name == "disk-check" && loadedDisk.first?.template.contains("$ARGUMENTS") == true, "project slash commands load from Markdown files")
+        let mergedCommands = ProjectSlashCommandStore.merged(sqliteCommands: [AgentSlashCommand(name: "disk-check", description: "Old", template: "old"), AgentSlashCommand(name: "other", description: "Other", template: "other")], projectFolder: commandRoot)
+        check(mergedCommands.first(where: { $0.name == "disk-check" })?.description == "From disk" && mergedCommands.contains(where: { $0.name == "other" }), "project folder commands override same-name SQLite commands and merge the rest")
+
+        let doctorReport = AgentDoctor.run()
+        check(doctorReport.text.contains("iOS Build Assistant — Doctor & Diagnostics") && doctorReport.checks.contains(where: { $0.id == "settings-db" }) && doctorReport.checks.contains(where: { $0.id == "memory" }) && doctorReport.text.contains("never token values"), "doctor diagnostics report includes environment, database and memory checks")
+        let doctorURL = fm.temporaryDirectory.appendingPathComponent("iosba-doctor-\(UUID().uuidString).txt")
+        defer { try? fm.removeItem(at: doctorURL) }
+        do {
+            try AgentDoctor.export(to: doctorURL, report: doctorReport)
+            let saved = try String(contentsOf: doctorURL, encoding: .utf8)
+            check(saved.contains("Doctor & Diagnostics") && saved.contains("CHECKS"), "doctor report can be saved to a support text file")
+        } catch { check(false, "doctor report export failed: \(error.localizedDescription)") }
+
+        let promptObject: [String: Any] = ["result": ["prompts": [["name": "review-code", "description": "Review code", "arguments": [["name": "focus", "description": "Area", "required": true], ["name": "scope", "description": "Files", "required": false]]]]]]
+        let parsedPrompts = MCPPromptDiscovery.parsePrompts(promptObject)
+        check(parsedPrompts.count == 1 && parsedPrompts.first?.name == "review-code" && parsedPrompts.first?.arguments.count == 2 && parsedPrompts.first?.arguments.first?.required == true, "MCP prompts/list response parses names, descriptions and arguments")
+        let renderedPrompt = MCPPromptDiscovery.renderPromptText(["result": ["messages": [["role": "user", "content": ["type": "text", "text": "Please review carefully."]]]]])
+        check(renderedPrompt.contains("Please review carefully."), "MCP prompts/get response renders message text")
+        let serverForPrompt = MCPServerConfig(id: "demo", name: "Demo MCP", url: "https://mcp.example.test", enabled: true, builtIn: false)
+        let promptCommand = MCPPromptDiscovery.slashCommand(from: parsedPrompts[0], server: serverForPrompt)
+        check(promptCommand.name.hasPrefix("mcp-demo-review-code") && promptCommand.template.contains("focus (required)") && promptCommand.template.contains("$ARGUMENTS"), "MCP prompt imports as a slash command template with documented arguments")
+
+        let pdfDoc = HelpMarkdown.parse(text: """
+        ---
+        id: pdf-demo
+        title: PDF Demo
+        subtitle: A small plain-language test topic
+        icon: doc.text
+        category: Getting started
+        order: 1
+        ---
+
+        ## What this does
+
+        This is a short explanation for non-programmers with **bold** text and a [link](https://example.com).
+
+        - First point
+        - Second point
+
+        1. Numbered step
+        """)
+        let pdfData = HelpPDFExporter.pdfData(docs: [pdfDoc])
+        check(pdfData.starts(with: Data("%PDF".utf8)) && pdfData.count > 800, "help PDF export produces a valid PDF document")
+        if let provider = CGDataProvider(data: pdfData as CFData), let pdf = CGPDFDocument(provider) {
+            check(pdf.numberOfPages >= 1, "help PDF export contains at least one page")
+        } else { check(false, "help PDF export can be opened as a PDF") }
+        check(HelpPDFExporter.plainInline("Use **bold**, `code` and [Help](https://example.com)") == "Use bold, code and Help (https://example.com)", "help PDF removes Markdown markers for clean printable text")
+        check(HelpMarkdown.parse(text: """
+        ---
+        id: start-here
+        title: Start Here
+        category: Getting started
+        order: 0
+        ---
+        Plain language guide
+        """).order == 0, "start-here guide parses as the first help topic")
+
+        let cleanupRoot = fm.temporaryDirectory.appendingPathComponent("iosba-cleanup-\(UUID().uuidString)", isDirectory: true)
+        let cleanupSource = cleanupRoot.appendingPathComponent("Demo", isDirectory: true)
+        try! fm.createDirectory(at: cleanupSource.appendingPathComponent("App"), withIntermediateDirectories: true)
+        try! fm.createDirectory(at: cleanupSource.appendingPathComponent("Views"), withIntermediateDirectories: true)
+        defer { try? fm.removeItem(at: cleanupRoot) }
+        try! "@main struct DemoApp: App { var body: some Scene { WindowGroup { ContentView() } } }".write(to: cleanupSource.appendingPathComponent("App/DemoApp.swift"), atomically: true, encoding: .utf8)
+        try! "struct ContentView: View { var body: some View { Text(\"Hi\") } }".write(to: cleanupSource.appendingPathComponent("App/ContentView.swift"), atomically: true, encoding: .utf8)
+        try! "struct OrphanView: View { var body: some View { Text(\"orphan\") } }".write(to: cleanupSource.appendingPathComponent("Views/OrphanView.swift"), atomically: true, encoding: .utf8)
+        try! "name: Demo\n".write(to: cleanupRoot.appendingPathComponent("project.yml"), atomically: true, encoding: .utf8)
+        let preview = SwiftSourcePruner.preview(sourceRoot: cleanupSource, projectRoot: cleanupRoot, appName: "Demo")
+        check(preview.unused == ["Views/OrphanView.swift"] && fm.fileExists(atPath: cleanupSource.appendingPathComponent("Views/OrphanView.swift").path), "unused source dry-run reports without changing files")
+        let pruneResult = SwiftSourcePruner.pruneUnusedSwiftFiles(sourceRoot: cleanupSource, projectRoot: cleanupRoot, appName: "Demo")
+        check(pruneResult.removed == ["Views/OrphanView.swift"] && !fm.fileExists(atPath: cleanupSource.appendingPathComponent("Views/OrphanView.swift").path), "unused source cleanup moves only the unused file")
+        if let backupFolder = pruneResult.backupFolder {
+            let restored = SwiftSourcePruner.restoreUnusedFiles(backupFolder: URL(fileURLWithPath: backupFolder, isDirectory: true), sourceRoot: cleanupSource)
+            check(restored == ["Views/OrphanView.swift"] && fm.fileExists(atPath: cleanupSource.appendingPathComponent("Views/OrphanView.swift").path), "unused source cleanup undo restores backed-up files")
+        } else { check(false, "unused source cleanup creates a backup folder for undo") }
+    }
+
     print("\nAll profile, model cache and settings tests passed.")
 }
 

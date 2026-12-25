@@ -150,3 +150,15 @@ After an apply, press **View Diff** in the success banner to see exactly which S
 ## Token budget and safety
 
 Only the selected provider's base URL is contacted. Existing sources, your prompt and — when attached — the reference image are sent to that provider. API tokens remain in the SQLite database and are never included in project files, drafts or logs.
+
+## Plan only, editing the plan and steering
+
+- **Plan only — show the plan and don't write files** below the prompt (also in Settings → Automation) asks the coding agent for its plan and prepared files but writes nothing. The plan and file list appear in the live output so you can review or copy them first; turn Plan only off and run the same prompt when you are ready to apply.
+- With **Review plan before writing files** on, the approval dialog's plan box is **editable**. Change the steps, then press **Approve & Apply Changes** (the edited plan is saved for verification and shown in the log) or **Plan Only — Don't Write** to stop without writing.
+- **Steer the agent while it works:** while an AI run is active a follow-up field appears under the plan toggles. Type a correction and press **Queue**. The message is added at the next model step in workspace-tool runs so the agent can adjust without restarting; it does not interrupt an in-flight network request.
+- **Subagent:** the built-in agent can call `delegate_subagent` with a focused question. A read-only child agent gets a fresh, bounded context and returns concise findings; it cannot edit files. The main agent still makes every change and writes the final answer. External Agents and Codex models manage their own tools.
+- **Active instructions & context:** in Edit with AI the panel lists every `AGENTS.md` / `CLAUDE.md` / `.cursorrules` file loaded for the project with its size, and estimates the Swift context sent. A **Context warning** line appears in the live output if prompt plus sources are unusually large.
+
+## Lottie previews
+
+When a Lottie animation is uploaded with the Lottie package selected, press the **eye** button on its row to open a preview sheet. JSON animations play with the Lottie web player and `.lottie` archives use the dotLottie player when the internet is available; the bundled file itself is unchanged and still written to `Resources/Lottie`.
