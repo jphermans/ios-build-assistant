@@ -5381,6 +5381,29 @@ extension Notification.Name {
                 if let plan = agentResult.plan { AgentPlanStore.save(plan, folder: adapted.folder) }
                 finishAdapt(result, project: adapted, iconOnly: false, appliedPrompt: idea, appliedIconPNG: iconPNG, appliedIconDescription: iconPNG != nil ? (iconPreviewDescription.isEmpty ? trimmedIconDescription : iconPreviewDescription) : "", appliedIconVariation: iconPreviewVariation, provider: agentProvider, model: agentModel)
                 BackgroundSessionCenter.shared.finish(id: editSessionID, status: .completed, summary: "Done: \(result.summary). Existing features were kept.", outputTail: agentOutput.joined(separator: "\n"))
+                if selectedAgent == nil {
+                    let distillSettings = settings
+                    let distillToken = key
+                    let distillFolder = adapted.folder
+                    let distillName = adapted.name
+                    let distillPrompt = idea
+                    let distillFiles = files
+                    let distillOutcome = "Applied edit: \(result.summary); version \(result.version); files: \(result.changedFiles.prefix(20).joined(separator: ", "))"
+                    let distillProfile = "\(settings.provider.rawValue) · \(settings.trimmedModel)"
+                    Task {
+                        _ = await AgentLessonDistiller.distill(
+                            projectFolder: distillFolder,
+                            projectName: distillName,
+                            prompt: distillPrompt,
+                            changedFiles: distillFiles.map(\.path),
+                            fileSamples: distillFiles,
+                            outcome: distillOutcome,
+                            settings: distillSettings,
+                            token: distillToken,
+                            profileName: distillProfile
+                        )
+                    }
+                }
             } catch {
                 if isStopError(error) || Task.isCancelled {
                     BackgroundSessionCenter.shared.finish(id: editSessionID, status: .cancelled, summary: "Stopped by user.", outputTail: agentOutput.joined(separator: "\n"))
@@ -5853,6 +5876,29 @@ extension Notification.Name {
                 appendAgentOutput("XcodeGen created \(created.project.lastPathComponent) · scheme \(created.scheme).")
                 BackgroundSessionCenter.shared.finish(id: createSessionID, status: .completed, summary: "Created \(created.project.lastPathComponent) · scheme \(created.scheme).", outputTail: agentOutput.joined(separator: "\n"))
                 AgentLessonStore.captureFromApply(projectFolder: created.folder, projectName: request.name, prompt: idea, files: files, changedFiles: files.map(\.path), profileName: selectedAgent.map { "External Agent · \($0.trimmedName)" } ?? "\(settings.provider.rawValue) · \(settings.trimmedModel)")
+                if selectedAgent == nil {
+                    let distillSettings = settings
+                    let distillToken = key
+                    let distillFolder = created.folder
+                    let distillName = request.name
+                    let distillPrompt = idea
+                    let distillFiles = files
+                    let distillOutcome = "Created \(created.project.lastPathComponent) · scheme \(created.scheme) · \(files.count) files"
+                    let distillProfile = "\(settings.provider.rawValue) · \(settings.trimmedModel)"
+                    Task {
+                        _ = await AgentLessonDistiller.distill(
+                            projectFolder: distillFolder,
+                            projectName: distillName,
+                            prompt: distillPrompt,
+                            changedFiles: distillFiles.map(\.path),
+                            fileSamples: distillFiles,
+                            outcome: distillOutcome,
+                            settings: distillSettings,
+                            token: distillToken,
+                            profileName: distillProfile
+                        )
+                    }
+                }
                 finish(.success(created))
             } catch {
                 if isStopError(error) || Task.isCancelled {

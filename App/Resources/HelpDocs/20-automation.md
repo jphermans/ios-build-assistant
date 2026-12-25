@@ -245,24 +245,32 @@ Add an `AGENTS.md` (or `CLAUDE.md`) at the project root for project-wide convent
 - All loaded files are combined in the order above; if two instructions conflict, the more specific nested file appears later and should win, but avoid contradictions.
 - Toggle off in **Settings → Automation** (stored as `agent.projectInstructions.v1`) to ignore these files.
 
-## Session memory (Phase 1 — deterministic learning)
+## Session memory (Phase 1–3)
 
-The **Session memory (Phase 1 — deterministic learning)** card in Settings → Automation makes the agent smarter between sessions without calling an LLM to summarize and without changing the model itself. Phase 1 stores structured, local memory cards in SQLite (`agent.sessionLessons.v1`, max 200) and injects the relevant ones into future AI runs.
+The **Session memory** card in Settings → Automation makes the agent smarter between sessions without changing the model itself. It combines deterministic capture, an optional end-of-run LLM distiller and a Memory Center, all stored locally in SQLite (`agent.sessionLessons.v1`, max 200) with secrets redacted.
 
-What is learned automatically:
-- **Project conventions** detected from the app's Swift files: `@Observable` state models, `NavigationStack` navigation, SwiftData (`@Model`/`ModelContainer`), Swift Testing (`import Testing` / `@Test` / `#expect`), `Localizable.xcstrings` / `String(localized:)` localization, Swift sources under `App/`, and AppTheme usage.
-- **Task records** after an AI apply/create: a compact record of the prompt, files touched and provider/model (no full response bodies).
-- **Build results** after Build & Install: the scheme, configuration and target that succeeded or failed, with compiler error count/summary.
-- **Compiler-fix lessons** after a successful Fix with AI: error signatures, files changed and model used.
-All stored text is secret-redacted (tokens/API keys never enter memory). Project lessons are tied to the project folder and are never returned for another project.
+### Phase 1 — deterministic capture
+- **Project conventions** detected from applied Swift files: `@Observable` state, `NavigationStack` navigation, SwiftData (`@Model`/`ModelContainer`), Swift Testing (`import Testing`), `Localizable.xcstrings` / `String(localized:)`, `App/` source layout and AppTheme usage.
+- **Task records** after an AI apply/create: prompt summary, files touched and provider/model (no full response bodies).
+- **Build results** after Build & Install: scheme, configuration, target, success/failure, compiler error count/summary.
+- **Compiler-fix lessons** after successful Fix with AI: error signatures, changed files and model.
+Project lessons stay tied to the project folder and are never returned for other projects. Toggle **Learn and recall from AI sessions** off (`agent.sessionMemory.enabled.v1`) to stop capture, distillation and recall.
 
-How it is used in the next session:
-- Before each Create / Edit / Fix with AI run, the app scores stored memories using the project folder, prompt and file names and recognized tags (tests, build, localization, Lottie, theme/UI, architecture/state, navigation). Same-project lessons get the highest priority; technology/global lessons only match when their tags/keywords match the request.
-- Up to 6 memories (about 1,600 characters) are added to the system prompt under `=== LEARNED SESSION MEMORY (local, from earlier sessions; current request wins) ===`.
-- The live AI output log shows a line such as `Recalled 3 session memories: “State uses @Observable”, “Build succeeds: Demo · Debug · simulator”, …`, and each recalled entry increments its use count.
-- Delete one memory or **Clear All Memory** in the card; toggle **Learn and recall from AI sessions** off to stop both capture and recall (`agent.sessionMemory.enabled.v1`). The Phase 1 card lists stored lessons with scope, source, confidence, use count and tags.
+### Phase 2 — LLM distiller
+The **LLM distiller at end of AI runs** toggle (`agent.sessionMemory.distiller.v1`, default on) runs fire-and-forget after a successful Create/Edit/Fix with AI (HTTP/OpenAI-compatible/Anthropic/Google/Codex provider runs; external agents are skipped). It uses the **same provider/model/token as the run** to turn the session (prompt, changed files, selected file excerpts, outcome) into at most 5 structured JSON lessons: title, text, scope (`project`, `technology` or `global`), tags and confidence 0–1. Failures are ignored and never affect the AI task.
 
-Phase 1 is deterministic capture, recall and log visibility only. Phase 2 later adds an LLM distiller with confidence/superseding; Phase 3 adds editing/pinning/semantic search and export.
+**Confidence and superseding:** a new distilled lesson that is similar to an older memory (same scope/project, token-overlap ≥ 0.58) supersedes the old one when its confidence is not lower; the old memory is marked **SUPERSEDED**, hidden from recall/search (unless **Show superseded** is on) and kept for history. A lower-confidence similar lesson is rejected. **Pinned** memories are protected from superseding; a higher-confidence similar lesson only refreshes their confidence. Distilled text is redacted; prompts tell the model never to include secrets.
+
+### Phase 3 — Memory Center
+The Session memory card is a full local Memory Center:
+- **Search:** keywords plus local NaturalLanguage sentence-embedding similarity (**Semantic** checkbox), scope filter (Project/Technology/Global), **Show superseded**.
+- **Pin:** the pin button gives a memory a recall boost and protects it from superseding.
+- **Add / Edit:** Add Memory opens an editor for title, fact/rule, scope, tags, confidence slider, pinned and optional project name/folder; Edit changes an existing memory and marks it Manual. Delete removes a memory (and any older memory it superseded).
+- **Export Memory… / Import Memory…:** export all memories to a JSON file; import merges an exported file, keeping the newer entry for matching keys, re-redacting text and clamping confidence.
+- **Clear All Memory** removes all stored lessons; confirmation is shown in the card status line.
+
+### How recall works every run
+Before Create / Edit / Fix with AI, the app scores active (non-superseded) memories using the project folder, prompt/file keywords, recognized tags and local semantic similarity; pinned memories get a boost. Up to 6 memories (~1,600 characters) are injected into the system prompt as `=== LEARNED SESSION MEMORY (local, from earlier sessions; current request wins) ===`. The live output log shows `Recalled N session memories: “…”`, and each recalled entry increments its use count. Only this memory section and the short task/build/fix/summary text are stored — never API keys, tokens or full prompts/responses from the provider.
 
 ## Background sessions & notifications
 

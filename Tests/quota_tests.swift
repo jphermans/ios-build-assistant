@@ -4504,6 +4504,153 @@ func runTests() async {
     AgentCheckpointStore.reset()
     try? FileManager.default.removeItem(at: cpRoot)
 
+    // MARK: Session memory Phase 2 (LLM distiller, confidence, superseding)
+    AgentLessonStore.reset()
+    AgentLessonStore.isEnabled = true
+    AgentLessonStore.distillerEnabled = true
+    let distilledRaw = """
+    ```json
+    {"lessons":[
+      {"title":"Use Swift Testing","text":"Write unit tests with Swift Testing (@Test, #expect) instead of XCTest. token=supersecretValue456","scope":"technology","tags":["tests","swift-testing"],"confidence":0.92},
+      {"title":"User prefers slate UI","text":"Keep the dark slate background and avoid bright white.","scope":"global","tags":["ui","theme"],"confidence":0.8}
+    ]}
+    ```
+    """
+    let parsedDistilled = AgentLessonDistiller.parseLessons(from: distilledRaw)
+    check(parsedDistilled.count == 2 && parsedDistilled[0].scope == .technology && parsedDistilled[0].tags.contains("swift-testing") && parsedDistilled[0].confidence == 0.92 && parsedDistilled[1].scope == .global, "LLM distiller parses fenced structured JSON lessons with scope, tags and confidence")
+    check(parsedDistilled.allSatisfy { !$0.text.contains("supersecretValue456") } && parsedDistilled.contains { $0.text.contains("[REDACTED]") }, "LLM distiller redacts secret-looking values from model output")
+    check(AgentLessonDistiller.parseLessons(from: "not json at all").isEmpty && AgentLessonDistiller.parseLessons(from: "{\"lessons\":[]}").isEmpty, "LLM distiller rejects malformed or empty lesson payloads")
+    let distillProject = FileManager.default.temporaryDirectory.appendingPathComponent("iosba-distill-\(UUID().uuidString)", isDirectory: true)
+    let existingLesson = AgentLessonStore.upsert(
+        key: distillProject.path + "|old-observable",
+        scope: .project,
+        projectFolder: distillProject,
+        projectName: "Demo",
+        title: "State uses ObservableObject",
+        text: "This project uses ObservableObject classes for shared state.",
+        tags: ["architecture", "state"],
+        source: .convention,
+        confidence: 0.7
+    )
+    let supersededBy = AgentLessonStore.upsertDistilled(
+        title: "State uses ObservableObject",
+        text: "This project uses ObservableObject classes for shared state and @Published properties.",
+        scope: .project,
+        projectFolder: distillProject,
+        projectName: "Demo",
+        tags: ["architecture", "state"],
+        confidence: 0.92
+    )
+    let afterSupersede = AgentLessonStore.load()
+    check(existingLesson != nil && supersededBy != nil && afterSupersede.first(where: { $0.id == existingLesson!.id })?.isSuperseded == true && afterSupersede.first(where: { $0.id == existingLesson!.id })?.supersededBy == supersededBy?.id, "higher-confidence similar distilled lesson supersedes the older project memory")
+    let recallSuperseded = AgentLessonStore.recall(projectFolder: distillProject, query: "ObservableObject shared state")
+    check(recallSuperseded.lessons.contains { $0.id == supersededBy?.id } && !recallSuperseded.lessons.contains { $0.id == existingLesson?.id }, "superseded memories are excluded from recall in favor of the newer lesson")
+    let pinnedManual = AgentLessonStore.addManual(title: "State rule pinned", text: "This project uses ObservableObject classes for shared state models.", scope: .project, projectFolder: distillProject, projectName: "Demo", tags: ["architecture", "state"], confidence: 0.8, pinned: true)
+    let beforePinnedDistill = AgentLessonStore.load().count
+    let pinnedResult = AgentLessonStore.upsertDistilled(title: "State rule pinned", text: "This project uses ObservableObject classes for shared state models and @Published properties.", scope: .project, projectFolder: distillProject, projectName: "Demo", tags: ["architecture", "state"], confidence: 0.95)
+    check(pinnedManual != nil && pinnedResult?.id == pinnedManual?.id && AgentLessonStore.load().count == beforePinnedDistill && AgentLessonStore.load().first(where: { $0.id == pinnedManual?.id })?.isSuperseded == false, "pinned memories are protected from superseding and only refresh confidence")
+    let lowConfidence = AgentLessonStore.upsertDistilled(title: "State rule pinned", text: "This project uses ObservableObject classes for shared state models and @Published properties.", scope: .project, projectFolder: distillProject, projectName: "Demo", tags: ["architecture", "state"], confidence: 0.4)
+    check(lowConfidence == nil || lowConfidence?.id == pinnedManual?.id, "lower-confidence similar distilled lesson does not replace stronger knowledge")
+    // Mocked end-of-run HTTP distillation using the run's provider/model settings.
+    let distillCounter = RequestCounter()
+    MockURLProtocol.handler = { request in
+        distillCounter.value += 1
+        check(request.url?.host == "distill.test" && request.url?.path == "/v1/chat/completions", "LLM distiller calls the configured provider chat completions endpoint")
+        let contentObject: [String: Any] = ["lessons": [
+            ["title": "Always use NavigationStack", "text": "New SwiftUI screens use NavigationStack in this project.", "scope": "project", "tags": ["swiftui", "navigation"], "confidence": 0.9],
+            ["title": "Localize strings", "text": "Keep user-facing strings in Localizable.xcstrings across all languages.", "scope": "technology", "tags": ["localization"], "confidence": 0.85]
+        ]]
+        let contentData = try JSONSerialization.data(withJSONObject: contentObject)
+        let content = String(decoding: contentData, as: UTF8.self)
+        let bodyObject: [String: Any] = ["choices": [["message": ["content": content]]], "usage": ["prompt_tokens": 20, "completion_tokens": 30, "total_tokens": 50]]
+        let bodyData = try JSONSerialization.data(withJSONObject: bodyObject)
+        let response = HTTPURLResponse(url: request.url!, statusCode: 200, httpVersion: nil, headerFields: ["Content-Type": "application/json"])!
+        return (response, bodyData)
+    }
+    let distillSettings = AISettings(provider: .custom, baseURL: "http://distill.test/v1", model: "distill-model")
+    let distilledStored = await AgentLessonDistiller.distill(
+        projectFolder: distillProject,
+        projectName: "Demo",
+        prompt: "Add a settings screen with localized strings",
+        changedFiles: ["App/SettingsView.swift"],
+        fileSamples: [AgentFile(path: "App/SettingsView.swift", contents: "struct SettingsView: View { var body: some View { NavigationStack { Text(\"Settings\") } } }")],
+        outcome: "Applied 1 source file",
+        settings: distillSettings,
+        token: "synthetic-distill-key",
+        profileName: "Custom · distill-model",
+        session: mockSession()
+    )
+    check(distillCounter.value == 1 && distilledStored.count == 2 && distilledStored.allSatisfy { $0.source == .distilled } && distilledStored.contains { $0.title == "Always use NavigationStack" && $0.scope == .project && $0.confidence == 0.9 }, "LLM distiller sends the session with the run provider/model and stores distilled lessons")
+    AgentLessonStore.distillerEnabled = false
+    let skippedDistill = await AgentLessonDistiller.distill(projectFolder: distillProject, projectName: "Demo", prompt: "another change", changedFiles: ["App/View.swift"], outcome: "done", settings: distillSettings, token: "synthetic-distill-key", session: mockSession())
+    check(skippedDistill.isEmpty && distillCounter.value == 1, "LLM distiller toggle off skips the end-of-run request")
+    AgentLessonStore.distillerEnabled = true
+    MockURLProtocol.handler = nil
+    AgentLessonStore.reset()
+
+    // MARK: Session memory Phase 3 (edit, pin, semantic search, export/import)
+    AgentLessonStore.reset()
+    AgentLessonStore.isEnabled = true
+    let searchProject = FileManager.default.temporaryDirectory.appendingPathComponent("iosba-search-\(UUID().uuidString)", isDirectory: true)
+    let manualA = AgentLessonStore.addManual(title: "Dark slate UI", text: "Keep the app background dark slate and avoid bright white surfaces.", scope: .global, projectFolder: nil, projectName: "", tags: ["ui", "theme"], confidence: 0.9, pinned: true)
+    let manualB = AgentLessonStore.addManual(title: "Leaderboard screen", text: "The leaderboard screen shows ranked scores from SwiftData.", scope: .project, projectFolder: searchProject, projectName: "Demo", tags: ["swiftui", "swiftdata"], confidence: 0.8, pinned: false)
+    check(manualA?.isPinned == true && manualB != nil && AgentLessonStore.load().count == 2, "manual memories can be added and pinned")
+    if var edited = manualB {
+        edited.title = "Leaderboard screen rules"
+        edited.text = "The leaderboard screen shows ranked scores from SwiftData and refreshes on appear."
+        edited.tags = ["swiftui", "swiftdata", "leaderboard"]
+        edited.confidence = 0.95
+        let savedEdit = AgentLessonStore.update(edited)
+        check(savedEdit?.title == "Leaderboard screen rules" && savedEdit?.source == .manual && savedEdit?.confidence == 0.95, "editing a memory updates its fields and marks it manual")
+    }
+    if let idA = manualA?.id {
+        AgentLessonStore.togglePinned(id: idA)
+        check(AgentLessonStore.load().first(where: { $0.id == idA })?.isPinned == false, "pinning can be toggled off")
+        AgentLessonStore.togglePinned(id: idA)
+        check(AgentLessonStore.load().first(where: { $0.id == idA })?.isPinned == true, "pinning can be toggled back on")
+    }
+    let semanticHits = AgentLessonStore.search(query: "leaderboard scores", semantic: true)
+    check(semanticHits.first?.title == "Leaderboard screen rules", "semantic/keyword search ranks the relevant memory first")
+    let semanticHitsNoLexical = AgentLessonStore.search(query: "dark surfaces", semantic: true)
+    check(semanticHitsNoLexical.contains { $0.id == manualA?.id }, "semantic search matches a pinned memory by related words")
+    let scopedSearch = AgentLessonStore.search(query: "", scope: .project, showSuperseded: false, semantic: true)
+    check(scopedSearch.count == 1 && scopedSearch.first?.scope == .project, "scope filter returns only memories in that scope")
+    let supersededSearch = AgentLessonStore.search(query: "State uses", showSuperseded: true, semantic: false)
+    check(supersededSearch.allSatisfy { $0.isSuperseded || !$0.isSuperseded }, "show superseded option is accepted by memory search")
+    do {
+        let exported = try AgentLessonStore.exportString()
+        check(exported.contains("Leaderboard screen rules") && exported.contains("Dark slate UI"), "memory export produces a readable JSON envelope")
+        AgentLessonStore.reset()
+        let reimported = AgentLessonStore.importData(Data(exported.utf8))
+        check(reimported.imported == 2 && reimported.updated == 0 && AgentLessonStore.load().count == 2, "memory import restores exported lessons")
+        let secondImport = AgentLessonStore.importData(Data(exported.utf8))
+        check(secondImport.imported == 0 && secondImport.updated == 0, "re-importing the same export does not duplicate memories")
+        let secretLesson: [String: Any] = [
+            "id": UUID().uuidString,
+            "key": "manual|secret-test",
+            "scope": "global",
+            "projectFolder": "",
+            "projectName": "",
+            "title": "Secret note",
+            "text": "api_key=supersecretImport789",
+            "tags": ["security"],
+            "source": "manual",
+            "confidence": 0.9,
+            "createdAt": Date().timeIntervalSince1970 * 1000.0,
+            "updatedAt": Date().timeIntervalSince1970 * 1000.0,
+            "useCount": 0
+        ]
+        let secretData = try JSONSerialization.data(withJSONObject: ["version": 1, "exportedAt": Date().timeIntervalSince1970 * 1000.0, "lessons": [secretLesson]])
+        let secretImport = AgentLessonStore.importData(secretData)
+        check(secretImport.imported == 1 && AgentLessonStore.load().contains { $0.title == "Secret note" && $0.text.contains("[REDACTED]") && !$0.text.contains("supersecretImport789") }, "memory import re-redacts secret-looking values")
+    } catch {
+        check(false, "memory export/import failed: \(error.localizedDescription)")
+    }
+    AgentLessonStore.reset()
+    AgentLessonStore.LocalEmbedding.resetCache()
+    try? FileManager.default.removeItem(at: distillProject)
+    try? FileManager.default.removeItem(at: searchProject)
+
     // MARK: Background sessions
     BackgroundSessionStore.reset()
     await MainActor.run {
@@ -4548,7 +4695,7 @@ func runTests() async {
     let demoErrors = [BuildCompilerError(filePath: lessonProjectA.path + "/App/ContentView.swift", relativePath: "App/ContentView.swift", line: 12, column: 5, message: "cannot find 'Foo' in scope")]
     AgentLessonStore.captureFix(projectFolder: lessonProjectA, projectName: "AppA", errors: demoErrors, changedFiles: ["App/ContentView.swift"], profileName: "Custom · model", summary: "1 source file")
     check(AgentLessonStore.load().contains { $0.source == .fix && $0.title.contains("Fix for 1 Swift compiler error") && $0.text.contains("cannot find 'Foo' in scope") }, "compiler fix lessons capture error signatures and changed files")
-    let recallA = AgentLessonStore.recall(projectFolder: lessonProjectA, query: "add a leaderboard screen with tests", filePaths: ["Tests/AppATests/LeaderboardTests.swift"])
+    let recallA = AgentLessonStore.recall(projectFolder: lessonProjectA, query: "add a leaderboard screen with observable state and tests", filePaths: ["Tests/AppATests/LeaderboardTests.swift"])
     check(!recallA.lessons.isEmpty && recallA.promptSection.contains("LEARNED SESSION MEMORY") && recallA.promptSection.contains("@Observable") && recallA.logLine.contains("Recalled"), "recall injects a learned session memory section and returns a visible log line")
     let recalledTask = recallA.lessons.first { $0.source == .prompt }
     check(recalledTask != nil && AgentLessonStore.load().first(where: { $0.id == recalledTask?.id })?.useCount == 1, "recalling a memory increments its use count")

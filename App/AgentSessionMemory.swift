@@ -1,9 +1,12 @@
 import Foundation
+import NaturalLanguage
 
-enum AgentLessonScope: String, Codable, CaseIterable {
+enum AgentLessonScope: String, Codable, CaseIterable, Identifiable {
     case project
     case technology
     case global
+
+    var id: String { rawValue }
 
     var displayName: String {
         switch self {
@@ -19,6 +22,7 @@ enum AgentLessonSource: String, Codable {
     case convention
     case build
     case fix
+    case distilled
     case manual
 
     var displayName: String {
@@ -27,15 +31,17 @@ enum AgentLessonSource: String, Codable {
         case .convention: return "Convention"
         case .build: return "Build"
         case .fix: return "Fix"
+        case .distilled: return "LLM"
         case .manual: return "Manual"
         }
     }
 }
 
-/// Deterministic Phase 1 memory card: a structured, local lesson captured from
-/// a real AI session (checkpoint/apply), build result or compiler fix. Phase 1
-/// does not call an LLM to summarize; facts are extracted from prompts, file
-/// contents and build/fix outcomes, then recalled by project, tags and query.
+/// A structured local memory card learned from real AI sessions. Deterministic
+/// capture (Phase 1) records conventions, tasks, builds and fixes; the LLM
+/// distiller (Phase 2) adds higher-level lessons with confidence and
+/// superseding; Phase 3 adds pinning, editing, hybrid semantic search and
+/// export/import. Secrets are never stored.
 struct AgentLesson: Codable, Identifiable, Equatable {
     var id: UUID = UUID()
     var key: String
@@ -51,6 +57,13 @@ struct AgentLesson: Codable, Identifiable, Equatable {
     var updatedAt: Date = Date()
     var lastUsedAt: Date?
     var useCount: Int = 0
+    /// Pinned memories get a recall boost and are protected from superseding.
+    var pinned: Bool? = nil
+    /// Set on an older memory when a newer, more confident memory supersedes it.
+    var supersededBy: UUID? = nil
+
+    var isPinned: Bool { pinned == true }
+    var isSuperseded: Bool { supersededBy != nil }
 }
 
 struct AgentLessonRecall {
@@ -59,12 +72,12 @@ struct AgentLessonRecall {
     let logLine: String
 }
 
-/// SQLite-backed deterministic memory store (settings key
-/// `agent.sessionLessons.v1`). All text is secret-redacted before saving; no
-/// API keys or token values are stored here.
+/// SQLite-backed memory store (settings key `agent.sessionLessons.v1`). All
+/// text is secret-redacted before saving; no API keys or token values live here.
 enum AgentLessonStore {
     static let storageKey = "agent.sessionLessons.v1"
     static let enabledKey = "agent.sessionMemory.enabled.v1"
+    static let distillerEnabledKey = "agent.sessionMemory.distiller.v1"
     static let maxLessons = 200
     static let maxTextChars = 500
 
@@ -72,8 +85,21 @@ enum AgentLessonStore {
         get { SettingsDatabase.bool(forKey: enabledKey, default: true) }
         set {
             SettingsDatabase.set(newValue, forKey: enabledKey)
-            DispatchQueue.main.async { NotificationCenter.default.post(name: .agentLessonsChanged, object: nil) }
+            notifyChanged()
         }
+    }
+
+    /// Phase 2 LLM distillation toggle (deterministic capture always respects isEnabled).
+    static var distillerEnabled: Bool {
+        get { SettingsDatabase.bool(forKey: distillerEnabledKey, default: true) }
+        set {
+            SettingsDatabase.set(newValue, forKey: distillerEnabledKey)
+            notifyChanged()
+        }
+    }
+
+    private static func notifyChanged() {
+        DispatchQueue.main.async { NotificationCenter.default.post(name: .agentLessonsChanged, object: nil) }
     }
 
     static func load() -> [AgentLesson] {
@@ -91,17 +117,17 @@ enum AgentLessonStore {
         if let data = try? encoder.encode(trimmed) {
             SettingsDatabase.set(data, forKey: storageKey)
         }
-        DispatchQueue.main.async { NotificationCenter.default.post(name: .agentLessonsChanged, object: nil) }
+        notifyChanged()
     }
 
     static func reset() {
         SettingsDatabase.remove(forKey: storageKey)
-        DispatchQueue.main.async { NotificationCenter.default.post(name: .agentLessonsChanged, object: nil) }
+        notifyChanged()
     }
 
     static func delete(id: UUID) {
         var items = load()
-        items.removeAll { $0.id == id }
+        items.removeAll { $0.id == id || $0.supersededBy == id }
         save(items)
     }
 
@@ -114,7 +140,9 @@ enum AgentLessonStore {
         }
     }
 
-    private static func stableHash(_ value: String) -> String {
+    // MARK: - Helpers
+
+    static func stableHash(_ value: String) -> String {
         var hash: UInt64 = 14_695_981_039_346_656_037
         for byte in value.lowercased().utf8 {
             hash ^= UInt64(byte)
@@ -123,7 +151,7 @@ enum AgentLessonStore {
         return String(hash, radix: 16)
     }
 
-    private static func clean(_ text: String, max: Int = maxTextChars) -> String {
+    static func clean(_ text: String, max: Int = maxTextChars) -> String {
         let collapsed = text
             .trimmingCharacters(in: .whitespacesAndNewlines)
             .split(whereSeparator: { $0.isWhitespace || $0.isNewline })
@@ -131,6 +159,29 @@ enum AgentLessonStore {
         let redacted = SecretRedactor.redactAppText(collapsed)
         return redacted.count > max ? String(redacted.prefix(max)) + "…" : redacted
     }
+
+    private static let lessonStopWords: Set<String> = [
+        "the", "and", "for", "that", "this", "with", "from", "into", "your", "you", "are", "was", "were", "have", "has",
+        "please", "make", "add", "new", "update", "change", "using", "use", "app", "project", "file", "files", "code",
+        "should", "when", "then", "also", "but", "not", "can", "will", "its", "all", "any", "how", "what", "why", "where",
+        "use", "used", "uses", "must", "does", "did", "done", "only", "more", "most", "their", "there", "they", "them"
+    ]
+
+    static func normalizedTokens(_ text: String) -> Set<String> {
+        let words = text.lowercased().split(whereSeparator: { !$0.isLetter && !$0.isNumber })
+        return Set(words.filter { $0.count >= 3 && !lessonStopWords.contains(String($0)) }.map(String.init))
+    }
+
+    static func similarity(_ a: String, _ b: String) -> Double {
+        let setA = normalizedTokens(a)
+        let setB = normalizedTokens(b)
+        guard !setA.isEmpty, !setB.isEmpty else { return 0 }
+        let intersection = setA.intersection(setB).count
+        let union = setA.union(setB).count
+        return union == 0 ? 0 : Double(intersection) / Double(union)
+    }
+
+    // MARK: - CRUD
 
     @discardableResult
     static func upsert(
@@ -151,7 +202,7 @@ enum AgentLessonStore {
         let cleanTags = Array(Set(tags.map { $0.lowercased() }.filter { !$0.isEmpty })).sorted()
         var items = load()
         let now = Date()
-        if let index = items.firstIndex(where: { $0.key == key }) {
+        if let index = items.firstIndex(where: { $0.key == key && !$0.isSuperseded }) {
             items[index].scope = scope
             items[index].projectFolder = folder
             items[index].projectName = projectName
@@ -183,7 +234,170 @@ enum AgentLessonStore {
         return lesson
     }
 
-    // MARK: - Deterministic capture
+    /// Adds or updates a lesson edited by the user. Manual edits preserve the
+    /// id and usage counters and mark the source as manual.
+    @discardableResult
+    static func update(_ lesson: AgentLesson) -> AgentLesson? {
+        let title = clean(lesson.title, max: 160)
+        let text = clean(lesson.text)
+        guard !title.isEmpty, !text.isEmpty else { return nil }
+        var items = load()
+        guard let index = items.firstIndex(where: { $0.id == lesson.id }) else { return nil }
+        items[index].title = title
+        items[index].text = text
+        items[index].scope = lesson.scope
+        items[index].projectFolder = lesson.scope == .project ? lesson.projectFolder : ""
+        items[index].projectName = lesson.projectName
+        items[index].tags = Array(Set(lesson.tags.map { $0.lowercased().trimmingCharacters(in: .whitespacesAndNewlines) }.filter { !$0.isEmpty })).sorted()
+        items[index].confidence = max(0, min(1, lesson.confidence))
+        items[index].pinned = lesson.pinned
+        items[index].source = .manual
+        items[index].updatedAt = Date()
+        let updated = items[index]
+        save(items)
+        return updated
+    }
+
+    @discardableResult
+    static func addManual(
+        title: String,
+        text: String,
+        scope: AgentLessonScope,
+        projectFolder: URL?,
+        projectName: String,
+        tags: [String],
+        confidence: Double = 0.85,
+        pinned: Bool = true
+    ) -> AgentLesson? {
+        let cleanedTitle = clean(title, max: 160)
+        let cleanedText = clean(text)
+        guard !cleanedTitle.isEmpty, !cleanedText.isEmpty else { return nil }
+        let folder = scope == .project ? (projectFolder?.standardizedFileURL.path ?? "") : ""
+        let lesson = AgentLesson(
+            key: "manual|" + UUID().uuidString.lowercased(),
+            scope: scope,
+            projectFolder: folder,
+            projectName: projectName,
+            title: cleanedTitle,
+            text: cleanedText,
+            tags: Array(Set(tags.map { $0.lowercased().trimmingCharacters(in: .whitespacesAndNewlines) }.filter { !$0.isEmpty })).sorted(),
+            source: .manual,
+            confidence: max(0, min(1, confidence)),
+            pinned: pinned
+        )
+        var items = load()
+        items.append(lesson)
+        save(items)
+        return lesson
+    }
+
+    static func togglePinned(id: UUID) {
+        var items = load()
+        guard let index = items.firstIndex(where: { $0.id == id }) else { return }
+        items[index].pinned = !items[index].isPinned
+        items[index].updatedAt = Date()
+        save(items)
+    }
+
+    static func setPinned(id: UUID, pinned: Bool) {
+        var items = load()
+        guard let index = items.firstIndex(where: { $0.id == id }) else { return }
+        items[index].pinned = pinned
+        items[index].updatedAt = Date()
+        save(items)
+    }
+
+    /// Phase 2: inserts a distilled lesson and supersedes a similar older,
+    /// less-confident memory (unless the old memory is pinned). If the new
+    /// lesson has lower confidence than an existing similar memory, it is
+    /// rejected so low-confidence guesses do not overwrite good knowledge.
+    @discardableResult
+    static func upsertDistilled(
+        title: String,
+        text: String,
+        scope: AgentLessonScope,
+        projectFolder: URL?,
+        projectName: String,
+        tags: [String],
+        confidence: Double
+    ) -> AgentLesson? {
+        let cleanedTitle = clean(title, max: 160)
+        let cleanedText = clean(text)
+        guard !cleanedTitle.isEmpty, !cleanedText.isEmpty else { return nil }
+        let folder = scope == .project ? (projectFolder?.standardizedFileURL.path ?? "") : ""
+        let cleanTags = Array(Set(tags.map { $0.lowercased().trimmingCharacters(in: .whitespacesAndNewlines) }.filter { !$0.isEmpty })).sorted()
+        let cleanConfidence = max(0, min(1, confidence))
+        let key = "distill|\(folder)|\(stableHash(cleanedTitle + "|" + cleanedText))"
+        var items = load()
+        let now = Date()
+        if let exact = items.firstIndex(where: { $0.key == key && !$0.isSuperseded }) {
+            items[exact].title = cleanedTitle
+            items[exact].text = cleanedText
+            items[exact].tags = cleanTags
+            items[exact].confidence = min(1, max(items[exact].confidence, cleanConfidence) + 0.02)
+            items[exact].updatedAt = now
+            let updated = items[exact]
+            save(items)
+            return updated
+        }
+        let candidateText = cleanedTitle + " " + cleanedText
+        if let similarIndex = items.indices.first(where: { index in
+            let existing = items[index]
+            guard !existing.isSuperseded else { return false }
+            guard existing.scope == scope else { return false }
+            if scope == .project && existing.projectFolder != folder { return false }
+            return similarity(existing.title + " " + existing.text, candidateText) >= 0.58
+        }) {
+            let existing = items[similarIndex]
+            if existing.isPinned {
+                if cleanConfidence > existing.confidence {
+                    items[similarIndex].confidence = min(1, cleanConfidence)
+                    items[similarIndex].updatedAt = now
+                    save(items)
+                }
+                return items[similarIndex]
+            }
+            if cleanConfidence + 0.10 < existing.confidence {
+                return nil
+            }
+            let replacement = AgentLesson(
+                key: key,
+                scope: scope,
+                projectFolder: folder,
+                projectName: projectName,
+                title: cleanedTitle,
+                text: cleanedText,
+                tags: cleanTags,
+                source: .distilled,
+                confidence: cleanConfidence,
+                createdAt: now,
+                updatedAt: now
+            )
+            items[similarIndex].supersededBy = replacement.id
+            items[similarIndex].updatedAt = now
+            items.append(replacement)
+            save(items)
+            return replacement
+        }
+        let lesson = AgentLesson(
+            key: key,
+            scope: scope,
+            projectFolder: folder,
+            projectName: projectName,
+            title: cleanedTitle,
+            text: cleanedText,
+            tags: cleanTags,
+            source: .distilled,
+            confidence: cleanConfidence,
+            createdAt: now,
+            updatedAt: now
+        )
+        items.append(lesson)
+        save(items)
+        return lesson
+    }
+
+    // MARK: - Deterministic capture (Phase 1)
 
     private static func projectKey(_ folder: URL, _ suffix: String) -> String {
         "\(folder.standardizedFileURL.path)|\(suffix)"
@@ -230,8 +444,6 @@ enum AgentLessonStore {
         return found
     }
 
-    /// Captures deterministic facts after an AI apply/create: detected project
-    /// conventions plus a compact record of the task and files it touched.
     static func captureFromApply(
         projectFolder: URL,
         projectName: String,
@@ -356,13 +568,72 @@ enum AgentLessonStore {
         )
     }
 
-    // MARK: - Recall
+    // MARK: - Semantic embeddings (Phase 3, local NaturalLanguage; lexical fallback)
 
-    private static let stopWords: Set<String> = [
-        "the", "and", "for", "that", "this", "with", "from", "into", "your", "you", "are", "was", "were", "have", "has",
-        "please", "make", "add", "new", "update", "change", "using", "use", "app", "project", "file", "files", "code",
-        "should", "when", "then", "also", "but", "not", "can", "will", "its", "all", "any", "how", "what", "why", "where"
-    ]
+    enum LocalEmbedding {
+        private static let lock = NSLock()
+        private static let sentenceEmbedding: NLEmbedding? = NLEmbedding.sentenceEmbedding(for: .english)
+        private static let wordEmbedding: NLEmbedding? = NLEmbedding.wordEmbedding(for: .english)
+        private static var cache: [String: [Double]] = [:]
+
+        static func vector(for text: String) -> [Double]? {
+            let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !trimmed.isEmpty else { return nil }
+            let cacheKey = stableHash(trimmed)
+            lock.lock()
+            if let cached = cache[cacheKey] { lock.unlock(); return cached }
+            lock.unlock()
+            var result: [Double]? = sentenceEmbedding?.vector(for: trimmed)?.map { Double($0) }
+            if result == nil, let wordEmbedding {
+                var sum: [Double] = []
+                var count = 0
+                for token in normalizedTokens(trimmed) {
+                    guard let vector = wordEmbedding.vector(for: token)?.map({ Double($0) }) else { continue }
+                    if sum.isEmpty { sum = Array(repeating: 0, count: vector.count) }
+                    guard vector.count == sum.count else { continue }
+                    for index in vector.indices { sum[index] += vector[index] }
+                    count += 1
+                }
+                if count > 0 {
+                    result = sum.map { $0 / Double(count) }
+                }
+            }
+            if let result {
+                lock.lock()
+                if cache.count > 600 { cache.removeAll() }
+                cache[cacheKey] = result
+                lock.unlock()
+            }
+            return result
+        }
+
+        static func cosine(_ a: [Double], _ b: [Double]) -> Double {
+            guard !a.isEmpty, a.count == b.count else { return 0 }
+            var dot = 0.0, normA = 0.0, normB = 0.0
+            for index in a.indices {
+                dot += a[index] * b[index]
+                normA += a[index] * a[index]
+                normB += b[index] * b[index]
+            }
+            guard normA > 0, normB > 0 else { return 0 }
+            return dot / (normA.squareRoot() * normB.squareRoot())
+        }
+
+        static func similarity(_ a: String, _ b: String) -> Double? {
+            guard let va = vector(for: a), let vb = vector(for: b) else { return nil }
+            return cosine(va, vb)
+        }
+
+        static func resetCache() {
+            lock.lock()
+            cache.removeAll()
+            lock.unlock()
+        }
+    }
+
+    // MARK: - Recall (Phase 1-3 hybrid)
+
+    private static let stopWords = lessonStopWords
 
     private static func queryTokens(_ query: String) -> Set<String> {
         let lower = query.lowercased()
@@ -385,7 +656,8 @@ enum AgentLessonStore {
     }
 
     /// Scores and returns the most relevant local memories for the next run.
-    /// Project memories from other projects are never returned.
+    /// Project memories from other projects are never returned. Superseded
+    /// memories are excluded; pinned memories receive a boost.
     static func recall(
         projectFolder: URL?,
         query: String,
@@ -395,16 +667,19 @@ enum AgentLessonStore {
     ) -> AgentLessonRecall {
         guard isEnabled else { return AgentLessonRecall(lessons: [], promptSection: "", logLine: "") }
         let folderPath = projectFolder?.standardizedFileURL.path ?? ""
-        let tokens = queryTokens(query + " " + filePaths.joined(separator: " "))
+        let fullQuery = query + " " + filePaths.joined(separator: " ")
+        let tokens = queryTokens(fullQuery)
         let now = Date()
         let candidates = load().filter { lesson in
-            lesson.scope != .project || (!folderPath.isEmpty && lesson.projectFolder == folderPath)
+            guard !lesson.isSuperseded else { return false }
+            return lesson.scope != .project || (!folderPath.isEmpty && lesson.projectFolder == folderPath)
         }
         struct Scored { let lesson: AgentLesson; let score: Double }
         var scored: [Scored] = []
         for lesson in candidates {
             var score = 0.0
             if lesson.scope == .project { score += 6.0 } else if lesson.scope == .technology { score += 1.2 } else { score += 1.0 }
+            if lesson.isPinned { score += 2.0 }
             let title = lesson.title.lowercased()
             let text = lesson.text.lowercased()
             let tagSet = Set(lesson.tags.map { $0.lowercased() })
@@ -416,13 +691,15 @@ enum AgentLessonStore {
                 }
                 if tagSet.contains(token) { score += 1.5 }
             }
-            guard score > 0 else { continue }
+            let semantic = LocalEmbedding.similarity(fullQuery, lesson.title + " " + lesson.text + " " + lesson.tags.joined(separator: " ")) ?? 0
+            score += max(0, semantic) * 3.5
+            if lesson.scope != .project && tokenHits == 0 && semantic < 0.42 { continue }
+            if score <= 0 { continue }
             if lesson.source == .fix, tokens.contains("fix") || tokens.contains("compiler-error") || tokens.contains("build-error") { score += 1.5 }
             if lesson.source == .build, tokens.contains("build") { score += 1.0 }
             score += min(max(lesson.confidence, 0), 1) * 0.5
             if now.timeIntervalSince(lesson.updatedAt) < 7 * 86_400 { score += 0.4 }
             if lesson.useCount > 0 { score += 0.1 }
-            if lesson.scope != .project && tokenHits == 0 { continue }
             scored.append(Scored(lesson: lesson, score: score))
         }
         scored.sort { lhs, rhs in
@@ -437,7 +714,8 @@ enum AgentLessonStore {
             if selected.count >= limit { break }
             let projectPart = item.lesson.projectName.isEmpty ? "" : " \(item.lesson.projectName):"
             let tagPart = item.lesson.tags.isEmpty ? "" : " (tags: " + item.lesson.tags.prefix(6).joined(separator: ", ") + ")"
-            let line = "- [\(item.lesson.scope.displayName)]\(projectPart) \(item.lesson.title) — " + String(item.lesson.text.prefix(320)) + tagPart + "\n"
+            let pinPart = item.lesson.isPinned ? " [pinned]" : ""
+            let line = "- [\(item.lesson.scope.displayName)]\(projectPart) \(item.lesson.title)\(pinPart) — " + String(item.lesson.text.prefix(320)) + tagPart + "\n"
             let candidateChars = usedChars + line.count
             if !selected.isEmpty && candidateChars + header.count > maxChars { break }
             selected.append(item.lesson)
@@ -463,6 +741,118 @@ enum AgentLessonStore {
 
     static func promptSection(projectFolder: URL?, query: String, filePaths: [String] = []) -> AgentLessonRecall {
         recall(projectFolder: projectFolder, query: query, filePaths: filePaths)
+    }
+
+    /// Phase 3 search for the Memory Center UI: lexical plus optional local
+    /// sentence-embedding similarity, pinned lessons first, superseded hidden
+    /// unless requested.
+    static func search(
+        query: String,
+        scope: AgentLessonScope? = nil,
+        showSuperseded: Bool = false,
+        semantic: Bool = true
+    ) -> [AgentLesson] {
+        let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        let items = load().filter { lesson in
+            if !showSuperseded && lesson.isSuperseded { return false }
+            if let scope, lesson.scope != scope { return false }
+            return true
+        }
+        guard !trimmed.isEmpty else {
+            return items.sorted { lhs, rhs in
+                if lhs.isPinned != rhs.isPinned { return lhs.isPinned }
+                return lhs.updatedAt > rhs.updatedAt
+            }
+        }
+        let tokens = queryTokens(trimmed)
+        let now = Date()
+        var scored: [(lesson: AgentLesson, score: Double)] = []
+        for lesson in items {
+            var score = 0.0
+            if lesson.isPinned { score += 1.5 }
+            let title = lesson.title.lowercased()
+            let text = lesson.text.lowercased()
+            let tagSet = Set(lesson.tags.map { $0.lowercased() })
+            var hits = 0
+            for token in tokens {
+                if title.contains(token) || text.contains(token) {
+                    hits += 1
+                    if hits <= 5 { score += 1.0 }
+                }
+                if tagSet.contains(token) { score += 1.5 }
+            }
+            if semantic {
+                let similarity = LocalEmbedding.similarity(trimmed, lesson.title + " " + lesson.text + " " + lesson.tags.joined(separator: " ")) ?? 0
+                score += max(0, similarity) * 4.0
+            }
+            guard score > 0 else { continue }
+            score += min(max(lesson.confidence, 0), 1) * 0.4
+            if now.timeIntervalSince(lesson.updatedAt) < 7 * 86_400 { score += 0.3 }
+            scored.append((lesson, score))
+        }
+        return scored.sorted { lhs, rhs in
+            if abs(lhs.score - rhs.score) > 0.001 { return lhs.score > rhs.score }
+            return lhs.lesson.updatedAt > rhs.lesson.updatedAt
+        }.map(\.lesson)
+    }
+
+    // MARK: - Export / import (Phase 3)
+
+    struct ExportEnvelope: Codable {
+        var version: Int = 1
+        var exportedAt: Date = Date()
+        var lessons: [AgentLesson]
+    }
+
+    static func exportData() throws -> Data {
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
+        encoder.dateEncodingStrategy = .millisecondsSince1970
+        return try encoder.encode(ExportEnvelope(lessons: load()))
+    }
+
+    static func exportString() throws -> String {
+        String(decoding: try exportData(), as: UTF8.self)
+    }
+
+    /// Merges an exported memory file. Existing entries with the same key keep
+    /// the newer of the two versions; imported text is re-redacted and
+    /// clamped. Returns imported/updated counts.
+    @discardableResult
+    static func importData(_ data: Data) -> (imported: Int, updated: Int) {
+        let decoder = JSONDecoder()
+        decoder.dateDecodingStrategy = .millisecondsSince1970
+        var incoming: [AgentLesson] = []
+        if let envelope = try? decoder.decode(ExportEnvelope.self, from: data) {
+            incoming = envelope.lessons
+        } else if let array = try? decoder.decode([AgentLesson].self, from: data) {
+            incoming = array
+        }
+        guard !incoming.isEmpty else { return (0, 0) }
+        var items = load()
+        var imported = 0
+        var updated = 0
+        for raw in incoming {
+            var lesson = raw
+            lesson.title = clean(lesson.title, max: 160)
+            lesson.text = clean(lesson.text)
+            guard !lesson.title.isEmpty, !lesson.text.isEmpty else { continue }
+            lesson.tags = Array(Set(lesson.tags.map { $0.lowercased() }.filter { !$0.isEmpty })).sorted()
+            lesson.confidence = max(0, min(1, lesson.confidence))
+            if let index = items.firstIndex(where: { $0.key == lesson.key }) {
+                if lesson.updatedAt > items[index].updatedAt {
+                    lesson.id = items[index].id
+                    lesson.pinned = lesson.pinned ?? items[index].pinned
+                    items[index] = lesson
+                    updated += 1
+                }
+            } else {
+                items.append(lesson)
+                imported += 1
+            }
+        }
+        save(items)
+        return (imported, updated)
     }
 }
 

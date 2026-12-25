@@ -2000,6 +2000,29 @@ import UniformTypeIdentifiers
                 status = "AI fix applied — \(result.summary)" + (result.version != result.previousVersion ? " · version \(result.version)" : "") + ". Ready to rebuild."
                 BackgroundSessionCenter.shared.finish(id: fixSessionID, status: .completed, summary: "AI fix applied — \(result.summary)", outputTail: fixOutput.joined(separator: "\n"))
                 AgentLessonStore.captureFix(projectFolder: loaded.folder, projectName: loaded.name, errors: errors, changedFiles: result.changedFiles, profileName: "\(providerLabel) · \(modelLabel)", summary: result.summary, failureExcerpt: isCompilerFailure ? "" : failureExcerpt)
+                if chosenExternal == nil {
+                    let distillSettings = settings
+                    let distillToken = key
+                    let distillFolder = loaded.folder
+                    let distillName = loaded.name
+                    let distillPrompt = isCompilerFailure ? "Fix with AI — \(errors.count) Swift compiler error\(errors.count == 1 ? "" : "s") in \(loaded.name)" : "Fix with AI — build failure in \(loaded.name)"
+                    let distillFiles = repaired
+                    let distillOutcome = "AI fix applied: \(result.summary); version \(result.version); files: \(result.changedFiles.prefix(20).joined(separator: ", "))"
+                    let distillProfile = "\(providerLabel) · \(modelLabel)"
+                    Task {
+                        _ = await AgentLessonDistiller.distill(
+                            projectFolder: distillFolder,
+                            projectName: distillName,
+                            prompt: distillPrompt,
+                            changedFiles: distillFiles.map(\.path),
+                            fileSamples: distillFiles,
+                            outcome: distillOutcome,
+                            settings: distillSettings,
+                            token: distillToken,
+                            profileName: distillProfile
+                        )
+                    }
+                }
                 refreshBackupState()
                 if autoRebuildAfterFix {
                     appendFixOutput("Rebuild after fix is on — starting a new build…")
