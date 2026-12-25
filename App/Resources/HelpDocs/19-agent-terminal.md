@@ -7,7 +7,7 @@ category: AI tools
 order: 19
 ---
 
-![Help Center: Agent Terminal topic with approval rules, tools, persistent session and environment safety, and Version 0.98.0 (144) footer.](help-agent-terminal)
+![Help Center: Agent Terminal topic with approval rules, tools, persistent session and environment safety, and Version 0.99.0 (145) footer.](help-agent-terminal)
 
 ## What it is
 

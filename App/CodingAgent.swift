@@ -93,11 +93,30 @@ struct ProjectRepairContext {
     }
 }
 
+/// User-configurable workspace tool budget (Settings → Automation). Stored in
+/// SQLite as a plain string so it uses the existing settings table.
+enum AgentWorkspaceToolSettings {
+    static let maxRoundsKey = "agent.workspaceToolMaxRounds.v1"
+    static let defaultMaxRounds = 32
+    static let minimumMaxRounds = 4
+    static let maximumMaxRounds = 200
+
+    static func clamped(_ value: Int) -> Int {
+        min(max(value, minimumMaxRounds), maximumMaxRounds)
+    }
+
+    static var maxRounds: Int {
+        get {
+            let raw = SettingsDatabase.string(forKey: maxRoundsKey)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+            return clamped(Int(raw) ?? defaultMaxRounds)
+        }
+        set {
+            SettingsDatabase.set(String(clamped(newValue)), forKey: maxRoundsKey)
+        }
+    }
+}
+
 enum CodingAgent {
-    /// Maximum model turns that may execute workspace tools before the app
-    /// asks for a final answer. Large reviews/edits legitimately need many
-    /// terminal, read and write rounds, so this is generous rather than 8.
-    static let maxWorkspaceToolRounds = 32
     private static let maxFiles = 16
     private static let maxTotalBytes = 200_000
 
@@ -196,7 +215,7 @@ enum CodingAgent {
         let tools = runtime.toolSpecs
         var conversation = messages
         var useTextProtocol = false
-        let maxRounds = CodingAgent.maxWorkspaceToolRounds
+        let maxRounds = AgentWorkspaceToolSettings.maxRounds
         for round in 0..<maxRounds {
             try Task.checkCancellation()
             if round > 0 {
@@ -256,7 +275,7 @@ enum CodingAgent {
     ) async throws -> String {
         let tools = runtime.toolSpecs
         var conversation = messages
-        let maxRounds = CodingAgent.maxWorkspaceToolRounds
+        let maxRounds = AgentWorkspaceToolSettings.maxRounds
         let usingOAuth = CodexOAuth.isConnected()
         var useTextProtocol = !usingOAuth
         for round in 0..<maxRounds {

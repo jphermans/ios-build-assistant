@@ -12,13 +12,23 @@ order: 20
 **Settings → Automation** collects features inspired by modern terminal coding agents:
 
 1. **Plan approval gate** — review the agent's plan before any file is written.
-2. **Agent hooks** — custom shell commands around tool calls (validate, format, block, log).
-3. **Custom slash commands** — reusable prompts such as `/review` or `/localize`.
-4. **Project instruction files** — `AGENTS.md`, `CLAUDE.md`, `.cursorrules` loaded into Edit/Fix with AI.
-5. **Session memory** — local lessons learned between sessions, with a Memory Center, pin/edit/search and export/import.
-6. **Token usage & context tracking** — tokens, estimated cost and a context-window meter, including **total tokens used per project saved in SQLite**.
+2. **Workspace tool rounds** — set the maximum tool-call turns before the app asks for a final answer.
+3. **Agent hooks** — custom shell commands around tool calls (validate, format, block, log).
+4. **Custom slash commands** — reusable prompts such as `/review` or `/localize`.
+5. **Project instruction files** — `AGENTS.md`, `CLAUDE.md`, `.cursorrules` loaded into Edit/Fix with AI.
+6. **Session memory** — local lessons learned between sessions, with a Memory Center, pin/edit/search and export/import.
+7. **Token usage & context tracking** — tokens, estimated cost and a context-window meter, including **total tokens used per project saved in SQLite**.
 
 All settings live in `settings.sqlite3` and apply to the next AI run.
+
+## Workspace tool rounds
+
+When the coding agent runs with workspace tools (native tool calling, the text tool protocol, or Codex OAuth), it can take several rounds of terminal, read, search and write calls before returning its final answer. The **Workspace tool rounds** card sets the maximum number of those tool turns (default **32**, range **4–200**, step 4) before the app stops the loop and reports how many rounds were used.
+
+- Increase it for very large `/review` or multi-file edit requests that need many inspection and edit commands.
+- Decrease it if you want long agent runs to stop sooner.
+- **Reset to 32** restores the default. The value is saved immediately in SQLite (`agent.workspaceToolMaxRounds.v1`) and applies to the next AI run for every workspace-tool provider, including Codex OAuth and Codex CLI text-tool runs. External Agents manage their own tool loops and are not affected.
+- The limit only counts tool-call turns; a final answer without tool calls always finishes the run. When the limit is reached, the message suggests continuing the task or splitting a very large request.
 
 ## Plan approval gate
 

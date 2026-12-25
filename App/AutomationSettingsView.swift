@@ -7,6 +7,7 @@ import SwiftUI
     @Environment(\.appTheme) private var appTheme
     @Environment(\.appFontScale) private var appFontScale
     @State private var planApproval = SettingsDatabase.bool(forKey: "agent.planApproval.v1", default: true)
+    @State private var workspaceToolMaxRounds = AgentWorkspaceToolSettings.maxRounds
     @State private var projectInstructions = ProjectInstructionStore.isEnabled
     @State private var hooks: [AgentHook] = AgentHooksStore.load()
     @State private var commands: [AgentSlashCommand] = AgentSlashCommandStore.load()
@@ -50,6 +51,31 @@ import SwiftUI
                 .onChange(of: projectInstructions) { _, value in
                     SettingsDatabase.set(value, forKey: ProjectInstructionStore.enabledKey)
                     notice = value ? "Project instruction files will be loaded on the next Edit/Fix with AI run." : "Project instruction files are ignored."
+                }
+            }
+
+            card("Workspace tool rounds", icon: "wrench.and.screwdriver.fill", tint: .orange) {
+                Text("Maximum number of workspace tool turns the coding agent may execute before the app asks for a final answer. Default \(AgentWorkspaceToolSettings.defaultMaxRounds) rounds (range \(AgentWorkspaceToolSettings.minimumMaxRounds)–\(AgentWorkspaceToolSettings.maximumMaxRounds)). Increase it for very large reviews or multi-file edits; decrease it to stop earlier. Applies to API providers with native/text tool calling and Codex OAuth on the next AI run; the value is saved in SQLite under \(AgentWorkspaceToolSettings.maxRoundsKey).")
+                    .font(.system(size: 13 * appFontScale)).foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+                HStack(spacing: 10) {
+                    Stepper(value: $workspaceToolMaxRounds, in: AgentWorkspaceToolSettings.minimumMaxRounds...AgentWorkspaceToolSettings.maximumMaxRounds, step: 4) {
+                        Text("Maximum workspace tool rounds: \(workspaceToolMaxRounds)")
+                            .font(.system(size: 15 * appFontScale, weight: .semibold))
+                    }
+                    .onChange(of: workspaceToolMaxRounds) { _, value in
+                        let clamped = AgentWorkspaceToolSettings.clamped(value)
+                        if clamped != value { workspaceToolMaxRounds = clamped; return }
+                        AgentWorkspaceToolSettings.maxRounds = clamped
+                        notice = "Workspace tool limit set to \(clamped) rounds for the next AI run."
+                    }
+                    Button("Reset to \(AgentWorkspaceToolSettings.defaultMaxRounds)") {
+                        workspaceToolMaxRounds = AgentWorkspaceToolSettings.defaultMaxRounds
+                        AgentWorkspaceToolSettings.maxRounds = AgentWorkspaceToolSettings.defaultMaxRounds
+                        notice = "Workspace tool limit reset to \(AgentWorkspaceToolSettings.defaultMaxRounds) rounds."
+                    }
+                    .controlSize(.small)
+                    .disabled(workspaceToolMaxRounds == AgentWorkspaceToolSettings.defaultMaxRounds)
                 }
             }
 

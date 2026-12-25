@@ -1222,7 +1222,15 @@ func runTests() async {
         // Icon generator prompt/endpoint diagnostics: description-first prompt,
         // no app name (avoids rendered text), truthful free model, keyed Flux.
         let testIconPrompt = AppIconGenerator.iconPrompt(for: "a smiling blue robot holding a book, flat vector", appName: "HalloApp")
-        check(CodingAgent.maxWorkspaceToolRounds >= 24, "workspace tool loop allows large reviews without stopping at 8 rounds")
+        check(AgentWorkspaceToolSettings.defaultMaxRounds == 32 && AgentWorkspaceToolSettings.minimumMaxRounds == 4 && AgentWorkspaceToolSettings.maximumMaxRounds == 200, "workspace tool rounds setting defaults to 32 with a 4–200 range")
+        AgentWorkspaceToolSettings.maxRounds = 64
+        check(AgentWorkspaceToolSettings.maxRounds == 64, "workspace tool rounds setting persists a custom value in SQLite")
+        AgentWorkspaceToolSettings.maxRounds = 1
+        check(AgentWorkspaceToolSettings.maxRounds == 4, "workspace tool rounds setting clamps values below the minimum")
+        AgentWorkspaceToolSettings.maxRounds = 9999
+        check(AgentWorkspaceToolSettings.maxRounds == 200, "workspace tool rounds setting clamps values above the maximum")
+        AgentWorkspaceToolSettings.maxRounds = AgentWorkspaceToolSettings.defaultMaxRounds
+        check(AgentWorkspaceToolSettings.maxRounds == 32, "workspace tool rounds setting resets to the default")
         check(testIconPrompt.hasPrefix("App icon illustration of a smiling blue robot holding a book, flat vector") && !testIconPrompt.contains("HalloApp") && testIconPrompt.contains("no text") && testIconPrompt.contains("no watermark"), "icon prompt puts the requested subject first without app-name text contamination")
         if let freeIconURL = try? AppIconGenerator.requestURL(for: "red apple icon", seed: 7),
            let fluxIconURL = try? AppIconGenerator.authenticatedRequestURL(for: "red apple icon", seed: 7) {
