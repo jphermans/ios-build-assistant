@@ -108,9 +108,43 @@ enum AgentTerminalVerification {
         let defaultScheme: String
     }
 
+    private static let nestedLookupSkipped: Set<String> = [
+        ".git", ".build", "build", "DerivedData", "node_modules", "Pods", "Backups", ".swiftpm",
+        ".iosbuildassistant", ".iosbuildassistant-backups"
+    ]
+
+    /// Some projects keep their Swift sources in a nested source folder (for
+    /// example StorySpark/App/... next to StorySpark.xcodeproj). Agent files
+    /// and changed-file lists use paths relative to that source folder, while
+    /// `swiftc -parse` and xcodebuild run from the project folder. Resolve a
+    /// source-relative path to its actual project-relative path when needed.
+    private static func resolveNestedSwiftPath(_ path: String, in root: URL, fm: FileManager) -> String? {
+        var best: String?
+        func visit(_ directory: URL, depth: Int) {
+            guard depth <= 2 else { return }
+            let entries = (try? fm.contentsOfDirectory(at: directory, includingPropertiesForKeys: [.isDirectoryKey], options: [.skipsHiddenFiles])) ?? []
+            for child in entries.sorted(by: { $0.path < $1.path }) {
+                guard (try? child.resourceValues(forKeys: [.isDirectoryKey]).isDirectory) == true else { continue }
+                let name = child.lastPathComponent
+                if nestedLookupSkipped.contains(name) || name.hasSuffix(".xcodeproj") || name.hasSuffix(".xcworkspace") { continue }
+                let candidate = child.appendingPathComponent(path).standardizedFileURL.resolvingSymlinksInPath()
+                if candidate.path.hasPrefix(root.path + "/"), fm.fileExists(atPath: candidate.path) {
+                    let relative = String(candidate.path.dropFirst(root.path.count + 1))
+                    if best == nil || relative.count < (best ?? "").count { best = relative }
+                    continue
+                }
+                visit(child, depth: depth + 1)
+            }
+        }
+        visit(root, depth: 0)
+        return best
+    }
+
     /// Keeps only existing `.swift` files inside the project folder, preserving
     /// the caller's order and rejecting absolute paths, traversal and symlink
-    /// escapes. Returned paths are relative to the project folder.
+    /// escapes. Returned paths are relative to the project folder; paths that
+    /// are relative to a nested app source folder are resolved to that folder
+    /// so Verify with Terminal also works for projects like StorySpark/App.
     static func relativeSwiftFiles(_ paths: [String], in folder: URL) -> [String] {
         let fm = FileManager.default
         let root = AgentTerminalSettings.canonicalFolder(folder)
@@ -125,9 +159,15 @@ enum AgentTerminalVerification {
             guard !components.contains(where: { $0 == ".." || $0.isEmpty }) else { continue }
             let candidateURL = root.appendingPathComponent(path).standardizedFileURL
             let resolved = candidateURL.resolvingSymlinksInPath()
-            guard resolved.path.hasPrefix(rootPath), fm.fileExists(atPath: resolved.path), !seen.contains(path) else { continue }
-            seen.insert(path)
-            result.append(path)
+            var relativePath: String?
+            if resolved.path.hasPrefix(rootPath), fm.fileExists(atPath: resolved.path) {
+                relativePath = path
+            } else if let nested = resolveNestedSwiftPath(path, in: root, fm: fm) {
+                relativePath = nested
+            }
+            guard let relativePath, !seen.contains(relativePath) else { continue }
+            seen.insert(relativePath)
+            result.append(relativePath)
         }
         return result
     }

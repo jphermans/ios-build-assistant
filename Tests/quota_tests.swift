@@ -3207,6 +3207,18 @@ func runTests() async {
         check(parsedSuccess.isSuccess && parsedSuccess.errorCount == 0, "verification parser recognizes a clean swiftc -parse result")
         let parsedFailure = AgentTerminalVerification.parseResult(command: command ?? "", files: filtered, rawText: "Terminal output (x):\nExit code: 1\nApp/Broken.swift:2:13: error: expected declaration\n", isError: true)
         check(!parsedFailure.isSuccess && parsedFailure.errorCount == 1 && parsedFailure.failureText.contains("Broken.swift"), "verification parser reports syntax diagnostics for the correction turn")
+        // Nested source-root projects (StorySpark/App/... beside StorySpark.xcodeproj):
+        // AgentFile/changed paths are relative to the app source folder, not the project folder.
+        let nestedRoot = fm.temporaryDirectory.appendingPathComponent("iosba-verify-nested-\(UUID().uuidString)", isDirectory: true)
+        let nestedSwift = nestedRoot.appendingPathComponent("StorySpark/App/ContentView.swift")
+        try fm.createDirectory(at: nestedSwift.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try "import SwiftUI\nstruct ContentView: View { var body: some View { Text(\"Hi\") } }\n".write(to: nestedSwift, atomically: true, encoding: .utf8)
+        defer { try? fm.removeItem(at: nestedRoot) }
+        let nestedResolved = AgentTerminalVerification.relativeSwiftFiles(["App/ContentView.swift"], in: nestedRoot)
+        check(nestedResolved == ["StorySpark/App/ContentView.swift"], "verification resolves source-root-relative Swift paths in nested app folders")
+        check(AgentTerminalVerification.command(for: nestedResolved) == "swiftc -parse StorySpark/App/ContentView.swift", "nested source-root verification command runs from the project folder")
+        check(AgentTerminalVerification.relativeSwiftFiles(["StorySpark/App/ContentView.swift"], in: nestedRoot) == ["StorySpark/App/ContentView.swift"], "already project-relative nested Swift paths stay unchanged")
+        check(AgentTerminalVerification.relativeSwiftFiles(["App/Missing.swift"], in: nestedRoot).isEmpty, "nested source lookup does not invent missing Swift files")
 
         AgentTerminalSettings.setEnabled(true)
         let (validResult, brokenResult, validEventOK, brokenEventOK) = await Task { @MainActor in
