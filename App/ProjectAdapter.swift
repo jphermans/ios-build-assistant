@@ -205,7 +205,7 @@ struct ProjectAdapter {
     /// and optionally replaces AppIcon-1024.png. Existing files are snapshotted
     /// in Application Support/Backups/<project-hash>/<timestamp>/ first so the
     /// whole edit can be reverted with one click.
-    func apply(files: [AgentFile], appIconPNG: Data? = nil, versionBump: ProjectVersionBump? = nil, permissions: [AppPermission] = [], capabilities: [AppleCapability] = [], packages: [SwiftPackageDependency] = [], includeTests: Bool = false, commitMessage: String = "Edit with AI") throws -> AdaptApplyResult {
+    func apply(files: [AgentFile], appIconPNG: Data? = nil, versionBump: ProjectVersionBump? = nil, permissions: [AppPermission] = [], capabilities: [AppleCapability] = [], packages: [SwiftPackageDependency] = [], includeTests: Bool = false, commitMessage: String = "Edit with AI", checkpointPrompt: String? = nil, checkpointResponse: String? = nil, checkpointProfile: String = "", checkpointTranscript: String = "") throws -> AdaptApplyResult {
         let fm = FileManager.default
         let validated = files.isEmpty ? [] : try ProjectCreator.validateEditFiles(files, appName: project.name, sourceRoot: project.sourceRoot)
         let usableIcon = appIconPNG.flatMap { AppIconGenerator.isUsableIconPNG($0) ? $0 : nil }
@@ -688,6 +688,15 @@ struct ProjectAdapter {
                 )
                 try ProjectBackupStore.saveManifest(manifest, in: backupDir)
                 xcodegenRan = try ProjectCreator.regenerateXcodeProject(in: project.folder, log: log)
+                AgentCheckpointStore.recordPrompt(
+                    projectFolder: project.folder,
+                    manifest: manifest,
+                    title: commitMessage,
+                    prompt: checkpointPrompt ?? commitMessage,
+                    response: checkpointResponse ?? changed.joined(separator: "\n"),
+                    profileName: checkpointProfile,
+                    transcript: checkpointTranscript
+                )
             } else {
                 noChangeDetected = true
             }

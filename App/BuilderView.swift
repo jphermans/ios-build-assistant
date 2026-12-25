@@ -123,6 +123,7 @@ import UniformTypeIdentifiers
     @State private var publishTarget: GitHubPublishTarget?
     @State private var showingPullSheet = false
     @State private var fixDiffs: [CodeDiffFile] = []
+    @State private var timelinePresentation: AgentTimelinePresentation?
     @State private var showFixDiff = false
     @State private var demoDiffPayload: DemoDiffPayload?
     @State private var localGitAvailable = false
@@ -482,6 +483,18 @@ import UniformTypeIdentifiers
             }
             .sheet(isPresented: $showFixDiff) {
                 CodeDiffSheet(diffs: fixDiffs)
+            }
+            .sheet(item: $timelinePresentation) { target in
+                AgentTimelineSheet(projectFolder: target.folder, onRestored: { checkpoint in
+                    appendFixOutput("Restored timeline checkpoint “\(checkpoint.title)” — code, .iosproject and transcript restored.")
+                    refreshBackupState()
+                }, onFork: { checkpoint in
+                    let text = checkpoint.prompt.trimmingCharacters(in: .whitespacesAndNewlines)
+                    guard !text.isEmpty else { return }
+                    NSPasteboard.general.clearContents()
+                    NSPasteboard.general.setString(text, forType: .string)
+                    appendFixOutput("Forked from checkpoint “\(checkpoint.title)” — the earlier prompt was copied to the clipboard for a new attempt.\nPrompt: \(text)")
+                })
             }
             .sheet(item: $demoDiffPayload) { payload in
                 CodeDiffSheet(diffs: payload.diffs)
@@ -1912,6 +1925,7 @@ import UniformTypeIdentifiers
             appendFixOutput("Build failure excerpt:\n\(failureExcerpt)")
         }
         appendFixOutput("Provider: \(providerLabel) · model: \(modelLabel)" + (matchesLastPrompt ? " — same model as the last prompt for this project." : ""))
+        let fixSessionID = BackgroundSessionCenter.shared.begin(kind: .aiFix, title: "Fix with AI · \(project.deletingPathExtension().lastPathComponent)", projectName: project.deletingPathExtension().lastPathComponent, projectFolder: project.deletingLastPathComponent().standardizedFileURL.path)
         fixTask = Task {
             do {
                 let loaded = try await Task.detached(priority: .userInitiated) {
@@ -1961,7 +1975,7 @@ import UniformTypeIdentifiers
                 fixActivity = "Validating and applying \(repaired.count) corrected Swift file\(repaired.count == 1 ? "" : "s")…"
                 let result = try await Task.detached(priority: .userInitiated) {
                     try ProjectAdapter(project: loaded, log: { line in Task { @MainActor in appendFixOutput(line) } })
-                        .apply(files: repaired, appIconPNG: nil, versionBump: .minor, commitMessage: "Fix with AI")
+                        .apply(files: repaired, appIconPNG: nil, versionBump: .minor, commitMessage: "Fix with AI", checkpointPrompt: isCompilerFailure ? "Fix with AI — \(errors.count) Swift compiler error\(errors.count == 1 ? "" : "s") in \(loaded.name)" : "Fix with AI — build failure in \(loaded.name)", checkpointResponse: repaired.map(\.path).joined(separator: "\n"), checkpointProfile: "\(providerLabel) · \(modelLabel)")
                 }.value
                 AgentMemoryStore().add(
                     appName: loaded.name,
@@ -1984,6 +1998,7 @@ import UniformTypeIdentifiers
                 fixDiffs = result.diffs
                 refreshLocalGitState()
                 status = "AI fix applied — \(result.summary)" + (result.version != result.previousVersion ? " · version \(result.version)" : "") + ". Ready to rebuild."
+                BackgroundSessionCenter.shared.finish(id: fixSessionID, status: .completed, summary: "AI fix applied — \(result.summary)", outputTail: fixOutput.joined(separator: "\n"))
                 refreshBackupState()
                 if autoRebuildAfterFix {
                     appendFixOutput("Rebuild after fix is on — starting a new build…")
@@ -1998,11 +2013,13 @@ import UniformTypeIdentifiers
                     fixError = "Stopped by user."
                     status = "AI fix stopped by user."
                     appendFixOutput("Stopped by user — no further models tried; corrected files were not applied.")
+                    BackgroundSessionCenter.shared.finish(id: fixSessionID, status: .cancelled, summary: "Stopped by user.", outputTail: fixOutput.joined(separator: "\n"))
                     return
                 }
                 fixError = error.localizedDescription
                 status = "AI fix failed — \(error.localizedDescription)"
                 appendFixOutput("Fix failed: \(error.localizedDescription)")
+                BackgroundSessionCenter.shared.finish(id: fixSessionID, status: .failed, summary: error.localizedDescription, outputTail: fixOutput.joined(separator: "\n"))
             }
         }
     }
@@ -2548,6 +2565,14 @@ import UniformTypeIdentifiers
                         .disabled(materializingProjectFile || busy)
                         .help("Restore the files changed by the last Edit with AI from its backup and remove files created by that edit, then refresh the Xcode project.")
                     }
+                    Button {
+                        timelinePresentation = AgentTimelinePresentation(folder: projectFolderURL(project))
+                    } label: {
+                        Label("Timeline…", systemImage: "clock.arrow.circlepath")
+                    }
+                    .controlSize(.small)
+                    .disabled(materializingProjectFile || busy)
+                    .help("Open the checkpoint timeline: preview diffs, restore to an earlier checkpoint (code, .iosproject and transcript) or fork a prompt")
                 }
                 if loadingSchemes {
                     HStack { ProgressView().controlSize(.small); Text("Reading schemes…") }
@@ -3789,6 +3814,7 @@ import UniformTypeIdentifiers
         runDerivedDataBytes = 0
         let buildRoot = request.project.deletingLastPathComponent().standardizedFileURL
         let buildAppName = request.project.deletingPathExtension().lastPathComponent
+        let buildSessionID = BackgroundSessionCenter.shared.begin(kind: .build, title: "Build \(buildAppName) · \(request.configuration)", projectName: buildAppName, projectFolder: buildRoot.path)
         var swiftPruneResult = SwiftSourcePruner.PruneResult(removed: [], backupFolder: nil, keptCount: 0)
         if FileManager.default.fileExists(atPath: buildRoot.appendingPathComponent("project.yml").path),
            SetupChecker.xcodegenVersion() != nil {
@@ -3832,6 +3858,7 @@ import UniformTypeIdentifiers
                         appName: appName
                     )
                     status = request.installID == nil ? "Build completed" : "Build completed and installed"
+                    BackgroundSessionCenter.shared.finish(id: buildSessionID, status: .completed, summary: status, outputTail: SecretRedactor.redactAppText(log))
                     _ = BuildHistoryStore.add(BuildHistoryEntry(
                         scheme: request.scheme,
                         configuration: request.configuration,
@@ -3887,6 +3914,7 @@ import UniformTypeIdentifiers
                     } else {
                         status = "Build failed — \(error.localizedDescription). Use Fix with AI."
                     }
+                    BackgroundSessionCenter.shared.finish(id: buildSessionID, status: .failed, summary: buildFailureSummary.isEmpty ? status : buildFailureSummary, outputTail: SecretRedactor.redactAppText(log))
                 }
             }
         }

@@ -40,6 +40,12 @@ You can still use the built-in **Custom (OpenAI-compatible)** entry in the Provi
 
 Opening **Settings → AI** (or pressing **AI Settings…** again while Settings is already on another tab) checks the Codex sign-in state and fetches fresh 5-hour session and weekly usage windows automatically. The cached bars show immediately while the live request is in flight, the **Refresh usage** button remains available, and a failed live refresh shows the error without erasing the last known values. No usage request is made when Codex is not signed in.
 
+## Fallback model & provider chain
+
+The **Fallback model & provider chain** card in AI Settings lets you choose an ordered list of saved provider/model choices to try when the selected primary model fails. Press **Add Fallback…** to pick a saved profile, use the arrows to order them, or **Clear Chain** to remove all fallbacks.
+
+Fallback triggers only on retryable failures: request timeouts, rate limits, context overflow (including “context length”/“maximum context” API errors), provider server errors, authentication/API errors, network failures and invalid/empty responses. It never triggers for cancellation or an invalid/short prompt. When a switch happens, the AI output log shows a line like `Fallback model: switching from OpenRouter · model-a to LM Studio · model-b (fallback 1/2) — rate limit (HTTP 429).` The run stays on the working fallback for the remaining tool steps; your explicit prompt choice is not overwritten, and the last switch message also appears in the fallback card. The chain is stored as saved-profile IDs in SQLite (`ai.fallbackChain.v1`), never secrets.
+
 ## Models and caching
 
 Live model lists are fetched only when you press **Refresh Models**. Every successful list is cached in `settings.sqlite3`, keyed by provider and base URL, so opening AI Settings does not make network requests. The picker supports search, type filters, a **Free only** checkbox and FREE badges.

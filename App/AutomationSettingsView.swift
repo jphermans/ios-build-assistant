@@ -11,6 +11,10 @@ import SwiftUI
     @State private var hooks: [AgentHook] = AgentHooksStore.load()
     @State private var commands: [AgentSlashCommand] = AgentSlashCommandStore.load()
     @State private var usage: [AgentUsageRecord] = AgentUsageStore.load()
+    @State private var permissionRules: [AgentPermissionRule] = AgentPermissionRules.load()
+    @State private var autoMode: Bool = AgentPermissionRules.autoMode
+    @ObservedObject private var backgroundCenter = BackgroundSessionCenter.shared
+    @State private var backgroundNotifications: Bool = BackgroundSessionCenter.notificationsEnabled
     @State private var notice: String?
 
     private var totals: AgentUsageTotals { AgentUsageStore.totals(usage) }
@@ -47,6 +51,81 @@ import SwiftUI
                     SettingsDatabase.set(value, forKey: ProjectInstructionStore.enabledKey)
                     notice = value ? "Project instruction files will be loaded on the next Edit/Fix with AI run." : "Project instruction files are ignored."
                 }
+            }
+
+            card("Permission rules & auto mode", icon: "hand.raised.fill", tint: .red) {
+                Text("Rules are checked in order before workspace file tools, terminal commands, MCP tools and web tools. First matching enabled rule wins: Allow runs without asking, Ask always prompts, Deny blocks the operation. Patterns support * and ? wildcards; without a wildcard a pattern matches by case-insensitive text. Auto mode lets unlisted safe/read operations and ordinary in-project writes run automatically while still asking for risky operations: deletes, move_path, non-read-only shell commands, web/MCP calls and secret or credential paths. Folder trust is still required for the Agent Terminal.")
+                    .font(.system(size: 13 * appFontScale)).foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+                Toggle(isOn: $autoMode) {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("Auto mode — run allowed/safe operations, ask only for risky ones").font(.system(size: 15 * appFontScale, weight: .semibold))
+                        Text("Unlisted operations run without a prompt when they are read-only or ordinary workspace writes; deletes, non-read-only shell commands, web/MCP calls and secret paths still ask. Explicit Deny rules always block.")
+                            .font(.system(size: 13 * appFontScale)).foregroundStyle(.secondary)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                }
+                .toggleStyle(.switch)
+                .onChange(of: autoMode) { _, value in
+                    AgentPermissionRules.autoMode = value
+                    notice = value ? "Auto mode is on — safe operations run automatically; risky ones still ask." : "Auto mode is off — normal approval prompts and project trust rules apply."
+                }
+                HStack(spacing: 8) {
+                    Button {
+                        permissionRules.append(AgentPermissionRule(name: "New rule", effect: .ask, scope: .shell, pattern: "git *"))
+                    } label: { Label("Add Rule", systemImage: "plus") }.controlSize(.small)
+                    Menu {
+                        ForEach(Array(AgentPermissionRules.presets.enumerated()), id: \.offset) { _, preset in
+                            Button(preset.name) {
+                                var rule = preset
+                                rule.id = UUID()
+                                permissionRules.append(rule)
+                            }
+                        }
+                    } label: { Label("Add Preset…", systemImage: "wand.and.stars") }.controlSize(.small)
+                    Button("Clear Rules") {
+                        permissionRules = []
+                        notice = "Cleared all permission rules."
+                    }.controlSize(.small)
+                    Spacer()
+                }
+                if permissionRules.isEmpty {
+                    Text("No permission rules yet. Auto mode is \(autoMode ? "on" : "off"); add a rule or preset to allow, ask or deny specific operations.")
+                        .font(.system(size: 13 * appFontScale)).foregroundStyle(.secondary)
+                }
+                ForEach($permissionRules) { $rule in
+                    VStack(alignment: .leading, spacing: 6) {
+                        HStack(spacing: 8) {
+                            Toggle("", isOn: $rule.enabled).labelsHidden().toggleStyle(.switch).controlSize(.mini)
+                            TextField("Rule name", text: $rule.name).textFieldStyle(.roundedBorder)
+                            Button(role: .destructive) {
+                                let id = rule.id
+                                permissionRules.removeAll { $0.id == id }
+                            } label: { Image(systemName: "trash") }
+                            .buttonStyle(.borderless)
+                            .help("Delete this permission rule")
+                        }
+                        HStack(spacing: 8) {
+                            Picker("Effect", selection: $rule.effect) {
+                                ForEach(AgentPermissionEffect.allCases) { effect in Text(effect.displayName).tag(effect) }
+                            }
+                            .frame(maxWidth: 130)
+                            Picker("Scope", selection: $rule.scope) {
+                                ForEach(AgentPermissionScope.allCases) { scope in Text(scope.displayName).tag(scope) }
+                            }
+                            .frame(maxWidth: 210)
+                            TextField("Pattern (e.g. rm -rf*, *.env, git push*)", text: $rule.pattern)
+                                .textFieldStyle(.roundedBorder)
+                                .font(.system(size: 13 * appFontScale, design: .monospaced))
+                        }
+                        Text("\(rule.effect.explanation) · \(rule.scope.caption)")
+                            .font(.system(size: 12 * appFontScale)).foregroundStyle(.secondary)
+                    }
+                    .padding(9)
+                    .background(Color.primary.opacity(0.035), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                    .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).strokeBorder(Color.primary.opacity(0.10)))
+                }
+                .onChange(of: permissionRules) { _, newValue in AgentPermissionRules.save(newValue) }
             }
 
             card("Agent hooks", icon: "bolt.badge.clock", tint: .orange) {
@@ -151,6 +230,60 @@ import SwiftUI
                     .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).strokeBorder(Color.primary.opacity(0.10)))
                 }
                 .onChange(of: commands) { _, newValue in AgentSlashCommandStore.save(newValue) }
+            }
+
+            card("Background sessions & notifications", icon: "bell.badge.fill", tint: .blue) {
+                Text("Builds, Create/Edit/Fix with AI and verification runs are tracked as background sessions. Each session records its project, status, summary and output tail in SQLite; you can keep working or close the main window while the task continues, then reopen its result from a notification or from the list below. A macOS notification is sent when a tracked task finishes or fails (permission is requested on first use). Tasks interrupted by quitting the app are marked interrupted on the next launch.")
+                    .font(.system(size: 13 * appFontScale)).foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+                Toggle(isOn: $backgroundNotifications) {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("Notify when background tasks finish or fail").font(.system(size: 15 * appFontScale, weight: .semibold))
+                        Text("Clicking a notification brings iOS Build Assistant forward and opens the session result sheet with its output.")
+                            .font(.system(size: 13 * appFontScale)).foregroundStyle(.secondary)
+                    }
+                }
+                .toggleStyle(.switch)
+                .onChange(of: backgroundNotifications) { _, value in
+                    BackgroundSessionCenter.notificationsEnabled = value
+                    notice = value ? "Background task notifications are on." : "Background task notifications are off."
+                }
+                HStack(spacing: 8) {
+                    Button { backgroundCenter.reopen(id: backgroundCenter.sessions.first?.id ?? UUID()) } label: { Label("Open Latest Result", systemImage: "doc.text.magnifyingglass") }
+                        .controlSize(.small)
+                        .disabled(backgroundCenter.sessions.isEmpty)
+                    Button("Clear Finished") { backgroundCenter.clearFinished() }
+                        .controlSize(.small)
+                        .disabled(backgroundCenter.sessions.allSatisfy { $0.status == .running })
+                    Spacer()
+                }
+                if backgroundCenter.sessions.isEmpty {
+                    Text("No background sessions recorded yet. Start a build or an AI task to see it here.")
+                        .font(.system(size: 13 * appFontScale)).foregroundStyle(.secondary)
+                } else {
+                    ForEach(backgroundCenter.sessions.prefix(10)) { session in
+                        HStack(alignment: .top, spacing: 8) {
+                            Image(systemName: session.status == .running ? "arrow.triangle.2.circlepath" : session.status.icon)
+                                .foregroundStyle(session.status == .running ? appTheme.accentColor : (session.status == .completed ? .green : .orange))
+                                .frame(width: 18)
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text(session.title).font(.system(size: 13.5 * appFontScale, weight: .semibold)).lineLimit(1)
+                                Text("\(session.kind.displayName) · \(session.status.displayName)" + (session.projectName.isEmpty ? "" : " · \(session.projectName)") + " · \(session.startedAt.formatted(date: .abbreviated, time: .shortened))")
+                                    .font(.system(size: 11.5 * appFontScale)).foregroundStyle(.secondary).lineLimit(1)
+                                if !session.summary.isEmpty {
+                                    Text(session.summary).font(.system(size: 11.5 * appFontScale)).foregroundStyle(.secondary).lineLimit(2)
+                                        .fixedSize(horizontal: false, vertical: true)
+                                }
+                            }
+                            Spacer(minLength: 4)
+                            Button("View Result") { backgroundCenter.presentedSession = session }
+                                .controlSize(.small)
+                        }
+                        .padding(8)
+                        .background(Color.primary.opacity(0.035), in: RoundedRectangle(cornerRadius: 9, style: .continuous))
+                        .overlay(RoundedRectangle(cornerRadius: 9, style: .continuous).strokeBorder(Color.primary.opacity(0.10)))
+                    }
+                }
             }
 
             card("Token usage & context", icon: "chart.bar.fill", tint: .green) {

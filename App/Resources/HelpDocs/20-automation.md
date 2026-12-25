@@ -84,6 +84,17 @@ Useful custom examples:
 
 Templates are stored in SQLite under `agent.slashCommands.v1`. The prompt panel shows a preview line when a command will expand, including the expanded character count.
 
+## Permission rules & auto mode
+
+The **Permission rules & auto mode** card defines allow / ask / deny policies checked before workspace file tools, terminal commands, MCP tools and web tools. Rules are evaluated in order; the first matching enabled rule wins. Patterns support `*` and `?` wildcards (anchored, case-insensitive) or plain case-insensitive text. A rule can target **Any tool**, **Shell command**, **Read path**, **Write / edit / delete**, **MCP tool** or **Web access** and matches the action name, target path/command/URL or both.
+
+- **Allow** runs the matching operation without asking (for example `git status*`).
+- **Ask** always prompts for approval, even if the folder is trusted or a workspace tool was previously always allowed.
+- **Deny** blocks the operation before hooks or execution and returns an error to the agent (for example `rm -rf*` or `*.env`).
+- Built-in presets add block rules for destructive `rm -rf`, secret `.env` writes and `.ssh` paths, ask before `git push`, and allow read-only `git status`. Rules persist in `agent.permissionRules.v1`.
+
+**Auto mode** (`agent.autoMode.v1`) runs unlisted safe operations automatically: read-only path operations and ordinary in-project `write_file`/`create_folder` work without a prompt. Risky operations still ask unless a rule explicitly allows them: `delete_path`, `move_path`, non-read-only shell commands, MCP and web calls, and paths containing secrets or credentials (`.env`, `.ssh`, `.aws`, `.git/`, `AuthKey`, `.p8`, keychain, `settings.sqlite3`). Folder trust for the Agent Terminal is still required, and explicit Deny rules always win. With auto mode off, the app's existing approvals and project trust behavior apply.
+
 ## Agent hooks
 
 ### What hooks are
@@ -234,6 +245,14 @@ Add an `AGENTS.md` (or `CLAUDE.md`) at the project root for project-wide convent
 - All loaded files are combined in the order above; if two instructions conflict, the more specific nested file appears later and should win, but avoid contradictions.
 - Toggle off in **Settings → Automation** (stored as `agent.projectInstructions.v1`) to ignore these files.
 
+## Background sessions & notifications
+
+Builds, Create/Edit/Fix with AI and tracked repairs are recorded as background sessions. Each session keeps its kind, project, start/end time, status (Running/Completed/Failed/Cancelled), summary and a secret-redacted output tail in SQLite (`agent.backgroundSessions.v1`, newest 40). Tasks keep running when you switch pages or close the main window while the app stays in the menu bar; task results are never tied to a particular screen.
+
+- **Notifications:** a macOS notification is sent when a tracked task finishes, fails or is cancelled (first use asks for notification permission; toggle in **Settings → Automation → Background sessions & notifications**, key `agent.backgroundNotifications.v1`). Clicking a notification activates iOS Build Assistant and opens the session result sheet with its summary and output (Copy Output available).
+- **Open Latest Result** or **View Result** in the card opens the same result sheet from inside the app. **Clear Finished** removes completed/failed/cancelled records while leaving running tasks.
+- **Interrupted tasks:** if the app quits while a session is still running, the next launch marks it Failed with “Interrupted — the app quit before this task finished.” so stale Running entries never linger.
+
 ## Token usage, cost and context
 
 ### What is tracked
@@ -293,3 +312,9 @@ sqlite3 "$HOME/Library/Application Support/iOS Build Assistant/settings.sqlite3"
 | Custom slash commands | `agent.slashCommands.v1` |
 | Recent usage records | `agent.usage.v1` |
 | Per-project token totals | `project_usage` table |
+- `agent.permissionRules.v1` — ordered permission rules (effect, scope, pattern, enabled).
+- `agent.autoMode.v1` — auto mode bool (default off).
+- `agent.backgroundSessions.v1` — tracked background session records and output tails.
+- `agent.backgroundNotifications.v1` — completion/failure notification toggle (default on).
+- `agent.checkpoints.v1` — checkpoint timeline records per project.
+- `ai.fallbackChain.v1` — ordered fallback saved-profile IDs.

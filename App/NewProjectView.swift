@@ -121,6 +121,7 @@ extension Notification.Name {
     @State private var publishTarget: GitHubPublishTarget?
     @State private var lastDiffs: [CodeDiffFile] = []
     @State private var showDiffSheet = false
+    @State private var timelinePresentation: AgentTimelinePresentation?
     @State private var adaptHasGit = true
     @State private var initializingAdaptGit = false
 
@@ -555,6 +556,21 @@ extension Notification.Name {
             }
             .sheet(isPresented: $showDiffSheet) {
                 CodeDiffSheet(diffs: lastDiffs)
+            }
+            .sheet(item: $timelinePresentation) { target in
+                AgentTimelineSheet(projectFolder: target.folder, onRestored: { checkpoint in
+                    appendAgentOutput("Restored timeline checkpoint “\(checkpoint.title)” — code, .iosproject and transcript restored.")
+                    if let adapted = adaptedProject {
+                        revertibleBackup = ProjectBackupStore.latestBackup(forProjectFolder: adapted.folder)?.manifest
+                    } else {
+                        revertibleBackup = ProjectBackupStore.latestBackup(forProjectFolder: target.folder)?.manifest
+                    }
+                }, onFork: { checkpoint in
+                    let text = checkpoint.prompt.trimmingCharacters(in: .whitespacesAndNewlines)
+                    guard !text.isEmpty else { return }
+                    prompt = text
+                    appendAgentOutput("Forked from checkpoint “\(checkpoint.title)” — prompt placed back in the editor for a new attempt.")
+                })
             }
             .sheet(isPresented: $showingProjectAgentAccess) {
                 ProjectAgentAccessSheet(
@@ -2741,8 +2757,8 @@ extension Notification.Name {
                         .appFont(.caption)
                         .foregroundStyle(.secondary)
                         .fixedSize(horizontal: false, vertical: true)
-                    if revertibleBackup != nil {
-                        HStack(spacing: 8) {
+                    HStack(spacing: 8) {
+                        if revertibleBackup != nil {
                             Button { revertAdaptLastEdit() } label: {
                                 Label("Revert Last AI Edit", systemImage: "arrow.uturn.backward.circle")
                             }
@@ -2755,6 +2771,12 @@ extension Notification.Name {
                                     .foregroundStyle(.secondary)
                             }
                         }
+                        Button { timelinePresentation = AgentTimelinePresentation(folder: adapted.folder) } label: {
+                            Label("Timeline…", systemImage: "clock.arrow.circlepath")
+                        }
+                        .controlSize(.small)
+                        .disabled(busy)
+                        .help("Open the checkpoint timeline: preview diffs, restore to an earlier checkpoint (code, .iosproject and transcript) or fork a prompt")
                     }
                 } else if !adaptLoading && adaptError == nil {
                     Text("Load an existing project, then describe what to add or change — for example “Add a Leaderboard screen” — or use Change App Icon… to generate or upload a replacement icon. Apps created here and Xcode projects with App/ContentView.swift are supported.")
@@ -4932,6 +4954,7 @@ extension Notification.Name {
         guard adaptMode, let project = adaptedProject, let draft = adaptDraftIncludingSelectedPermissions() else { return }
         do {
             try draft.encoded().write(to: project.projectFileURL, options: .atomic)
+            AgentCheckpointStore.updateLatestProjectFileSnapshot(projectFolder: project.folder)
             adaptBaseDraft = draft
             adaptations = draft.adaptations ?? []
             syncAdaptedProjectToDatabase(folder: project.folder)
@@ -5297,6 +5320,7 @@ extension Notification.Name {
             }
         }
         activity = selectedAgent.map { "Asking \($0.trimmedName) to adapt \(adapted.name)…" } ?? "Asking \(settings.provider.rawValue) to adapt \(adapted.name)…"
+        let editSessionID = BackgroundSessionCenter.shared.begin(kind: .aiEdit, title: "Edit with AI · \(adapted.name)", projectName: adapted.name, projectFolder: adapted.folder.path)
         agentTask = Task {
             do {
                 let agentResult = try await CodingAgent.generate(
@@ -5334,6 +5358,7 @@ extension Notification.Name {
                     busy = false
                     activity = nil
                     agentStartedAt = nil
+                    BackgroundSessionCenter.shared.finish(id: editSessionID, status: .cancelled, summary: "Cancelled at plan approval.", outputTail: agentOutput.joined(separator: "\n"))
                     return
                 }
                 let files = agentResult.files
@@ -5343,17 +5368,22 @@ extension Notification.Name {
                 let packages = SwiftPackageDependency.merged(selectedPackages + agentResult.packages)
                 try Task.checkCancellation()
                 activity = "Applying \(files.count) file change\(files.count == 1 ? "" : "s") to \(adapted.name)…"
+                let checkpointProfile = selectedAgent.map { "External Agent · \($0.trimmedName)" } ?? "\(settings.provider.rawValue) · \(settings.trimmedModel)"
+                let checkpointPrompt = idea
+                let checkpointResponse = files.map(\.path).joined(separator: "\n")
                 let result = try await Task.detached(priority: .userInitiated) {
                     try ProjectAdapter(project: adapted, log: { line in Task { @MainActor in appendAgentOutput(line) } })
-                        .apply(files: files, appIconPNG: iconPNG, versionBump: versionBump, permissions: adaptPermissions, capabilities: adaptCapabilities, packages: packages, includeTests: shouldIncludeTests, commitMessage: LocalGitHistory.editPromptSummary(idea))
+                        .apply(files: files, appIconPNG: iconPNG, versionBump: versionBump, permissions: adaptPermissions, capabilities: adaptCapabilities, packages: packages, includeTests: shouldIncludeTests, commitMessage: LocalGitHistory.editPromptSummary(idea), checkpointPrompt: checkpointPrompt, checkpointResponse: checkpointResponse, checkpointProfile: checkpointProfile)
                 }.value
                 let agentProvider = selectedAgent.map { "External Agent · \($0.trimmedName)" } ?? settings.provider.rawValue
                 let agentModel = selectedAgent?.trimmedModelOverride ?? settings.trimmedModel
                 AgentMemoryStore().add(appName: adapted.name, prompt: idea, files: files, provider: agentProvider, model: agentModel)
                 if let plan = agentResult.plan { AgentPlanStore.save(plan, folder: adapted.folder) }
                 finishAdapt(result, project: adapted, iconOnly: false, appliedPrompt: idea, appliedIconPNG: iconPNG, appliedIconDescription: iconPNG != nil ? (iconPreviewDescription.isEmpty ? trimmedIconDescription : iconPreviewDescription) : "", appliedIconVariation: iconPreviewVariation, provider: agentProvider, model: agentModel)
+                BackgroundSessionCenter.shared.finish(id: editSessionID, status: .completed, summary: "Done: \(result.summary). Existing features were kept.", outputTail: agentOutput.joined(separator: "\n"))
             } catch {
                 if isStopError(error) || Task.isCancelled {
+                    BackgroundSessionCenter.shared.finish(id: editSessionID, status: .cancelled, summary: "Stopped by user.", outputTail: agentOutput.joined(separator: "\n"))
                     handleAgentStopped(adapt: true)
                     return
                 }
@@ -5362,6 +5392,7 @@ extension Notification.Name {
                 agentStartedAt = nil
                 adaptError = error.localizedDescription
                 appendAgentOutput("Stopped: \(error.localizedDescription)")
+                BackgroundSessionCenter.shared.finish(id: editSessionID, status: .failed, summary: error.localizedDescription, outputTail: agentOutput.joined(separator: "\n"))
             }
         }
     }
@@ -5758,6 +5789,7 @@ extension Notification.Name {
         }
         activity = "Preparing \(previewName)…"
         focusedField = nil
+        let createSessionID = BackgroundSessionCenter.shared.begin(kind: .aiCreate, title: "Create with AI · \(previewName)", projectName: previewName, projectFolder: request.folder.path)
         agentTask = Task {
             do {
                 activity = selectedAgent.map { "Asking \($0.trimmedName) to design your app…" } ?? "Asking \(settings.provider.rawValue) to design your app…"
@@ -5796,6 +5828,7 @@ extension Notification.Name {
                     busy = false
                     activity = nil
                     agentStartedAt = nil
+                    BackgroundSessionCenter.shared.finish(id: createSessionID, status: .cancelled, summary: "Cancelled at plan approval.", outputTail: agentOutput.joined(separator: "\n"))
                     return
                 }
                 let files = agentResult.files
@@ -5818,13 +5851,16 @@ extension Notification.Name {
                 AgentMemoryStore().add(appName: request.name, prompt: idea, files: files, provider: selectedAgent.map { "External Agent · \($0.trimmedName)" } ?? settings.provider.rawValue, model: selectedAgent?.trimmedModelOverride ?? settings.trimmedModel)
                 if let plan = agentResult.plan { AgentPlanStore.save(plan, folder: created.folder) }
                 appendAgentOutput("XcodeGen created \(created.project.lastPathComponent) · scheme \(created.scheme).")
+                BackgroundSessionCenter.shared.finish(id: createSessionID, status: .completed, summary: "Created \(created.project.lastPathComponent) · scheme \(created.scheme).", outputTail: agentOutput.joined(separator: "\n"))
                 finish(.success(created))
             } catch {
                 if isStopError(error) || Task.isCancelled {
+                    BackgroundSessionCenter.shared.finish(id: createSessionID, status: .cancelled, summary: "Stopped by user.", outputTail: agentOutput.joined(separator: "\n"))
                     handleAgentStopped(adapt: false)
                     return
                 }
                 appendAgentOutput("Stopped: \(error.localizedDescription)")
+                BackgroundSessionCenter.shared.finish(id: createSessionID, status: .failed, summary: error.localizedDescription, outputTail: agentOutput.joined(separator: "\n"))
                 finish(.failure(error))
             }
         }

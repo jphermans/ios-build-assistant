@@ -105,6 +105,17 @@ If XcodeGen fails, the change is rolled back from the backup and the error is sh
 
 After any successful edit, **Revert Last AI Edit** appears in Build & Install and on the Edit with AI project card. One click restores overwritten files, removes files that the edit created, refreshes the Xcode project and marks the backup as reverted. Revert is available for Fix with AI changes too.
 
+## AI checkpoints & rewind timeline
+
+Next to Revert on the project card and Build & Install header, **Timeline…** opens **AI Checkpoints & Rewind Timeline** for the current project. A checkpoint is recorded after every applied Edit/Fix with AI prompt (with the prompt, result, provider/model, changed file list and a `.iosproject` snapshot) and after each mutating agent workspace tool step (`create_folder`, `write_file`, `move_path`, `delete_path`).
+
+- **Preview Diff** opens the normal Code Diff sheet for the files recorded in that checkpoint (backup original → current file).
+- **Restore to Here** reverts every newer AI backup in reverse order, keeps the checkpoint's own changes, writes back its `.iosproject` snapshot, refreshes the Xcode project and restores the checkpoint transcript into the output log.
+- **Restore & Fork Prompt** does the same restore and puts the earlier prompt back in the Edit with AI editor (in Build & Install the prompt is copied to the clipboard) so you can start a new attempt from that point.
+- **Clear Timeline** removes checkpoint records for the project; the underlying file backups remain available for Revert.
+
+Checkpoints are stored in SQLite (`agent.checkpoints.v1`, newest 100 kept) and never duplicate project files — they reference the existing app-managed backup snapshots.
+
 ## Faster repeat edits
 
 The first edit on a large project sends all Swift sources and stores a compact digest at `.iosbuildassistant/project-context.md` in the project folder. On the next edit, if the sources haven't changed, the agent gets the digest plus the files that matter: `App/ContentView.swift`, recently changed files and files matching keywords in your request. If it needs another file it can ask with `NEED_FILES:` and the app includes it on the next round.

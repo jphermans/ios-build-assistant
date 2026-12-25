@@ -56,6 +56,29 @@ final class AgentToolRuntime {
     }
 
     func execute(_ call: AgentToolCall) async -> AgentWorkspaceToolResult {
+        let parsedArgs: [String: Any] = {
+            guard let data = call.arguments.data(using: .utf8),
+                  let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else { return [:] }
+            return object
+        }()
+        let permission = AgentPermissionRules.evaluate(
+            toolName: call.name,
+            arguments: parsedArgs,
+            projectFolder: hookProjectFolder,
+            isMCPTool: mcpToolNames.contains(call.name),
+            isWorkspaceTool: workspaceToolNames.contains(call.name),
+            isTerminalTool: terminalToolNames.contains(call.name)
+        )
+        switch permission {
+        case .deny(let ruleName):
+            let message = "Blocked by permission rule “\(ruleName)” for \(call.name). Change or disable the rule in Settings → Automation → Permission rules."
+            await emit(message)
+            return AgentWorkspaceToolResult(text: message, isError: true, terminalFailure: .approvalNotGranted)
+        case .allow(let ruleName):
+            if let ruleName { await emit("Permission rule “\(ruleName)” allowed \(call.name).") }
+        case .ask:
+            break
+        }
         let preHooks = await AgentHookRunner.runHooks(event: .preToolUse, toolName: call.name, toolArguments: call.arguments, projectFolder: hookProjectFolder, projectName: hookProjectName, hooks: hooks)
         for result in preHooks {
             await emit("Hook “\(result.hookName)” (\(result.exitCode == 0 ? "ok" : "exit \(result.exitCode)")" + (result.timedOut ? ", timed out" : "") + "): " + result.message)
@@ -72,6 +95,16 @@ final class AgentToolRuntime {
             result = await workspace.execute(call)
         } else {
             result = AgentWorkspaceToolResult(text: "Unknown workspace/MCP/terminal tool: \(call.name)", isError: true)
+        }
+        if !result.isError, let workspace, ["create_folder", "write_file", "move_path", "delete_path"].contains(call.name),
+           let manifest = workspace.currentBackupManifest() {
+            AgentCheckpointStore.recordTool(
+                projectFolder: workspace.rootURL,
+                toolName: call.name,
+                summary: call.arguments,
+                manifest: manifest,
+                output: result.text
+            )
         }
         let postHooks = await AgentHookRunner.runHooks(event: .postToolUse, toolName: call.name, toolArguments: call.arguments, projectFolder: hookProjectFolder, projectName: hookProjectName, toolResultText: result.text, hooks: hooks)
         var extra = ""

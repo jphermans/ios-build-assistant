@@ -83,6 +83,25 @@ final class AgentBackupRecorder {
         lock.unlock()
     }
 
+    /// Snapshot of the current manifest without writing it (used by the
+    /// checkpoint timeline to record tool steps).
+    func currentManifest() -> ProjectEditBackup? {
+        lock.lock()
+        defer { lock.unlock() }
+        guard let dir = backupDir, !changedFiles.isEmpty else { return nil }
+        let iso = ISO8601DateFormatter()
+        iso.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+        return ProjectEditBackup(
+            id: dir.lastPathComponent,
+            projectFolder: rootURL.path,
+            createdAt: iso.string(from: Date()),
+            changedFiles: changedFiles.sorted(),
+            createdFiles: createdFiles.sorted(),
+            overwrittenFiles: overwrittenFiles.sorted(),
+            summary: summary
+        )
+    }
+
     func saveManifest() {
         lock.lock()
         guard let dir = backupDir else {

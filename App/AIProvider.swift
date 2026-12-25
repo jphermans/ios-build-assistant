@@ -788,7 +788,19 @@ enum AgentError: LocalizedError {
     }
 }
 
-struct AgentClient {
+final class AgentClient {
+    private struct FallbackAttempt {
+        let name: String
+        let settings: AISettings
+        let token: String
+        let isPrimary: Bool
+        let key: String
+    }
+
+    private let fallbackLog: (@Sendable (String) -> Void)?
+    private let fallbackLock = NSLock()
+    private var activeFallback: (name: String, settings: AISettings, token: String, key: String)?
+
     static let defaultRequestTimeout: TimeInterval = 180
     static let defaultResourceTimeout: TimeInterval = 300
     /// Model listing (GET /models) and token test calls stay snappy.
@@ -799,7 +811,9 @@ struct AgentClient {
 
     init(session: URLSession? = nil,
          timeoutIntervalForRequest: TimeInterval = AgentClient.defaultRequestTimeout,
-         timeoutIntervalForResource: TimeInterval = AgentClient.defaultResourceTimeout) {
+         timeoutIntervalForResource: TimeInterval = AgentClient.defaultResourceTimeout,
+         onFallback: (@Sendable (String) -> Void)? = nil) {
+        self.fallbackLog = onFallback
         if let session {
             self.session = session
         } else {
@@ -811,7 +825,97 @@ struct AgentClient {
         }
     }
 
+    private static func profileKey(_ settings: AISettings) -> String {
+        let base = settings.trimmedBaseURL.isEmpty ? settings.provider.defaultBaseURL : settings.trimmedBaseURL
+        return "\(settings.provider.rawValue)|\(AIProfile.normalizedBase(base))|\(settings.trimmedModel.lowercased())"
+    }
+
+    private static func profileLabel(_ settings: AISettings) -> String {
+        "\(settings.provider.rawValue) · \(settings.trimmedModel.isEmpty ? "default model" : settings.trimmedModel)"
+    }
+
+    private func attempts(primarySettings: AISettings, primaryToken: String) -> [FallbackAttempt] {
+        let primaryKey = Self.profileKey(primarySettings)
+        var baseName = Self.profileLabel(primarySettings)
+        var baseSettings = primarySettings
+        var baseToken = primaryToken
+        var baseIsPrimary = true
+        var baseKey = primaryKey
+        fallbackLock.lock()
+        let active = activeFallback
+        fallbackLock.unlock()
+        if let active {
+            baseName = active.name
+            baseSettings = active.settings
+            baseToken = active.token
+            baseIsPrimary = false
+            baseKey = active.key
+        }
+        var result: [FallbackAttempt] = [FallbackAttempt(name: baseName, settings: baseSettings, token: baseToken, isPrimary: baseIsPrimary, key: baseKey)]
+        var seen: Set<String> = [baseKey]
+        for profile in AIFallbackChainStore.profiles() {
+            guard seen.insert(profile.key).inserted else { continue }
+            guard profile.validationError() == nil else { continue }
+            let token = profile.token
+            guard !profile.provider.requiresKey || !token.isEmpty else { continue }
+            result.append(FallbackAttempt(name: profile.displayName, settings: profile.settings, token: token, isPrimary: false, key: profile.key))
+        }
+        return result
+    }
+
+    private func emitFallback(_ line: String) {
+        fallbackLog?(line)
+        AIFallbackChainStore.recordSwitch(line)
+    }
+
+    private func rememberFallback(_ attempt: FallbackAttempt) {
+        fallbackLock.lock()
+        activeFallback = (attempt.name, attempt.settings, attempt.token, attempt.key)
+        fallbackLock.unlock()
+    }
+
+    private func performFallback<T>(
+        primarySettings: AISettings,
+        primaryToken: String,
+        operation: (AISettings, String) async throws -> T
+    ) async throws -> T {
+        let list = attempts(primarySettings: primarySettings, primaryToken: primaryToken)
+        var primaryError: Error?
+        var previousError: Error?
+        var previousName = list.first?.name ?? ""
+        for (index, attempt) in list.enumerated() {
+            if index > 0 {
+                let reason = previousError.map { AIFallbackPolicy.reason(for: $0) } ?? "request failed"
+                emitFallback("Fallback model: switching from \(previousName) to \(attempt.name) (fallback \(index)/\(list.count - 1)) — \(reason).")
+            }
+            do {
+                let value = try await operation(attempt.settings, attempt.token)
+                if !attempt.isPrimary { rememberFallback(attempt) }
+                return value
+            } catch {
+                if index == 0 {
+                    primaryError = error
+                    if list.count == 1 || !AIFallbackPolicy.isEligible(error) {
+                        throw error
+                    }
+                } else if index == list.count - 1 {
+                    throw primaryError ?? error
+                }
+                previousError = error
+                previousName = attempt.name
+            }
+        }
+        throw primaryError ?? AgentError.configuration("No AI provider attempt could be started.")
+    }
+
     func complete(messages: [AgentMessage], settings: AISettings, token: String, maxOutputTokens: Int? = nil) async throws -> String {
+        try Task.checkCancellation()
+        return try await performFallback(primarySettings: settings, primaryToken: token) { attemptSettings, attemptToken in
+            try await self.rawComplete(messages: messages, settings: attemptSettings, token: attemptToken, maxOutputTokens: maxOutputTokens)
+        }
+    }
+
+    private func rawComplete(messages: [AgentMessage], settings: AISettings, token: String, maxOutputTokens: Int? = nil) async throws -> String {
         try Task.checkCancellation()
         let key = token.trimmingCharacters(in: .whitespacesAndNewlines)
         if let issue = settings.validationError(token: key) {
@@ -835,12 +939,22 @@ struct AgentClient {
     /// schemas surface an error the caller can turn into a text-tool fallback.
     func completeWithTools(messages: [AgentMessage], settings: AISettings, token: String, tools: [AgentToolSpec], maxOutputTokens: Int? = nil) async throws -> AgentToolCompletion {
         try Task.checkCancellation()
+        if tools.isEmpty {
+            return AgentToolCompletion(text: try await complete(messages: messages, settings: settings, token: token, maxOutputTokens: maxOutputTokens), toolCalls: [])
+        }
+        return try await performFallback(primarySettings: settings, primaryToken: token) { attemptSettings, attemptToken in
+            try await self.rawCompleteWithTools(messages: messages, settings: attemptSettings, token: attemptToken, tools: tools, maxOutputTokens: maxOutputTokens)
+        }
+    }
+
+    private func rawCompleteWithTools(messages: [AgentMessage], settings: AISettings, token: String, tools: [AgentToolSpec], maxOutputTokens: Int? = nil) async throws -> AgentToolCompletion {
+        try Task.checkCancellation()
         let key = token.trimmingCharacters(in: .whitespacesAndNewlines)
         if let issue = settings.validationError(token: key) {
             throw AgentError.configuration(issue)
         }
         guard !tools.isEmpty else {
-            return AgentToolCompletion(text: try await complete(messages: messages, settings: settings, token: token, maxOutputTokens: maxOutputTokens), toolCalls: [])
+            return AgentToolCompletion(text: try await rawComplete(messages: messages, settings: settings, token: token, maxOutputTokens: maxOutputTokens), toolCalls: [])
         }
         let base = settings.trimmedBaseURL
         switch settings.provider.apiFormat {

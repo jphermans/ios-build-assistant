@@ -129,6 +129,7 @@ enum SettingsTab: String, CaseIterable, Identifiable {
                         OpenAICompatibleProvidersView { custom in
                             useOpenAICompatibleProvider(custom)
                         }
+                        AIFallbackChainView()
                         codexCard
                         aiProfilesCard
                     } else if selectedTab == .mcp {

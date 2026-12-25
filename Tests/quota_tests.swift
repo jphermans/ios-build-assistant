@@ -4392,6 +4392,136 @@ func runTests() async {
         print("\n\(failures) test(s) failed")
         exit(1)
     }
+    // MARK: Permission rules & auto mode
+    AgentPermissionRules.reset()
+    check(AgentPermissionRule.globMatch(pattern: "rm -rf*", text: "rm -rf /tmp/foo") && !AgentPermissionRule.globMatch(pattern: "rm -rf*", text: "rm -f foo"), "permission rule wildcard matching uses anchored glob semantics")
+    let denyRm = AgentPermissionRule(name: "No rm", effect: .deny, scope: .shell, pattern: "rm -rf*")
+    let allowStatus = AgentPermissionRule(name: "Git status", effect: .allow, scope: .shell, pattern: "git status*")
+    let askPush = AgentPermissionRule(name: "Ask push", effect: .ask, scope: .shell, pattern: "git push*")
+    AgentPermissionRules.save([denyRm, allowStatus, askPush])
+    check(AgentPermissionRules.load().count == 3, "permission rules persist in SQLite settings")
+    if case .deny(let name) = AgentPermissionRules.evaluate(scope: .shell, action: "rm -rf build", target: "rm -rf build") { check(name == "No rm", "deny permission rule blocks matching shell command") } else { check(false, "deny permission rule should block rm -rf") }
+    if case .allow(let name) = AgentPermissionRules.evaluate(scope: .shell, action: "git status", target: "git status") { check(name == "Git status", "allow permission rule runs matching command without asking") } else { check(false, "allow permission rule should allow git status") }
+    if case .ask(let name) = AgentPermissionRules.evaluate(scope: .shell, action: "git push origin main", target: "git push origin main") { check(name == "Ask push", "ask permission rule forces a prompt") } else { check(false, "ask permission rule should ask for git push") }
+    check(AgentPermissionRules.evaluate(toolName: "write_file", arguments: ["path": "App/Thing.swift"]).isAllowed == false, "auto mode off leaves ordinary workspace writes in the normal approval flow")
+    AgentPermissionRules.autoMode = true
+    if case .allow(let name) = AgentPermissionRules.evaluate(scope: .writeEdit, action: "write_file", target: "App/Thing.swift") { check(name == nil, "auto mode allows ordinary in-project workspace writes without a rule") } else { check(false, "auto mode should auto-allow ordinary write_file") }
+    if case .ask = AgentPermissionRules.evaluate(scope: .writeEdit, action: "delete_path", target: "App/Thing.swift") { check(true, "auto mode still asks for delete_path") } else { check(false, "auto mode should ask for delete_path") }
+    if case .ask = AgentPermissionRules.evaluate(scope: .writeEdit, action: "write_file", target: ".env") { check(true, "auto mode still asks for secret .env paths") } else { check(false, "auto mode should ask for .env writes") }
+    if case .ask = AgentPermissionRules.evaluate(scope: .shell, action: "xcodebuild archive", target: "xcodebuild archive") { check(true, "auto mode still asks for non-read-only shell commands when not allowed") } else { check(false, "auto mode should ask for risky shell commands") }
+    if case .deny = AgentPermissionRules.evaluate(scope: .shell, action: "rm -rf build", target: "rm -rf build") { check(true, "explicit deny rule wins even in auto mode") } else { check(false, "explicit deny should win under auto mode") }
+    check(AgentPermissionRules.evaluate(scope: .path, action: "read_file", target: "App/Thing.swift").isAllowed, "auto mode allows read-only path operations")
+    if case .ask = AgentPermissionRules.evaluate(toolName: "mcp__github__delete_repo", arguments: ["repo": "demo"], isMCPTool: true) { check(true, "auto mode still asks for MCP tools unless a rule allows them") } else { check(false, "auto mode should not auto-allow MCP tools") }
+    if case .deny = AgentPermissionRules.evaluate(scope: .web, action: "web_fetch", target: "https://example.com") { check(false, "no deny web rule exists") } else { check(true, "web scope evaluates through permission rules") }
+    AgentPermissionRules.reset()
+
+    // MARK: Fallback model/provider chain
+    AIFallbackChainStore.reset()
+    AIProfileStore.reset()
+    let fallbackPrimary = AIProfile(provider: .custom, baseURL: "http://primary.test/v1", model: "primary-model")
+    let fallbackSecondary = AIProfile(provider: .custom, baseURL: "http://fallback.test/v1", model: "fallback-model")
+    let fallbackThird = AIProfile(provider: .custom, baseURL: "http://third.test/v1", model: "third-model")
+    let seededProfiles = [fallbackPrimary, fallbackSecondary, fallbackThird]
+    if let data = try? JSONEncoder().encode(seededProfiles) { SettingsDatabase.set(data, forKey: AIProfileStore.storageKey) }
+    AIFallbackChainStore.add(fallbackSecondary)
+    AIFallbackChainStore.add(fallbackThird)
+    AIFallbackChainStore.add(fallbackSecondary)
+    check(AIFallbackChainStore.profiles().map(\.model) == ["fallback-model", "third-model"], "fallback chain preserves order and drops duplicates")
+    AIFallbackChainStore.move(from: 1, to: 0)
+    check(AIFallbackChainStore.profiles().map(\.model) == ["third-model", "fallback-model"], "fallback chain reorders saved profiles")
+    AIFallbackChainStore.reset()
+    let timeoutInfo = RequestTimeoutInfo(provider: "custom", model: "primary-model", seconds: 180)
+    check(AIFallbackPolicy.isEligible(AgentError.timeout(timeoutInfo)), "fallback policy treats timeouts as eligible")
+    let rateError = ProviderHTTPError(status: 429, message: "Rate limit", retryAfter: nil, rateLimitReset: nil, hasRateLimitHeaders: true, errorType: nil, providerCode: nil, bodyText: "rate limit")
+    check(AIFallbackPolicy.isEligible(AgentError.providerHTTP(rateError)), "fallback policy treats rate limits and API errors as eligible")
+    let contextError = ProviderHTTPError(status: 400, message: "context length exceeded", retryAfter: nil, rateLimitReset: nil, hasRateLimitHeaders: false, errorType: nil, providerCode: nil, bodyText: "maximum context length")
+    check(AIFallbackPolicy.isEligible(AgentError.providerHTTP(contextError)) && AIFallbackPolicy.reason(for: AgentError.providerHTTP(contextError)).contains("context overflow"), "fallback policy detects context overflow")
+    check(!AIFallbackPolicy.isEligible(AgentError.invalidPrompt("too short")) && !AIFallbackPolicy.isEligible(CancellationError()), "fallback policy ignores invalid prompts and cancellation")
+    AITokenStore.saveToken("synthetic-fallback-primary", provider: .custom, baseURL: "http://primary.test/v1")
+    AITokenStore.saveToken("synthetic-fallback-second", provider: .custom, baseURL: "http://fallback.test/v1")
+    AIFallbackChainStore.add(fallbackSecondary)
+    final class FallbackLogBox: @unchecked Sendable { var lines: [String] = [] }
+    let fallbackLogs = FallbackLogBox()
+    let fallbackCounter = RequestCounter()
+    MockURLProtocol.handler = { request in
+        fallbackCounter.value += 1
+        let host = request.url?.host ?? ""
+        if host == "primary.test" {
+            let response = HTTPURLResponse(url: request.url!, statusCode: 429, httpVersion: nil, headerFields: ["Content-Type": "application/json"])!
+            return (response, Data("{\"error\":{\"message\":\"Rate limit exceeded\"}}".utf8))
+        }
+        let body = "{\"choices\":[{\"message\":{\"content\":\"fallback answer\"}}],\"usage\":{\"prompt_tokens\":10,\"completion_tokens\":5,\"total_tokens\":15}}"
+        let response = HTTPURLResponse(url: request.url!, statusCode: 200, httpVersion: nil, headerFields: ["Content-Type": "application/json"])!
+        return (response, Data(body.utf8))
+    }
+    do {
+        let fallbackClient = AgentClient(session: mockSession(), onFallback: { line in fallbackLogs.lines.append(line) })
+        let answer = try await fallbackClient.complete(messages: [AgentMessage(role: .user, content: "hello")], settings: fallbackPrimary.settings, token: fallbackPrimary.token)
+        check(answer == "fallback answer", "AgentClient retries with the fallback profile after a primary 429 response")
+        check(fallbackLogs.lines.contains { $0.contains("Fallback model: switching from") && $0.contains("fallback-model") && $0.contains("HTTP 429") }, "fallback switch writes a visible log line with provider and reason")
+        _ = try await fallbackClient.complete(messages: [AgentMessage(role: .user, content: "again")], settings: fallbackPrimary.settings, token: fallbackPrimary.token)
+        check(fallbackCounter.value == 3, "a client stays on the working fallback for the rest of the run instead of retrying the failed primary")
+    } catch {
+        check(false, "fallback mock failed: \(error.localizedDescription)")
+    }
+    MockURLProtocol.handler = nil
+    AITokenStore.deleteToken(provider: .custom, baseURL: "http://primary.test/v1")
+    AITokenStore.deleteToken(provider: .custom, baseURL: "http://fallback.test/v1")
+    AIFallbackChainStore.reset()
+    AIProfileStore.reset()
+    AgentUsageStore.reset()
+
+    // MARK: Checkpoint timeline
+    AgentCheckpointStore.reset()
+    let cpRoot = FileManager.default.temporaryDirectory.appendingPathComponent("iosba-cp-\(UUID().uuidString)", isDirectory: true)
+    let cpBackupRoot = cpRoot.appendingPathComponent("Backups", isDirectory: true)
+    let cpProject = cpRoot.appendingPathComponent("Demo", isDirectory: true)
+    try? FileManager.default.createDirectory(at: cpProject.appendingPathComponent("App", isDirectory: true), withIntermediateDirectories: true)
+    let cpFile = cpProject.appendingPathComponent("App/View.swift")
+    try? "let old = 1".write(to: cpFile, atomically: true, encoding: .utf8)
+    let cpProjectFile = cpProject.appendingPathComponent("Demo.iosproject")
+    try? "version1".write(to: cpProjectFile, atomically: true, encoding: .utf8)
+    let cp1 = AgentCheckpointStore.recordPrompt(projectFolder: cpProject, manifest: nil, title: "First edit", prompt: "Add a button", response: "App/View.swift", profileName: "Demo · model")
+    check(cp1.projectFileName == "Demo.iosproject" && cp1.projectFileContents == "version1", "checkpoint captures the .iosproject snapshot")
+    let cpTool = AgentCheckpointStore.recordTool(projectFolder: cpProject, toolName: "write_file", summary: "{\"path\":\"App/View.swift\"}", manifest: nil, output: "ok")
+    check(AgentCheckpointStore.list(projectFolder: cpProject).count == 2 && cpTool.kind == .tool, "checkpoint timeline records prompt and tool steps per project")
+    // Build a newer backup to revert when restoring to cp1.
+    do {
+        let backupDir = try ProjectBackupStore.beginBackup(projectFolder: cpProject, root: cpBackupRoot, now: Date().addingTimeInterval(10))
+        try ProjectBackupStore.backupFile(cpFile, projectFolder: cpProject, backupDir: backupDir)
+        let cpManifest = ProjectEditBackup(id: backupDir.lastPathComponent, projectFolder: cpProject.path, createdAt: ISO8601DateFormatter().string(from: Date().addingTimeInterval(10)), changedFiles: ["App/View.swift"], createdFiles: [], overwrittenFiles: ["App/View.swift"], summary: "Later edit")
+        try ProjectBackupStore.saveManifest(cpManifest, in: backupDir)
+        try "let old = 2".write(to: cpFile, atomically: true, encoding: .utf8)
+        try "version2".write(to: cpProjectFile, atomically: true, encoding: .utf8)
+        let restoredCheckpoint = try AgentCheckpointStore.restore(id: cp1.id, projectFolder: cpProject, root: cpBackupRoot)
+        check(restoredCheckpoint.revertedBackups == [cpManifest.id] && (try? String(contentsOf: cpFile, encoding: .utf8)) == "let old = 1", "restoring an earlier checkpoint reverts newer AI backups")
+        check((try? String(contentsOf: cpProjectFile, encoding: .utf8)) == "version1", "restoring a checkpoint rewrites the .iosproject snapshot")
+    } catch {
+        check(false, "checkpoint restore test failed: \(error.localizedDescription)")
+    }
+    AgentCheckpointStore.clear(projectFolder: cpProject)
+    check(AgentCheckpointStore.list(projectFolder: cpProject).isEmpty, "clearing the timeline removes checkpoint records for the project")
+    AgentCheckpointStore.reset()
+    try? FileManager.default.removeItem(at: cpRoot)
+
+    // MARK: Background sessions
+    BackgroundSessionStore.reset()
+    await MainActor.run {
+        let center = BackgroundSessionCenter.shared
+        let sessionID = center.begin(kind: .build, title: "Build Demo", projectName: "Demo", projectFolder: "/tmp/Demo")
+        check(center.sessions.first?.id == sessionID && center.sessions.first?.status == .running, "background session starts as running and is listed")
+        center.appendOutput(id: sessionID, line: "Compiling App/View.swift")
+        center.finish(id: sessionID, status: .completed, summary: "Build completed", outputTail: "Compiling App/View.swift\nBuild succeeded")
+        check(center.sessions.first?.status == .completed && center.sessions.first?.summary == "Build completed" && center.sessions.first?.outputTail.contains("Build succeeded") == true, "background session stores completion summary and output tail")
+        check(BackgroundSessionStore.load().first?.id == sessionID, "background session persists in SQLite")
+        center.reopen(id: sessionID)
+        check(center.presentedSession?.id == sessionID, "reopening a background session presents its result")
+        center.presentedSession = nil
+        center.clearFinished()
+        check(center.sessions.isEmpty, "clear finished removes completed background sessions")
+        BackgroundSessionStore.reset()
+    }
+
     print("\nAll profile, model cache and settings tests passed.")
 }
 

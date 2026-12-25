@@ -822,12 +822,28 @@ final class AgentTerminalSession {
     }
 
     private func ensureCommandApproval(command: String) async -> String? {
-        if AgentTerminalPolicy.isSafeReadOnlyCommand(command) { return nil }
-        // Once the folder is trusted for this project (via the saved project
-        // approval file or a fresh Trust This Folder decision), do not ask
-        // again for this project.
-        if trustForThisRun || AgentTerminalSettings.isProjectTerminalApproved(folder: rootURL) || AgentTerminalSettings.isTrusted(folder: rootURL) { return nil }
-        if AgentTerminalSettings.isCommandAlwaysAllowed(command, folder: rootURL) { return nil }
+        let permission = AgentPermissionRules.evaluate(scope: .shell, action: command, target: command, projectFolder: rootURL)
+        switch permission {
+        case .deny(let ruleName):
+            let message = "Blocked by permission rule “\(ruleName)” for terminal command: \(AgentTerminalPolicy.displayName(for: command))"
+            await emitEvent(AgentTerminalEvent(kind: .commandDenied, title: "Command blocked by permission rule", command: command, detail: message, folder: rootURL.path, isError: true))
+            await log("Agent terminal: permission rule “\(ruleName)” blocked command in \(rootURL.path) — \(AgentTerminalPolicy.displayName(for: command))")
+            return message
+        case .allow(let ruleName):
+            if let ruleName {
+                await log("Agent terminal: permission rule “\(ruleName)” allowed command in \(rootURL.path) — \(AgentTerminalPolicy.displayName(for: command))")
+            }
+            return nil
+        case .ask(let ruleName):
+            if ruleName == nil {
+                if AgentTerminalPolicy.isSafeReadOnlyCommand(command) { return nil }
+                // Once the folder is trusted for this project (via the saved project
+                // approval file or a fresh Trust This Folder decision), do not ask
+                // again for this project unless an explicit Ask rule matched above.
+                if trustForThisRun || AgentTerminalSettings.isProjectTerminalApproved(folder: rootURL) || AgentTerminalSettings.isTrusted(folder: rootURL) { return nil }
+                if AgentTerminalSettings.isCommandAlwaysAllowed(command, folder: rootURL) { return nil }
+            }
+        }
         guard let approval else {
             let message = "Terminal command requires approval in this folder. Approve it in the app or enable the safe read-only subset."
             await emitEvent(AgentTerminalEvent(kind: .commandDenied, title: "Command requires approval", command: command, detail: message, folder: rootURL.path, isError: true))

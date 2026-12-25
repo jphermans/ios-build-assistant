@@ -59,6 +59,13 @@ Complete release history for **iOS Build Assistant**. The latest releases are hi
 - **Total tokens per project saved in SQLite:** persistent `project_usage` table (`project`, `requests`, `input_tokens`, `output_tokens`, `cost_usd`, `updated_at`) accumulates every request per active project across app restarts and is shown in the dashboard; `agent.usage.v1` keeps up to 500 recent records. No prompt/response content is stored.
 - **Help:** new **Automation, hooks, commands & usage** topic plus updates to New Project, Edit with AI, Fix with AI and Settings/Database. **1067 tests pass.** Version 0.93.0 (138).
 
+## 🆕 Version 0.94.0 — Help Center opens in its own window so it can be read while building
+
+- **Separate Help window:** Help now opens as its own resizable macOS window (default 1120×780, minimum 760×520) instead of covering the Build & Install page. Keep it open beside the main window — or on another display/Space — while an app is building, an AI run is working or verification is in progress. Size and position are remembered via window frame autosave.
+- **Build keeps running:** opening/closing Help never resets or pauses Builder state; closing Help leaves the running project and log untouched. Help is opened from the header menu, Help buttons in Settings/About, the Help menu and `⌘?`; `⌘W` closes the Help window when it is key.
+- **About and title-bar fix:** About stays a main-window page and keeps the 0.93.1 fix (Build & Install continues; closing returns to the running task with a normal opaque title bar and fixed window size).
+- **Docs:** Welcome and Build & Install Help explain the separate Help window and reading Help during a build. **1067 tests pass.** Version 0.94.0 (140).
+
 ---
 
 ## 🆕 Version 0.87.1 — Restore the Build & Install header layout

@@ -72,6 +72,14 @@ That is macOS quarantine, not a corrupted app. After dragging **iOS Build Assist
 
 ## 🆕 What's New
 
+### 🆕 Version 0.96.0 — Permission rules & auto mode, fallback chain, checkpoints timeline, background sessions
+
+- **Permission rules & auto mode:** new Settings → Automation card with ordered Allow / Ask / Deny rules for Any tool, Shell command, Read path, Write/edit/delete, MCP tool and Web access, wildcard patterns, presets (block `rm -rf`, block `.env` writes, block `.ssh`, ask `git push`, allow `git status`) and an auto mode that runs safe/read and ordinary workspace writes while still prompting for deletes, moves, risky shell commands, MCP/web calls and secret paths. Deny wins, Ask forces a prompt, folder trust still applies.
+- **Fallback model & provider chain:** Settings → AI ordered chain of saved profiles tried on timeouts, rate limits, context overflow, provider/API and network errors with a visible `Fallback model: switching from … to …` log line and last-switch display; cancellation and invalid prompts never switch and the working fallback stays for the rest of the run.
+- **Checkpoints & rewind timeline:** **Timeline…** next to Revert opens per-project checkpoints recorded after each Edit/Fix prompt and each mutating workspace tool step, with Preview Diff, Restore to Here (reverts newer backups, keeps checkpoint changes, restores `.iosproject` snapshot, transcript and Xcode project) and Restore & Fork Prompt (puts the earlier prompt back in the editor / clipboard).
+- **Background sessions & notifications:** builds and Create/Edit/Fix with AI are tracked in SQLite with status, summary and secret-redacted output tail; macOS notifications on completion/failure/cancel open the session result sheet on click; Settings → Automation lists sessions with View Result/Clear Finished, interrupted tasks are marked on next launch, and tasks keep going while pages switch or the main window closes.
+- **Help & docs:** Automation Help covers permission rules/auto mode and background sessions; AI Settings Help covers the fallback chain; Edit with AI Help covers the checkpoint timeline. **1112 tests pass.** Version 0.96.0 (142).
+
 ### 🆕 Version 0.95.0 — OpenAI-compatible provider setup and live Codex usage refresh
 
 - **OpenAI-compatible providers card:** new section in **Settings → AI** to add any OpenAI-compatible server or gateway (LM Studio, Ollama, vLLM, llama.cpp, LiteLLM, Azure-style proxies, hosted gateways) with a Display name, Base URL and optional API key.
@@ -80,13 +88,6 @@ That is macOS quarantine, not a corrupted app. After dragging **iOS Build Assist
 - **Custom profile names:** saved profiles for custom endpoints now show the provider name (for example `LM Studio · llama3.2`) in AI Settings and prompt pickers.
 - **Codex usage refresh on open:** opening Settings → AI (or invoking AI Settings again) refreshes Codex sign-in status and live-fetches the 5-hour session and weekly usage windows automatically; cached bars show immediately, Refresh usage and Sign out stay available, and failed refreshes keep the last known values with an error message.
 - **Help & docs:** AI providers help now covers the OpenAI-compatible setup step by step, per-endpoint keys, model retrieval/caching and Codex auto-refresh. **1079 tests pass.** Version 0.95.0 (141).
-
-### 🆕 Version 0.94.0 — Help Center opens in its own window so it can be read while building
-
-- **Separate Help window:** Help now opens as its own resizable macOS window (default 1120×780, minimum 760×520) instead of covering the Build & Install page. Keep it open beside the main window — or on another display/Space — while an app is building, an AI run is working or verification is in progress. Size and position are remembered via window frame autosave.
-- **Build keeps running:** opening/closing Help never resets or pauses Builder state; closing Help leaves the running project and log untouched. Help is opened from the header menu, Help buttons in Settings/About, the Help menu and `⌘?`; `⌘W` closes the Help window when it is key.
-- **About and title-bar fix:** About stays a main-window page and keeps the 0.93.1 fix (Build & Install continues; closing returns to the running task with a normal opaque title bar and fixed window size).
-- **Docs:** Welcome and Build & Install Help explain the separate Help window and reading Help during a build. **1067 tests pass.** Version 0.94.0 (140).
 
 ### 🆕 Version 0.93.1 — Return to a running build from Help or About without UI corruption
 
@@ -493,7 +494,7 @@ The built app is at `.build/Build/Products/Release/iOS Build Assistant.app`. You
 The script regenerates the project, builds an Apple Silicon (arm64) Release app (`ARCHS=arm64`, verified arm64-only with `lipo`), ad-hoc signs and verifies the app, stages it with an Applications symlink and volume icon, and creates and verifies:
 
 ```text
-dist/iOS-Build-Assistant-0.95.0.dmg
+dist/iOS-Build-Assistant-0.96.0.dmg
 ```
 
 For a Gatekeeper-clean release, sign with your **Developer ID Application** certificate and notarize the DMG (first store a notarytool profile once with `xcrun notarytool store-credentials AC_PASSWORD`):

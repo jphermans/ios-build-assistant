@@ -582,7 +582,9 @@ enum CodingAgent {
             folder: projectFolder,
             projectOverrides: effectiveProjectOverrides
         )
-        let client = AgentClient(session: session)
+        let client = AgentClient(session: session, onFallback: { line in
+            Task { @MainActor in onOutput?(line) }
+        })
         let referenceText = (referenceAnalysisContext ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
         var referenceSection = ""
         if !referenceText.isEmpty {
@@ -1103,7 +1105,9 @@ enum CodingAgent {
                 onOutput: onOutput
             )
         } else {
-            let client = AgentClient()
+            let client = AgentClient(onFallback: { line in
+                Task { @MainActor in onOutput?(line) }
+            })
             let messages = [
                 AgentMessage(role: .system, content: system),
                 AgentMessage(role: .user, content: user)

@@ -146,6 +146,7 @@ enum AppPage: Equatable {
 
 @MainActor struct AppRootView: View {
     @ObservedObject private var router = AppRouter.shared
+    @ObservedObject private var backgroundCenter = BackgroundSessionCenter.shared
     @Environment(\.colorScheme) private var appearance
     @Environment(\.appTheme) private var appTheme
 
@@ -194,7 +195,13 @@ enum AppPage: Equatable {
         .frame(width: AppWindowMetrics.width, height: AppWindowMetrics.height)
         .background(canvas)
         .background(WindowSizeLock())
-        .onAppear { MenuBarAgentIconController.shared.start() }
+        .onAppear {
+            MenuBarAgentIconController.shared.start()
+            backgroundCenter.configure()
+        }
+        .sheet(item: $backgroundCenter.presentedSession) { session in
+            BackgroundSessionResultSheet(session: session)
+        }
     }
 }
 

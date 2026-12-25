@@ -676,6 +676,11 @@ struct IOSBuildAssistant: App {
                 try? await Task.sleep(nanoseconds: 1_200_000_000)
                 AppWindows.showSettings(tab: .terminal)
             }
+        } else if args.contains("--show-automation-settings") {
+            Task { @MainActor in
+                try? await Task.sleep(nanoseconds: 1_200_000_000)
+                AppWindows.showSettings(tab: .automation)
+            }
         } else if args.contains("--show-publish-settings") {
             Task { @MainActor in
                 try? await Task.sleep(nanoseconds: 1_200_000_000)

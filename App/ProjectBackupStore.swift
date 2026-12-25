@@ -118,13 +118,19 @@ enum ProjectBackupStore {
     /// created by that edit are removed, and the backup is marked reverted.
     @discardableResult
     static func revertLatest(projectFolder folder: URL, root: URL = defaultRootURL) throws -> ProjectBackupRevertResult {
-        let fm = FileManager.default
         let normalizedFolder = folder.standardizedFileURL
         guard let latest = latestBackup(forProjectFolder: normalizedFolder, root: root) else {
             throw ProjectBackupError.noBackup
         }
-        let manifest = latest.manifest
-        let backupDir = latest.dir
+        return try revertBackup(manifest: latest.manifest, dir: latest.dir, projectFolder: normalizedFolder)
+    }
+
+    /// Reverts one specific backup manifest (used by Revert Last AI Edit and
+    /// the checkpoint timeline restore).
+    @discardableResult
+    static func revertBackup(manifest: ProjectEditBackup, dir backupDir: URL, projectFolder folder: URL) throws -> ProjectBackupRevertResult {
+        let fm = FileManager.default
+        let normalizedFolder = folder.standardizedFileURL
         var restored: [String] = []
         var removed: [String] = []
 
@@ -152,5 +158,25 @@ enum ProjectBackupStore {
         }
         try Data("reverted".utf8).write(to: backupDir.appendingPathComponent(".reverted"), options: .atomic)
         return ProjectBackupRevertResult(backup: manifest, restoredFiles: restored, removedFiles: removed, backupFolder: backupDir)
+    }
+
+    /// Finds a backup by manifest id for a project (including reverted ones so
+    /// timeline preview can still read original copies).
+    static func backup(forID id: String, projectFolder folder: URL, root: URL = defaultRootURL) -> (manifest: ProjectEditBackup, dir: URL)? {
+        let dir = projectRoot(for: folder, root: root).appendingPathComponent(id, isDirectory: true)
+        guard let manifest = loadManifest(in: dir) else { return nil }
+        return (manifest, dir)
+    }
+
+    /// All backups including reverted ones, newest first.
+    static func allBackups(forProjectFolder folder: URL, root: URL = defaultRootURL) -> [(manifest: ProjectEditBackup, dir: URL)] {
+        let fm = FileManager.default
+        let projectRoot = projectRoot(for: folder, root: root)
+        let entries = (try? fm.contentsOfDirectory(at: projectRoot, includingPropertiesForKeys: nil, options: [.skipsHiddenFiles])) ?? []
+        return entries.compactMap { dir -> (ProjectEditBackup, URL)? in
+            guard let manifest = loadManifest(in: dir) else { return nil }
+            return (manifest, dir)
+        }
+        .sorted { $0.0.createdAt > $1.0.createdAt }
     }
 }

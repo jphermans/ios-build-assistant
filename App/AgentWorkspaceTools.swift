@@ -127,6 +127,12 @@ final class AgentWorkspaceSession {
         return FileManager.default.fileExists(atPath: url.path, isDirectory: &isDir) && isDir.boolValue
     }
 
+    /// Current accumulated backup manifest for this workspace run, used by
+    /// the checkpoint timeline to record tool steps.
+    func currentBackupManifest() -> ProjectEditBackup? {
+        backupRecorder.currentManifest()
+    }
+
     func toolSpecs() -> [AgentToolSpec] {
         [
             AgentToolSpec(
@@ -376,7 +382,18 @@ final class AgentWorkspaceSession {
     // MARK: - Approval & backups
 
     private func requireApproval(toolName: String, relativePath: String, details: String) async throws {
-        if alwaysAllowedToolNames.contains(toolName) { return }
+        let permission = AgentPermissionRules.evaluate(scope: .writeEdit, action: toolName, target: relativePath, projectFolder: rootURL)
+        switch permission {
+        case .deny(let ruleName):
+            throw AgentWorkspaceError.approvalDenied("Blocked by permission rule “\(ruleName)” for \(toolName) in \(relativePath).")
+        case .allow(let ruleName):
+            if let ruleName {
+                Task { @MainActor [onOutput] in onOutput?("Permission rule “\(ruleName)” allowed \(toolName) in \(relativePath).") }
+            }
+            return
+        case .ask(let ruleName):
+            if ruleName == nil, alwaysAllowedToolNames.contains(toolName) { return }
+        }
         guard let approval else {
             throw AgentWorkspaceError.approvalDenied("User approval is required for \(toolName) in \(relativePath).")
         }
