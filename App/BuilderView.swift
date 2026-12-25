@@ -1864,7 +1864,7 @@ import UniformTypeIdentifiers
             key = chosen.token
         } else {
             settings = stored
-            key = AITokenStore.read(account: stored.provider.rawValue) ?? ""
+            key = AITokenStore.token(provider: stored.provider, baseURL: stored.trimmedBaseURL.isEmpty ? stored.provider.defaultBaseURL : stored.baseURL)
         }
         if let external = chosenExternal {
             if let issue = external.validationError {
@@ -2063,7 +2063,7 @@ import UniformTypeIdentifiers
             key = chosen.token
         } else {
             settings = stored
-            key = AITokenStore.read(account: stored.provider.rawValue) ?? ""
+            key = AITokenStore.token(provider: stored.provider, baseURL: stored.trimmedBaseURL.isEmpty ? stored.provider.defaultBaseURL : stored.baseURL)
         }
         let providerLabel = chosenExternal.map { "External Agent · \($0.trimmedName)" } ?? settings.provider.rawValue
         let modelLabel = chosenExternal.map { $0.trimmedModelOverride.isEmpty ? "default" : $0.trimmedModelOverride } ?? settings.trimmedModel
@@ -3531,7 +3531,7 @@ import UniformTypeIdentifiers
             key = chosen.token
         } else {
             settings = stored
-            key = AITokenStore.read(account: stored.provider.rawValue) ?? ""
+            key = AITokenStore.token(provider: stored.provider, baseURL: stored.trimmedBaseURL.isEmpty ? stored.provider.defaultBaseURL : stored.baseURL)
         }
         let configIssue = chosenExternal?.validationError ?? (chosenExternal == nil ? settings.validationError(token: key) : nil)
         if let issue = configIssue {

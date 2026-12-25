@@ -11,14 +11,34 @@ order: 6
 
 iOS Build Assistant doesn't ship an AI subscription or route your prompts through a middleman. You pick a provider, add your own API key, choose a model, and the app talks directly to that provider's endpoint.
 
-**AI Settings** has two main cards:
+**AI Settings** has these main cards:
 
 - **AI provider & model** — choose a provider, optionally override the base URL, pick a model (or type a model ID) and paste an API key. A **Get a … API key** link sits beside the key field.
+- **OpenAI-compatible providers** — add any OpenAI-compatible server or gateway with its own name, Base URL and API key, retrieve its model list and activate it with one click. See the dedicated section below.
+- **Codex / ChatGPT subscription** — sign in with ChatGPT and read your Codex usage windows; usage refreshes automatically when AI Settings opens.
 - **Saved provider & model choices** — every provider/model combination you save appears here with its endpoint and key status. Edit or remove a choice at any time.
 
 Keys live only in the `tokens` table inside the protected SQLite settings database. The full key is never shown again; only the last four characters appear in summaries.
 
 ![AI Settings: fill in any provider and model, save the choice, and pick it for each prompt. There is no automatic routing.](help-ai-settings)
+
+## OpenAI-compatible providers (custom endpoints)
+
+The **OpenAI-compatible providers** card in AI Settings manages any server that speaks the OpenAI `/models` and `/chat/completions` API — LM Studio, Ollama, vLLM, llama.cpp server, LiteLLM, an Azure-style proxy or a hosted gateway.
+
+1. **Display name** — a label for your list, for example `LM Studio` or `LiteLLM`.
+2. **Base URL** — the API root including its version prefix, for example `http://localhost:1234/v1` (LM Studio), `http://localhost:11434/v1` (Ollama) or `https://gateway.example.com/v1`. A trailing slash is removed automatically.
+3. **API key (optional for local servers)** — paste the key for hosted gateways; local servers usually work with an empty field. Use the eye button to reveal what you typed, **Paste** to paste from the clipboard, or **Clear** to start over.
+4. **Retrieve Models** — calls `GET {Base URL}/models` with `Authorization: Bearer <key>` when a key is present, shows the count, caches the list under this endpoint URL, and fills the **Model** picker. If you prefer, you can also type a model ID directly without retrieving models.
+5. **Add Provider** — saves the endpoint name, Base URL and selected model. The name, URL and key status appear under **Saved OpenAI-compatible providers**; **Edit** loads an entry back into the form, **Delete** removes it together with its saved endpoint key, and **Use with AI** fills the AI Settings fields above, saves the choice, and adds it to **Saved provider & model choices** so it is available in every prompt picker.
+
+Keys are stored per endpoint URL in the protected SQLite `tokens` table (`custom|<Base URL>` account). That means two compatible servers can use different keys even when they offer the same model IDs, and editing one provider never overwrites another provider's key. The provider list itself (`ai.openaiCompatibleProviders.v1`) contains only names, URLs and model IDs — never keys. Retrieved model lists follow the same SQLite cache as built-in providers, so reopening Settings is instant; press **Retrieve Models** again to refresh from the server.
+
+You can still use the built-in **Custom (OpenAI-compatible)** entry in the Provider dropdown for quick one-off endpoints; it shares the same per-URL key lookup and keeps working alongside saved OpenAI-compatible providers.
+
+## Codex usage refreshes on open
+
+Opening **Settings → AI** (or pressing **AI Settings…** again while Settings is already on another tab) checks the Codex sign-in state and fetches fresh 5-hour session and weekly usage windows automatically. The cached bars show immediately while the live request is in flight, the **Refresh usage** button remains available, and a failed live refresh shows the error without erasing the last known values. No usage request is made when Codex is not signed in.
 
 ## Models and caching
 
@@ -40,7 +60,7 @@ If a free tier runs out of credits or rate-limits mid-run, the app offers to ret
 
 **Codex CLI (local)** uses an installed `codex` binary instead of an HTTP provider. If you are signed in to Codex on this Mac, no API key is needed. The optional key field sets `OPENAI_API_KEY` for that run.
 
-The **ChatGPT subscription** card signs in with a ChatGPT Plus or Pro account using the device-code flow. Session and weekly usage bars come from the Codex usage endpoint, with a Refresh usage button and a Sign out button. OAuth tokens are stored in the SQLite database, not in `auth.json`.
+The **ChatGPT subscription** card signs in with a ChatGPT Plus or Pro account using the device-code flow. Session and weekly usage bars come from the Codex usage endpoint and refresh automatically whenever AI Settings opens, with a Refresh usage button and a Sign out button as well. OAuth tokens are stored in the SQLite database, not in `auth.json`.
 
 ![Codex / ChatGPT subscription sign-in and the saved provider & model choices list.](help-ai-saved)
 

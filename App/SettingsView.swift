@@ -126,6 +126,9 @@ enum SettingsTab: String, CaseIterable, Identifiable {
                         moreOptionsPanel
                     } else if selectedTab == .ai {
                         aiProviderCard
+                        OpenAICompatibleProvidersView { custom in
+                            useOpenAICompatibleProvider(custom)
+                        }
                         codexCard
                         aiProfilesCard
                     } else if selectedTab == .mcp {
@@ -174,11 +177,13 @@ enum SettingsTab: String, CaseIterable, Identifiable {
         .onReceive(NotificationCenter.default.publisher(for: .settingsTabRequested)) { notification in
             if let raw = notification.object as? String, let tab = SettingsTab(rawValue: raw) {
                 selectedTab = tab
+                if tab == .ai && loaded { refreshCodexWhenOpeningAISettings() }
             }
         }
         .onChange(of: selectedTab) { _, newTab in
             status = nil
             guard newTab == .ai, loaded else { return }
+            refreshCodexWhenOpeningAISettings()
             guard !modelsLoadedOnce, !loadingModels else { return }
             loadModels(settings: currentSettings, token: trimmedKey, current: model)
         }
@@ -934,8 +939,7 @@ enum SettingsTab: String, CaseIterable, Identifiable {
             }
         }
         .onAppear {
-            codexOAuthStatus = CodexOAuth.status()
-            if codexUsage == nil { codexUsage = CodexUsage.cached() }
+            refreshCodexWhenOpeningAISettings()
             if codexOAuthStatus.connected && provider == .codex && models.isEmpty {
                 loadModels(settings: currentSettings, token: trimmedKey, current: model)
             }
@@ -1068,6 +1072,40 @@ enum SettingsTab: String, CaseIterable, Identifiable {
                 }
             }
         }
+    }
+
+    /// Called whenever AI Settings is opened or the AI tab is shown: refresh
+    /// Codex sign-in state and live-fetch the 5-hour/weekly usage windows.
+    private func refreshCodexWhenOpeningAISettings() {
+        codexOAuthStatus = CodexOAuth.status()
+        if let cached = CodexUsage.cached() { codexUsage = cached }
+        if codexOAuthStatus.connected {
+            loadCodexUsage()
+        } else {
+            codexUsageError = nil
+            loadingCodexUsage = false
+        }
+    }
+
+    /// Activates a saved OpenAI-compatible endpoint as the current provider,
+    /// saves it as a profile, and refreshes the AI Settings model list.
+    private func useOpenAICompatibleProvider(_ custom: OpenAICompatibleProvider) {
+        let modelName = custom.trimmedModel
+        guard !modelName.isEmpty else {
+            status = SettingsStatus(message: "Choose a model for \(custom.displayName) first, then press Use with AI.", isError: true)
+            return
+        }
+        provider = .custom
+        baseURL = custom.normalizedBaseURL
+        model = modelName
+        let key = AITokenStore.token(provider: .custom, baseURL: custom.normalizedBaseURL)
+        apiKey = key
+        loadedKey = key.trimmingCharacters(in: .whitespacesAndNewlines)
+        storedKeyFingerprint = AITokenStore.fingerprint(key)
+        showKey = false
+        status = nil
+        loadModels(settings: AISettings(provider: .custom, baseURL: custom.normalizedBaseURL, model: modelName), token: key, current: modelName)
+        save()
     }
 
     private func loadCodexUsage() {
@@ -1354,7 +1392,7 @@ enum SettingsTab: String, CaseIterable, Identifiable {
         provider = profile.provider
         baseURL = profile.baseURL
         model = profile.model
-        let key = AITokenStore.read(account: profile.provider.rawValue) ?? ""
+        let key = AITokenStore.token(provider: profile.provider, baseURL: profile.baseURL)
         apiKey = key
         loadedKey = key.trimmingCharacters(in: .whitespacesAndNewlines)
         storedKeyFingerprint = AITokenStore.fingerprint(key)
@@ -1463,7 +1501,7 @@ enum SettingsTab: String, CaseIterable, Identifiable {
         appearanceMode = AppearanceStore.load()
         developerName = DeveloperIdentityStore().loadName()
         developerLogoPNG = DeveloperIdentityStore().loadLogoPNG()
-        let key = AITokenStore.read(account: settings.provider.rawValue) ?? ""
+        let key = AITokenStore.token(provider: settings.provider, baseURL: settings.trimmedBaseURL.isEmpty ? settings.provider.defaultBaseURL : settings.baseURL)
         apiKey = key
         loadedKey = key.trimmingCharacters(in: .whitespacesAndNewlines)
         storedKeyFingerprint = AITokenStore.fingerprint(key)
@@ -1472,7 +1510,8 @@ enum SettingsTab: String, CaseIterable, Identifiable {
         profiles = AIProfileStore.loadOrSeed(from: settings)
         loaded = true
         if selectedTab == .ai {
-            // Cache-first: reading cached models is instant; no network on open.
+            // Cache-first: reading cached models is instant; Codex usage live-refreshes on open.
+            refreshCodexWhenOpeningAISettings()
             loadModels(settings: settings, token: key, current: settings.model)
         }
     }
@@ -1483,7 +1522,7 @@ enum SettingsTab: String, CaseIterable, Identifiable {
         model = ""
         showKey = false
         status = nil
-        let key = AITokenStore.read(account: newProvider.rawValue) ?? ""
+        let key = AITokenStore.token(provider: newProvider, baseURL: newProvider.defaultBaseURL)
         apiKey = key
         loadedKey = key.trimmingCharacters(in: .whitespacesAndNewlines)
         storedKeyFingerprint = AITokenStore.fingerprint(key)
@@ -1590,8 +1629,8 @@ enum SettingsTab: String, CaseIterable, Identifiable {
             return
         }
         if key.isEmpty {
-            AITokenStore.delete(account: provider.rawValue)
-        } else if !AITokenStore.save(key, account: provider.rawValue) {
+            AITokenStore.deleteToken(provider: provider, baseURL: settings.trimmedBaseURL.isEmpty ? provider.defaultBaseURL : settings.trimmedBaseURL)
+        } else if !AITokenStore.saveToken(key, provider: provider, baseURL: settings.trimmedBaseURL.isEmpty ? provider.defaultBaseURL : settings.trimmedBaseURL) {
             status = SettingsStatus(message: "Could not save the API key to the protected token file.", isError: true)
             return
         }
@@ -1673,7 +1712,7 @@ enum SettingsTab: String, CaseIterable, Identifiable {
     }
 
     private func clearKey() {
-        AITokenStore.delete(account: provider.rawValue)
+        AITokenStore.deleteToken(provider: provider, baseURL: baseURL.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? provider.defaultBaseURL : baseURL.trimmingCharacters(in: .whitespacesAndNewlines))
         apiKey = ""
         loadedKey = ""
         storedKeyFingerprint = nil

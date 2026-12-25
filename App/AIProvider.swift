@@ -518,7 +518,7 @@ enum AISettingsStore {
     }
 
     static func apiKey(for settings: AISettings) -> String {
-        AITokenStore.read(account: settings.provider.rawValue) ?? ""
+        AITokenStore.token(provider: settings.provider, baseURL: settings.trimmedBaseURL)
     }
 }
 
@@ -561,6 +561,39 @@ enum AITokenStore {
 
     static func hasToken(account: String) -> Bool {
         accountsWithTokens().contains(account)
+    }
+
+    /// OpenAI-compatible endpoints each keep their own key keyed by base URL;
+    /// built-in providers keep using their provider name as the account.
+    static func customAccount(forBaseURL baseURL: String) -> String {
+        let trimmed = baseURL.trimmingCharacters(in: .whitespacesAndNewlines)
+        let normalized = trimmed.isEmpty ? AIProviderKind.custom.defaultBaseURL : (trimmed.hasSuffix("/") ? String(trimmed.dropLast()) : trimmed)
+        return "custom|" + normalized
+    }
+
+    static func account(provider: AIProviderKind, baseURL: String) -> String {
+        provider == .custom ? customAccount(forBaseURL: baseURL) : provider.rawValue
+    }
+
+    /// Resolves the key for a provider at a specific endpoint. Custom
+    /// endpoints prefer their per-URL key and fall back to the legacy Custom
+    /// key entered in All Providers & API Keys.
+    static func token(provider: AIProviderKind, baseURL: String) -> String {
+        let primary = (read(account: account(provider: provider, baseURL: baseURL)) ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        if !primary.isEmpty { return primary }
+        if provider == .custom {
+            return (read(account: provider.rawValue) ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        }
+        return ""
+    }
+
+    @discardableResult
+    static func saveToken(_ key: String, provider: AIProviderKind, baseURL: String) -> Bool {
+        save(key, account: account(provider: provider, baseURL: baseURL))
+    }
+
+    static func deleteToken(provider: AIProviderKind, baseURL: String) {
+        delete(account: account(provider: provider, baseURL: baseURL))
     }
 
     @discardableResult

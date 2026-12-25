@@ -30,6 +30,11 @@ struct AIProfile: Codable, Identifiable, Equatable, Hashable {
 
     var displayName: String {
         let modelName = model.trimmingCharacters(in: .whitespacesAndNewlines)
+        if provider == .custom,
+           let custom = OpenAICompatibleProviderStore.match(baseURL: normalizedBaseURL),
+           !custom.trimmedName.isEmpty {
+            return modelName.isEmpty ? custom.trimmedName : "\(custom.trimmedName) · \(modelName)"
+        }
         return modelName.isEmpty ? provider.rawValue : "\(provider.rawValue) · \(modelName)"
     }
 
@@ -66,13 +71,17 @@ struct AIProfile: Codable, Identifiable, Equatable, Hashable {
 
     var hasKey: Bool {
         if !provider.requiresKey { return true }
-        return !(AITokenStore.read(account: provider.rawValue) ?? "").trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        return !token.isEmpty
     }
 
     var keySource: String {
         if provider == .codex {
             let stored = (AITokenStore.read(account: provider.rawValue) ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
             return stored.isEmpty ? "Codex CLI login" : "Optional key saved · ends in \(String(stored.suffix(4)))"
+        }
+        if provider == .custom {
+            let stored = token
+            return stored.isEmpty ? "No key (optional)" : "Key saved · ends in \(String(stored.suffix(4)))"
         }
         if !provider.requiresKey { return "Keyless" }
         if let stored = AITokenStore.read(account: provider.rawValue)?.trimmingCharacters(in: .whitespacesAndNewlines), !stored.isEmpty {
@@ -87,7 +96,7 @@ struct AIProfile: Codable, Identifiable, Equatable, Hashable {
     }
 
     var token: String {
-        (AITokenStore.read(account: provider.rawValue) ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        AITokenStore.token(provider: provider, baseURL: normalizedBaseURL)
     }
 
     func validationError() -> String? {

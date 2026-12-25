@@ -4227,7 +4227,7 @@ extension Notification.Name {
             applyPromptProfile(match)
         } else {
             aiSettings = settings
-            aiKey = AITokenStore.read(account: settings.provider.rawValue) ?? ""
+            aiKey = AITokenStore.token(provider: settings.provider, baseURL: settings.trimmedBaseURL.isEmpty ? settings.provider.defaultBaseURL : settings.baseURL)
             selectedProfileID = nil
         }
     }

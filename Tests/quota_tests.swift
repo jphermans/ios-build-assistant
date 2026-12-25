@@ -723,6 +723,53 @@ func runTests() async {
     let keylessSettings = AISettings(provider: .kilo, baseURL: AIProviderKind.kilo.defaultBaseURL, model: "some-model")
     check(keylessSettings.validationError(token: "") == nil, "keyless provider validates without a token")
 
+    // MARK: OpenAI-compatible providers (custom URL + per-endpoint key + Retrieve Models)
+    OpenAICompatibleProviderStore.reset()
+    let customLocal = OpenAICompatibleProvider(name: " LM Studio ", baseURL: "http://localhost:1234/v1/", defaultModel: "llama3.2")
+    check(customLocal.validationError() == nil && customLocal.normalizedBaseURL == "http://localhost:1234/v1" && customLocal.displayName == "LM Studio", "OpenAI-compatible provider validates name/base URL and normalizes trailing slash")
+    let noCustomName = OpenAICompatibleProvider(name: "  ", baseURL: "http://localhost:11434/v1", defaultModel: "")
+    check(noCustomName.validationError() != nil, "OpenAI-compatible provider requires a display name")
+    let badCustomBase = OpenAICompatibleProvider(name: "Bad", baseURL: "ftp://example.com/v1", defaultModel: "")
+    check(badCustomBase.validationError() != nil, "OpenAI-compatible provider rejects non-http(s) base URLs")
+    let storedCustom = OpenAICompatibleProviderStore.upsert(customLocal)
+    check(storedCustom.count == 1 && storedCustom[0].id == customLocal.id && storedCustom[0].normalizedBaseURL == "http://localhost:1234/v1", "OpenAI-compatible provider is saved in SQLite settings")
+    let settingsCustomA = AISettings(provider: .custom, baseURL: "http://localhost:1234/v1", model: "llama3.2")
+    let settingsCustomB = AISettings(provider: .custom, baseURL: "http://localhost:5678/v1", model: "qwen2.5-coder")
+    AITokenStore.saveToken("synthetic-key-local-a", provider: .custom, baseURL: settingsCustomA.baseURL)
+    AITokenStore.saveToken("synthetic-key-local-b", provider: .custom, baseURL: settingsCustomB.baseURL)
+    let accountA = AITokenStore.account(provider: .custom, baseURL: settingsCustomA.baseURL)
+    let accountB = AITokenStore.account(provider: .custom, baseURL: settingsCustomB.baseURL)
+    check(accountA != accountB && accountA.hasPrefix("custom|") && AISettingsStore.apiKey(for: settingsCustomA) == "synthetic-key-local-a" && AISettingsStore.apiKey(for: settingsCustomB) == "synthetic-key-local-b", "OpenAI-compatible endpoints keep separate API keys per base URL in the tokens table")
+    let profileCustomA = AIProfile(provider: .custom, baseURL: settingsCustomA.baseURL, model: "llama3.2")
+    check(profileCustomA.token == "synthetic-key-local-a" && profileCustomA.keySource.contains("synthetic-key-local-a".suffix(4)) && profileCustomA.displayName == "LM Studio · llama3.2", "custom profile resolves its endpoint key and custom provider display name")
+    let renamedCustom = OpenAICompatibleProvider(name: "Local AI", baseURL: "http://localhost:1234/v1", defaultModel: "qwen2.5-coder")
+    let updatedCustom = OpenAICompatibleProviderStore.upsert(renamedCustom)
+    check(updatedCustom.count == 1 && updatedCustom[0].id == customLocal.id && updatedCustom[0].name == "Local AI" && updatedCustom[0].defaultModel == "qwen2.5-coder", "saving the same OpenAI-compatible Base URL updates the existing provider instead of duplicating it")
+    AITokenStore.saveToken("synthetic-key-local-b", provider: .custom, baseURL: settingsCustomB.baseURL)
+    MockURLProtocol.handler = { request in
+        let url = request.url?.absoluteString ?? ""
+        check(url == "http://localhost:5678/v1/models", "Retrieve Models calls GET {Base URL}/models")
+        check(request.value(forHTTPHeaderField: "Authorization") == "Bearer synthetic-key-local-b", "Retrieve Models sends the endpoint Bearer key when present")
+        let body = "{\"data\":[{\"id\":\"llama3.2\",\"name\":\"Llama 3.2\"},{\"id\":\"qwen2.5-coder\"}]}"
+        let response = HTTPURLResponse(url: request.url!, statusCode: 200, httpVersion: nil, headerFields: ["Content-Type": "application/json"])!
+        return (response, Data(body.utf8))
+    }
+    do {
+        let fetchedCustom = try await OpenAICompatibleProviderStore.retrieveModels(baseURL: "http://localhost:5678/v1", key: "synthetic-key-local-b", session: mockSession())
+        check(fetchedCustom.count == 2 && fetchedCustom.contains { $0.id == "llama3.2" } && fetchedCustom.contains { $0.id == "qwen2.5-coder" }, "Retrieve Models returns every model from the OpenAI-compatible endpoint without coding-only filtering")
+        let cachedCustom = ModelCatalogCache.load(provider: .custom, baseURL: "http://localhost:5678/v1")
+        check(cachedCustom?.models.count == 2, "retrieved models are cached per endpoint base URL in SQLite")
+    } catch {
+        check(false, "Retrieve Models mock failed: \(error.localizedDescription)")
+    }
+    MockURLProtocol.handler = nil
+    let removedCustom = OpenAICompatibleProviderStore.remove(id: storedCustom[0].id)
+    check(removedCustom.isEmpty && OpenAICompatibleProviderStore.load().isEmpty, "removing an OpenAI-compatible provider deletes it from settings")
+    AITokenStore.deleteToken(provider: .custom, baseURL: settingsCustomA.baseURL)
+    AITokenStore.deleteToken(provider: .custom, baseURL: settingsCustomB.baseURL)
+    OpenAICompatibleProviderStore.reset()
+    ModelCatalogCache.resetAll()
+
     AppPermissionSelectionStore.save(Set([.camera, .contacts]))
     check(AppPermissionSelectionStore.load() == Set([.camera, .contacts]), "selected permissions are saved in settings.sqlite3 and load back checked")
     AppPermissionSelectionStore.save([])

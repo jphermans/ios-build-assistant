@@ -72,6 +72,15 @@ That is macOS quarantine, not a corrupted app. After dragging **iOS Build Assist
 
 ## 🆕 What's New
 
+### 🆕 Version 0.95.0 — OpenAI-compatible provider setup and live Codex usage refresh
+
+- **OpenAI-compatible providers card:** new section in **Settings → AI** to add any OpenAI-compatible server or gateway (LM Studio, Ollama, vLLM, llama.cpp, LiteLLM, Azure-style proxies, hosted gateways) with a Display name, Base URL and optional API key.
+- **Retrieve Models:** one button calls `GET {Base URL}/models` with the endpoint Bearer key, shows how many models were returned, caches the list per endpoint URL in SQLite and fills the Model picker (you can also type a model ID). **Add Provider / Save Changes**, **Edit**, **Delete** and **Use with AI** manage saved endpoints; **Use with AI** activates the provider/model, saves it to **Saved provider & model choices** and refreshes the model list.
+- **Separate keys per endpoint:** OpenAI-compatible keys are stored in the protected SQLite `tokens` table under `custom|<Base URL>`, so multiple compatible servers can keep different keys even when they share model IDs. The legacy Custom key still works as a fallback.
+- **Custom profile names:** saved profiles for custom endpoints now show the provider name (for example `LM Studio · llama3.2`) in AI Settings and prompt pickers.
+- **Codex usage refresh on open:** opening Settings → AI (or invoking AI Settings again) refreshes Codex sign-in status and live-fetches the 5-hour session and weekly usage windows automatically; cached bars show immediately, Refresh usage and Sign out stay available, and failed refreshes keep the last known values with an error message.
+- **Help & docs:** AI providers help now covers the OpenAI-compatible setup step by step, per-endpoint keys, model retrieval/caching and Codex auto-refresh. **1079 tests pass.** Version 0.95.0 (141).
+
 ### 🆕 Version 0.94.0 — Help Center opens in its own window so it can be read while building
 
 - **Separate Help window:** Help now opens as its own resizable macOS window (default 1120×780, minimum 760×520) instead of covering the Build & Install page. Keep it open beside the main window — or on another display/Space — while an app is building, an AI run is working or verification is in progress. Size and position are remembered via window frame autosave.
@@ -85,16 +94,6 @@ That is macOS quarantine, not a corrupted app. After dragging **iOS Build Assist
 - **Fixed title-bar overlap:** removed the `.ignoresSafeArea()` window background from About and stopped stripping the window styleMask/toolbar in the size lock. The window now explicitly restores a visible, opaque title bar and fixed content size after page switches, so “iOS Build Assistant” no longer overlaps the Build & Install header or leaves content under the title bar.
 - **Help updated:** Build & Install Help explains what happens when opening Help or About while a build is running.
 - **Tests:** 1067 tests pass. Version 0.93.1 (139).
-
-### 🆕 Version 0.93.0 — Plan approval, hooks, slash commands, project instructions and token usage
-
-- **Plan approval gate:** Create with AI and Edit with AI now show the agent's `<plan>` and file list before writing anything — Approve & Write/Apply or Cancel (nothing written, prompt stays editable). Toggle below the prompt or in **Settings → Automation**; saved in `agent.planApproval.v1` (on by default). Fix with AI and icon-only updates stay automatic.
-- **Agent hooks:** opt-in PreToolUse, PostToolUse and Stop shell hooks in **Settings → Automation → Agent hooks** with tool matchers (`terminal`, `write_file`, `write*`, comma lists, `mcp_*`), stdin JSON + environment variables (`IOSBA_TOOL_ARGUMENTS`, `IOSBA_TOOL_PATH`, `IOSBA_PROJECT_FOLDER`, …), timeout 2–120s and Claude Code-style exit code 2 blocking for PreToolUse. Built-in presets: swift-format after Swift writes, block destructive `rm -rf`, block writes to secret files, validate Swift syntax, log finished runs. Stored in `agent.hooks.v1`.
-- **Custom slash commands:** `/review`, `/tests`, `/fix-build`, `/polish-ui`, `/commit`, `/app-store` plus your own commands in **Settings → Automation → Custom slash commands**. Invoked as the first prompt token with arguments (`/review focus on dark mode`), `$ARGUMENTS` substitution, Commands… menu above the prompt, expansion preview, name validation and reset built-ins. Mid-prompt `/skill-id` mentions keep working; stored in `agent.slashCommands.v1`.
-- **Project instruction files:** Edit/Fix with AI load `AGENTS.md`, `CLAUDE.md`, `.cursorrules`, `.claude/CLAUDE.md`, `.github/copilot-instructions.md` and nested `AGENTS.md`/`CLAUDE.md` up to three path levels, skipping build/dependency folders. Capped at 8 files, 12,000 chars each and 24,000 total with truncation warnings and loaded-file logging; toggle in Settings → Automation (`agent.projectInstructions.v1`).
-- **Token usage, cost and context:** every provider API request records actual usage from OpenAI-compatible, Anthropic and Google responses (or estimates when usage is missing), estimated cost, context-window estimate and current project. **Settings → Automation → Token usage & context** shows totals, recent requests, model breakdown and context meter; reset clears history.
-- **Total tokens per project saved in SQLite:** persistent `project_usage` table (`project`, `requests`, `input_tokens`, `output_tokens`, `cost_usd`, `updated_at`) accumulates every request per active project across app restarts and is shown in the dashboard; `agent.usage.v1` keeps up to 500 recent records. No prompt/response content is stored.
-- **Help:** new **Automation, hooks, commands & usage** topic plus updates to New Project, Edit with AI, Fix with AI and Settings/Database. **1067 tests pass.** Version 0.93.0 (138).
 
 ### 🆕 Version 0.87.0 — Per-project MCP servers and Agent Skills (New Project & Edit with AI)
 
@@ -494,7 +493,7 @@ The built app is at `.build/Build/Products/Release/iOS Build Assistant.app`. You
 The script regenerates the project, builds an Apple Silicon (arm64) Release app (`ARCHS=arm64`, verified arm64-only with `lipo`), ad-hoc signs and verifies the app, stages it with an Applications symlink and volume icon, and creates and verifies:
 
 ```text
-dist/iOS-Build-Assistant-0.94.0.dmg
+dist/iOS-Build-Assistant-0.95.0.dmg
 ```
 
 For a Gatekeeper-clean release, sign with your **Developer ID Application** certificate and notarize the DMG (first store a notarytool profile once with `xcrun notarytool store-credentials AC_PASSWORD`):
