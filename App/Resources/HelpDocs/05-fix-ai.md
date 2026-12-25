@@ -9,7 +9,7 @@ order: 5
 
 ## When the button appears
 
-Build an app and, if `xcodebuild` fails with Swift compiler errors, the Build Log shows **Fix with AI…** with a count of the errors it found. The button only appears for Swift compiler errors it can explain to a model — not for signing trouble, missing SDKs or broken project files. Those are setup problems, and the log tells you which step to revisit.
+Build an app and, if `xcodebuild` fails with Swift compiler errors, the Build Log shows **Fix with AI…** with a count of the errors it found. The button only appears for Swift compiler errors it can explain to a model, or a genuine xcodebuild failure without parsed Swift diagnostics. It is **not** shown for signing/provisioning trouble, missing SDKs, broken project files, Simulator install/launch failures or device-install connection errors — those are setup or connectivity problems and the Build Log status tells you which step to revisit. In particular, when the archive and IPA export succeeded but installing on the connected iPhone failed with a CoreDevice / “Connection reset by peer” error, no Swift file needs changing: reconnect and unlock the iPhone, trust this Mac and build again.
 
 ## Live agent console
 

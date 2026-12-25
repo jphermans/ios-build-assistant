@@ -1489,6 +1489,42 @@ func runTests() async {
     let installExcerpt = BuildCompilerError.failureExcerpt(installFailureLog)
     check(installExcerpt.contains("Unable to install") && installExcerpt.contains("** BUILD FAILED **"), "install/device build failure excerpt is produced for Fix with AI")
 
+    // Build failure classification: device install / signing / Simulator failures
+    // must not offer Fix with AI, while Swift errors and genuine build errors do.
+    let deviceInstallFailureLog = """
+    ERROR: A connection to this device could not be established. (com.apple.dt.CoreDeviceError error 4000 (0xFA0))
+    Internal logic error: Connection was invalidated (com.apple.CoreDevice.ControlChannelConnectionError error 1 (0x01))
+    ** ARCHIVE SUCCEEDED **
+    $ '/usr/bin/xcodebuild' '-exportArchive' '-archivePath' '/Users/x/StorySpark/build/App.xcarchive' '-exportPath' '/Users/x/StorySpark/build/Export' '-exportOptionsPlist' '/Users/x/StorySpark/build/ExportOptions.plist' '-allowProvisioningUpdates'
+    Exported StorySpark to: /Users/x/StorySpark/build/Export
+    ** EXPORT SUCCEEDED **
+    IPA: /Users/x/StorySpark/build/Export/StorySpark.ipa
+    $ '/usr/bin/xcrun' 'devicectl' 'device' 'install' 'app' '--device' '4A18F383-987F-5BD2-8524-8F0EB5AECBA1' '/tmp/Payload/StorySpark.app'
+    DeviceIdentifier = 4A18F383-987F-5BD2-8524-8F0EB5AECBA1
+    ----------------------------------------
+    Transport error (com.apple.CoreDevice.ControlChannelConnectionError error 0 (0x00))
+    The operation couldn’t be completed. (Network.NWError error 54 - Connection reset by peer)
+    NSDescription = Connection reset by peer
+    """
+    let deviceAssessment = BuildFailureClassifier.assess(log: deviceInstallFailureLog, failureSummary: "Device install failed (exit 1). See the log for details.", parsedErrorCount: 0)
+    check(deviceAssessment.category == .deviceInstall && !deviceAssessment.isFixableWithAI, "device install connection failure is not offered to Fix with AI")
+    check(deviceAssessment.userMessage.contains("CoreDevice") && deviceAssessment.userMessage.contains("reconnect") && deviceAssessment.userMessage.contains("Fix with AI is skipped"), "device install failure explains the connection problem and why AI repair is skipped")
+    let compilerAssessment = BuildFailureClassifier.assess(log: swiftFailureLog, failureSummary: "Archive failed (exit 65). See the log for details.", parsedErrorCount: 1)
+    check(compilerAssessment.category == .compilerErrors && compilerAssessment.isFixableWithAI, "parsed Swift compiler errors remain fixable with AI")
+    let nonSwiftAssessment = BuildFailureClassifier.assess(log: nonSwiftFailureLog, failureSummary: "Build failed (exit 65). See the log for details.", parsedErrorCount: 0)
+    check(nonSwiftAssessment.category == .sourceOrProject && nonSwiftAssessment.isFixableWithAI, "genuine xcodebuild failure without parsed diagnostics still allows AI diagnosis")
+    let signingLog = """
+    /Users/x/Developer/Journal/Journal.xcodeproj: error: Provisioning profile "iOS Team Provisioning Profile: io.jphsystems.Journal" doesn't match the entitlements file's value for the com.apple.developer.icloud-container-identifiers entitlement.
+    ** ARCHIVE FAILED **
+    """
+    let signingAssessment = BuildFailureClassifier.assess(log: signingLog, failureSummary: "Archive failed (exit 65). See the log for details.", parsedErrorCount: 0)
+    check(signingAssessment.category == .codeSigning && !signingAssessment.isFixableWithAI, "provisioning profile failures are treated as setup problems, not Swift fixes")
+    let simulatorAssessment = BuildFailureClassifier.assess(log: "simctl install failed: Unable to boot simulator\n** BUILD FAILED **", failureSummary: "Simulator install failed (exit 1). See the log for details.", parsedErrorCount: 0)
+    check(simulatorAssessment.category == .simulatorInstall && !simulatorAssessment.isFixableWithAI, "Simulator install/launch failures are not sent to Fix with AI")
+    let postBuildAssessment = BuildFailureClassifier.assess(log: "** ARCHIVE SUCCEEDED **\n** EXPORT SUCCEEDED **\nPost-export handoff failed", failureSummary: "Handoff failed", parsedErrorCount: 0)
+    check(postBuildAssessment.category == .postBuildSuccess && !postBuildAssessment.isFixableWithAI, "post-export failures after archive/export success are not sent to Fix with AI")
+    check(!BuildFailureClassifier.assess(log: installFailureLog, failureSummary: "", parsedErrorCount: 0).isFixableWithAI, "device install refusal is not sent to Fix with AI")
+
     // Provisioning-profile / entitlements mismatch repair (real-device archive
     // failures such as an iCloud container missing from the profile).
     let profileMismatchLog = """

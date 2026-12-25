@@ -1195,8 +1195,15 @@ import UniformTypeIdentifiers
         }
     }
 
+    private var buildFailureAssessment: BuildFailureAssessment {
+        BuildFailureClassifier.assess(log: log, failureSummary: buildFailureSummary, parsedErrorCount: buildErrors.count)
+    }
+
     private var hasFixableBuildFailure: Bool {
-        failure && (!buildErrors.isEmpty || !buildFailureExcerpt.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+        guard failure else { return false }
+        let assessment = buildFailureAssessment
+        guard assessment.isFixableWithAI else { return false }
+        return !buildErrors.isEmpty || !buildFailureExcerpt.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
     }
 
     private var fixWithAIBadge: String {
@@ -1862,6 +1869,17 @@ import UniformTypeIdentifiers
     private func fixWithAI() {
         let failureExcerpt = buildFailureExcerpt.trimmingCharacters(in: .whitespacesAndNewlines)
         guard let project, !buildErrors.isEmpty || !failureExcerpt.isEmpty, !busy, !fixingWithAI else { return }
+        let assessment = buildFailureAssessment
+        guard assessment.isFixableWithAI else {
+            let alert = NSAlert()
+            alert.messageText = "No Swift fix needed"
+            alert.informativeText = assessment.userMessage
+            alert.addButton(withTitle: "OK")
+            alert.runModal()
+            status = assessment.userMessage
+            appendFixOutput(assessment.userMessage)
+            return
+        }
         let stored = AISettingsStore.load()
         let loadedProfiles = AIProfileStore.loadOrSeed(from: stored)
         fixProfiles = loadedProfiles
@@ -3928,19 +3946,26 @@ import UniformTypeIdentifiers
                     let parsed = BuildCompilerError.parse(log, projectDirectory: project.deletingLastPathComponent())
                     buildErrors = parsed
                     fixAppliedSummary = nil
-                    let excerpt = parsed.isEmpty ? BuildCompilerError.failureExcerpt(log) : ""
+                    let assessment = BuildFailureClassifier.assess(log: log, failureSummary: error.localizedDescription, parsedErrorCount: parsed.count)
+                    let excerpt = parsed.isEmpty && assessment.isFixableWithAI ? BuildCompilerError.failureExcerpt(log) : ""
                     buildFailureExcerpt = excerpt
                     buildFailureSummary = error.localizedDescription
                     setError(error.localizedDescription)
                     if !parsed.isEmpty {
-                        status = "Build failed — \(parsed.count) Swift compiler error\(parsed.count == 1 ? "" : "s") found. Use Fix with AI."
+                        status = assessment.userMessage
+                    } else if !assessment.isFixableWithAI {
+                        status = assessment.userMessage
+                        log += "\n\(assessment.userMessage)\n"
                     } else if !excerpt.isEmpty {
-                        status = "Build failed — no Swift compiler diagnostics were parsed. Use Fix with AI to inspect the build log and repair it."
+                        status = assessment.userMessage
                     } else {
                         status = "Build failed — \(error.localizedDescription). Use Fix with AI."
                     }
-                    BackgroundSessionCenter.shared.finish(id: buildSessionID, status: .failed, summary: buildFailureSummary.isEmpty ? status : buildFailureSummary, outputTail: SecretRedactor.redactAppText(log))
-                    AgentLessonStore.captureBuild(projectFolder: buildRoot, projectName: buildAppName, scheme: request.scheme, configuration: request.configuration, target: request.target.rawValue, success: false, errorSummary: buildFailureSummary.isEmpty ? status : buildFailureSummary, errorCount: parsed.count)
+                    let sessionFailureSummary = assessment.isFixableWithAI
+                        ? (buildFailureSummary.isEmpty ? status : buildFailureSummary)
+                        : assessment.userMessage
+                    BackgroundSessionCenter.shared.finish(id: buildSessionID, status: .failed, summary: sessionFailureSummary, outputTail: SecretRedactor.redactAppText(log))
+                    AgentLessonStore.captureBuild(projectFolder: buildRoot, projectName: buildAppName, scheme: request.scheme, configuration: request.configuration, target: request.target.rawValue, success: false, errorSummary: sessionFailureSummary, errorCount: parsed.count)
                 }
             }
         }

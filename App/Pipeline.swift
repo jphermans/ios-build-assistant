@@ -883,6 +883,102 @@ struct BuildCompilerError: Identifiable, Hashable, Codable {
 }
 
 
+/// Why a build failed, and whether a Swift-source AI repair can help.
+enum BuildFailureCategory: String, Equatable {
+    case compilerErrors
+    case sourceOrProject
+    case deviceInstall
+    case simulatorInstall
+    case codeSigning
+    case postBuildSuccess
+}
+
+struct BuildFailureAssessment: Equatable {
+    let category: BuildFailureCategory
+    let isFixableWithAI: Bool
+    let userMessage: String
+}
+
+/// Classifies a failed xcodebuild run before the app offers Fix with AI. Swift
+/// compiler diagnostics are always fixable by code; device-install, Simulator
+/// launch, signing/provisioning and post-export failures are setup or
+/// connectivity problems and must not send the Swift sources to a model.
+enum BuildFailureClassifier {
+    static func assess(log: String, failureSummary: String, parsedErrorCount: Int) -> BuildFailureAssessment {
+        if parsedErrorCount > 0 {
+            let noun = parsedErrorCount == 1 ? "error" : "errors"
+            return BuildFailureAssessment(
+                category: .compilerErrors,
+                isFixableWithAI: true,
+                userMessage: "Build failed — \(parsedErrorCount) Swift compiler \(noun) found. Use Fix with AI."
+            )
+        }
+        let lower = (log + "\n" + failureSummary).lowercased()
+        func containsAny(_ markers: [String]) -> Bool {
+            markers.contains { lower.contains($0) }
+        }
+        let deviceMarkers = [
+            "devicectl device install", "devicectl", "coredevice", "controlchannelconnectionerror",
+            "a connection to this device could not be established", "connection reset by peer",
+            "transport error", "nwerror", "device install failed", "unable to install",
+            "device is locked", "installing on iphone", "installing on ipad", "installing on ",
+            "developer disk image", "lockdownd", "device install", "could not connect to the device"
+        ]
+        if containsAny(deviceMarkers) {
+            let connectionProblem = containsAny([
+                "connection could not be established", "connection was invalidated", "connection reset by peer",
+                "controlchannelconnectionerror", "transport error", "nwerror", "coredeviceerror",
+                "could not connect to the device"
+            ])
+            let message: String
+            if connectionProblem {
+                message = "Build failed during device install — the iPhone connection was interrupted (CoreDevice connection reset/invalidated). Archive and IPA export succeeded; reconnect and unlock the iPhone, trust this Mac if prompted and keep it awake, then build again. Fix with AI is skipped because no Swift source change can fix a device connection error."
+            } else {
+                message = "Build failed during device install. Archive and IPA export succeeded; reconnect or unlock the iPhone, make sure the app is not open or in use, then build again. Fix with AI is skipped because no Swift source change fixes a device install problem."
+            }
+            return BuildFailureAssessment(category: .deviceInstall, isFixableWithAI: false, userMessage: message)
+        }
+        let simulatorMarkers = [
+            "simctl install", "simulator install failed", "boot simulator failed",
+            "launch app in simulator failed", "simulator install", "simctl launch"
+        ]
+        if containsAny(simulatorMarkers) {
+            return BuildFailureAssessment(
+                category: .simulatorInstall,
+                isFixableWithAI: false,
+                userMessage: "Build failed while installing or launching in the Simulator. Boot the Simulator, check the selected device, then build again. Fix with AI is skipped because the Swift build itself did not report a compiler error."
+            )
+        }
+        let archiveSucceeded = containsAny(["** archive succeeded **", "** build succeeded **"])
+        let exportSucceeded = containsAny(["** export succeeded **"])
+        if archiveSucceeded && exportSucceeded {
+            return BuildFailureAssessment(
+                category: .postBuildSuccess,
+                isFixableWithAI: false,
+                userMessage: "Archive and IPA export succeeded; the failure happened after export while installing or handing off the IPA. Reconnect the device and build again. Fix with AI is skipped because the Swift code compiled successfully."
+            )
+        }
+        let signingMarkers = [
+            "provisioning profile", "no profiles for", "requires a development team", "code signing",
+            "codesign", "signing certificate", "failed to register bundle identifier", "signing for \"",
+            "doesn't include the application-identifier", "doesn't include the ",
+            "entitlements file", "entitlement", "team identifier", "provisioning"
+        ]
+        if containsAny(signingMarkers) {
+            return BuildFailureAssessment(
+                category: .codeSigning,
+                isFixableWithAI: false,
+                userMessage: "Build failed during signing or provisioning. Check the team, profile and capabilities in Change setup, then build again. Fix with AI is skipped because it only repairs Swift source errors."
+            )
+        }
+        return BuildFailureAssessment(
+            category: .sourceOrProject,
+            isFixableWithAI: true,
+            userMessage: "Build failed — no Swift compiler diagnostics were parsed. Use Fix with AI to inspect the build log and repair it."
+        )
+    }
+}
+
 /// The app version and build number read from a project before a build.
 struct ProjectVersionInfo: Equatable {
     var marketingVersion: String
