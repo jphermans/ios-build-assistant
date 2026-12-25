@@ -96,6 +96,7 @@ enum GitHubPublishError: LocalizedError, Equatable {
     case missingToken
     case invalidToken
     case missingScope(String)
+    case repositoryUnavailable(String)
     case repositoryExists(String)
     case validation(String)
     case api(status: Int, message: String)
@@ -109,7 +110,9 @@ enum GitHubPublishError: LocalizedError, Equatable {
         case .invalidToken:
             return "The GitHub token is invalid or expired (HTTP 401). Create a new classic token with repo scope at https://github.com/settings/tokens and save it again."
         case .missingScope(let operation):
-            return "The GitHub token lacks permission for \(operation). Create a classic Personal Access Token with the repo scope (or public_repo for public repositories only) at https://github.com/settings/tokens, then save it in Push to GitHub."
+            return "The GitHub token lacks permission for \(operation). Use a classic Personal Access Token with repo scope (or public_repo for public repositories only), or a fine-grained token with access to the target repository and Contents: Read and write (plus Administration: Read and write to create repositories). Create or update it at https://github.com/settings/tokens, then save it in Push to GitHub."
+        case .repositoryUnavailable(let repository):
+            return "GitHub could not access repository \(repository). Either it does not exist, or it is private and the saved token cannot see it. If the repository already exists, grant the token access to it (classic PAT: repo scope; fine-grained PAT: select this repository and allow Contents: Read and write, plus Administration: Read and write for pushes and repository creation). Otherwise check the owner and repository name, or choose a different repository name."
         case .repositoryExists:
             return "A GitHub repository with that name already exists in this account. Choose another name or enable using the existing repository."
         case .validation(let message):
@@ -495,10 +498,19 @@ final class GitHubPublisher {
         case 401:
             return .invalidToken
         case 403:
+            let remaining = response?.value(forHTTPHeaderField: "X-RateLimit-Remaining") ?? ""
+            if lowered.contains("rate limit") || remaining == "0" {
+                let detail = message.isEmpty ? "GitHub API rate limit exceeded." : "GitHub API rate limit exceeded: \(message)."
+                return .api(status: 403, message: detail + " Wait a few minutes and try again, or add a classic/fine-grained token with higher limits.")
+            }
             if !scopes.isEmpty && !hasRepoScope {
                 return .missingScope(operation)
             }
             return .missingScope(operation)
+        case 404 where operation.lowercased().contains("accessing repository "):
+            let repo = operation.trimmingCharacters(in: .whitespaces)
+            let prefix = "accessing repository "
+            return .repositoryUnavailable(String(repo.dropFirst(prefix.count)))
         case 404 where operation.lowercased().contains("creat") || operation.lowercased().contains("push") || operation.lowercased().contains("accessing"):
             return .missingScope(operation)
         case 422:
@@ -807,7 +819,7 @@ final class GitHubPublisher {
                 if !hasToken {
                     return .local("Repository \(owner)/\(repo) was not found or is private. Check owner/repository and, for private repositories, enter a GitHub Personal Access Token with repo scope.")
                 }
-                return .missingScope("accessing \(owner)/\(repo)")
+                return .repositoryUnavailable("\(owner)/\(repo)")
             }
             if lower.contains("authentication failed") || lower.contains("could not read username") || lower.contains("invalid username or password") || lower.contains("permission denied") || lower.contains("403") || lower.contains("could not read from remote") {
                 return hasToken ? .invalidToken : .missingToken

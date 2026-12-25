@@ -953,10 +953,10 @@ extension Notification.Name {
                 }
 
                 Divider().opacity(0.6).padding(.vertical, 1)
-                Toggle("Generate app icon with free image generator", isOn: $generateIcon)
+                Toggle("Generate app icon with the image generator", isOn: $generateIcon)
                     .toggleStyle(.switch)
                     .controlSize(.small)
-                    .help("Use the free, keyless Pollinations image generator to create an iOS 26+ app icon from your description")
+                    .help("Use Pollinations to create an iOS 26+ app icon from your description. Keyless uses the free Sana model (1 image per 45 s); a saved Pollinations API key in Settings → AI uses Flux for closer prompt adherence.")
                 if generateIcon && iconSource == .upload {
                     Label("Using an uploaded app icon", systemImage: "photo.badge.plus")
                         .appFont(.callout, weight: .semibold)
@@ -987,7 +987,7 @@ extension Notification.Name {
                             .accessibilityLabel("App icon description")
                             .focused($focusedField, equals: .iconDescription)
                             .help("Describe the app icon — a bold centered symbol, colours and mood, no text. The free generator turns this into a 1024×1024 icon; you can preview and approve it before anything is saved.")
-                        Text("Free image generator (Pollinations.ai, no account). Produces a 1024×1024 opaque PNG. Preview first; nothing is saved until you choose Use icon. Without a custom icon the bundled default app icon is used.")
+                        Text("Image generator (Pollinations.ai). Keyless uses the free Sana model (1 image per 45 s); save a Pollinations API key in Settings → AI to generate with Flux for much closer prompt adherence. Produces a 1024×1024 opaque PNG. Preview first; nothing is saved until you choose Use icon. Without a custom icon the bundled default app icon is used.")
                             .appFont(.caption)
                             .foregroundStyle(.secondary)
                             .fixedSize(horizontal: false, vertical: true)
@@ -2838,7 +2838,7 @@ extension Notification.Name {
                 Toggle("Generate a replacement icon with the free image generator", isOn: $generateIcon)
                     .toggleStyle(.switch)
                     .controlSize(.small)
-                    .help("Use the free, keyless Pollinations image generator to create a new 1024×1024 app icon for this existing project. Nothing changes until you accept the preview and press Apply Changes.")
+                    .help("Use Pollinations to create a new 1024×1024 app icon for this existing project. Keyless uses the free Sana model (1 image per 45 s); a saved Pollinations API key uses Flux for closer prompt adherence. Nothing changes until you accept the preview and press Apply Changes.")
                 if generateIcon && iconSource == .upload {
                     Label("Using an uploaded replacement icon", systemImage: "photo.badge.plus")
                         .appFont(.callout, weight: .semibold)
@@ -2868,7 +2868,7 @@ extension Notification.Name {
                             .accessibilityLabel("New app icon description")
                             .focused($focusedField, equals: .iconDescription)
                             .help("Describe the replacement icon — symbol, colours and mood, without text. The free generator produces a 1024×1024 opaque PNG.")
-                        Text("Free image generator (Pollinations.ai, no account). Preview it on the right, choose Use icon, then press Apply Changes to replace the project's AppIcon-1024.png.")
+                        Text("Free image generator (Pollinations.ai). Keyless uses the free Sana model with a 45-second limit; save a Pollinations API key in Settings → AI to generate with Flux for much closer prompt adherence. Preview it on the right, choose Use icon, then press Apply Changes to replace the project's AppIcon-1024.png.")
                             .appFont(.caption)
                             .foregroundStyle(.secondary)
                             .fixedSize(horizontal: false, vertical: true)
@@ -3197,7 +3197,7 @@ extension Notification.Name {
                             .padding(.top, 2)
                     }
                     VStack(alignment: .leading, spacing: 2) {
-                        Text(iconGenerating ? "Generating a preview with the free image generator…" : (iconPreviewError == nil ? "Preview before you apply" : "Preview failed"))
+                        Text(iconGenerating ? "Generating a preview with the image generator…" : (iconPreviewError == nil ? "Preview before you apply" : "Preview failed"))
                             .appFont(.callout, weight: .medium)
                         Text(iconPreviewError ?? "Type an icon description and press Preview icon. The generated 1024×1024 opaque PNG is shown with the iOS squircle mask on dark and light backgrounds; it is not written to the project until you choose Use icon.")
                             .appFont(.caption)
@@ -3221,7 +3221,7 @@ extension Notification.Name {
             VStack(alignment: .leading, spacing: 4) {
                 Text("Standard app icon")
                     .appFont(.callout, weight: .semibold)
-                Text("No custom icon is generated or uploaded, so this bundled 1024×1024 standard icon is used — nothing is left blank. When the project is created it becomes AppIcon.appiconset with iOS 26 Light (AppIcon-1024.png), Dark (AppIcon-1024-dark.png, transparent background) and Tinted/color (AppIcon-1024-tinted.png, grayscale mask) appearances plus a Contents.json declaring all three, and project.yml sets ASSETCATALOG_COMPILER_APPICON_NAME to AppIcon. Turn on “Generate app icon with free image generator” above to create an AI icon, or press “Upload Icon Image…” to use your own image converted to the iOS 26+ icon specification.")
+                Text("No custom icon is generated or uploaded, so this bundled 1024×1024 standard icon is used — nothing is left blank. When the project is created it becomes AppIcon.appiconset with iOS 26 Light (AppIcon-1024.png), Dark (AppIcon-1024-dark.png, transparent background) and Tinted/color (AppIcon-1024-tinted.png, grayscale mask) appearances plus a Contents.json declaring all three, and project.yml sets ASSETCATALOG_COMPILER_APPICON_NAME to AppIcon. Turn on “Generate app icon with the image generator” above to create an AI icon, or press “Upload Icon Image…” to use your own image converted to the iOS 26+ icon specification.")
                     .appFont(.caption)
                     .foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
@@ -4452,7 +4452,9 @@ extension Notification.Name {
         Task { @MainActor in
             defer { iconGenerating = false }
             do {
-                let generated = try await AppIconGenerator.generate(description: description, appName: appName, seedOverride: seed)
+                let generated = try await AppIconGenerator.generate(description: description, appName: appName, seedOverride: seed, onProgress: { line in
+                    Task { @MainActor in appendAgentOutput(line) }
+                })
                 guard let image = NSImage(data: generated.pngData) else {
                     throw AppIconGeneratorError.processingFailed("the preview image could not be displayed")
                 }
@@ -4465,8 +4467,10 @@ extension Notification.Name {
                 iconChoice = .pending
                 iconPreviewInvalidated = false
                 appendAgentOutput("App icon preview generated via \(generated.provider) — 1024×1024 opaque PNG (variation \(nextVariation + 1), not saved until you choose Use icon).")
-                if generated.provider != AppIconGenerator.pollinationsProviderName {
+                if generated.provider == AppIconGenerator.aiHordeProviderName {
                     appendAgentOutput("Free icon fallback: Pollinations was unavailable or rate-limited, so \(generated.provider) created the preview — still no AI tokens or provider keys used.")
+                } else if generated.provider == AppIconGenerator.pollinationsFluxProviderName {
+                    appendAgentOutput("App icon preview generated with \(generated.provider) — your saved Pollinations key is used for better prompt adherence.")
                 }
             } catch {
                 iconPreviewPNG = nil

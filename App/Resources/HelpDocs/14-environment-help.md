@@ -77,7 +77,8 @@ Most failures are one of three things: a missing or expired key (check AI Settin
 ### GitHub Push or Pull fails
 
 - **401** — the saved PAT is invalid or expired. Save a new classic token from the push or pull sheet.
-- **403 / 404 while creating or pushing** — the token lacks repository permission. It needs `repo` scope for private repositories, or `public_repo` for public ones.
+- **403 while creating or pushing** — check the GitHub message: `Resource not accessible` / missing permission means the token lacks repository permission. A classic token needs `repo` scope for private repositories (or `public_repo` for public ones); a fine-grained token needs access to that repository plus **Contents: Read and write** (and **Administration: Read and write** to create repositories). If the message says rate limit, wait a few minutes and retry instead of changing the token.
+- **404 while accessing an existing repository** — the repository may not exist under that owner, or a private repository is not visible to the token. Grant the token access to the repository (or choose another repository name); this is not always a scope problem.
 - **422 on create** — a repository with that name already exists where your token can't reach it. Pick another name.
 - **Clone says the folder isn't empty** — Pull refuses to mix a fresh clone with unrelated files. Choose a different parent folder.
 - **"Authentication failed" on pull** — the repository is private and no token is saved, or the token's account doesn't have access. Turn on **Use saved GitHub Personal Access Token** and save a token with access.

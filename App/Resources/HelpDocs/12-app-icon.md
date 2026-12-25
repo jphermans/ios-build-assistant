@@ -11,9 +11,11 @@ order: 12
 
 Every project needs an `AppIcon` set, and iOS 26 expects Light, Dark and Tinted variants. The app handles all of that for you.
 
-### Generate one for free
+### Generate one with AI
 
-Turn on **Generate app icon with free image generator**, describe the icon in the text field and press **Preview icon**. The generator is keyless and free; it returns a 1024 × 1024 image that you can inspect on both dark and light tiles with the iOS squircle mask applied.
+Turn on **Generate app icon with the image generator**, describe the icon in the text field and press **Preview icon**. The generator returns a 1024 × 1024 image that you can inspect on both dark and light tiles with the iOS squircle mask applied.
+
+**Why keyless previews can miss your request:** the free, keyless Pollinations endpoint is served by the small **Sana** model (one image every 45 seconds per network). It often ignores style words such as “flat vector”, adds a glossy 3D look and can drift from the subject. For faithful results **save a Pollinations API key in Settings → AI → Pollinations** and the generator automatically switches to the **Flux** model at `gen.pollinations.ai` (still the same Pollinations account, no extra setup in the icon panel). The app now sends your description first in a concise app-icon prompt and never includes the app name, since image models tend to render app names as unwanted text. If keyless Pollinations is rate-limited, the app waits once for the server's Retry-After hint (up to 50 seconds) and then falls back to the anonymous AI Horde community model using its low-kudos 512×512 request, upscaled to 1024 × 1024.
 
 Not quite right? Press **Regenerate** for another variation. Happy? Press **Use icon**. Until you do, nothing is written into the project. **Keep current** skips the custom icon entirely.
 

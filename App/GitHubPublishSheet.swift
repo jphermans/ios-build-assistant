@@ -163,7 +163,7 @@ struct GitHubPublishSheet: View {
                         .controlSize(.small)
                 }
             } else {
-                Text("A GitHub Personal Access Token (classic) with repo scope is required — public_repo is enough for public repositories only. The token is stored only in the SQLite tokens table under mcp.github, never in .git/config, remotes, project files or logs.")
+                Text("Use a classic GitHub Personal Access Token with repo scope (public_repo is enough for public repositories only), or a fine-grained token with access to the target repository and Contents: Read and write (plus Administration: Read and write to create repositories or push new ones). The token is stored only in the SQLite tokens table under mcp.github, never in .git/config, remotes, project files or logs.")
                     .appFont(.caption2)
                     .foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
@@ -187,7 +187,7 @@ struct GitHubPublishSheet: View {
                     .help("Open GitHub in your browser")
                 Button("Create a PAT…") { openURL("https://github.com/settings/tokens") }
                     .controlSize(.small)
-                    .help("Open GitHub Personal Access Token settings; use a classic token with repo scope (or public_repo for public repositories)")
+                    .help("Open GitHub Personal Access Token settings; use a classic token with repo scope (or public_repo for public repositories), or a fine-grained token with repository Contents: Read and write access")
                 if connecting { ProgressView().controlSize(.small) }
                 Spacer()
             }

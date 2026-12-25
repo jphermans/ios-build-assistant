@@ -94,6 +94,10 @@ struct ProjectRepairContext {
 }
 
 enum CodingAgent {
+    /// Maximum model turns that may execute workspace tools before the app
+    /// asks for a final answer. Large reviews/edits legitimately need many
+    /// terminal, read and write rounds, so this is generous rather than 8.
+    static let maxWorkspaceToolRounds = 32
     private static let maxFiles = 16
     private static let maxTotalBytes = 200_000
 
@@ -192,7 +196,7 @@ enum CodingAgent {
         let tools = runtime.toolSpecs
         var conversation = messages
         var useTextProtocol = false
-        let maxRounds = 8
+        let maxRounds = CodingAgent.maxWorkspaceToolRounds
         for round in 0..<maxRounds {
             try Task.checkCancellation()
             if round > 0 {
@@ -240,7 +244,7 @@ enum CodingAgent {
                 }
             }
         }
-        throw AgentError.invalidResponse("The agent used too many workspace tool rounds (\(maxRounds)) without finishing. Stop and try a smaller request.")
+        throw AgentError.invalidResponse("The agent used \(maxRounds) workspace tool rounds without returning a final answer. Ask it to continue or split a very large request into smaller parts.")
     }
 
     private static func runCodexWorkspaceToolLoop(
@@ -252,7 +256,7 @@ enum CodingAgent {
     ) async throws -> String {
         let tools = runtime.toolSpecs
         var conversation = messages
-        let maxRounds = 8
+        let maxRounds = CodingAgent.maxWorkspaceToolRounds
         let usingOAuth = CodexOAuth.isConnected()
         var useTextProtocol = !usingOAuth
         for round in 0..<maxRounds {
@@ -337,7 +341,7 @@ enum CodingAgent {
                 ))
             }
         }
-        throw AgentError.invalidResponse("The agent used too many workspace tool rounds (\(maxRounds)) without finishing. Stop and try a smaller request.")
+        throw AgentError.invalidResponse("The agent used \(maxRounds) workspace tool rounds without returning a final answer. Ask it to continue or split a very large request into smaller parts.")
     }
 
     private static func isCodexNativeToolsUnsupported(_ error: Error) -> Bool {

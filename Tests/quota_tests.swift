@@ -1218,6 +1218,40 @@ func runTests() async {
         check(AppIconGenerator.isUsableAppearanceVariantPNG(appearanceSet.dark) && AppIconGenerator.isUsableAppearanceVariantPNG(appearanceSet.tinted), "standard app icon generates 1024×1024 Dark and Tinted PNG variants")
         check(appearanceSet.dark != defaultLight && appearanceSet.tinted != defaultLight && appearanceSet.dark != appearanceSet.tinted, "Dark, Light and Tinted icon appearance data are distinct")
         let contents = AppIconGenerator.appIconSetContentsJSON()
+
+        // Icon generator prompt/endpoint diagnostics: description-first prompt,
+        // no app name (avoids rendered text), truthful free model, keyed Flux.
+        let testIconPrompt = AppIconGenerator.iconPrompt(for: "a smiling blue robot holding a book, flat vector", appName: "HalloApp")
+        check(CodingAgent.maxWorkspaceToolRounds >= 24, "workspace tool loop allows large reviews without stopping at 8 rounds")
+        check(testIconPrompt.hasPrefix("App icon illustration of a smiling blue robot holding a book, flat vector") && !testIconPrompt.contains("HalloApp") && testIconPrompt.contains("no text") && testIconPrompt.contains("no watermark"), "icon prompt puts the requested subject first without app-name text contamination")
+        if let freeIconURL = try? AppIconGenerator.requestURL(for: "red apple icon", seed: 7),
+           let fluxIconURL = try? AppIconGenerator.authenticatedRequestURL(for: "red apple icon", seed: 7) {
+            check(freeIconURL.host == "image.pollinations.ai" && freeIconURL.absoluteString.contains("model=sana") && freeIconURL.absoluteString.contains("width=1024") && freeIconURL.absoluteString.contains("seed=7"), "keyless icon URL requests the real free Sana model at 1024×1024")
+            check(fluxIconURL.host == "gen.pollinations.ai" && fluxIconURL.path.hasPrefix("/image/") && fluxIconURL.absoluteString.contains("model=flux"), "keyed Pollinations icon URL uses the Flux endpoint")
+        } else {
+            check(false, "icon request URLs build for free and authenticated Pollinations endpoints")
+        }
+        let hordeBody = AppIconGenerator.aiHordePayload(prompt: "icon")
+        let hordeParams = hordeBody["params"] as? [String: Any]
+        let hordeModels = hordeBody["models"] as? [String] ?? []
+        check((hordeParams?["width"] as? Int) == 512 && (hordeParams?["height"] as? Int) == 512 && (hordeParams?["steps"] as? Int) == 10 && hordeModels.contains("stable_diffusion"), "anonymous AI Horde request stays within the low-kudos 512×512 budget")
+        let iconAuthCounter = RequestCounter()
+        MockURLProtocol.handler = { request in
+            iconAuthCounter.value += 1
+            check(request.url?.host == "gen.pollinations.ai" && request.value(forHTTPHeaderField: "Authorization") == "Bearer synthetic-icon-key" && request.url?.absoluteString.contains("model=flux") == true, "keyed icon generation sends Bearer auth to Flux endpoint")
+            let ok = HTTPURLResponse(url: request.url!, statusCode: 200, httpVersion: nil, headerFields: ["Content-Type": "image/png"])!
+            return (ok, defaultLight)
+        }
+        let keyedIcon = try? await AppIconGenerator.generate(description: "a red apple, flat vector", appName: "Demo", seedOverride: 3, session: mockSession(), pollinationsKey: "synthetic-icon-key")
+        check(iconAuthCounter.value == 1 && keyedIcon?.provider == AppIconGenerator.pollinationsFluxProviderName && keyedIcon.map { AppIconGenerator.isUsableIconPNG($0.pngData) } == true, "saved Pollinations key generates a usable Flux icon")
+        MockURLProtocol.handler = { request in
+            check(request.url?.host == "image.pollinations.ai" && request.url?.absoluteString.contains("model=sana") == true && request.value(forHTTPHeaderField: "Authorization") == nil, "keyless icon generation stays on the free Sana endpoint without auth")
+            let ok = HTTPURLResponse(url: request.url!, statusCode: 200, httpVersion: nil, headerFields: ["Content-Type": "image/png"])!
+            return (ok, defaultLight)
+        }
+        let freeIcon = try? await AppIconGenerator.generate(description: "a red apple, flat vector", appName: "Demo", seedOverride: 3, session: mockSession(), pollinationsKey: "")
+        check(freeIcon?.provider == AppIconGenerator.pollinationsProviderName && freeIcon.map { AppIconGenerator.isUsableIconPNG($0.pngData) } == true, "keyless icon generation returns a usable normalized icon")
+        MockURLProtocol.handler = nil
         check(contents.contains("\"appearance\" : \"luminosity\"") && contents.contains("\"value\" : \"dark\"") && contents.contains("\"value\" : \"tinted\""), "AppIcon Contents.json declares Dark and Tinted luminosity appearances")
         check(contents.contains(AppIconGenerator.iconFileName) && contents.contains(AppIconGenerator.darkIconFileName) && contents.contains(AppIconGenerator.tintedIconFileName), "AppIcon Contents.json references Light, Dark and Tinted PNG filenames")
     } else {
@@ -2077,6 +2111,14 @@ func runTests() async {
         check(unauthorized == .invalidToken && unauthorized.errorDescription?.contains("HTTP 401") == true, "HTTP 401 maps to an actionable invalid-token error")
         let forbidden = GitHubPublisher.mapAPIError(status: 403, data: Data(#"{"message":"Resource not accessible by personal access token"}"#.utf8))
         check(forbidden == .missingScope("this request") && forbidden.errorDescription?.contains("repo scope") == true && forbidden.errorDescription?.contains("public_repo") == true && forbidden.errorDescription?.contains("github.com/settings/tokens") == true, "HTTP 403 maps to an actionable repo/public_repo scope error")
+        check(forbidden.errorDescription?.contains("fine-grained") == true, "403 scope error also explains fine-grained PAT permissions")
+        let rateLimited = GitHubPublisher.mapAPIError(status: 403, data: Data(#"{"message":"API rate limit exceeded for 1.2.3.4."}"#.utf8))
+        if case .api(let status, let msg) = rateLimited {
+            check(status == 403 && msg.lowercased().contains("rate limit") && !msg.contains("repo scope"), "HTTP 403 rate-limit is reported as a rate limit, not a missing scope")
+        } else { check(false, "HTTP 403 rate limit maps to a rate-limit API error") }
+        let unavailableRepo = GitHubPublisher.mapAPIError(status: 404, data: Data(#"{"message":"Not Found"}"#.utf8), operation: "accessing repository jphermans/hallo")
+        check(unavailableRepo == .repositoryUnavailable("jphermans/hallo") && unavailableRepo.errorDescription?.contains("does not exist") == true && unavailableRepo.errorDescription?.contains("cannot see it") == true && unavailableRepo.errorDescription?.contains("choose a different repository name") == true, "HTTP 404 on an existing repository is explained as missing access or missing repository")
+
         let notFoundCreate = GitHubPublisher.mapAPIError(status: 404, data: Data(#"{"message":"Not Found"}"#.utf8), operation: "creating a repository")
         check(notFoundCreate == .missingScope("creating a repository"), "HTTP 404 on repository creation maps to the actionable scope error")
         let existsData = Data(#"{"message":"Repository creation failed.","errors":[{"resource":"Repository","code":"custom","field":"name","message":"name already exists on this account"}]}"#.utf8)

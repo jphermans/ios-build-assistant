@@ -53,28 +53,83 @@ enum AppIconGenerator {
         return data
     }
     static let endpoint = "https://image.pollinations.ai/prompt/"
-    static let pollinationsProviderName = "Pollinations (free, keyless)"
+    static let authenticatedEndpoint = "https://gen.pollinations.ai/image/"
+    static let pollinationsProviderName = "Pollinations (free Sana, keyless)"
+    static let pollinationsFluxProviderName = "Pollinations Flux (saved API key)"
     static let aiHordeProviderName = "AI Horde (free fallback)"
     static let aiHordeSubmitURL = URL(string: "https://aihorde.net/api/v2/generate/async")!
     static let aiHordeAnonymousKey = "0000000000"
-    static let aiHordeClientAgent = "iOSBuildAssistant:0.97.0:https://github.com/jphermans/ios-build-assistant"
+    static let aiHordeClientAgent = "iOSBuildAssistant:0.98.0:https://github.com/jphermans/ios-build-assistant"
 
     /// Builds a prompt that follows Apple's Icon Composer / iOS 26 guidance:
     /// a bold, centered, full-bleed symbol without baked-in text, borders or
     /// rounded corners, with simple shapes that read well at small sizes.
     static func iconPrompt(for description: String, appName: String) -> String {
+        // Keep the user's description first and never feed the app name to the
+        // image model: image models often render an app name as literal text in
+        // the artwork, which breaks the "no text" icon rule and buries the
+        // requested subject under Apple-style boilerplate.
+        _ = appName
         let cleaned = description.trimmingCharacters(in: .whitespacesAndNewlines)
-        let name = appName.trimmingCharacters(in: .whitespacesAndNewlines)
-        return "iOS 26 app icon for \(name.isEmpty ? "an iPhone app" : name): \(cleaned). Modern Apple app icon design, bold centered symbol, simple strong silhouette, full-bleed seamless square background, subtle Apple liquid-glass depth and soft highlights, high contrast, clean vector-like rendering, legible at small sizes, subject centered with generous safe margin, no text, no letters, no numbers, no words, no watermark, no border, no rounded corners, no iPhone mockup, square 1:1 composition"
+        return "App icon illustration of \(cleaned). One centered bold symbol, simple flat vector shapes, clean solid background, high contrast, crisp edges, generous safe margin, legible at small sizes, no text, no letters, no numbers, no words, no watermark, no signature, no border, no frame, no rounded corners, no phone or device mockup, square 1:1 composition."
     }
 
-    static func requestURL(for prompt: String, seed: UInt64, model: String = "flux") throws -> URL {
+    /// Keyless free endpoint. Pollinations serves the small `sana` model for
+    /// unauthenticated requests (one image per 45 seconds per network); the
+    /// `model` query parameter is explicit so the request reflects reality.
+    static func requestURL(for prompt: String, seed: UInt64, model: String = "sana") throws -> URL {
         let allowed = CharacterSet.urlPathAllowed.subtracting(CharacterSet(charactersIn: "/?#&=%+"))
         guard let encoded = prompt.addingPercentEncoding(withAllowedCharacters: allowed),
               let url = URL(string: "\(endpoint)\(encoded)?width=1024&height=1024&seed=\(seed)&model=\(model)") else {
             throw AppIconGeneratorError.invalidPromptURL
         }
         return url
+    }
+
+    /// Authenticated Pollinations endpoint using the Flux model. Used when the
+    /// user has saved a Pollinations API key in Settings → AI; Flux follows the
+    /// requested subject/style much more closely than the keyless Sana model.
+    static func authenticatedRequestURL(for prompt: String, seed: UInt64, model: String = "flux") throws -> URL {
+        let allowed = CharacterSet.urlPathAllowed.subtracting(CharacterSet(charactersIn: "/?#&=%+"))
+        guard let encoded = prompt.addingPercentEncoding(withAllowedCharacters: allowed),
+              let url = URL(string: "\(authenticatedEndpoint)\(encoded)?width=1024&height=1024&seed=\(seed)&model=\(model)") else {
+            throw AppIconGeneratorError.invalidPromptURL
+        }
+        return url
+    }
+
+    /// Resolves an optional Pollinations API key saved in AI Settings.
+    static func storedPollinationsKey() -> String {
+        let key = AITokenStore.token(provider: .pollinations, baseURL: AIProviderKind.pollinations.defaultBaseURL)
+        return key.trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    /// Lower-budget anonymous AI Horde request. 512×512 / 10 steps with a
+    /// community SDXL/SD model fits the anonymous kudos allowance; larger
+    /// Flux requests are rejected with KudosUpfront and 1024×1024 is produced
+    /// by normalizeIcon's high-quality upscale anyway.
+    static func aiHordePayload(prompt: String) -> [String: Any] {
+        let negative = "text, letters, words, watermark, signature, border, frame, rounded corners, blurry, low quality, deformed, photo, 3d render"
+        return [
+            "prompt": prompt + " ### " + negative,
+            "negative_prompt": negative,
+            "params": [
+                "width": 512,
+                "height": 512,
+                "steps": 10,
+                "cfg_scale": 5,
+                "sampler_name": "k_euler",
+                "karras": false
+            ],
+            "models": [
+                "AlbedoBase XL (SDXL)",
+                "stable_diffusion"
+            ],
+            "nsfw": false,
+            "r2": true,
+            "shared": false,
+            "replacement_filter": true
+        ]
     }
 
     static func seed(for prompt: String) -> UInt64 {
@@ -90,16 +145,25 @@ enum AppIconGenerator {
     /// PNG. Pollinations is tried first (free and keyless, no AI tokens); when it
     /// fails or is rate-limited, the anonymous AI Horde free image service is
     /// used as a fallback so no configured provider token is ever needed.
-    static func generate(description: String, appName: String, seedOverride: UInt64? = nil, session: URLSession? = nil) async throws -> GeneratedAppIcon {
+    static func generate(
+        description: String,
+        appName: String,
+        seedOverride: UInt64? = nil,
+        session: URLSession? = nil,
+        pollinationsKey: String? = nil,
+        onProgress: (@Sendable (String) -> Void)? = nil
+    ) async throws -> GeneratedAppIcon {
         let trimmed = description.trimmingCharacters(in: .whitespacesAndNewlines)
         guard trimmed.count >= 3 else { throw AppIconGeneratorError.missingDescription }
         let prompt = iconPrompt(for: trimmed, appName: appName)
         let iconSeed = seedOverride ?? seed(for: appName + "|" + trimmed)
         let activeSession = try makeSession(session)
+        let resolvedKey = (pollinationsKey ?? storedPollinationsKey()).trimmingCharacters(in: .whitespacesAndNewlines)
         do {
-            return try await generateWithPollinations(prompt: prompt, seed: iconSeed, session: activeSession)
+            return try await generateWithPollinations(prompt: prompt, seed: iconSeed, session: activeSession, apiKey: resolvedKey, onProgress: onProgress)
         } catch let primaryError {
             do {
+                onProgress?("Free image service unavailable — trying the anonymous AI Horde fallback…")
                 return try await generateWithAIHorde(prompt: prompt, session: activeSession)
             } catch let fallbackError {
                 throw AppIconGeneratorError.serviceError("Pollinations failed (\(primaryError.localizedDescription)) and the free AI Horde fallback also failed (\(fallbackError.localizedDescription)).")
@@ -116,14 +180,27 @@ enum AppIconGenerator {
         return URLSession(configuration: configuration)
     }
 
-    private static func generateWithPollinations(prompt: String, seed iconSeed: UInt64, session: URLSession) async throws -> GeneratedAppIcon {
-        let url = try requestURL(for: prompt, seed: iconSeed)
+    private static func generateWithPollinations(
+        prompt: String,
+        seed iconSeed: UInt64,
+        session: URLSession,
+        apiKey: String,
+        onProgress: (@Sendable (String) -> Void)? = nil
+    ) async throws -> GeneratedAppIcon {
+        let usingKey = !apiKey.isEmpty
+        let url = usingKey
+            ? try authenticatedRequestURL(for: prompt, seed: iconSeed, model: "flux")
+            : try requestURL(for: prompt, seed: iconSeed, model: "sana")
+        let providerName = usingKey ? pollinationsFluxProviderName : pollinationsProviderName
         var lastError: Error = AppIconGeneratorError.serviceError("no response")
         for attempt in 0..<2 {
             var request = URLRequest(url: url)
             request.httpMethod = "GET"
             request.timeoutInterval = 120
             request.setValue("image/png,image/jpeg,image/*;q=0.8", forHTTPHeaderField: "Accept")
+            if usingKey {
+                request.setValue("Bearer \(apiKey)", forHTTPHeaderField: "Authorization")
+            }
             do {
                 let (data, response) = try await session.data(for: request)
                 guard let http = response as? HTTPURLResponse else {
@@ -132,11 +209,29 @@ enum AppIconGenerator {
                 }
                 guard (200..<300).contains(http.statusCode) else {
                     let contentType = http.value(forHTTPHeaderField: "Content-Type") ?? ""
-                    let snippet = contentType.contains("text") ? String(decoding: data.prefix(160), as: UTF8.self) : ""
-                    lastError = AppIconGeneratorError.serviceError("HTTP \(http.statusCode)\(snippet.isEmpty ? "" : " — \(snippet)")")
-                    if http.statusCode == 429 || (500..<600).contains(http.statusCode) {
-                        if attempt == 0 { try? await Task.sleep(nanoseconds: 1_500_000_000); continue }
+                    let bodySnippet = (contentType.contains("json") || contentType.contains("text")) ? String(decoding: data.prefix(240), as: UTF8.self) : ""
+                    let retryAfter = max(0, Int(http.value(forHTTPHeaderField: "Retry-After") ?? "") ?? 0)
+                    if http.statusCode == 402 || http.statusCode == 429 || (500..<600).contains(http.statusCode) {
+                        if usingKey {
+                            lastError = AppIconGeneratorError.serviceError("the Pollinations API key was rejected or rate-limited (HTTP \(http.statusCode))\(bodySnippet.isEmpty ? "" : " — \(bodySnippet)"). Check the Pollinations key in Settings → AI.")
+                        } else if retryAfter > 0 && retryAfter <= 50 {
+                            lastError = AppIconGeneratorError.serviceError("the free keyless image limit was reached (HTTP \(http.statusCode), retry after \(retryAfter)s). Add a Pollinations API key in Settings → AI to use Flux immediately.")
+                        } else {
+                            lastError = AppIconGeneratorError.serviceError("the free keyless image limit was reached (HTTP \(http.statusCode)). Wait 45 seconds and try again, or add a Pollinations API key in Settings → AI to use Flux immediately.")
+                        }
+                        if attempt == 0 && !usingKey {
+                            let wait = retryAfter > 0 && retryAfter <= 50 ? retryAfter : (http.statusCode == 402 || http.statusCode == 429 ? 45 : 10)
+                            onProgress?("Pollinations free limit reached — waiting \(wait)s before one automatic retry…")
+                            try? await Task.sleep(nanoseconds: UInt64(wait) * 1_000_000_000)
+                            continue
+                        }
+                        if http.statusCode == 503 && attempt == 0 && usingKey {
+                            try? await Task.sleep(nanoseconds: 1_500_000_000)
+                            continue
+                        }
+                        break
                     }
+                    lastError = AppIconGeneratorError.serviceError("HTTP \(http.statusCode)\(bodySnippet.isEmpty ? "" : " — \(bodySnippet)")")
                     break
                 }
                 guard data.count > 100 else {
@@ -145,7 +240,7 @@ enum AppIconGenerator {
                     break
                 }
                 let png = try normalizeIcon(data)
-                return GeneratedAppIcon(pngData: png, prompt: prompt, generatorURL: url, provider: pollinationsProviderName)
+                return GeneratedAppIcon(pngData: png, prompt: prompt, generatorURL: url, provider: providerName)
             } catch let error as AppIconGeneratorError {
                 lastError = error
                 break
@@ -179,28 +274,7 @@ enum AppIconGenerator {
         submitRequest.setValue(aiHordeAnonymousKey, forHTTPHeaderField: "apikey")
         submitRequest.setValue("application/json", forHTTPHeaderField: "Content-Type")
         submitRequest.setValue(aiHordeClientAgent, forHTTPHeaderField: "Client-Agent")
-        let body: [String: Any] = [
-            "prompt": prompt + " ### text, letters, words, watermark, signature, border, frame, rounded corners, blurry, low quality, deformed",
-            "negative_prompt": "text, letters, words, watermark, signature, border, frame, rounded corners, blurry, low quality, deformed",
-            "params": [
-                "width": outputSize,
-                "height": outputSize,
-                "steps": 25,
-                "cfg_scale": 7,
-                "sampler_name": "k_euler",
-                "karras": true
-            ],
-            "models": [
-                "Flux.1-Schnell fp8 (Compact)",
-                "AlbedoBase XL (SDXL)",
-                "Dreamshaper",
-                "stable_diffusion"
-            ],
-            "nsfw": false,
-            "r2": true,
-            "shared": false,
-            "replacement_filter": true
-        ]
+        let body = aiHordePayload(prompt: prompt)
         submitRequest.httpBody = try JSONSerialization.data(withJSONObject: body)
 
         let submitData: Data

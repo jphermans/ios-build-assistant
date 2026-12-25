@@ -59,9 +59,9 @@ Leave **Branch** empty to use the default branch for a clone or the current bran
 
 Push and Pull share the GitHub Personal Access Token stored in `settings.sqlite3` under `mcp.github` — the same token the built-in GitHub MCP server uses. You can save it from either sheet or from MCP settings.
 
-For private repositories you need a classic PAT with **repo** scope. For public-only work, **public_repo** is enough. To create or replace one, use the **Create a PAT…** link in the sheet or open `github.com/settings/tokens`. The token is checked with `GET /user`, your owned organizations are loaded for the owner picker, and only the last four characters of the token are ever displayed.
+For private repositories you need a classic PAT with **repo** scope. For public-only work, **public_repo** is enough. A **fine-grained PAT** also works when it is granted access to the target repository with **Contents: Read and write**; to create repositories or push a brand-new repository, also allow **Administration: Read and write**. Fine-grained tokens do not send the classic `X-OAuth-Scopes` header, so the app never rejects them just because that header is missing — it reports the actual GitHub response instead. To create or replace a token, use the **Create a PAT…** link in the sheet or open `github.com/settings/tokens`. The token is checked with `GET /user`, your owned organizations are loaded for the owner picker, and only the last four characters of the token are ever displayed.
 
-If the token has expired or lacks scope you get a specific message rather than a generic failure: 401 means the token is invalid, 403/404 while creating or pushing points at the missing repository permission, and 422 explains a name conflict.
+If the token has expired or lacks scope you get a specific message rather than a generic failure: 401 means the token is invalid; 403 with `Resource not accessible` or missing permission points at the token's repository permissions; 403 rate-limit messages ask you to wait and retry; 404 while accessing an existing repository means the repository does not exist or is private/invisible to the token (grant access or choose another name); 422 explains a name conflict.
 
 ## Safety
 
