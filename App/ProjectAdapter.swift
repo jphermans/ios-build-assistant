@@ -697,6 +697,18 @@ struct ProjectAdapter {
                     profileName: checkpointProfile,
                     transcript: checkpointTranscript
                 )
+                var lessonFiles = files
+                for existing in project.swiftFiles where !lessonFiles.contains(where: { $0.path == existing.path }) {
+                    lessonFiles.append(existing)
+                }
+                AgentLessonStore.captureFromApply(
+                    projectFolder: project.folder,
+                    projectName: project.name,
+                    prompt: checkpointPrompt ?? commitMessage,
+                    files: lessonFiles,
+                    changedFiles: changed,
+                    profileName: checkpointProfile
+                )
             } else {
                 noChangeDetected = true
             }

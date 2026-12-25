@@ -4522,6 +4522,49 @@ func runTests() async {
         BackgroundSessionStore.reset()
     }
 
+    // MARK: Session memory Phase 1 (deterministic capture + recall)
+    AgentLessonStore.reset()
+    AgentLessonStore.isEnabled = true
+    let lessonRoot = FileManager.default.temporaryDirectory.appendingPathComponent("iosba-lessons-\(UUID().uuidString)", isDirectory: true)
+    let lessonProjectA = lessonRoot.appendingPathComponent("AppA", isDirectory: true)
+    let lessonProjectB = lessonRoot.appendingPathComponent("AppB", isDirectory: true)
+    try? FileManager.default.createDirectory(at: lessonProjectA, withIntermediateDirectories: true)
+    try? FileManager.default.createDirectory(at: lessonProjectB, withIntermediateDirectories: true)
+    let lessonFiles = [
+        AgentFile(path: "App/AppModel.swift", contents: "@Observable final class AppModel { var items: [String] = [] }"),
+        AgentFile(path: "App/ContentView.swift", contents: "import SwiftUI\nstruct ContentView: View { var body: some View { NavigationStack { Text(\"Hi\") } } }"),
+        AgentFile(path: "App/Resources/Localizable.xcstrings", contents: "{}"),
+    ]
+    AgentLessonStore.captureFromApply(projectFolder: lessonProjectA, projectName: "AppA", prompt: "Add a leaderboard screen with unit tests; api_key=supersecretValue123", files: lessonFiles, changedFiles: ["App/ContentView.swift", "Tests/AppATests/LeaderboardTests.swift"], profileName: "Custom · model")
+    let capturedLessons = AgentLessonStore.load()
+    check(capturedLessons.contains { $0.title == "State uses @Observable" } && capturedLessons.contains { $0.title == "Screens use NavigationStack" } && capturedLessons.contains { $0.title.contains("Localizable.xcstrings") } && capturedLessons.contains { $0.title.contains("Swift sources live under App/") }, "session memory detects deterministic project conventions from applied files")
+    check(capturedLessons.contains { $0.source == .prompt && $0.title.contains("Add a leaderboard screen") && $0.tags.contains("tests") }, "session memory records a compact task memory with tags and changed files")
+    check(capturedLessons.allSatisfy { !$0.title.contains("supersecretValue123") && !$0.text.contains("supersecretValue123") }, "session memory redacts secret-looking values before saving")
+    AgentLessonStore.captureBuild(projectFolder: lessonProjectA, projectName: "AppA", scheme: "AppA", configuration: "Debug", target: "simulator", success: true)
+    let afterBuildSuccess = AgentLessonStore.load().filter { $0.source == .build }
+    AgentLessonStore.captureBuild(projectFolder: lessonProjectA, projectName: "AppA", scheme: "AppA", configuration: "Debug", target: "simulator", success: false, errorSummary: "cannot find type Foo in scope", errorCount: 1)
+    let afterBuildFailure = AgentLessonStore.load().filter { $0.source == .build }
+    check(afterBuildSuccess.count == 1 && afterBuildFailure.count == 1 && afterBuildFailure[0].title.contains("Build failed") && afterBuildFailure[0].confidence >= 0.75, "build results update one deterministic build memory per scheme/configuration/target")
+    let demoErrors = [BuildCompilerError(filePath: lessonProjectA.path + "/App/ContentView.swift", relativePath: "App/ContentView.swift", line: 12, column: 5, message: "cannot find 'Foo' in scope")]
+    AgentLessonStore.captureFix(projectFolder: lessonProjectA, projectName: "AppA", errors: demoErrors, changedFiles: ["App/ContentView.swift"], profileName: "Custom · model", summary: "1 source file")
+    check(AgentLessonStore.load().contains { $0.source == .fix && $0.title.contains("Fix for 1 Swift compiler error") && $0.text.contains("cannot find 'Foo' in scope") }, "compiler fix lessons capture error signatures and changed files")
+    let recallA = AgentLessonStore.recall(projectFolder: lessonProjectA, query: "add a leaderboard screen with tests", filePaths: ["Tests/AppATests/LeaderboardTests.swift"])
+    check(!recallA.lessons.isEmpty && recallA.promptSection.contains("LEARNED SESSION MEMORY") && recallA.promptSection.contains("@Observable") && recallA.logLine.contains("Recalled"), "recall injects a learned session memory section and returns a visible log line")
+    let recalledTask = recallA.lessons.first { $0.source == .prompt }
+    check(recalledTask != nil && AgentLessonStore.load().first(where: { $0.id == recalledTask?.id })?.useCount == 1, "recalling a memory increments its use count")
+    let recallOtherProject = AgentLessonStore.recall(projectFolder: lessonProjectB, query: "add a leaderboard screen with tests")
+    check(recallOtherProject.lessons.isEmpty && recallOtherProject.promptSection.isEmpty, "project memories are never recalled for a different project")
+    let recallBuild = AgentLessonStore.recall(projectFolder: lessonProjectA, query: "fix the build error cannot find Foo")
+    check(recallBuild.lessons.contains { $0.source == .fix } && recallBuild.lessons.contains { $0.source == .build }, "build/fix queries prioritize build failure and compiler-fix memories")
+    AgentLessonStore.isEnabled = false
+    AgentLessonStore.captureBuild(projectFolder: lessonProjectA, projectName: "AppA", scheme: "AppA", configuration: "Debug", target: "simulator", success: true)
+    check(AgentLessonStore.recall(projectFolder: lessonProjectA, query: "leaderboard tests").lessons.isEmpty, "disabling session memory stops capture and recall")
+    AgentLessonStore.isEnabled = true
+    AgentLessonStore.clear(projectFolder: lessonProjectA)
+    check(AgentLessonStore.load().isEmpty, "clearing project memories removes learned lessons")
+    AgentLessonStore.reset()
+    try? FileManager.default.removeItem(at: lessonRoot)
+
     print("\nAll profile, model cache and settings tests passed.")
 }
 

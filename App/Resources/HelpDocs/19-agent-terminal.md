@@ -40,6 +40,28 @@ There is no separate terminal window or manual REPL. To verify the terminal engi
 - **Verification prompt:** when terminal tools are enabled, the agent is guided to verify changed Swift files with `swiftc -parse` through the terminal and fix any errors before finishing.
 - **Secret redaction:** Agent Terminal transcripts, Live agent output, Build Logs and Copy/Export/Save log scrub credentials before they are shown or stored. Built-in patterns redact Bearer/Basic Authorization values, PEM private key blocks, provider keys (`sk-…`, `sk-ant-…`, `sk-proj-…`, `ghp_…`, `github_pat_…`, `xox…`, `AIza…`, `AKIA…`/`ASIA…`), JWTs, URL-embedded `user:password@` credentials, API-key query values and `api_key=`, `token=`, `secret=`, `password=`, `private_key=` style assignments. Known token values stored in the SQLite `tokens` table are also scrubbed verbatim; secret values are never printed or written back into saved transcripts.
 
+## Verify with Terminal — what it does and when to use
+
+**Verify with Terminal** is a quick, terminal-backed check of the Swift code that was just changed or generated, before you run a full local build. It is available in three places:
+
+- **Edit with AI result card** — checks the Swift files that the edit changed.
+- **Fix with AI result card** — checks the Swift files that the fix changed.
+- **Build & Install header and “Your project is ready — what's next?” card** — checks every Swift file in the loaded project, so newly created or opened projects can be checked before building.
+
+What happens when you press it:
+
+1. **Syntax check first:** a read-only `swiftc -parse` runs through the Agent Terminal over the target Swift files (in batches of 24 if there are many). It does not build or produce app output; it only catches syntax errors quickly.
+2. **Full build check second:** if the syntax step passes, an approved, quiet `xcodebuild build` runs for the project's scheme and configuration **Debug** on the generic **iOS Simulator** destination with code signing disabled. It uses its own cache under `~/Library/Caches/iOS Build Assistant/VerifyDerivedData` and does not replace your normal build in Build & Install.
+3. **One AI correction turn (configurable):** if either stage reports Swift syntax or compiler errors, those diagnostics are sent back to the same provider/model that made the change. The corrected files are applied with a backup (Revert Last AI Edit / Fix still restores them), then both stages are verified again. By default there is 1 correction turn; set 1–3 in **Settings → Terminal → Verify with Terminal settings**.
+4. **Setup failures are not sent to the AI:** a missing scheme, no iOS Simulator destination, unavailable Xcode/xcodebuild, a project that cannot be opened, a timeout or denied approval is reported as a verification setup failure, so the AI is not asked to “fix” a toolchain or permission problem.
+
+Requirements and controls:
+- Enable **Agent Terminal** in **Settings → Terminal** and trust the project folder on the first terminal call (**Trust This Folder** saves `.iosbuildassistant/terminal-approvals.json` for that project). If the terminal folder is not trusted/denied, the syntax check result is kept and the build check is skipped and reported.
+- **Settings → Terminal → Verify with Terminal settings** has independent switches for **Syntax check** and **Full build check**, a **Build check timeout** stepper (60–1200 seconds, default 300), an **AI repair attempts** stepper (1–3, default 1), **Reset Verification Settings**, and the **Verification cache** management panel.
+- A full build check needs an `.xcodeproj` or `.xcworkspace` in the project folder; without one, only the syntax stage runs. If both stages are switched off, Verify with Terminal reports that verification is disabled instead of running anything.
+
+When to use it: right after **Edit with AI** or **Fix with AI** to catch a typo or compiler error without leaving the AI workflow, or on a newly created/opened project before running a normal build. For a full device/archive/TestFlight build, use the normal **Build** button in Build & Install. Everything Verify with Terminal runs is shown live in the **Agent Terminal** transcript and can be stopped with Stop.
+
 ## Allowed-command manager, Verify with Terminal, live background output and saved history
 
 - **Allowed-commands manager:** Settings → Terminal has an **Always-allowed commands** panel for legacy exact-command entries grouped by trusted folder. Use **Remove** on one command or **Remove All** for a folder, or **Clear Always-Allowed Commands** for every folder. Project-level approval saved in `.iosbuildassistant/terminal-approvals.json` is what stops repeat terminal approval prompts for an approved project.

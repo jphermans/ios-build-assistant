@@ -245,6 +245,25 @@ Add an `AGENTS.md` (or `CLAUDE.md`) at the project root for project-wide convent
 - All loaded files are combined in the order above; if two instructions conflict, the more specific nested file appears later and should win, but avoid contradictions.
 - Toggle off in **Settings → Automation** (stored as `agent.projectInstructions.v1`) to ignore these files.
 
+## Session memory (Phase 1 — deterministic learning)
+
+The **Session memory (Phase 1 — deterministic learning)** card in Settings → Automation makes the agent smarter between sessions without calling an LLM to summarize and without changing the model itself. Phase 1 stores structured, local memory cards in SQLite (`agent.sessionLessons.v1`, max 200) and injects the relevant ones into future AI runs.
+
+What is learned automatically:
+- **Project conventions** detected from the app's Swift files: `@Observable` state models, `NavigationStack` navigation, SwiftData (`@Model`/`ModelContainer`), Swift Testing (`import Testing` / `@Test` / `#expect`), `Localizable.xcstrings` / `String(localized:)` localization, Swift sources under `App/`, and AppTheme usage.
+- **Task records** after an AI apply/create: a compact record of the prompt, files touched and provider/model (no full response bodies).
+- **Build results** after Build & Install: the scheme, configuration and target that succeeded or failed, with compiler error count/summary.
+- **Compiler-fix lessons** after a successful Fix with AI: error signatures, files changed and model used.
+All stored text is secret-redacted (tokens/API keys never enter memory). Project lessons are tied to the project folder and are never returned for another project.
+
+How it is used in the next session:
+- Before each Create / Edit / Fix with AI run, the app scores stored memories using the project folder, prompt and file names and recognized tags (tests, build, localization, Lottie, theme/UI, architecture/state, navigation). Same-project lessons get the highest priority; technology/global lessons only match when their tags/keywords match the request.
+- Up to 6 memories (about 1,600 characters) are added to the system prompt under `=== LEARNED SESSION MEMORY (local, from earlier sessions; current request wins) ===`.
+- The live AI output log shows a line such as `Recalled 3 session memories: “State uses @Observable”, “Build succeeds: Demo · Debug · simulator”, …`, and each recalled entry increments its use count.
+- Delete one memory or **Clear All Memory** in the card; toggle **Learn and recall from AI sessions** off to stop both capture and recall (`agent.sessionMemory.enabled.v1`). The Phase 1 card lists stored lessons with scope, source, confidence, use count and tags.
+
+Phase 1 is deterministic capture, recall and log visibility only. Phase 2 later adds an LLM distiller with confidence/superseding; Phase 3 adds editing/pinning/semantic search and export.
+
 ## Background sessions & notifications
 
 Builds, Create/Edit/Fix with AI and tracked repairs are recorded as background sessions. Each session keeps its kind, project, start/end time, status (Running/Completed/Failed/Cancelled), summary and a secret-redacted output tail in SQLite (`agent.backgroundSessions.v1`, newest 40). Tasks keep running when you switch pages or close the main window while the app stays in the menu bar; task results are never tied to a particular screen.

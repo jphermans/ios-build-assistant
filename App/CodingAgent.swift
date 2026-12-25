@@ -665,6 +665,12 @@ enum CodingAgent {
             systemMessage = AgentMessage(role: .system, content: attached.system)
             userMessage = AgentMessage(role: .user, content: attached.user, images: attached.images)
         }
+        let lessonQuery = [effectivePrompt, appName, repairContext?.diagnostics ?? ""].joined(separator: " ")
+        let recalledMemory = AgentLessonStore.recall(projectFolder: projectFolder, query: lessonQuery, filePaths: adaptContext?.includedFilePaths ?? [])
+        if !recalledMemory.lessons.isEmpty {
+            await onOutput?(recalledMemory.logLine)
+            systemMessage = AgentMessage(role: .system, content: systemMessage.content + "\n\n" + recalledMemory.promptSection)
+        }
         await onOutput?("Using your selected provider and model: \(settings.provider.rawValue) · \(settings.trimmedModel) — no automatic routing or fallback.")
         if let referenceImage {
             let target = externalAgent.map { "\($0.trimmedName) (\($0.transport.displayName))" } ?? "\(settings.provider.rawValue) · \(settings.trimmedModel)"

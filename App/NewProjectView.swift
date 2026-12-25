@@ -5852,6 +5852,7 @@ extension Notification.Name {
                 if let plan = agentResult.plan { AgentPlanStore.save(plan, folder: created.folder) }
                 appendAgentOutput("XcodeGen created \(created.project.lastPathComponent) · scheme \(created.scheme).")
                 BackgroundSessionCenter.shared.finish(id: createSessionID, status: .completed, summary: "Created \(created.project.lastPathComponent) · scheme \(created.scheme).", outputTail: agentOutput.joined(separator: "\n"))
+                AgentLessonStore.captureFromApply(projectFolder: created.folder, projectName: request.name, prompt: idea, files: files, changedFiles: files.map(\.path), profileName: selectedAgent.map { "External Agent · \($0.trimmedName)" } ?? "\(settings.provider.rawValue) · \(settings.trimmedModel)")
                 finish(.success(created))
             } catch {
                 if isStopError(error) || Task.isCancelled {

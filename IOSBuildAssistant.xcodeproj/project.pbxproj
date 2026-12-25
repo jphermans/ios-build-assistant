@@ -25,6 +25,7 @@
 		25409068130CAB66150EF992 /* AgentVerificationPreferences.swift in Sources */ = {isa = PBXBuildFile; fileRef = 774B2153701350A352EC1B91 /* AgentVerificationPreferences.swift */; };
 		258AFC9F2678C7C30E37D226 /* XcodeSigning.swift in Sources */ = {isa = PBXBuildFile; fileRef = AFC6835996234DEEC91F9ACD /* XcodeSigning.swift */; };
 		2ECDEC6EE99262294BAF523B /* LegacySettingsMigration.swift in Sources */ = {isa = PBXBuildFile; fileRef = A8D53BD1105DE0A03709B7D9 /* LegacySettingsMigration.swift */; };
+		308F71AEB435933472405FAC /* AgentSessionMemory.swift in Sources */ = {isa = PBXBuildFile; fileRef = FCEA3DF6611053A90854308A /* AgentSessionMemory.swift */; };
 		3170A81EA99C6958B60F2051 /* GitHubPullSheet.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8B2BB9AF108B3F1DF88F1640 /* GitHubPullSheet.swift */; };
 		327AFB29C3B373CF4FCD0D68 /* help-mcp.png in Resources */ = {isa = PBXBuildFile; fileRef = 5AF0323EE2E03BA9316B4AB2 /* help-mcp.png */; };
 		32DAD14569C544568AA99AD5 /* Setup.swift in Sources */ = {isa = PBXBuildFile; fileRef = 124416DD48C4388878859F26 /* Setup.swift */; };
@@ -343,6 +344,7 @@
 		F82A2B23667F7ABCA9893843 /* CodexCLI.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CodexCLI.swift; sourceTree = "<group>"; };
 		F8B704F03842DA76CF5259CD /* help-signing.png */ = {isa = PBXFileReference; lastKnownFileType = image.png; path = "help-signing.png"; sourceTree = "<group>"; };
 		F8FE916D2CFB9DEB565C3FCE /* ExternalAgentRunner.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ExternalAgentRunner.swift; sourceTree = "<group>"; };
+		FCEA3DF6611053A90854308A /* AgentSessionMemory.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AgentSessionMemory.swift; sourceTree = "<group>"; };
 		FE88B35446FA24820BF51B99 /* 14-environment-help.md */ = {isa = PBXFileReference; lastKnownFileType = net.daringfireball.markdown; path = "14-environment-help.md"; sourceTree = "<group>"; };
 		FEA0F3F02704951B077A751E /* help-github-push.png */ = {isa = PBXFileReference; lastKnownFileType = image.png; path = "help-github-push.png"; sourceTree = "<group>"; };
 		FF0FD7EA1B993DA296041E85 /* AgentTimelineSheet.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AgentTimelineSheet.swift; sourceTree = "<group>"; };
@@ -375,6 +377,7 @@
 				6C8B2363689BCD62EA0B81C9 /* AgentMemoryStore.swift */,
 				B3482E83BB29D91C3342AE3D /* AgentPermissionRules.swift */,
 				39144A3D30BC6C3333CA5D45 /* AgentPlanApproval.swift */,
+				FCEA3DF6611053A90854308A /* AgentSessionMemory.swift */,
 				F3A668A34A6D33E6719F29DB /* AgentSlashCommands.swift */,
 				C3EC929D5D93F4EA9723C329 /* AgentTerminal.swift */,
 				C679289B9A4F120861A64010 /* AgentTerminalPTY.swift */,
@@ -698,6 +701,7 @@
 				3686CB3D1D54B165953F8D92 /* AgentMemoryStore.swift in Sources */,
 				150123BC27E0E138AC2A8728 /* AgentPermissionRules.swift in Sources */,
 				D0EDC3B12053A0E18092C7A0 /* AgentPlanApproval.swift in Sources */,
+				308F71AEB435933472405FAC /* AgentSessionMemory.swift in Sources */,
 				03EDDE3470FEB7043F6D94AD /* AgentSlashCommands.swift in Sources */,
 				43A3CC5F979E1962C81D9DE2 /* AgentTerminal.swift in Sources */,
 				51ED594AEF9527D29A946691 /* AgentTerminalPTY.swift in Sources */,

@@ -15,6 +15,8 @@ import SwiftUI
     @State private var autoMode: Bool = AgentPermissionRules.autoMode
     @ObservedObject private var backgroundCenter = BackgroundSessionCenter.shared
     @State private var backgroundNotifications: Bool = BackgroundSessionCenter.notificationsEnabled
+    @State private var sessionMemoryEnabled: Bool = AgentLessonStore.isEnabled
+    @State private var lessons: [AgentLesson] = AgentLessonStore.load()
     @State private var notice: String?
 
     private var totals: AgentUsageTotals { AgentUsageStore.totals(usage) }
@@ -286,6 +288,65 @@ import SwiftUI
                 }
             }
 
+            card("Session memory (Phase 1 — deterministic learning)", icon: "brain.head.profile", tint: .teal) {
+                Text("Phase 1 learns without an LLM: after each AI apply, create, build and Fix with AI it stores structured local facts in SQLite — detected project conventions (for example @Observable, NavigationStack, SwiftData, Swift Testing, Localizable.xcstrings), a compact task record (prompt + files touched + model), build results and compiler-fix lessons. Before the next AI run in a project, relevant memories are scored by project, prompt/file keywords and tags, injected as a short “LEARNED SESSION MEMORY” system-prompt section, and the live output log shows “Recalled N session memories: …”. Project memories from other projects are never returned; all text is secret-redacted before saving. Edit, pin or semantic search are later phases.")
+                    .font(.system(size: 13 * appFontScale)).foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+                Toggle(isOn: $sessionMemoryEnabled) {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("Learn and recall from AI sessions").font(.system(size: 15 * appFontScale, weight: .semibold))
+                        Text("Capture deterministic lessons after AI runs/builds/fixes and inject relevant memories into the next run. Turning this off stops both capture and recall.")
+                            .font(.system(size: 13 * appFontScale)).foregroundStyle(.secondary)
+                    }
+                }
+                .toggleStyle(.switch)
+                .onChange(of: sessionMemoryEnabled) { _, value in
+                    AgentLessonStore.isEnabled = value
+                    notice = value ? "Session memory is on — the next AI run will learn and recall relevant local facts." : "Session memory is off — no lessons are captured or recalled."
+                }
+                HStack(spacing: 8) {
+                    Text("\(lessons.count) lesson\(lessons.count == 1 ? "" : "s") stored in SQLite")
+                        .font(.system(size: 12 * appFontScale)).foregroundStyle(.secondary)
+                    Spacer()
+                    Button("Clear All Memory") {
+                        AgentLessonStore.clear()
+                        lessons = []
+                        notice = "Cleared all learned session memories."
+                    }
+                    .controlSize(.small)
+                    .disabled(lessons.isEmpty)
+                }
+                if lessons.isEmpty {
+                    Text("No session memories yet. Apply an Edit with AI, create an app, finish a build or run Fix with AI to capture deterministic lessons.")
+                        .font(.system(size: 13 * appFontScale)).foregroundStyle(.secondary)
+                } else {
+                    ForEach(lessons.sorted { $0.updatedAt > $1.updatedAt }.prefix(15)) { lesson in
+                        HStack(alignment: .top, spacing: 8) {
+                            Image(systemName: lesson.source == .build ? "hammer.fill" : (lesson.source == .fix ? "wrench.and.screwdriver.fill" : (lesson.source == .convention ? "text.book.closed.fill" : "text.bubble.fill")))
+                                .foregroundStyle(lesson.scope == .project ? appTheme.accentColor : .orange)
+                                .frame(width: 18)
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text(lesson.title).font(.system(size: 13 * appFontScale, weight: .semibold)).lineLimit(1)
+                                Text(lesson.text).font(.system(size: 11.5 * appFontScale)).foregroundStyle(.secondary).lineLimit(2)
+                                    .fixedSize(horizontal: false, vertical: true)
+                                Text("\(lesson.scope.displayName)\(lesson.projectName.isEmpty ? "" : " · \(lesson.projectName)") · \(lesson.source.displayName) · \(Int(lesson.confidence * 100))% · used \(lesson.useCount)×" + (lesson.tags.isEmpty ? "" : " · \(lesson.tags.prefix(4).joined(separator: ", "))"))
+                                    .font(.system(size: 11 * appFontScale)).foregroundStyle(.secondary).lineLimit(1)
+                            }
+                            Spacer(minLength: 4)
+                            Button(role: .destructive) {
+                                AgentLessonStore.delete(id: lesson.id)
+                                lessons = AgentLessonStore.load()
+                            } label: { Image(systemName: "trash") }
+                            .buttonStyle(.borderless)
+                            .help("Delete this learned memory")
+                        }
+                        .padding(8)
+                        .background(Color.primary.opacity(0.035), in: RoundedRectangle(cornerRadius: 9, style: .continuous))
+                        .overlay(RoundedRectangle(cornerRadius: 9, style: .continuous).strokeBorder(Color.primary.opacity(0.10)))
+                    }
+                }
+            }
+
             card("Token usage & context", icon: "chart.bar.fill", tint: .green) {
                 if usage.isEmpty {
                     Text("No AI usage recorded yet. Token counts appear after a provider/model call; OpenAI, Anthropic and Google usage fields are read from responses, and providers without usage are estimated from request/response size (marked est.). Free/local models cost $0; unknown models show no cost.")
@@ -374,9 +435,13 @@ import SwiftUI
             }
         }
         .onAppear {
+            lessons = AgentLessonStore.load()
             hooks = AgentHooksStore.load()
             commands = AgentSlashCommandStore.load()
             usage = AgentUsageStore.load()
+        }
+        .onReceive(NotificationCenter.default.publisher(for: .agentLessonsChanged)) { _ in
+            lessons = AgentLessonStore.load()
         }
     }
 

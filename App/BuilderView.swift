@@ -1999,6 +1999,7 @@ import UniformTypeIdentifiers
                 refreshLocalGitState()
                 status = "AI fix applied — \(result.summary)" + (result.version != result.previousVersion ? " · version \(result.version)" : "") + ". Ready to rebuild."
                 BackgroundSessionCenter.shared.finish(id: fixSessionID, status: .completed, summary: "AI fix applied — \(result.summary)", outputTail: fixOutput.joined(separator: "\n"))
+                AgentLessonStore.captureFix(projectFolder: loaded.folder, projectName: loaded.name, errors: errors, changedFiles: result.changedFiles, profileName: "\(providerLabel) · \(modelLabel)", summary: result.summary, failureExcerpt: isCompilerFailure ? "" : failureExcerpt)
                 refreshBackupState()
                 if autoRebuildAfterFix {
                     appendFixOutput("Rebuild after fix is on — starting a new build…")
@@ -3859,6 +3860,7 @@ import UniformTypeIdentifiers
                     )
                     status = request.installID == nil ? "Build completed" : "Build completed and installed"
                     BackgroundSessionCenter.shared.finish(id: buildSessionID, status: .completed, summary: status, outputTail: SecretRedactor.redactAppText(log))
+                    AgentLessonStore.captureBuild(projectFolder: buildRoot, projectName: buildAppName, scheme: request.scheme, configuration: request.configuration, target: request.target.rawValue, success: true)
                     _ = BuildHistoryStore.add(BuildHistoryEntry(
                         scheme: request.scheme,
                         configuration: request.configuration,
@@ -3915,6 +3917,7 @@ import UniformTypeIdentifiers
                         status = "Build failed — \(error.localizedDescription). Use Fix with AI."
                     }
                     BackgroundSessionCenter.shared.finish(id: buildSessionID, status: .failed, summary: buildFailureSummary.isEmpty ? status : buildFailureSummary, outputTail: SecretRedactor.redactAppText(log))
+                    AgentLessonStore.captureBuild(projectFolder: buildRoot, projectName: buildAppName, scheme: request.scheme, configuration: request.configuration, target: request.target.rawValue, success: false, errorSummary: buildFailureSummary.isEmpty ? status : buildFailureSummary, errorCount: parsed.count)
                 }
             }
         }

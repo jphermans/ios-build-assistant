@@ -69,7 +69,7 @@ enum AgentCheckpointStore {
         if let data = try? JSONEncoder().encode(trimmed) {
             SettingsDatabase.set(data, forKey: storageKey)
         }
-        NotificationCenter.default.post(name: .agentCheckpointAdded, object: nil)
+        DispatchQueue.main.async { NotificationCenter.default.post(name: .agentCheckpointAdded, object: nil) }
     }
 
     static func list(projectFolder: URL) -> [AgentCheckpoint] {
@@ -94,7 +94,7 @@ enum AgentCheckpointStore {
 
     static func reset() {
         SettingsDatabase.remove(forKey: storageKey)
-        NotificationCenter.default.post(name: .agentCheckpointAdded, object: nil)
+        DispatchQueue.main.async { NotificationCenter.default.post(name: .agentCheckpointAdded, object: nil) }
     }
 
     private static func projectFileSnapshot(folder: URL) -> (name: String, contents: String)? {
