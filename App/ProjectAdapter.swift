@@ -35,8 +35,8 @@ struct AdaptableProject {
     }
 
     var currentIconData: Data? {
-        guard let iconURL else { return nil }
-        return try? Data(contentsOf: iconURL)
+        guard let iconURL, let data = try? Data(contentsOf: iconURL) else { return nil }
+        return try? AppIconGenerator.usableIconPNG(from: data)
     }
 }
 
@@ -1045,15 +1045,24 @@ struct ProjectAdapter {
 
     private static func findIcon(in root: URL) -> URL? {
         let fm = FileManager.default
+        if let assets = ProjectCreator.assetsCatalogURL(in: root) {
+            let iconSet = assets.appendingPathComponent("AppIcon.appiconset", isDirectory: true)
+            if let found = AppIconGenerator.existingAppIconFile(in: iconSet) { return found }
+        }
         let direct = root.appendingPathComponent("Resources/Assets.xcassets/AppIcon.appiconset/\(AppIconGenerator.iconFileName)")
         if fm.fileExists(atPath: direct.path) { return direct }
         if let enumerator = fm.enumerator(at: root, includingPropertiesForKeys: nil, options: [.skipsHiddenFiles]) {
+            var candidate: URL?
             for case let url as URL in enumerator {
                 if skippedDirectories.contains(url.lastPathComponent) { enumerator.skipDescendants(); continue }
                 if url.lastPathComponent == AppIconGenerator.iconFileName && url.deletingLastPathComponent().lastPathComponent == "AppIcon.appiconset" {
                     return url
                 }
+                if url.lastPathComponent == "AppIcon.appiconset", url.hasDirectoryPath {
+                    if let found = AppIconGenerator.existingAppIconFile(in: url) { candidate = found }
+                }
             }
+            if let candidate { return candidate }
         }
         return nil
     }

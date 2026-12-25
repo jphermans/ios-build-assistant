@@ -45,13 +45,17 @@ If you edited files outside the app, you don't need to run `git add` or `git com
 
 ## Pull from GitHub
 
-**Pull from GitHub…** in the Build & Install header does the reverse. Enter the owner, repository, an optional branch and a parent folder:
+**Pull from GitHub…** in the Build & Install header does the reverse. The quickest way is the **Repository link** field at the top of the sheet: paste a GitHub link such as `https://github.com/owner/repo.git` (or `https://github.com/owner/repo`, a `/tree/<branch>` link, or an SSH `git@github.com:owner/repo.git` link) and press **Use Link** or just continue. The owner, repository and branch fields are filled in automatically.
 
 - If `<parent>/<repo>` doesn't exist, the app clones the repository there. Public repositories clone without a token; private repositories use your saved `mcp.github` token.
 - If `<parent>/<repo>` is already a Git checkout, the app checks that the remote is the clean GitHub URL and runs `git pull --ff-only`. It never force-merges or rewrites your history, and it refuses to drop a clone into a folder containing unrelated files.
-- When the clone or pull finishes, the sheet closes and the project opens in Build & Install. An `.xcworkspace` is opened if one exists, otherwise the `.xcodeproj`.
+- When the clone or pull finishes, the checkout is imported into the project database (so the latest repository files replace any older database copy) and the sheet closes; the project opens in Build & Install. An `.xcworkspace` is opened if one exists, otherwise the `.xcodeproj`.
 
-Leave **Branch** empty to use the default branch for a clone or the current branch for an existing checkout. You can turn off **Use saved GitHub Personal Access Token for private repositories** when cloning something public; it's a handy way to fetch a repository without involving a token at all.
+Leave **Branch** empty to use the repository's standard default branch for a clone (or the current branch for an existing checkout). If the link contains `/tree/<branch>`, that branch is filled in automatically. You can still enter or edit the owner, repository and branch manually; manually edited owner/repository fields win over the link. Turn off **Use saved GitHub Personal Access Token for private repositories** when cloning something public; it's a handy way to fetch a repository without involving a token at all.
+
+### The repository app icon is loaded automatically
+
+When a pulled project opens, the app reads its `AppIcon.appiconset` and uses the icon that is actually in the repository — even when it has another filename such as `AppIcon.png`, `Icon-1024.png` or an older multi-size Xcode icon set. Images listed in `Contents.json` are preferred and the largest pixel size wins. The artwork is copied/normalized to `AppIcon-1024.png` and gets the full `AppIcon-1024-dark.png` and `AppIcon-1024-tinted.png` variants with an updated `Contents.json`; the original file is left in place. The standard JPHsystems fallback icon is used only when the repository contains no icon image at all. The same icon is shown in Edit with AI as the project's current app icon and is used for the next build.
 
 ![Pull from GitHub: clone a public repository without a token, or use the saved PAT for private repositories. The project opens in Build & Install when it finishes.](help-github-pull)
 

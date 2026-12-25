@@ -190,7 +190,7 @@ enum HelpDiagramCatalog {
         HelpDiagramDefinition(
             docID: "github",
             title: "GitHub — push and pull",
-            caption: "Push saves your local project to a GitHub repository. Pull clones a repository (or fast-forwards an existing clone) and opens it. Tokens never go into project files, remotes or logs.",
+            caption: "Push saves your local project to GitHub. Pull accepts a pasted repository link (e.g. https://github.com/owner/repo.git; empty branch = the repository's default branch), refreshes the project from the pulled checkout, and loads the repository's own AppIcon.appiconset artwork (any filename listed in Contents.json, such as AppIcon.png) as the app icon. Tokens never go into project files, remotes or logs.",
             nodes: [
                 .init(id: "local", x: 0.03, y: 0.08, width: 0.28, height: 0.17, text: "Local project\non your Mac", color: .blue),
                 .init(id: "push", x: 0.36, y: 0.08, width: 0.28, height: 0.17, text: "Push to GitHub\ncommit + upload", color: .yellow),
@@ -198,7 +198,7 @@ enum HelpDiagramCatalog {
                 .init(id: "pull", x: 0.36, y: 0.45, width: 0.28, height: 0.17, text: "Pull from GitHub\nclone or update", color: .orange),
                 .init(id: "other", x: 0.03, y: 0.45, width: 0.28, height: 0.17, text: "Other Mac / this Mac\nopened in the app", color: .blue),
                 .init(id: "token", x: 0.69, y: 0.45, width: 0.28, height: 0.17, text: "Token check\nclassic repo or fine-grained", color: .purple, shape: .note, fontSize: 8.7),
-                .init(id: "note", x: 0.03, y: 0.73, width: 0.94, height: 0.18, text: "Fine-grained PAT: select the repository + Contents Read & write (Administration Read & write to create/push new repos). 404 = repo missing or hidden from token. 403 rate limit = wait, not a broken token.", color: .gray, shape: .note, fontSize: 8.7)
+                .init(id: "note", x: 0.03, y: 0.70, width: 0.94, height: 0.22, text: "Paste a repository link to fill owner/repo (empty Branch = default branch). After pulling, the repo's own AppIcon (e.g. AppIcon.png listed in Contents.json) is loaded as AppIcon-1024.png with Dark/Tinted variants.\nFine-grained PAT: select the repository + Contents Read & write (Administration to create/push new repos). 404 = repo missing or hidden; 403 rate limit = wait.", color: .gray, shape: .note, fontSize: 8.2)
             ],
             arrows: [
                 .init(from: "local", to: "push"), .init(from: "push", to: "repo"),
@@ -531,15 +531,15 @@ enum HelpDiagramRenderer {
         CTLineDraw(CTLineCreateWithAttributedString(subtitle as CFAttributedString), context)
 
         // Diagram canvas
-        let diagramRect = CGRect(x: left, y: pageRect.minY + 130, width: width, height: pageRect.height - 260)
+        let diagramRect = CGRect(x: left, y: pageRect.minY + 144, width: width, height: pageRect.height - 274)
         draw(diagram, in: diagramRect, context: context)
 
         // Caption under the drawing
         let captionStyle = NSMutableParagraphStyle()
         captionStyle.lineSpacing = 2.5
-        let caption = NSAttributedString(string: diagram.caption, attributes: [.font: NSFont.systemFont(ofSize: 10, weight: .regular), .foregroundColor: NSColor(hex: 0x343A40), .paragraphStyle: captionStyle])
+        let caption = NSAttributedString(string: diagram.caption, attributes: [.font: NSFont.systemFont(ofSize: 9.5, weight: .regular), .foregroundColor: NSColor(hex: 0x343A40), .paragraphStyle: captionStyle])
         let captionSetter = CTFramesetterCreateWithAttributedString(caption as CFAttributedString)
-        let captionRect = CGRect(x: left, y: pageRect.minY + 46, width: width, height: 66)
+        let captionRect = CGRect(x: left, y: pageRect.minY + 46, width: width, height: 80)
         CTFrameDraw(CTFramesetterCreateFrame(captionSetter, CFRange(location: 0, length: 0), CGPath(rect: captionRect, transform: nil), nil), context)
     }
 }

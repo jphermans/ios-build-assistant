@@ -72,6 +72,13 @@ That is macOS quarantine, not a corrupted app. After dragging **iOS Build Assist
 
 ## 🆕 What's New
 
+### 🆕 Version 1.0.2 — Pull from a repository link and load the repo's own app icon
+
+- **Repository link field in Pull from GitHub:** paste a full GitHub link such as `https://github.com/owner/repo.git` (also `https://github.com/owner/repo`, `/tree/<branch>` links, `github.com/owner/repo` without scheme, and SSH `git@github.com:owner/repo.git`). Owner, repository and branch are filled in automatically; press **Use Link** or just continue. Leave **Branch** empty to use the repository's standard default branch; `/tree/<branch>` links fill the branch automatically. Manually edited owner/repository fields still win over a previously pasted link.
+- **Repo app icon loaded as the app icon:** when a pulled project opens, the app reads its `AppIcon.appiconset` and uses the actual artwork in the repository, even when it uses another filename such as `AppIcon.png`, `Icon-1024.png` or a legacy multi-size icon set. Images listed in `Contents.json` are preferred and the largest pixel area wins; anything non-compliant is center-cropped/flattened/resized to 1024×1024 opaque PNG. The app writes `AppIcon-1024.png` plus Dark and Tinted variants and `Contents.json`, keeps the original repository file, and only uses the bundled standard icon when no repo icon exists at all. The same icon appears as the current icon in Edit with AI and ships on the next build.
+- **Pulled checkout is the source of truth:** after Clone/Pull the app now re-imports the checkout from disk into `settings.sqlite3` before opening, instead of materializing an older database copy over the freshly pulled files/icon.
+- Help GitHub, App icons and Start Here topics updated; GitHub PDF visual guide explains the link field and repo-icon loading. **1221 tests pass**, including repo-icon normalization/selection, `ProjectAdapter` icon loading, DB re-import and repository-link parsing tests. Version 1.0.2 (148).
+
 ### 🆕 Version 1.0.1 — Hand-drawn Excalidraw-style visual guides in the Complete Help PDF + What's New tour
 
 - **Visual guide pages in the Help PDF:** 13 new hand-drawn Excalidraw-style diagrams explain the key topics on full pages before each topic: From idea to app, Build & Install, Creating a new app, Edit with AI — the safe loop, Fix with AI, What the AI can use, GitHub push/pull, Making the app icon, Publishing to the App Store, Agent Terminal trust & approvals, Approvals/hooks/memory, Settings → Tools at a glance, and a What's New visual tour. Each page has pastel sticky cards, wobbly double strokes, diamond decisions and hand-drawn arrows, plus a short plain-language caption. Drawn as vector graphics with CoreGraphics (`App/HelpDiagrams.swift`), so they stay crisp and the PDF stays self-contained.
@@ -86,16 +93,12 @@ That is macOS quarantine, not a corrupted app. After dragging **iOS Build Assist
 - **Plan-only mode & editable plans:** **Plan only — show the plan and don't write files** (below the prompt and in Settings → Automation) previews the agent's plan and prepared files without writing. The plan approval dialog's plan box is now **editable**; edited plans are saved for verification and logged.
 - **Project slash commands on disk:** custom commands can live in `.iosbuildassistant/commands/<name>.md` inside a project. New **Save to Project Folder…** / **Load from Project Folder…** buttons in Automation write/read them with simple front matter, and project commands load automatically with priority over global commands of the same name.
 - **Active instructions & context:** Edit with AI shows an **Active instructions & context** panel listing every `AGENTS.md` / `CLAUDE.md` / `.cursorrules` file with sizes and truncation, plus estimated Swift context. A **Context warning** appears in the live output when prompt plus sources exceed about 180,000 characters.
+- **GitHub Pull link + repo icon:** paste a repository link like `https://github.com/owner/repo.git` (empty branch = default branch) and the repo's own AppIcon (including `AppIcon.png`/legacy sets) is loaded, normalized to Light/Dark/Tinted and used for the app.
 - **Preset bundles:** **Settings → Tools → Preset bundles** saves, exports, imports and applies portable bundles of slash commands, hooks and permission rules (no tokens or machine paths). Built-in bundles include **Require build/test before finishing** (a Stop syntax check plus `/build-test` command) and **Safe diff review**.
 - **Doctor & diagnostics:** **Settings → Tools → Doctor & diagnostics** checks Xcode, xcodebuild, Swift, XcodeGen, Git, optional Node/uv tools, SQLite/permissions, stored key account names (never values), MCP servers, skills, Agent Terminal, automation and memory. Save or copy a redacted support report.
 - **MCP prompts & skill discovery:** **Settings → Tools** discovers `prompts/list` entries from enabled remote HTTP or on-demand local stdio MCP servers and imports any prompt as a `/mcp-<server>-<prompt>` slash command.
 - **Safe unused Swift cleanup:** **Settings → Tools** offers dry-run analysis, moving unused files into `.iosbuildassistant-backups/unused-swift-<timestamp>/` and **Undo Last Cleanup** that restores them. **Project library** now also filters by App Store category; **Lottie** uploads get an eye-button preview sheet (Lottie/dotLottie web player when online).
 - **Plain-language Help + complete Help PDF:** new **Start Here — Plain-Language Guide** topic explains every feature for non-programmers; new **Tools — Doctor, presets, MCP prompts & cleanup** topic covers the Tools tab; Edit with AI, Fix with AI and Automation Help updated. A new **Save Complete Help as PDF…** button in the Help footer exports every Help topic into one printable A4 PDF manual. README and website updated. **1203 tests pass.** Version 1.0.0 (146).
-
-### 🆕 Version 0.99.0 — Configurable workspace tool rounds in Settings → Automation
-
-- **Workspace tool rounds setting:** the maximum number of workspace tool turns the coding agent may execute before it must return a final answer is now editable in **Settings → Automation → Workspace tool rounds**. Default **32**, range **4–200** (step 4), with a **Reset to 32** button. The value is stored in SQLite under `agent.workspaceToolMaxRounds.v1` and applies to the next Create/Edit/Fix with AI run for native tool-calling providers, the text tool protocol and Codex OAuth/CLI text-tool runs; External Agents manage their own tool loops. Large `/review` or multi-file edits can be given a higher budget, while smaller values stop long tool runs sooner.
-- **Help, README and website:** Automation Help has a full **Workspace tool rounds** section; README and website release highlights updated. **1173 tests pass.** Version 0.99.0 (145).
 
 ## ✨ At a glance
 
@@ -489,7 +492,7 @@ The built app is at `.build/Build/Products/Release/iOS Build Assistant.app`. You
 The script regenerates the project, builds an Apple Silicon (arm64) Release app (`ARCHS=arm64`, verified arm64-only with `lipo`), ad-hoc signs and verifies the app, stages it with an Applications symlink and volume icon, and creates and verifies:
 
 ```text
-dist/iOS-Build-Assistant-1.0.1.dmg
+dist/iOS-Build-Assistant-1.0.2.dmg
 ```
 
 For a Gatekeeper-clean release, sign with your **Developer ID Application** certificate and notarize the DMG (first store a notarytool profile once with `xcrun notarytool store-credentials AC_PASSWORD`):

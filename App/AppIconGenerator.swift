@@ -59,7 +59,7 @@ enum AppIconGenerator {
     static let aiHordeProviderName = "AI Horde (free fallback)"
     static let aiHordeSubmitURL = URL(string: "https://aihorde.net/api/v2/generate/async")!
     static let aiHordeAnonymousKey = "0000000000"
-    static let aiHordeClientAgent = "iOSBuildAssistant:1.0.1:https://github.com/jphermans/ios-build-assistant"
+    static let aiHordeClientAgent = "iOSBuildAssistant:1.0.2:https://github.com/jphermans/ios-build-assistant"
 
     /// Builds a prompt that follows Apple's Icon Composer / iOS 26 guidance:
     /// a bold, centered, full-bleed symbol without baked-in text, borders or
@@ -362,6 +362,67 @@ enum AppIconGenerator {
     /// appearances are derived later by `writeIconSet`/`appearanceSet`.
     static func normalizeUploadedIcon(_ data: Data) throws -> Data {
         try normalizeIcon(data, cleanFreeServiceCorner: false)
+    }
+
+    /// Returns a valid 1024×1024 opaque PNG for an existing project icon:
+    /// already-compliant artwork is returned unchanged, anything else is
+    /// center-cropped, flattened onto white and resized to Apple's icon rules.
+    static func usableIconPNG(from data: Data) throws -> Data {
+        if isUsableIconPNG(data) { return data }
+        return try normalizeUploadedIcon(data)
+    }
+
+    /// Finds the existing app icon in an `AppIcon.appiconset` regardless of
+    /// its filename. Prefers images referenced by `Contents.json` (largest
+    /// pixel area, light before dark/tinted) and falls back to the largest
+    /// image file in the folder. This is how pulled repositories that still
+    /// use `AppIcon.png` or legacy multi-size icon sets keep their icon.
+    static func existingAppIconFile(in iconSet: URL, fileManager fm: FileManager = .default) -> URL? {
+        var isDir: ObjCBool = false
+        guard fm.fileExists(atPath: iconSet.path, isDirectory: &isDir), isDir.boolValue else { return nil }
+        let imageExtensions: Set<String> = ["png", "jpg", "jpeg", "heic", "webp", "tif", "tiff"]
+        var referenced: [URL] = []
+        if let data = try? Data(contentsOf: iconSet.appendingPathComponent("Contents.json")),
+           let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+           let images = object["images"] as? [[String: Any]] {
+            for image in images {
+                guard let filename = image["filename"] as? String, !filename.isEmpty else { continue }
+                let candidate = iconSet.appendingPathComponent(filename)
+                if fm.fileExists(atPath: candidate.path) { referenced.append(candidate) }
+            }
+        }
+        let direct = iconSet.appendingPathComponent(iconFileName)
+        if fm.fileExists(atPath: direct.path) { referenced.append(direct) }
+        let entries = (try? fm.contentsOfDirectory(at: iconSet, includingPropertiesForKeys: nil, options: [.skipsHiddenFiles])) ?? []
+        let onDisk = entries.filter { imageExtensions.contains($0.pathExtension.lowercased()) }
+        referenced.append(contentsOf: onDisk)
+        // De-duplicate in preference order while keeping light artwork ahead of variants.
+        var seen = Set<String>()
+        let candidates = referenced.filter { url in
+            let path = url.standardizedFileURL.path
+            return seen.insert(path).inserted
+        }
+        let sorted = candidates.compactMap { url -> (URL, Int)? in
+            guard let area = imagePixelArea(of: url) else { return nil }
+            return (url, area)
+        }.sorted { lhs, rhs in
+            if lhs.1 != rhs.1 { return lhs.1 > rhs.1 }
+            let lIsVariant = lhs.0.lastPathComponent.lowercased().contains("dark") || lhs.0.lastPathComponent.lowercased().contains("tinted")
+            let rIsVariant = rhs.0.lastPathComponent.lowercased().contains("dark") || rhs.0.lastPathComponent.lowercased().contains("tinted")
+            if lIsVariant != rIsVariant { return !lIsVariant }
+            return lhs.0.path.count < rhs.0.path.count
+        }
+        return sorted.first?.0
+    }
+
+    private static func imagePixelArea(of url: URL) -> Int? {
+        guard let source = CGImageSourceCreateWithURL(url as CFURL, nil),
+              let properties = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any],
+              let width = properties[kCGImagePropertyPixelWidth] as? NSNumber,
+              let height = properties[kCGImagePropertyPixelHeight] as? NSNumber,
+              width.intValue > 0, height.intValue > 0 else { return nil }
+        guard CGImageSourceCreateImageAtIndex(source, 0, nil) != nil else { return nil }
+        return width.intValue * height.intValue
     }
 
     /// True only for a decodable 1024×1024 PNG without an alpha channel — the

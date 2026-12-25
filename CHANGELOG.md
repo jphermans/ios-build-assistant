@@ -2,6 +2,11 @@
 
 Complete release history for **iOS Build Assistant**. The latest releases are highlighted in the [README](README.md#-whats-new); the older release notes below are preserved verbatim from the README, newest first.
 
+### 🆕 Version 0.99.0 — Configurable workspace tool rounds in Settings → Automation
+
+- **Workspace tool rounds setting:** the maximum number of workspace tool turns the coding agent may execute before it must return a final answer is now editable in **Settings → Automation → Workspace tool rounds**. Default **32**, range **4–200** (step 4), with a **Reset to 32** button. The value is stored in SQLite under `agent.workspaceToolMaxRounds.v1` and applies to the next Create/Edit/Fix with AI run for native tool-calling providers, the text tool protocol and Codex OAuth/CLI text-tool runs; External Agents manage their own tool loops. Large `/review` or multi-file edits can be given a higher budget, while smaller values stop long tool runs sooner.
+- **Help, README and website:** Automation Help has a full **Workspace tool rounds** section; README and website release highlights updated. **1173 tests pass.** Version 0.99.0 (145).
+
 ### 🆕 Version 0.98.0 — Icon generator that follows your request, larger workspace-tool runs, accurate GitHub access errors
 
 - **App icon generator fixes:** the keyless Pollinations endpoint is served by the small Sana model, which frequently ignored the prompt and produced a generic glossy 3D image. The generator now writes your description first in a concise app-icon prompt and never includes the app name (image models tend to render app names as unwanted text). If you save a **Pollinations API key in Settings → AI**, icon generation automatically uses **Flux** at `gen.pollinations.ai` with Bearer auth for much closer prompt adherence. Keyless requests use the real `sana` model, wait once for the server's Retry-After hint (up to 50 s), and the anonymous **AI Horde** fallback now uses its low-kudos 512×512 / 10-step SDXL/SD request (upscaled to 1024×1024) instead of a 1024×1024 Flux request that failed with `KudosUpfront`.

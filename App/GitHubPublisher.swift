@@ -132,6 +132,12 @@ enum GitHubPublishError: LocalizedError, Equatable {
 /// Local Git + GitHub REST API publisher. Uses the existing `mcp.github` token
 /// from the SQLite tokens table and never stores credentials in git remotes,
 /// `.git/config`, project files, drafts or logs.
+struct GitHubRepositoryReference: Equatable {
+    let owner: String
+    let repo: String
+    let branch: String
+}
+
 final class GitHubPublisher {
     let session: URLSession
     let apiBaseURL: String
@@ -200,6 +206,43 @@ final class GitHubPublisher {
 
     static func isSafePathComponent(_ value: String) -> Bool {
         value.range(of: #"^[A-Za-z0-9][A-Za-z0-9._-]{0,99}$"#, options: .regularExpression) != nil
+    }
+
+    /// Parses a pasted GitHub repository link such as
+    /// `https://github.com/owner/repo.git` (or an SSH clone URL,
+    /// `github.com/owner/repo`, or a `/tree/<branch>` link) into its owner,
+    /// repository and optional branch. Returns nil for other hosts or
+    /// incomplete/unsafe paths. An empty branch means the repository's
+    /// default branch.
+    static func parseRepositoryLink(_ raw: String) -> GitHubRepositoryReference? {
+        var text = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !text.isEmpty else { return nil }
+        if text.hasPrefix("git@github.com:") {
+            text = "https://github.com/" + text.dropFirst("git@github.com:".count)
+        } else if text.hasPrefix("ssh://git@github.com/") {
+            text = "https://github.com/" + text.dropFirst("ssh://git@github.com/".count)
+        } else if !text.contains("://") {
+            text = "https://" + text
+        }
+        guard let components = URLComponents(string: text),
+              let host = components.host?.lowercased(),
+              host == "github.com" || host == "www.github.com" else { return nil }
+        let parts = components.path.split(separator: "/", omittingEmptySubsequences: true).map(String.init)
+        guard parts.count >= 2 else { return nil }
+        let owner = parts[0]
+        var repo = parts[1]
+        if repo.lowercased().hasSuffix(".git") { repo = String(repo.dropLast(4)) }
+        guard isSafePathComponent(owner), isSafePathComponent(repo) else { return nil }
+        var branch = ""
+        if parts.count >= 4, ["tree", "blob", "branches"].contains(parts[2].lowercased()) {
+            branch = parts[3...].joined(separator: "/")
+            if branch.lowercased().hasSuffix(".git") { branch = String(branch.dropLast(4)) }
+            if branch.isEmpty || branch.contains("..") { return nil }
+        } else if parts.count > 2 {
+            // Unexpected path beyond owner/repo: only tree/blob links are recognizable.
+            return nil
+        }
+        return GitHubRepositoryReference(owner: owner, repo: repo, branch: branch)
     }
 
     /// GitHub-friendly repository name derived from the app/project name.

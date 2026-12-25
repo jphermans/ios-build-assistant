@@ -438,7 +438,24 @@ struct ProjectCreator {
             let iconFile = iconSet.appendingPathComponent(AppIconGenerator.iconFileName)
             let existing = try? Data(contentsOf: iconFile)
             let usable = existing.map { AppIconGenerator.isUsableIconPNG($0) } ?? false
-            if !usable, let fallback = AppIconGenerator.defaultAppIconPNG(), AppIconGenerator.isUsableIconPNG(fallback) {
+            if !usable, let existingFile = AppIconGenerator.existingAppIconFile(in: iconSet),
+               let existingData = try? Data(contentsOf: existingFile),
+               let normalized = try? AppIconGenerator.usableIconPNG(from: existingData) {
+                // Never replace a repository's custom icon with the standard
+                // fallback just because it uses another filename (AppIcon.png)
+                // or an older size/alpha shape. Normalize and keep the artwork.
+                try AppIconGenerator.writeIconSet(lightPNG: normalized, to: iconSet)
+                let catalogContents = assets.appendingPathComponent("Contents.json")
+                if !fm.fileExists(atPath: catalogContents.path) {
+                    try "{\n  \"info\" : {\n    \"author\" : \"xcode\",\n    \"version\" : 1\n  }\n}\n".write(to: catalogContents, atomically: true, encoding: .utf8)
+                }
+                changed = true
+                if existingFile.standardizedFileURL != iconFile.standardizedFileURL {
+                    log("App icon: loaded the existing repository icon \(existingFile.lastPathComponent) as AppIcon-1024.png with Light, Dark and Tinted iOS 26 appearance variants in \(iconSet.path)\n")
+                } else {
+                    log("App icon: normalized the existing icon \(existingFile.lastPathComponent) to a 1024×1024 opaque AppIcon-1024.png with Light, Dark and Tinted iOS 26 appearance variants in \(iconSet.path)\n")
+                }
+            } else if !usable, let fallback = AppIconGenerator.defaultAppIconPNG(), AppIconGenerator.isUsableIconPNG(fallback) {
                 try AppIconGenerator.writeIconSet(lightPNG: fallback, to: iconSet)
                 let catalogContents = assets.appendingPathComponent("Contents.json")
                 if !fm.fileExists(atPath: catalogContents.path) {

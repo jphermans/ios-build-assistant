@@ -4987,6 +4987,114 @@ func runTests() async {
         } else { check(false, "unused source cleanup creates a backup folder for undo") }
     }
 
+    // MARK: Pulled repository app icon loading (1.0.2)
+    do {
+        func opaquePNG(width: Int, height: Int, red: CGFloat, green: CGFloat, blue: CGFloat) -> Data {
+            let space = CGColorSpaceCreateDeviceRGB()
+            let ctx = CGContext(data: nil, width: width, height: height, bitsPerComponent: 8, bytesPerRow: 0, space: space, bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue)!
+            ctx.setFillColor(CGColor(red: red, green: green, blue: blue, alpha: 1))
+            ctx.fill(CGRect(x: 0, y: 0, width: width, height: height))
+            ctx.setFillColor(CGColor(red: 0.95, green: 0.9, blue: 0.2, alpha: 1))
+            ctx.fill(CGRect(x: width / 4, y: height / 4, width: width / 2, height: height / 2))
+            let image = ctx.makeImage()!
+            let out = NSMutableData()
+            let dest = CGImageDestinationCreateWithData(out as CFMutableData, "public.png" as CFString, 1, nil)!
+            CGImageDestinationAddImage(dest, image, nil)
+            CGImageDestinationFinalize(dest)
+            return out as Data
+        }
+        let fm = FileManager.default
+        let repoRoot = fm.temporaryDirectory.appendingPathComponent("iosba-repo-icon-\(UUID().uuidString)", isDirectory: true)
+        let appFolder = repoRoot.appendingPathComponent("App", isDirectory: true)
+        let iconSet = appFolder.appendingPathComponent("Assets.xcassets/AppIcon.appiconset", isDirectory: true)
+        defer { try? fm.removeItem(at: repoRoot) }
+        try! fm.createDirectory(at: iconSet, withIntermediateDirectories: true)
+        let repoIcon = opaquePNG(width: 1024, height: 1024, red: 0.12, green: 0.55, blue: 0.82)
+        try! repoIcon.write(to: iconSet.appendingPathComponent("AppIcon.png"))
+        try! """
+        {
+          "images" : [
+            {
+              "filename" : "AppIcon.png",
+              "idiom" : "universal",
+              "platform" : "ios",
+              "size" : "1024x1024"
+            }
+          ],
+          "info" : { "author" : "xcode", "version" : 1 }
+        }
+        """.write(to: iconSet.appendingPathComponent("Contents.json"), atomically: true, encoding: .utf8)
+        try! """
+        name: RepoIconApp
+        options:
+          bundleIdPrefix: com.example
+        targets:
+          RepoIconApp:
+            type: application
+            platform: iOS
+            deploymentTarget:
+              iOS: "18.0"
+            settings:
+              base:
+                PRODUCT_BUNDLE_IDENTIFIER: com.example.RepoIconApp
+                ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
+                MARKETING_VERSION: 1.0.0
+                TARGETED_DEVICE_FAMILY: "1,2"
+            sources:
+              - path: App
+        """.write(to: repoRoot.appendingPathComponent("project.yml"), atomically: true, encoding: .utf8)
+        try! "import SwiftUI\nstruct ContentView: View { var body: some View { Text(\"Repo icon\") } }\n".write(to: appFolder.appendingPathComponent("ContentView.swift"), atomically: true, encoding: .utf8)
+        try! fm.createDirectory(at: repoRoot.appendingPathComponent("RepoIconApp.xcodeproj", isDirectory: true), withIntermediateDirectories: true)
+
+        check(AppIconGenerator.existingAppIconFile(in: iconSet)?.lastPathComponent == "AppIcon.png", "existing AppIcon loader finds AppIcon.png referenced by Contents.json")
+        var repairLog = ""
+        let repaired = (try? ProjectCreator.repairAppIconSetup(in: repoRoot, log: { repairLog += $0 })) ?? false
+        let repairedLight = try? Data(contentsOf: iconSet.appendingPathComponent("AppIcon-1024.png"))
+        let repairedContents = (try? String(contentsOf: iconSet.appendingPathComponent("Contents.json"), encoding: .utf8)) ?? ""
+        check(repaired && repairLog.contains("loaded the existing repository icon AppIcon.png") && !repairLog.contains("bundled standard app icon"), "repair loads a repo icon with a different filename instead of writing the standard fallback")
+        check(repairedLight == repoIcon && repairedContents.contains("AppIcon-1024.png") && repairedContents.contains("AppIcon-1024-dark.png") && repairedContents.contains("AppIcon-1024-tinted.png"), "repo AppIcon.png is kept as AppIcon-1024.png with Light/Dark/Tinted variants and Contents.json")
+        check(fm.fileExists(atPath: iconSet.appendingPathComponent("AppIcon.png").path), "original repository icon file is preserved after normalizing")
+        check((try? Data(contentsOf: iconSet.appendingPathComponent("AppIcon-1024-dark.png"))) != nil && (try? Data(contentsOf: iconSet.appendingPathComponent("AppIcon-1024-tinted.png"))) != nil, "Dark and Tinted repo icon variants are written")
+
+        let loaded = try? ProjectAdapter.load(from: repoRoot.appendingPathComponent("RepoIconApp.xcodeproj"))
+        check(loaded?.iconURL?.lastPathComponent == "AppIcon-1024.png" && loaded?.currentIconData == repoIcon, "Edit with AI project load finds the repository icon as the current app icon")
+
+        // Legacy reference selection: largest referenced icon wins; a legacy
+        // small icon gets normalized when written back.
+        let legacyRoot = fm.temporaryDirectory.appendingPathComponent("iosba-legacy-icon-\(UUID().uuidString)", isDirectory: true)
+        defer { try? fm.removeItem(at: legacyRoot) }
+        let legacySet = legacyRoot.appendingPathComponent("AppIcon.appiconset", isDirectory: true)
+        try! fm.createDirectory(at: legacySet, withIntermediateDirectories: true)
+        let smallIcon = opaquePNG(width: 120, height: 120, red: 0.8, green: 0.2, blue: 0.3)
+        let largeIcon = opaquePNG(width: 1024, height: 1024, red: 0.2, green: 0.7, blue: 0.4)
+        try! smallIcon.write(to: legacySet.appendingPathComponent("Icon-60@2x.png"))
+        try! largeIcon.write(to: legacySet.appendingPathComponent("Icon-1024.png"))
+        try! """
+        {"images":[{"filename":"Icon-60@2x.png","idiom":"iphone","scale":"2x","size":"60x60"},{"filename":"Icon-1024.png","idiom":"ios-marketing","scale":"1x","size":"1024x1024"}]}
+        """.write(to: legacySet.appendingPathComponent("Contents.json"), atomically: true, encoding: .utf8)
+        check(AppIconGenerator.existingAppIconFile(in: legacySet)?.lastPathComponent == "Icon-1024.png", "existing icon selector chooses the largest referenced icon for legacy multi-size sets")
+
+        // GitHub repository link parsing for the Pull sheet (URL field + default branch).
+        let gitLink = GitHubPublisher.parseRepositoryLink("https://github.com/owner/repo.git")
+        check(gitLink?.owner == "owner" && gitLink?.repo == "repo" && gitLink?.branch == "", "GitHub repository link with .git suffix parses owner/repo and uses the default branch")
+        check(GitHubPublisher.parseRepositoryLink("https://github.com/owner/repo")?.repo == "repo", "GitHub repository link without .git parses")
+        check(GitHubPublisher.parseRepositoryLink("git@github.com:owner/repo.git")?.owner == "owner", "GitHub SSH clone link parses")
+        check(GitHubPublisher.parseRepositoryLink("github.com/owner/repo")?.repo == "repo", "GitHub link without scheme parses")
+        let branchLink = GitHubPublisher.parseRepositoryLink("https://github.com/owner/repo/tree/develop")
+        check(branchLink?.owner == "owner" && branchLink?.repo == "repo" && branchLink?.branch == "develop", "GitHub tree link parses the branch")
+        check(GitHubPublisher.parseRepositoryLink("https://github.com/owner/repo/tree/feature/pull-link")?.branch == "feature/pull-link", "GitHub tree link keeps a branch containing slashes")
+        check(GitHubPublisher.parseRepositoryLink("https://gitlab.com/owner/repo.git") == nil && GitHubPublisher.parseRepositoryLink("https://github.com/owner") == nil && GitHubPublisher.parseRepositoryLink("https://github.com/owner/repo/extra") == nil, "non-GitHub, incomplete and unexpected GitHub link paths are rejected")
+
+        // Pull opens by re-importing from disk; a saved DB copy must update to the repo icon.
+        let sync1 = try? ProjectFileStore.importProject(from: repoRoot)
+        let updatedRepoIcon = opaquePNG(width: 1024, height: 1024, red: 0.5, green: 0.2, blue: 0.75)
+        try! updatedRepoIcon.write(to: iconSet.appendingPathComponent("AppIcon.png"))
+        let sync2 = try? ProjectFileStore.importProject(from: repoRoot)
+        let storedIcon = sync2.map { ProjectFileStore.fileData(projectID: $0.project.id, path: "App/Assets.xcassets/AppIcon.appiconset/AppIcon.png") } ?? nil
+        check(sync1 != nil && sync2 != nil && storedIcon == updatedRepoIcon, "re-importing a pulled repository updates the SQLite project icon from the repo checkout")
+        if let id = sync2?.project.id { _ = ProjectFileStore.deleteProject(id: id) }
+    }
+
     print("\nAll profile, model cache and settings tests passed.")
 }
 

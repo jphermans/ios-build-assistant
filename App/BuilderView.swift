@@ -480,7 +480,10 @@ import UniformTypeIdentifiers
             .sheet(isPresented: $showingPullSheet) {
                 GitHubPullSheet { url in
                     showingPullSheet = false
-                    openProjectURL(url)
+                    // Re-import the pulled checkout from disk so the database
+                    // reflects the repository (including its app icon) instead
+                    // of materializing an older database snapshot over it.
+                    importProject(url)
                 }
             }
             .sheet(isPresented: $showFixDiff) {

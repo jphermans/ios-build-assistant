@@ -34,7 +34,7 @@ When the icon is written into `Assets.xcassets/AppIcon.appiconset`, the app prod
 - `AppIcon-1024-tinted.png` — a grayscale mask used by the Tinted appearance.
 - `Contents.json` — the appearance definitions that tie them together.
 
-`ASSETCATALOG_COMPILER_APPICON_NAME` is set to `AppIcon` in `project.yml`. Existing valid custom icons and variants you have edited by hand are left alone.
+`ASSETCATALOG_COMPILER_APPICON_NAME` is set to `AppIcon` in `project.yml`. Existing valid custom icons and variants you have edited by hand are left alone. When you open or pull a project whose icon set uses another filename (for example `AppIcon.png` referenced in `Contents.json`, or a legacy multi-size set), the app loads that repository icon, normalizes it to a 1024×1024 opaque PNG and writes the Light/Dark/Tinted set while keeping the original file. The bundled standard icon is only used when no icon image exists.
 
 ## Replacing an icon later
 

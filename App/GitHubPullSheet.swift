@@ -13,9 +13,11 @@ struct GitHubPullSheet: View {
     @State private var maskedToken: String?
     @State private var useToken: Bool
     @State private var tokenInput = ""
+    @State private var repositoryLink = ""
     @State private var owner = ""
     @State private var repo = ""
     @State private var branch = ""
+    @State private var linkNotice: String?
     @State private var parentPath = "~/Developer"
     @State private var busy = false
     @State private var progress: [String] = []
@@ -35,13 +37,33 @@ struct GitHubPullSheet: View {
         appTheme.canvas(for: appearance)
     }
 
+    /// Resolves the effective owner/repository/branch from the pasted link or
+    /// the manual fields. The link fills the fields automatically; if you edit
+    /// the fields manually afterwards, the manual owner/repo win. Empty branch
+    /// means git uses the repository's standard default branch.
+    private var resolvedReference: GitHubRepositoryReference? {
+        let ownerValue = owner.trimmingCharacters(in: .whitespacesAndNewlines)
+        let repoValue = repo.trimmingCharacters(in: .whitespacesAndNewlines)
+        let branchValue = branch.trimmingCharacters(in: .whitespacesAndNewlines)
+        let linkValue = repositoryLink.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !linkValue.isEmpty, let ref = GitHubPublisher.parseRepositoryLink(linkValue) {
+            let fieldsMatchOrEmpty = (ownerValue.isEmpty || ownerValue == ref.owner) && (repoValue.isEmpty || repoValue == ref.repo)
+            if fieldsMatchOrEmpty {
+                return GitHubRepositoryReference(owner: ref.owner, repo: ref.repo, branch: branchValue.isEmpty ? ref.branch : branchValue)
+            }
+        }
+        guard GitHubPublisher.isSafePathComponent(ownerValue), GitHubPublisher.isSafePathComponent(repoValue) else { return nil }
+        return GitHubRepositoryReference(owner: ownerValue, repo: repoValue, branch: branchValue)
+    }
+
     private var resolvedFolder: URL {
         let parent = URL(fileURLWithPath: (parentPath as NSString).expandingTildeInPath, isDirectory: true)
-        return parent.appendingPathComponent(repo.trimmingCharacters(in: .whitespacesAndNewlines), isDirectory: true)
+        let name = resolvedReference?.repo ?? repo.trimmingCharacters(in: .whitespacesAndNewlines)
+        return parent.appendingPathComponent(name, isDirectory: true)
     }
 
     private var canPull: Bool {
-        !busy && GitHubPublisher.isSafePathComponent(owner.trimmingCharacters(in: .whitespacesAndNewlines)) && GitHubPublisher.isSafePathComponent(repo.trimmingCharacters(in: .whitespacesAndNewlines))
+        !busy && resolvedReference != nil
     }
 
     var body: some View {
@@ -99,6 +121,7 @@ struct GitHubPullSheet: View {
         }
         .frame(width: 760, height: 690)
         .background(canvas)
+        .onChange(of: repositoryLink) { _, newValue in applyRepositoryLink(from: newValue) }
         .onDisappear { pullTask?.cancel() }
     }
 
@@ -136,6 +159,24 @@ struct GitHubPullSheet: View {
     private var formCard: some View {
         VStack(alignment: .leading, spacing: 10) {
             Label("Repository", systemImage: "shippingbox").appFont(.headline)
+            VStack(alignment: .leading, spacing: 4) {
+                Text("Repository link — paste a GitHub URL and owner, repository and branch are filled in").appFont(.caption2).foregroundStyle(.secondary)
+                HStack(spacing: 8) {
+                    TextField("https://github.com/owner/repo.git", text: $repositoryLink)
+                        .textFieldStyle(.roundedBorder)
+                        .controlSize(.small)
+                        .accessibilityLabel("GitHub repository link")
+                        .onSubmit { applyRepositoryLink(from: repositoryLink, announce: true) }
+                    Button("Use Link") { applyRepositoryLink(from: repositoryLink, announce: true) }
+                        .controlSize(.small)
+                        .disabled(busy || repositoryLink.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                }
+                if let linkNotice {
+                    Text(linkNotice).appFont(.caption2).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                } else {
+                    Text("Example: https://github.com/owner/repo.git — leave Branch empty to use the repository's standard default branch.").appFont(.caption2).foregroundStyle(.secondary)
+                }
+            }
             HStack(spacing: 10) {
                 VStack(alignment: .leading, spacing: 4) {
                     Text("Owner / organization").appFont(.caption2).foregroundStyle(.secondary)
@@ -152,8 +193,8 @@ struct GitHubPullSheet: View {
                         .accessibilityLabel("Repository name")
                 }
                 VStack(alignment: .leading, spacing: 4) {
-                    Text("Branch (optional)").appFont(.caption2).foregroundStyle(.secondary)
-                    TextField("main", text: $branch)
+                    Text("Branch (optional — empty uses default branch)").appFont(.caption2).foregroundStyle(.secondary)
+                    TextField("default branch", text: $branch)
                         .textFieldStyle(.roundedBorder)
                         .controlSize(.small)
                         .accessibilityLabel("Branch")
@@ -244,14 +285,36 @@ struct GitHubPullSheet: View {
         progress = ["GitHub token saved in settings.sqlite3 (mcp.github)."]
     }
 
-    private func startPull() {
-        if !tokenInput.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { saveToken() }
-        let ownerValue = owner.trimmingCharacters(in: .whitespacesAndNewlines)
-        let repoValue = repo.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard GitHubPublisher.isSafePathComponent(ownerValue), GitHubPublisher.isSafePathComponent(repoValue) else {
-            errorMessage = "Enter a valid GitHub owner and repository name (letters, numbers, dots, underscores or hyphens)."
+    private func applyRepositoryLink(from raw: String, announce: Bool = false) {
+        let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else {
+            linkNotice = nil
             return
         }
+        if let ref = GitHubPublisher.parseRepositoryLink(trimmed) {
+            owner = ref.owner
+            repo = ref.repo
+            branch = ref.branch
+            linkNotice = "Using \(ref.owner)/\(ref.repo) on \(ref.branch.isEmpty ? "the default branch" : "branch \(ref.branch)")."
+            if announce { errorMessage = nil }
+        } else {
+            linkNotice = "Not recognized yet. Use a full GitHub link like https://github.com/owner/repo.git."
+            if announce { errorMessage = "Enter a full GitHub repository link such as https://github.com/owner/repo.git." }
+        }
+    }
+
+    private func startPull() {
+        if !tokenInput.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { saveToken() }
+        guard let reference = resolvedReference else {
+            if !repositoryLink.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty, GitHubPublisher.parseRepositoryLink(repositoryLink) == nil {
+                errorMessage = "Enter a full GitHub repository link such as https://github.com/owner/repo.git, or enter a valid owner and repository name (letters, numbers, dots, underscores or hyphens)."
+            } else {
+                errorMessage = "Enter a valid GitHub owner and repository name (letters, numbers, dots, underscores or hyphens), or paste a repository link."
+            }
+            return
+        }
+        let ownerValue = reference.owner
+        let repoValue = reference.repo
         let token: String? = useToken ? GitHubPublisher.storedToken() : nil
         if useToken && token == nil {
             errorMessage = "No saved GitHub token. Save one above for a private repository, or turn off Use saved GitHub token for a public repository."
@@ -262,7 +325,7 @@ struct GitHubPullSheet: View {
         errorMessage = nil
         pulledFolder = nil
         progress = []
-        let branchValue = branch.trimmingCharacters(in: .whitespacesAndNewlines)
+        let branchValue = reference.branch
         pullTask = Task {
             do {
                 let publisher = GitHubPublisher()
