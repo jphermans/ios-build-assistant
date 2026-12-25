@@ -10,35 +10,59 @@ enum HelpPDFExporter {
     static let headerFontSize: CGFloat = 22
     static let bodyFontSize: CGFloat = 11.5
 
-    static func pdfData(docs: [HelpDoc] = HelpMarkdown.loadDocs(), generatedAt: Date = Date()) -> Data {
+    static func pdfData(docs: [HelpDoc] = HelpMarkdown.loadDocs(), generatedAt: Date = Date(), includeDiagrams: Bool = true) -> Data {
         let data = NSMutableData()
         guard !docs.isEmpty else { return Data() }
         var box = CGRect(origin: .zero, size: pageSize)
         guard let consumer = CGDataConsumer(data: data as CFMutableData),
               let context = CGContext(consumer: consumer, mediaBox: &box, nil) else { return Data() }
-        let attributed = attributedString(docs: docs, generatedAt: generatedAt)
-        let framesetter = CTFramesetterCreateWithAttributedString(attributed as CFAttributedString)
+        let pageRect = CGRect(origin: .zero, size: pageSize)
         let textRect = CGRect(
             x: margin,
             y: margin + 18,
             width: pageSize.width - margin * 2,
             height: pageSize.height - margin * 2 - 18
         )
-        let total = attributed.length
-        var offset = 0
         var pageNumber = 1
-        let maxPages = 400
-        while offset < total && pageNumber <= maxPages {
-            context.beginPDFPage(nil)
-            let path = CGPath(rect: textRect, transform: nil)
-            let frame = CTFramesetterCreateFrame(framesetter, CFRange(location: offset, length: 0), path, nil)
-            CTFrameDraw(frame, context)
-            drawFooter(context: context, page: pageNumber)
-            context.endPDFPage()
-            let visible = CTFrameGetVisibleStringRange(frame)
-            if visible.length <= 0 { break }
-            offset += visible.length
-            pageNumber += 1
+        let maxPages = 500
+
+        func drawFlow(_ attributed: NSAttributedString) {
+            guard attributed.length > 0 else { return }
+            let framesetter = CTFramesetterCreateWithAttributedString(attributed as CFAttributedString)
+            var offset = 0
+            while offset < attributed.length && pageNumber <= maxPages {
+                context.beginPDFPage(nil)
+                let frame = CTFramesetterCreateFrame(framesetter, CFRange(location: offset, length: 0), CGPath(rect: textRect, transform: nil), nil)
+                CTFrameDraw(frame, context)
+                drawFooter(context: context, page: pageNumber)
+                context.endPDFPage()
+                let visible = CTFrameGetVisibleStringRange(frame)
+                if visible.length <= 0 { break }
+                offset += visible.length
+                pageNumber += 1
+            }
+        }
+
+        // Cover page (manual title).
+        let cover = attributedString(docs: [], generatedAt: generatedAt)
+        let coverSetter = CTFramesetterCreateWithAttributedString(cover as CFAttributedString)
+        context.beginPDFPage(nil)
+        let coverFrame = CTFramesetterCreateFrame(coverSetter, CFRange(location: 0, length: 0), CGPath(rect: textRect, transform: nil), nil)
+        CTFrameDraw(coverFrame, context)
+        drawFooter(context: context, page: pageNumber)
+        context.endPDFPage()
+        pageNumber += 1
+
+        for doc in docs where pageNumber <= maxPages {
+            if includeDiagrams, let diagram = HelpDiagramCatalog.diagram(for: doc.id) {
+                context.beginPDFPage(nil)
+                HelpDiagramRenderer.drawPage(diagram: diagram, doc: doc, pageRect: pageRect, context: context)
+                drawFooter(context: context, page: pageNumber)
+                context.endPDFPage()
+                pageNumber += 1
+            }
+            let body = attributedString(docs: [doc], generatedAt: generatedAt, includeManualHeader: false)
+            drawFlow(body)
         }
         context.closePDF()
         return data as Data
@@ -59,7 +83,7 @@ enum HelpPDFExporter {
         CTLineDraw(line, context)
     }
 
-    static func attributedString(docs: [HelpDoc], generatedAt: Date) -> NSAttributedString {
+    static func attributedString(docs: [HelpDoc], generatedAt: Date, includeManualHeader: Bool = true) -> NSAttributedString {
         let output = NSMutableAttributedString()
         let ink = NSColor(white: 0.10, alpha: 1)
         let secondary = NSColor(white: 0.40, alpha: 1)
@@ -71,11 +95,14 @@ enum HelpPDFExporter {
             style.paragraphSpacing = after
             output.append(NSAttributedString(string: text + "\n", attributes: [.font: font, .foregroundColor: color, .paragraphStyle: style]))
         }
-        let titleStyle = NSMutableParagraphStyle()
-        titleStyle.paragraphSpacing = 4
-        output.append(NSAttributedString(string: "iOS Build Assistant — Complete Help\n", attributes: [.font: NSFont.systemFont(ofSize: 28, weight: .bold), .foregroundColor: ink, .paragraphStyle: titleStyle]))
-        para("Version \(AppWindows.marketingVersion) (build \(AppWindows.buildNumber)) · JPHsystems", font: .systemFont(ofSize: 11, weight: .medium), color: secondary, after: 2)
-        para("Plain-language manual covering every feature. Export generated \(ISO8601DateFormatter().string(from: generatedAt)).", font: .systemFont(ofSize: 10, weight: .regular), color: secondary, after: 18)
+        if includeManualHeader {
+            let titleStyle = NSMutableParagraphStyle()
+            titleStyle.paragraphSpacing = 4
+            output.append(NSAttributedString(string: "iOS Build Assistant — Complete Help\n", attributes: [.font: NSFont.systemFont(ofSize: 28, weight: .bold), .foregroundColor: ink, .paragraphStyle: titleStyle]))
+            para("Version \(AppWindows.marketingVersion) (build \(AppWindows.buildNumber)) · JPHsystems", font: .systemFont(ofSize: 11, weight: .medium), color: secondary, after: 2)
+            let guideCount = HelpDiagramCatalog.all.filter { definition in docs.contains(where: { $0.id == definition.docID }) }.count
+            para("Plain-language manual covering every feature, with \(guideCount) hand-drawn Excalidraw-style visual guides to explain each topic. Export generated \(ISO8601DateFormatter().string(from: generatedAt)).", font: .systemFont(ofSize: 10, weight: .regular), color: secondary, after: 18)
+        }
         for doc in docs {
             let style = NSMutableParagraphStyle()
             style.paragraphSpacingBefore = 16

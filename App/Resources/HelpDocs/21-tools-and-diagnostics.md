@@ -79,3 +79,4 @@ In **Settings → Automation → Custom slash commands**:
 - **Automation, hooks, commands & usage** for plan approval, plan-only mode, permission rules, hooks, slash commands, session memory and token usage.
 - **Edit with AI** for steering messages, subagents, active instructions and Lottie previews.
 - **Start Here — Plain-Language Guide** for a complete overview in everyday language.
+- **What's New — visual tour of 1.0** for the recent feature tour and its hand-drawn PDF guide.

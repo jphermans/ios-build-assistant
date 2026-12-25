@@ -77,7 +77,7 @@ The Start screen keeps a library of every project in a small database on your Ma
 - **Environment & tools** on the Start screen checks Xcode, Simulator, Git and other tools.
 - **Doctor & diagnostics** in **Settings → Tools** checks Xcode, xcodebuild, Swift, XcodeGen, Git, Node/uv tools, the database, MCP servers, skills, Agent Terminal, automation and memory. Save the report or copy it when asking for help. It never includes token values or API keys.
 - **Unused Swift cleanup** in **Settings → Tools** can analyze a project without changing anything, show which Swift files appear unused, move them into a timestamped backup folder, or undo that move.
-- **Help PDF**: press **Save Complete Help as PDF…** at the bottom of this window to save every Help topic into one printable PDF manual.
+- **Help PDF**: press **Save Complete Help as PDF…** in the Help sidebar header or footer to save every Help topic into one printable PDF manual. The PDF includes hand-drawn Excalidraw-style visual guide pages before the key topics, including a What's New visual tour.
 
 ## GitHub, build and publishing
 

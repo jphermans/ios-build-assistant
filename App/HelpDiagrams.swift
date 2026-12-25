@@ -1,0 +1,545 @@
+import AppKit
+import CoreText
+import Foundation
+
+/// Hand-drawn Excalidraw-style vector diagrams included as visual guide pages
+/// in the exported Complete Help PDF. Everything is drawn with CoreGraphics so
+/// the PDF stays self-contained, searchable and crisp at any zoom level.
+enum SketchColor: String {
+    case yellow, blue, green, red, purple, orange, gray
+
+    var fill: NSColor {
+        switch self {
+        case .yellow: return NSColor(hex: 0xFFF3BF)
+        case .blue: return NSColor(hex: 0xD0EBFF)
+        case .green: return NSColor(hex: 0xD3F9D8)
+        case .red: return NSColor(hex: 0xFFC9C9)
+        case .purple: return NSColor(hex: 0xE5DBFF)
+        case .orange: return NSColor(hex: 0xFFD8A8)
+        case .gray: return NSColor(hex: 0xE9ECEF)
+        }
+    }
+}
+
+extension NSColor {
+    convenience init(hex: Int, alpha: CGFloat = 1) {
+        let r = CGFloat((hex >> 16) & 0xFF) / 255
+        let g = CGFloat((hex >> 8) & 0xFF) / 255
+        let b = CGFloat(hex & 0xFF) / 255
+        self.init(srgbRed: r, green: g, blue: b, alpha: alpha)
+    }
+}
+
+enum SketchShape {
+    case box
+    case diamond
+    case note
+}
+
+struct HelpDiagramNode {
+    let id: String
+    let x: CGFloat
+    let y: CGFloat
+    let width: CGFloat
+    let height: CGFloat
+    let text: String
+    let color: SketchColor
+    var shape: SketchShape = .box
+    var fontSize: CGFloat = 9.5
+    var bold: Bool = true
+}
+
+struct HelpDiagramArrow {
+    let from: String
+    let to: String
+    var dashed: Bool = false
+}
+
+struct HelpDiagramDefinition {
+    let docID: String
+    let title: String
+    let caption: String
+    let nodes: [HelpDiagramNode]
+    let arrows: [HelpDiagramArrow]
+}
+
+enum HelpDiagramCatalog {
+    static let ink = NSColor(hex: 0x1E1E1E)
+    static let accent = NSColor(hex: 0x1971C2)
+
+    static func diagram(for docID: String) -> HelpDiagramDefinition? {
+        all.first(where: { $0.docID == docID })
+    }
+
+    static let all: [HelpDiagramDefinition] = [
+        HelpDiagramDefinition(
+            docID: "whats-new",
+            title: "What's new — a visual tour of 1.0",
+            caption: "Each improvement is optional and reversible: review a plan before writing, steer or delegate while the AI works, see the rules and context it uses, carry settings in presets, run Doctor, import MCP prompts, clean unused Swift files safely, preview Lottie animations and save this complete Help manual with its visual guides.",
+            nodes: [
+                .init(id: "plan", x: 0.02, y: 0.05, width: 0.30, height: 0.16, text: "Plan-only & editable plan\nReview first; write nothing until you agree", color: .blue, fontSize: 8.8),
+                .init(id: "steer", x: 0.35, y: 0.05, width: 0.30, height: 0.16, text: "Steer & subagent\nQueue a correction or ask a read-only helper", color: .yellow, fontSize: 8.8),
+                .init(id: "context", x: 0.68, y: 0.05, width: 0.30, height: 0.16, text: "Active instructions & context\nSee loaded rules, sizes and context warning", color: .green, fontSize: 8.8),
+                .init(id: "presets", x: 0.02, y: 0.34, width: 0.30, height: 0.16, text: "Preset bundles\nCommands + hooks + rules; build/test gate", color: .purple, fontSize: 8.8),
+                .init(id: "doctor", x: 0.35, y: 0.34, width: 0.30, height: 0.16, text: "Doctor & diagnostics\nEnvironment report to save or copy", color: .orange, fontSize: 8.8),
+                .init(id: "prompts", x: 0.68, y: 0.34, width: 0.30, height: 0.16, text: "MCP prompts & project commands\nDiscover prompts; .iosbuildassistant/commands", color: .blue, fontSize: 8.2),
+                .init(id: "cleanup", x: 0.02, y: 0.63, width: 0.46, height: 0.20, text: "Safe cleanup & previews\nDry-run unused Swift → backup → undo; Lottie eye preview; category filters", color: .purple, shape: .note, fontSize: 8.8),
+                .init(id: "help", x: 0.52, y: 0.63, width: 0.46, height: 0.20, text: "Complete Help + PDF\nPlain-language Start Here, Tools guide, What's New and hand-drawn visual guides", color: .yellow, shape: .note, fontSize: 8.8)
+            ],
+            arrows: []
+        ),
+        HelpDiagramDefinition(
+            docID: "start-here",
+            title: "From idea to app — in plain words",
+            caption: "You describe what you want. The AI prepares files and a plan. You stay in control with approval, backups and undo. Then the app is built and installed on a Simulator or a real iPhone/iPad.",
+            nodes: [
+                .init(id: "idea", x: 0.03, y: 0.06, width: 0.28, height: 0.16, text: "1  You describe\nyour app idea", color: .blue),
+                .init(id: "plan", x: 0.36, y: 0.06, width: 0.28, height: 0.16, text: "2  AI writes a plan\nand prepares files", color: .yellow),
+                .init(id: "approve", x: 0.69, y: 0.06, width: 0.28, height: 0.16, text: "3  You review\nand approve", color: .green),
+                .init(id: "files", x: 0.69, y: 0.40, width: 0.28, height: 0.16, text: "4  Files are written\nwith an automatic backup", color: .purple),
+                .init(id: "build", x: 0.36, y: 0.40, width: 0.28, height: 0.16, text: "5  Build the app\nwith Xcode", color: .orange),
+                .init(id: "install", x: 0.03, y: 0.40, width: 0.28, height: 0.16, text: "6  Install on Simulator\nor iPhone / iPad", color: .blue),
+                .init(id: "note", x: 0.03, y: 0.72, width: 0.94, height: 0.18, text: "If the build fails: the log explains it in plain words, and Fix with AI can repair Swift compiler errors. Every AI edit can be undone with Revert Last AI Edit.", color: .gray, shape: .note, fontSize: 9)
+            ],
+            arrows: [
+                .init(from: "idea", to: "plan"), .init(from: "plan", to: "approve"),
+                .init(from: "approve", to: "files"), .init(from: "files", to: "build"),
+                .init(from: "build", to: "install")
+            ]
+        ),
+        HelpDiagramDefinition(
+            docID: "new-project",
+            title: "Creating a new app with AI",
+            caption: "New Project turns your idea into a multi-file SwiftUI app. The icon and options (devices, capabilities, packages, tests) are collected before anything is written.",
+            nodes: [
+                .init(id: "prompt", x: 0.03, y: 0.08, width: 0.28, height: 0.17, text: "Describe the app\n(and attach a reference image)", color: .blue),
+                .init(id: "provider", x: 0.36, y: 0.08, width: 0.28, height: 0.17, text: "Pick an AI provider\nor External Agent", color: .yellow),
+                .init(id: "files", x: 0.69, y: 0.08, width: 0.28, height: 0.17, text: "AI returns SwiftUI files\nand its plan", color: .purple),
+                .init(id: "review", x: 0.69, y: 0.44, width: 0.28, height: 0.16, text: "Review plan\n(Approve / Edit / Cancel)", color: .green),
+                .init(id: "project", x: 0.36, y: 0.44, width: 0.28, height: 0.16, text: "Xcode project +\nAppIcon.appiconset created", color: .orange),
+                .init(id: "build", x: 0.03, y: 0.44, width: 0.28, height: 0.16, text: "Build & Install\nSimulator or device", color: .blue),
+                .init(id: "note", x: 0.03, y: 0.74, width: 0.94, height: 0.17, text: "Plain starter project? Leave the prompt empty. Plan only? Tick it to see the plan without writing files. Every project is saved in your local library.", color: .gray, shape: .note, fontSize: 9)
+            ],
+            arrows: [
+                .init(from: "prompt", to: "provider"), .init(from: "provider", to: "files"),
+                .init(from: "files", to: "review"), .init(from: "review", to: "project"),
+                .init(from: "project", to: "build")
+            ]
+        ),
+        HelpDiagramDefinition(
+            docID: "edit-ai",
+            title: "Edit with AI — the safe loop",
+            caption: "The agent looks around, proposes a plan, writes files with a backup first, then verifies. You can steer it, ask a subagent to investigate, or undo with Revert / Timeline.",
+            nodes: [
+                .init(id: "ask", x: 0.03, y: 0.08, width: 0.28, height: 0.16, text: "You describe\nthe change", color: .blue),
+                .init(id: "explore", x: 0.36, y: 0.08, width: 0.28, height: 0.16, text: "Agent explores:\nread / search / list", color: .yellow),
+                .init(id: "plan", x: 0.69, y: 0.08, width: 0.28, height: 0.16, text: "Plan shown\nApprove or edit the plan", color: .green),
+                .init(id: "write", x: 0.69, y: 0.42, width: 0.28, height: 0.16, text: "Files written\n+ automatic backup", color: .purple),
+                .init(id: "verify", x: 0.36, y: 0.42, width: 0.28, height: 0.16, text: "Verify / build\nthe changed files", color: .orange),
+                .init(id: "fix", x: 0.03, y: 0.42, width: 0.28, height: 0.16, text: "Errors?\nFix with AI repairs", color: .red),
+                .init(id: "steer", x: 0.03, y: 0.70, width: 0.44, height: 0.19, text: "Steer while it works\nType a follow-up → Queue. It is passed at the next agent step.", color: .yellow, shape: .note, fontSize: 8.8),
+                .init(id: "subagent", x: 0.53, y: 0.70, width: 0.44, height: 0.19, text: "Subagent — delegate_subagent\nA read-only helper with fresh context investigates; the main agent still edits files.", color: .blue, shape: .note, fontSize: 8.8)
+            ],
+            arrows: [
+                .init(from: "ask", to: "explore"), .init(from: "explore", to: "plan"),
+                .init(from: "plan", to: "write"), .init(from: "write", to: "verify"),
+                .init(from: "verify", to: "fix")
+            ]
+        ),
+        HelpDiagramDefinition(
+            docID: "fix-ai",
+            title: "Fix with AI — from error to working build",
+            caption: "Fix with AI sends the exact compiler errors and affected Swift files to the AI, applies corrected files with a backup, then validates and rebuilds.",
+            nodes: [
+                .init(id: "fail", x: 0.03, y: 0.08, width: 0.28, height: 0.17, text: "Build fails\nred compiler errors", color: .red),
+                .init(id: "ai", x: 0.36, y: 0.08, width: 0.28, height: 0.17, text: "AI reads the errors\nand the affected files", color: .yellow),
+                .init(id: "fix", x: 0.69, y: 0.08, width: 0.28, height: 0.17, text: "Corrected Swift files\napplied + backup", color: .purple),
+                .init(id: "verify", x: 0.69, y: 0.44, width: 0.28, height: 0.16, text: "Validate Swift syntax\nand rebuild", color: .orange, shape: .diamond),
+                .init(id: "done", x: 0.36, y: 0.44, width: 0.28, height: 0.16, text: "Working app\nready to install", color: .green),
+                .init(id: "note", x: 0.03, y: 0.44, width: 0.28, height: 0.16, text: "Stop button\ncancels the in-flight AI fix", color: .gray, shape: .note, fontSize: 8.8),
+                .init(id: "warning", x: 0.03, y: 0.72, width: 0.94, height: 0.18, text: "Signing problems, a disconnected iPhone, CoreDevice errors or Simulator launch failures are shown as setup help — no AI repair is attempted. Steer messages can be queued while the fix runs.", color: .gray, shape: .note, fontSize: 8.8)
+            ],
+            arrows: [
+                .init(from: "fail", to: "ai"), .init(from: "ai", to: "fix"),
+                .init(from: "fix", to: "verify"), .init(from: "verify", to: "done")
+            ]
+        ),
+        HelpDiagramDefinition(
+            docID: "agents",
+            title: "What the AI can use",
+            caption: "Your prompt, skills, project rules and MCP servers give the agent knowledge and tools. Workspace tools, the Agent Terminal and MCP tools are approval-gated; the Agent can also delegate to a read-only subagent.",
+            nodes: [
+                .init(id: "prompt", x: 0.02, y: 0.10, width: 0.25, height: 0.15, text: "Your prompt\n+ reference image", color: .blue),
+                .init(id: "skills", x: 0.02, y: 0.33, width: 0.25, height: 0.14, text: "Skills\nreusable instructions", color: .purple),
+                .init(id: "rules", x: 0.02, y: 0.55, width: 0.25, height: 0.14, text: "Project rules\nAGENTS.md / CLAUDE.md", color: .green),
+                .init(id: "mcp", x: 0.02, y: 0.77, width: 0.25, height: 0.14, text: "MCP servers\ncontext + prompts", color: .orange),
+                .init(id: "agent", x: 0.37, y: 0.34, width: 0.26, height: 0.24, text: "AI coding agent\nplans, edits, verifies", color: .yellow, fontSize: 10.5),
+                .init(id: "workspace", x: 0.73, y: 0.07, width: 0.25, height: 0.14, text: "Workspace tools\nread / write / search", color: .blue),
+                .init(id: "terminal", x: 0.73, y: 0.28, width: 0.25, height: 0.14, text: "Agent Terminal\nfolder trust + approvals", color: .red),
+                .init(id: "subagent", x: 0.73, y: 0.49, width: 0.25, height: 0.14, text: "Subagent\ndelegate_subagent", color: .purple),
+                .init(id: "mcptools", x: 0.73, y: 0.70, width: 0.25, height: 0.14, text: "MCP tools & prompts\nopt-in per server", color: .orange),
+                .init(id: "note", x: 0.36, y: 0.86, width: 0.62, height: 0.10, text: "External agents (Claude Code, Codex, HTTP) use their own tools.", color: .gray, shape: .note, fontSize: 8.5)
+            ],
+            arrows: [
+                .init(from: "prompt", to: "agent"), .init(from: "skills", to: "agent"),
+                .init(from: "rules", to: "agent"), .init(from: "mcp", to: "agent"),
+                .init(from: "agent", to: "workspace"), .init(from: "agent", to: "terminal"),
+                .init(from: "agent", to: "subagent"), .init(from: "agent", to: "mcptools")
+            ]
+        ),
+        HelpDiagramDefinition(
+            docID: "github",
+            title: "GitHub — push and pull",
+            caption: "Push saves your local project to a GitHub repository. Pull clones a repository (or fast-forwards an existing clone) and opens it. Tokens never go into project files, remotes or logs.",
+            nodes: [
+                .init(id: "local", x: 0.03, y: 0.08, width: 0.28, height: 0.17, text: "Local project\non your Mac", color: .blue),
+                .init(id: "push", x: 0.36, y: 0.08, width: 0.28, height: 0.17, text: "Push to GitHub\ncommit + upload", color: .yellow),
+                .init(id: "repo", x: 0.69, y: 0.08, width: 0.28, height: 0.17, text: "GitHub repo\nyour project online", color: .green),
+                .init(id: "pull", x: 0.36, y: 0.45, width: 0.28, height: 0.17, text: "Pull from GitHub\nclone or update", color: .orange),
+                .init(id: "other", x: 0.03, y: 0.45, width: 0.28, height: 0.17, text: "Other Mac / this Mac\nopened in the app", color: .blue),
+                .init(id: "token", x: 0.69, y: 0.45, width: 0.28, height: 0.17, text: "Token check\nclassic repo or fine-grained", color: .purple, shape: .note, fontSize: 8.7),
+                .init(id: "note", x: 0.03, y: 0.73, width: 0.94, height: 0.18, text: "Fine-grained PAT: select the repository + Contents Read & write (Administration Read & write to create/push new repos). 404 = repo missing or hidden from token. 403 rate limit = wait, not a broken token.", color: .gray, shape: .note, fontSize: 8.7)
+            ],
+            arrows: [
+                .init(from: "local", to: "push"), .init(from: "push", to: "repo"),
+                .init(from: "repo", to: "pull"), .init(from: "pull", to: "other")
+            ]
+        ),
+        HelpDiagramDefinition(
+            docID: "icons",
+            title: "Making the app icon",
+            caption: "Describe or upload an icon, preview it with the iOS squircle mask, then Use icon. The app writes Light, Dark and Tinted 1024×1024 PNG variants plus Contents.json.",
+            nodes: [
+                .init(id: "desc", x: 0.03, y: 0.07, width: 0.28, height: 0.17, text: "Describe the icon\nflat vector, subject first", color: .blue),
+                .init(id: "service", x: 0.36, y: 0.07, width: 0.28, height: 0.17, text: "Pollinations image\nFlux with key / Sana free", color: .yellow),
+                .init(id: "preview", x: 0.69, y: 0.07, width: 0.28, height: 0.17, text: "Preview on dark\nand light tiles", color: .green),
+                .init(id: "use", x: 0.69, y: 0.42, width: 0.28, height: 0.16, text: "Use icon\naccept + save", color: .purple),
+                .init(id: "png", x: 0.36, y: 0.42, width: 0.28, height: 0.16, text: "Light / Dark / Tinted\n1024×1024 PNG set", color: .orange),
+                .init(id: "upload", x: 0.03, y: 0.42, width: 0.28, height: 0.16, text: "Or upload your own\nPNG / JPG / HEIC", color: .blue, shape: .note, fontSize: 8.9),
+                .init(id: "note", x: 0.03, y: 0.70, width: 0.94, height: 0.20, text: "Keyless Sana follows style words poorly. Save a Pollinations API key in Settings → AI for Flux (best match). If the free service is busy, AI Horde renders 512×512 and the app upscales to 1024. Regenerate for a new variation.", color: .gray, shape: .note, fontSize: 8.7)
+            ],
+            arrows: [
+                .init(from: "desc", to: "service"), .init(from: "service", to: "preview"),
+                .init(from: "preview", to: "use"), .init(from: "use", to: "png"),
+                .init(from: "upload", to: "png")
+            ]
+        ),
+        HelpDiagramDefinition(
+            docID: "build-install",
+            title: "Build & Install",
+            caption: "Your project files are turned into an Xcode project and built with xcodebuild. The result goes to a Simulator, a connected iPhone/iPad, or an archive/IPA for distribution.",
+            nodes: [
+                .init(id: "files", x: 0.03, y: 0.07, width: 0.28, height: 0.16, text: "SwiftUI project\n+ project.yml", color: .blue),
+                .init(id: "gen", x: 0.36, y: 0.07, width: 0.28, height: 0.16, text: "XcodeGen\ncreates .xcodeproj", color: .yellow),
+                .init(id: "build", x: 0.69, y: 0.07, width: 0.28, height: 0.16, text: "xcodebuild\ncompile + link", color: .orange),
+                .init(id: "sim", x: 0.69, y: 0.42, width: 0.28, height: 0.15, text: "Simulator\ninstall + launch", color: .green),
+                .init(id: "device", x: 0.36, y: 0.42, width: 0.28, height: 0.15, text: "Connected iPhone / iPad\ninstall + launch", color: .green),
+                .init(id: "archive", x: 0.03, y: 0.42, width: 0.28, height: 0.15, text: "Archive + IPA\nZIP / export / upload", color: .purple),
+                .init(id: "fix", x: 0.36, y: 0.67, width: 0.28, height: 0.15, text: "Compiler error?\nFix with AI", color: .red),
+                .init(id: "note", x: 0.03, y: 0.67, width: 0.28, height: 0.15, text: "Verify with Terminal\ndry syntax + build check", color: .gray, shape: .note, fontSize: 8.7)
+            ],
+            arrows: [
+                .init(from: "files", to: "gen"), .init(from: "gen", to: "build"),
+                .init(from: "build", to: "sim"), .init(from: "build", to: "device"),
+                .init(from: "build", to: "archive")
+            ]
+        ),
+        HelpDiagramDefinition(
+            docID: "agent-terminal",
+            title: "Agent Terminal — trust & approvals",
+            caption: "The Agent Terminal is off by default. A project must be trusted first; safe read-only commands run automatically, everything else asks. Every command is backed up and merged into Revert Last AI Edit.",
+            nodes: [
+                .init(id: "enabled", x: 0.02, y: 0.07, width: 0.27, height: 0.16, text: "Settings → Terminal\nEnable Agent Terminal", color: .yellow),
+                .init(id: "trust", x: 0.32, y: 0.04, width: 0.36, height: 0.22, text: "Trust this folder?\nAllow Once\nAlways / Deny", color: .blue, shape: .diamond, fontSize: 8.1),
+                .init(id: "safe", x: 0.70, y: 0.07, width: 0.28, height: 0.16, text: "Safe read-only commands\nrun automatically", color: .green),
+                .init(id: "risky", x: 0.69, y: 0.42, width: 0.28, height: 0.16, text: "Risky / mutating command\nasks for approval", color: .red),
+                .init(id: "backup", x: 0.36, y: 0.42, width: 0.28, height: 0.16, text: "Backup snapshot first\nthen run + log output", color: .purple),
+                .init(id: "bg", x: 0.03, y: 0.42, width: 0.28, height: 0.16, text: "Background commands\nStop kills all on finish", color: .orange),
+                .init(id: "note", x: 0.03, y: 0.70, width: 0.94, height: 0.18, text: "Closing the run or pressing Stop kills the shell and every background process group. Backups merge with workspace tool changes, so Revert Last AI Edit undoes both.", color: .gray, shape: .note, fontSize: 8.8)
+            ],
+            arrows: [
+                .init(from: "enabled", to: "trust"), .init(from: "trust", to: "safe"),
+                .init(from: "trust", to: "risky"), .init(from: "risky", to: "backup"),
+                .init(from: "backup", to: "bg")
+            ]
+        ),
+        HelpDiagramDefinition(
+            docID: "automation",
+            title: "Approvals, hooks & session memory",
+            caption: "Permission rules and Auto mode decide what runs automatically, what asks you, and what is blocked. Hooks run around tools and at the finish. Session memory keeps useful facts for future runs.",
+            nodes: [
+                .init(id: "tool", x: 0.03, y: 0.07, width: 0.28, height: 0.16, text: "AI wants to use\na tool or command", color: .blue),
+                .init(id: "rule", x: 0.36, y: 0.07, width: 0.28, height: 0.16, text: "Permission rule?\nAuto mode?", color: .yellow, shape: .diamond, fontSize: 8.9),
+                .init(id: "deny", x: 0.69, y: 0.07, width: 0.28, height: 0.15, text: "Deny — blocked\nlogged as denied", color: .red),
+                .init(id: "allow", x: 0.03, y: 0.38, width: 0.28, height: 0.14, text: "Allow — runs\nwithout asking", color: .green),
+                .init(id: "ask", x: 0.36, y: 0.38, width: 0.28, height: 0.14, text: "Ask you\nAllow / Always / Deny", color: .blue),
+                .init(id: "backup", x: 0.36, y: 0.64, width: 0.28, height: 0.15, text: "Backup checkpoint\nbefore changes", color: .purple),
+                .init(id: "run", x: 0.69, y: 0.64, width: 0.28, height: 0.15, text: "Run + log\nPostToolUse hooks", color: .orange),
+                .init(id: "note", x: 0.03, y: 0.64, width: 0.28, height: 0.15, text: "Session memory\nlearns from each run", color: .gray, shape: .note, fontSize: 8.8)
+            ],
+            arrows: [
+                .init(from: "tool", to: "rule"), .init(from: "rule", to: "deny"),
+                .init(from: "rule", to: "allow"), .init(from: "rule", to: "ask"),
+                .init(from: "ask", to: "backup"), .init(from: "backup", to: "run")
+            ]
+        ),
+        HelpDiagramDefinition(
+            docID: "tools",
+            title: "Settings → Tools at a glance",
+            caption: "Each tool is safe by default: read-only inspection, dry runs, export/import files and undo. Nothing changes your app unless you press the action button.",
+            nodes: [
+                .init(id: "doctor", x: 0.03, y: 0.06, width: 0.45, height: 0.20, text: "Doctor & diagnostics\nRun checks → Save or Copy report\n(no keys or token values inside)", color: .green),
+                .init(id: "inspect", x: 0.52, y: 0.06, width: 0.45, height: 0.20, text: "Active instructions & context\nSee AGENTS.md / CLAUDE.md files,\nsizes, truncation and Swift context", color: .blue),
+                .init(id: "cleanup", x: 0.03, y: 0.33, width: 0.45, height: 0.20, text: "Unused Swift cleanup\nAnalyze (dry run) → Move to backup\n→ Undo last cleanup", color: .yellow),
+                .init(id: "presets", x: 0.52, y: 0.33, width: 0.45, height: 0.20, text: "Preset bundles\nSave / Export / Import / Apply\ncommands + hooks + permission rules", color: .purple),
+                .init(id: "prompts", x: 0.03, y: 0.60, width: 0.45, height: 0.20, text: "MCP prompts & skills\nDiscover prompts/list → Import as\n/mcp-<server>-<prompt> command", color: .orange),
+                .init(id: "commands", x: 0.52, y: 0.60, width: 0.45, height: 0.20, text: "Project slash commands\n.iosbuildassistant/commands/*.md\nSave / Load with a project folder", color: .red, shape: .note)
+            ],
+            arrows: []
+        ),
+        HelpDiagramDefinition(
+            docID: "publish-app-store",
+            title: "Publishing to the App Store",
+            caption: "An App Store Connect API key lets the app upload builds. Listing metadata and screenshots can be prepared locally and uploaded, then you submit in App Store Connect.",
+            nodes: [
+                .init(id: "key", x: 0.03, y: 0.08, width: 0.28, height: 0.17, text: "App Store Connect\nAPI key in Settings", color: .yellow),
+                .init(id: "archive", x: 0.36, y: 0.08, width: 0.28, height: 0.17, text: "Archive & upload\nbuild to App Store Connect", color: .purple),
+                .init(id: "testflight", x: 0.69, y: 0.08, width: 0.28, height: 0.17, text: "TestFlight\ninternal / external testers", color: .green),
+                .init(id: "listing", x: 0.69, y: 0.44, width: 0.28, height: 0.17, text: "Listing & screenshots\nname, description, keywords", color: .blue),
+                .init(id: "review", x: 0.36, y: 0.44, width: 0.28, height: 0.17, text: "App Store Connect\nfill remaining metadata", color: .orange),
+                .init(id: "submit", x: 0.03, y: 0.44, width: 0.28, height: 0.17, text: "Submit for review\nand release", color: .green),
+                .init(id: "note", x: 0.03, y: 0.72, width: 0.94, height: 0.18, text: "Credentials stay in the protected SQLite tokens table and never appear in project files, screenshots or logs. You control when a build is uploaded.", color: .gray, shape: .note, fontSize: 8.9)
+            ],
+            arrows: [
+                .init(from: "key", to: "archive"), .init(from: "archive", to: "testflight"),
+                .init(from: "testflight", to: "listing"), .init(from: "listing", to: "review"),
+                .init(from: "review", to: "submit")
+            ]
+        )
+    ]
+}
+
+/// Renders Excalidraw-like pastel cards, wobbly double strokes, diamond
+/// decisions and hand-drawn arrows with CoreGraphics.
+enum HelpDiagramRenderer {
+    private struct RNG {
+        var state: UInt64
+        init(seed: UInt64) { state = seed == 0 ? 0x9E3779B97F4A7C15 : seed }
+        mutating func nextUnit() -> CGFloat {
+            state = state &* 6364136223846793005 &+ 1442695040888963407
+            let value = Double((state >> 33) & 0x7FFFFFFF) / Double(0x7FFFFFFF)
+            return CGFloat(value)
+        }
+        mutating func jitter(_ amplitude: CGFloat) -> CGFloat { (nextUnit() - 0.5) * 2 * amplitude }
+    }
+
+    static func handwrittenFont(size: CGFloat, bold: Bool = false) -> NSFont {
+        let candidates = bold ? ["ChalkboardSE-Bold", "MarkerFelt-Wide", "Noteworthy-Bold"] : ["ChalkboardSE-Regular", "Noteworthy-Light"]
+        for name in candidates {
+            if let font = NSFont(name: name, size: size) { return font }
+        }
+        return NSFont.systemFont(ofSize: size, weight: bold ? .semibold : .regular)
+    }
+
+    static func draw(_ diagram: HelpDiagramDefinition, in area: CGRect, context: CGContext) {
+        let ink = HelpDiagramCatalog.ink
+        // Soft paper card behind the drawing, like an Excalidraw canvas.
+        let card = CGRect(x: area.minX - 10, y: area.minY - 10, width: area.width + 20, height: area.height + 20)
+        context.setFillColor(NSColor(hex: 0xFDFCF8).cgColor)
+        context.fill(card)
+        roughRect(card, color: NSColor(hex: 0xD8D4C8), width: 1.1, context: context, seed: 11, fill: nil, wobble: 1.4)
+
+        var rects: [String: CGRect] = [:]
+        for (index, node) in diagram.nodes.enumerated() {
+            let rect = pdfRect(node: node, area: area)
+            rects[node.id] = rect
+            let seed = UInt64(1000 + index * 97)
+            switch node.shape {
+            case .diamond:
+                drawDiamond(rect, fill: node.color.fill, context: context, seed: seed)
+            case .note:
+                drawNote(rect, fill: node.color.fill, context: context, seed: seed)
+            case .box:
+                roughRect(rect, color: ink, width: 1.55, context: context, seed: seed, fill: node.color.fill, wobble: 1.6)
+            }
+            drawNodeText(node.text, in: rect.insetBy(dx: 7, dy: 5), fontSize: node.fontSize, bold: node.bold, color: ink, context: context, centered: true)
+        }
+
+        for (index, arrow) in diagram.arrows.enumerated() {
+            guard let from = rects[arrow.from], let to = rects[arrow.to] else { continue }
+            let start = edgePoint(of: from, toward: CGPoint(x: to.midX, y: to.midY), gap: 5)
+            let end = edgePoint(of: to, toward: CGPoint(x: from.midX, y: from.midY), gap: 6)
+            drawArrow(from: start, to: end, color: HelpDiagramCatalog.accent, width: 1.7, dashed: arrow.dashed, context: context, seed: UInt64(5000 + index * 131))
+        }
+    }
+
+    private static func pdfRect(node: HelpDiagramNode, area: CGRect) -> CGRect {
+        let width = node.width * area.width
+        let height = node.height * area.height
+        let x = area.minX + node.x * area.width
+        // Normalized y is measured from the top; PDF coordinates go upward.
+        let y = area.maxY - (node.y + node.height) * area.height
+        return CGRect(x: x, y: y, width: width, height: height)
+    }
+
+    private static func edgePoint(of rect: CGRect, toward point: CGPoint, gap: CGFloat) -> CGPoint {
+        let center = CGPoint(x: rect.midX, y: rect.midY)
+        let dx = point.x - center.x
+        let dy = point.y - center.y
+        guard abs(dx) > 0.001 || abs(dy) > 0.001 else { return center }
+        let halfW = rect.width / 2
+        let halfH = rect.height / 2
+        let scaleX = abs(dx) > 0.001 ? halfW / abs(dx) : .greatestFiniteMagnitude
+        let scaleY = abs(dy) > 0.001 ? halfH / abs(dy) : .greatestFiniteMagnitude
+        let t = min(scaleX, scaleY)
+        let length = sqrt(dx * dx + dy * dy)
+        let inset = min(gap, length * 0.4)
+        return CGPoint(x: center.x + dx * t - dx / length * inset, y: center.y + dy * t - dy / length * inset)
+    }
+
+    private static func roughRect(_ rect: CGRect, color: NSColor, width: CGFloat, context: CGContext, seed: UInt64, fill: NSColor?, wobble: CGFloat) {
+        if let fill {
+            let rounded = CGPath(roundedRect: rect, cornerWidth: 5, cornerHeight: 5, transform: nil)
+            context.addPath(rounded)
+            context.setFillColor(fill.cgColor)
+            context.fillPath()
+        }
+        let corners = [
+            CGPoint(x: rect.minX, y: rect.minY), CGPoint(x: rect.maxX, y: rect.minY),
+            CGPoint(x: rect.maxX, y: rect.maxY), CGPoint(x: rect.minX, y: rect.maxY)
+        ]
+        var rng = RNG(seed: seed)
+        for index in 0..<4 {
+            let a = corners[index]
+            let b = corners[(index + 1) % 4]
+            sketchLine(from: a, to: b, color: color, width: width, wobble: wobble, context: context, rng: &rng, overshoot: 2.5)
+        }
+    }
+
+    private static func drawDiamond(_ rect: CGRect, fill: NSColor, context: CGContext, seed: UInt64) {
+        let ink = HelpDiagramCatalog.ink
+        let points = [
+            CGPoint(x: rect.midX, y: rect.minY), CGPoint(x: rect.maxX, y: rect.midY),
+            CGPoint(x: rect.midX, y: rect.maxY), CGPoint(x: rect.minX, y: rect.midY)
+        ]
+        context.move(to: points[0])
+        for point in points.dropFirst() { context.addLine(to: point) }
+        context.closePath()
+        context.setFillColor(fill.cgColor)
+        context.fillPath()
+        var rng = RNG(seed: seed)
+        for index in 0..<4 {
+            sketchLine(from: points[index], to: points[(index + 1) % 4], color: ink, width: 1.55, wobble: 1.5, context: context, rng: &rng, overshoot: 1.5)
+        }
+    }
+
+    private static func drawNote(_ rect: CGRect, fill: NSColor, context: CGContext, seed: UInt64) {
+        let ink = NSColor(hex: 0x495057)
+        // Sticky note with a clipped top-right corner and a light wobbly border.
+        let cut: CGFloat = 9
+        let path = CGMutablePath()
+        path.move(to: CGPoint(x: rect.minX, y: rect.minY))
+        path.addLine(to: CGPoint(x: rect.maxX, y: rect.minY))
+        path.addLine(to: CGPoint(x: rect.maxX, y: rect.maxY - cut))
+        path.addLine(to: CGPoint(x: rect.maxX - cut, y: rect.maxY))
+        path.addLine(to: CGPoint(x: rect.minX, y: rect.maxY))
+        path.closeSubpath()
+        context.addPath(path)
+        context.setFillColor(fill.cgColor)
+        context.fillPath()
+        roughRect(rect, color: ink.withAlphaComponent(0.55), width: 1.1, context: context, seed: seed, fill: nil, wobble: 1.3)
+    }
+
+    private static func sketchLine(from a: CGPoint, to b: CGPoint, color: NSColor, width: CGFloat, wobble: CGFloat, context: CGContext, rng: inout RNG, overshoot: CGFloat = 0) {
+        let dx = b.x - a.x
+        let dy = b.y - a.y
+        let length = max(0.001, sqrt(dx * dx + dy * dy))
+        let ux = dx / length, uy = dy / length
+        for pass in 0..<2 {
+            let j = pass == 0 ? wobble : wobble * 1.6
+            let start = CGPoint(x: a.x - ux * overshoot * rng.nextUnit() + rng.jitter(j), y: a.y - uy * overshoot * rng.nextUnit() + rng.jitter(j))
+            let end = CGPoint(x: b.x + ux * overshoot * rng.nextUnit() + rng.jitter(j), y: b.y + uy * overshoot * rng.nextUnit() + rng.jitter(j))
+            let control = CGPoint(x: (start.x + end.x) / 2 + rng.jitter(j * 1.6), y: (start.y + end.y) / 2 + rng.jitter(j * 1.6))
+            context.move(to: start)
+            context.addQuadCurve(to: end, control: control)
+            context.setStrokeColor((pass == 0 ? color : color.withAlphaComponent(0.55)).cgColor)
+            context.setLineWidth(pass == 0 ? width : max(0.6, width * 0.55))
+            context.setLineCap(.round)
+            context.strokePath()
+        }
+    }
+
+    private static func drawArrow(from start: CGPoint, to end: CGPoint, color: NSColor, width: CGFloat, dashed: Bool, context: CGContext, seed: UInt64) {
+        var rng = RNG(seed: seed)
+        let dx = end.x - start.x
+        let dy = end.y - start.y
+        let length = max(0.001, sqrt(dx * dx + dy * dy))
+        let angle = atan2(dy, dx)
+        if dashed {
+            context.setLineDash(phase: 0, lengths: [5, 4])
+        }
+        sketchLine(from: start, to: end, color: color, width: width, wobble: 1.2, context: context, rng: &rng, overshoot: 0)
+        context.setLineDash(phase: 0, lengths: [])
+        // Two rough arrow-head strokes.
+        let headLength = min(11, length * 0.28)
+        for sign in [-1.0, 1.0] as [CGFloat] {
+            let a = angle + .pi + sign * 0.48
+            let tip = CGPoint(x: end.x + cos(a) * headLength, y: end.y + sin(a) * headLength)
+            sketchLine(from: end, to: tip, color: color, width: width * 0.9, wobble: 0.7, context: context, rng: &rng)
+        }
+    }
+
+    private static func drawNodeText(_ text: String, in rect: CGRect, fontSize: CGFloat, bold: Bool, color: NSColor, context: CGContext, centered: Bool) {
+        let font = handwrittenFont(size: fontSize, bold: bold)
+        let style = NSMutableParagraphStyle()
+        style.alignment = centered ? .center : .left
+        style.lineSpacing = 1.5
+        style.lineBreakMode = .byWordWrapping
+        let attributed = NSAttributedString(string: text, attributes: [.font: font, .foregroundColor: color, .paragraphStyle: style])
+        let framesetter = CTFramesetterCreateWithAttributedString(attributed as CFAttributedString)
+        let suggested = CTFramesetterSuggestFrameSizeWithConstraints(framesetter, CFRange(location: 0, length: 0), nil, CGSize(width: rect.width, height: .greatestFiniteMagnitude), nil)
+        let drawHeight = min(rect.height, ceil(suggested.height) + 1)
+        let y = centered ? rect.midY - drawHeight / 2 : rect.maxY - drawHeight
+        let frameRect = CGRect(x: rect.minX, y: y, width: rect.width, height: drawHeight)
+        let frame = CTFramesetterCreateFrame(framesetter, CFRange(location: 0, length: 0), CGPath(rect: frameRect, transform: nil), nil)
+        CTFrameDraw(frame, context)
+    }
+
+    // MARK: - Diagram page layout
+
+    /// Draws a complete diagram page inside a PDF page context. Ordering is
+    /// caller-provided so the page header/footer can share the same layout.
+    static func drawPage(diagram: HelpDiagramDefinition, doc: HelpDoc, pageRect: CGRect, context: CGContext) {
+        let ink = HelpDiagramCatalog.ink
+        let accent = HelpDiagramCatalog.accent
+        let left = pageRect.minX + 46
+        let width = pageRect.width - 92
+        // Category label
+        let category = NSAttributedString(string: doc.category.uppercased(), attributes: [.font: NSFont.systemFont(ofSize: 8.5, weight: .bold), .foregroundColor: accent])
+        context.textPosition = CGPoint(x: left, y: pageRect.maxY - 62)
+        CTLineDraw(CTLineCreateWithAttributedString(category as CFAttributedString), context)
+
+        let titleStyle = NSMutableParagraphStyle()
+        titleStyle.lineSpacing = 2
+        let title = NSAttributedString(string: diagram.title, attributes: [.font: handwrittenFont(size: 21, bold: true), .foregroundColor: ink, .paragraphStyle: titleStyle])
+        let titleFrame = CTFramesetterCreateWithAttributedString(title as CFAttributedString)
+        let titleRect = CGRect(x: left, y: pageRect.maxY - 106, width: width, height: 40)
+        CTFrameDraw(CTFramesetterCreateFrame(titleFrame, CFRange(location: 0, length: 0), CGPath(rect: titleRect, transform: nil), nil), context)
+
+        let subtitle = NSAttributedString(string: "Visual guide for: \(doc.title)", attributes: [.font: NSFont.systemFont(ofSize: 9.5, weight: .medium), .foregroundColor: NSColor(hex: 0x6C757D)])
+        context.textPosition = CGPoint(x: left, y: pageRect.maxY - 114)
+        CTLineDraw(CTLineCreateWithAttributedString(subtitle as CFAttributedString), context)
+
+        // Diagram canvas
+        let diagramRect = CGRect(x: left, y: pageRect.minY + 130, width: width, height: pageRect.height - 260)
+        draw(diagram, in: diagramRect, context: context)
+
+        // Caption under the drawing
+        let captionStyle = NSMutableParagraphStyle()
+        captionStyle.lineSpacing = 2.5
+        let caption = NSAttributedString(string: diagram.caption, attributes: [.font: NSFont.systemFont(ofSize: 10, weight: .regular), .foregroundColor: NSColor(hex: 0x343A40), .paragraphStyle: captionStyle])
+        let captionSetter = CTFramesetterCreateWithAttributedString(caption as CFAttributedString)
+        let captionRect = CGRect(x: left, y: pageRect.minY + 46, width: width, height: 66)
+        CTFrameDraw(CTFramesetterCreateFrame(captionSetter, CFRange(location: 0, length: 0), CGPath(rect: captionRect, transform: nil), nil), context)
+    }
+}

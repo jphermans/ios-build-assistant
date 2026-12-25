@@ -1,0 +1,53 @@
+---
+id: whats-new
+title: What's New — visual tour of 1.0
+subtitle: Recent improvements explained in plain words, with a hand-drawn guide page in the PDF manual.
+icon: sparkles
+category: What's new
+order: 22
+---
+
+## The visual guide
+
+The Complete Help PDF includes a hand-drawn Excalidraw-style visual guide page before this topic (and before every other diagrammed topic). It shows the whole 1.0 improvement set on one page. Press **Save Complete Help as PDF…** in the Help sidebar or footer to get it.
+
+## Review before writing
+
+- **Plan only — show the plan and don't write files** below the prompt and in **Settings → Automation** shows the plan and prepared files without writing anything. Turn it off and run the same prompt to apply.
+- **Edit the plan before approving:** in the approval dialog the plan box is editable. Press **Approve & Apply Changes** to keep your edited steps (saved for verification and shown in the log) or **Plan Only — Don't Write** to stop without changes.
+
+## Steer and delegate while the AI works
+
+- **Steer the agent while it works** appears under the plan toggles while a Create/Edit run is active and as **Steer Fix with AI** during a fix. Type a correction and press **Queue**; it is passed to the agent at its next tool/model step in workspace-tool runs.
+- **Subagent:** the agent can call `delegate_subagent` to ask a read-only helper with a fresh, bounded view of the project for findings. The helper cannot edit files; the main agent still makes every change.
+- **Stopping** Fix with AI now says **Stopping Fix with AI — cancelling the in-flight request…** so it is clear the request is being cancelled.
+
+## See what the AI is using
+
+- **Active instructions & context** in Edit with AI lists every `AGENTS.md`, `CLAUDE.md`, `.cursorrules` and similar file that will be loaded, its size and whether it was truncated. It also estimates the Swift context sent.
+- A **Context warning** line appears in the live output when prompt plus project sources exceed about 180,000 characters.
+
+## Carry your setup with preset bundles
+
+**Settings → Tools → Preset bundles** packages custom slash commands, hooks and permission rules into a JSON file you can save, export, import and apply on another Mac. Built-in bundles include **Require build/test before finishing** (a Stop Swift syntax check and a `/build-test` command) and **Safe diff review**. Bundles contain no keys, tokens or machine paths.
+
+## Check your setup with Doctor
+
+**Settings → Tools → Doctor & diagnostics** checks Xcode, xcodebuild, Swift, XcodeGen, Git, optional Node/uv tools, the SQLite database and permissions, saved key account names (never values), MCP servers, skills, Agent Terminal, automation and memory. Press **Save Report…** or **Copy** to share it when asking for help.
+
+## Discover MCP prompts and project commands
+
+- **Settings → Tools → MCP prompts & skills** connects to an enabled MCP server (remote HTTP or on-demand local stdio), lists its `prompts/list` entries and lets you press **Import as Command** to create a `/mcp-<server>-<prompt>` slash command.
+- **Project slash commands** live in `.iosbuildassistant/commands/<name>.md` inside a project and load automatically when that project is used, taking priority over a global command with the same name. **Settings → Automation → Custom slash commands** has **Save to Project Folder…** and **Load from Project Folder…** buttons.
+
+## Clean up safely and preview more
+
+- **Unused Swift cleanup** in **Settings → Tools**: **Analyze (Dry Run)** lists possibly unused Swift files without touching them; **Move Unused to Backup** moves them into `.iosbuildassistant-backups/unused-swift-<timestamp>/`; **Undo Last Cleanup** restores them. Always build after a cleanup.
+- **Lottie preview:** beside an uploaded animation, press the **eye** button to play it in a preview sheet (the web player needs the internet; the bundled file is unchanged).
+- **Project library category filter:** the project picker now has App Store category chips alongside tag chips, search, sort and Archived.
+
+## Complete Help manual with drawings
+
+- **Start Here — Plain-Language Guide** explains every feature without assuming programming knowledge.
+- **Tools — Doctor, presets, MCP prompts & cleanup** explains the Tools tab step by step.
+- **Save Complete Help as PDF…** in the Help sidebar and footer exports every topic — now with hand-drawn Excalidraw-style visual guide pages before the key topics, including this tour.

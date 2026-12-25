@@ -72,6 +72,13 @@ That is macOS quarantine, not a corrupted app. After dragging **iOS Build Assist
 
 ## 🆕 What's New
 
+### 🆕 Version 1.0.1 — Hand-drawn Excalidraw-style visual guides in the Complete Help PDF + What's New tour
+
+- **Visual guide pages in the Help PDF:** 13 new hand-drawn Excalidraw-style diagrams explain the key topics on full pages before each topic: From idea to app, Build & Install, Creating a new app, Edit with AI — the safe loop, Fix with AI, What the AI can use, GitHub push/pull, Making the app icon, Publishing to the App Store, Agent Terminal trust & approvals, Approvals/hooks/memory, Settings → Tools at a glance, and a What's New visual tour. Each page has pastel sticky cards, wobbly double strokes, diamond decisions and hand-drawn arrows, plus a short plain-language caption. Drawn as vector graphics with CoreGraphics (`App/HelpDiagrams.swift`), so they stay crisp and the PDF stays self-contained.
+- **New Help topic — What's New — visual tour of 1.0:** plain-language tour of the new features (plan-only/editable plans, live steering & subagents, active instructions/context, preset bundles, Doctor, MCP prompts, project commands, unused Swift cleanup, Lottie preview, library category filters, complete Help PDF) with its own diagram page.
+- **Help updates:** Start Here and Tools topics mention the visual guide pages and sidebar/footer PDF button; PDF cover lists the number of visual guides. PDF page layout adjusted so diagrams and captions have clean spacing; Agent Terminal and Tools diagram titles/cards polished.
+- **Standing rule:** every new feature or improvement now gets a plain-language Help section and a matching `HelpDiagramCatalog` entry so the exported PDF explains it visually. README and website updated. **1206 tests pass** (including 13-diagram validation and PDF diagram-page tests). Version 1.0.1 (147).
+
 ### 🆕 Version 1.0.0 — Complete agent workflow: subagents, live steering, plan-only, presets, Doctor, MCP prompts, safer cleanup and a printable plain-language Help manual
 
 - **Subagents:** workspace-tool runs now expose a read-only `delegate_subagent` tool. The main agent can hand a focused investigation or planning question to a child agent with a fresh, bounded context; the child cannot edit files and returns concise findings. Works with API providers using native/text tool calling; external agents and Codex manage their own tools.
@@ -90,64 +97,6 @@ That is macOS quarantine, not a corrupted app. After dragging **iOS Build Assist
 - **Workspace tool rounds setting:** the maximum number of workspace tool turns the coding agent may execute before it must return a final answer is now editable in **Settings → Automation → Workspace tool rounds**. Default **32**, range **4–200** (step 4), with a **Reset to 32** button. The value is stored in SQLite under `agent.workspaceToolMaxRounds.v1` and applies to the next Create/Edit/Fix with AI run for native tool-calling providers, the text tool protocol and Codex OAuth/CLI text-tool runs; External Agents manage their own tool loops. Large `/review` or multi-file edits can be given a higher budget, while smaller values stop long tool runs sooner.
 - **Help, README and website:** Automation Help has a full **Workspace tool rounds** section; README and website release highlights updated. **1173 tests pass.** Version 0.99.0 (145).
 
-### 🆕 Version 0.98.0 — Icon generator that follows your request, larger workspace-tool runs, accurate GitHub access errors
-
-- **App icon generator fixes:** the keyless Pollinations endpoint is served by the small Sana model, which frequently ignored the prompt and produced a generic glossy 3D image. The generator now writes your description first in a concise app-icon prompt and never includes the app name (image models tend to render app names as unwanted text). If you save a **Pollinations API key in Settings → AI**, icon generation automatically uses **Flux** at `gen.pollinations.ai` with Bearer auth for much closer prompt adherence. Keyless requests use the real `sana` model, wait once for the server's Retry-After hint (up to 50 s), and the anonymous **AI Horde** fallback now uses its low-kudos 512×512 / 10-step SDXL/SD request (upscaled to 1024×1024) instead of a 1024×1024 Flux request that failed with `KudosUpfront`.
-- **Workspace tool runs are no longer cut off at 8 rounds:** large reviews and edits can use up to **32 tool rounds** before the app asks for a final answer, removing the premature “The agent used too many workspace tool rounds (8) without finishing” stop.
-- **Accurate GitHub token and repository errors:** the app no longer maps every 403/404 to “token lacks repo scope”. HTTP 403 rate limits are reported as rate limits; 403 permission errors explain both classic PAT (`repo`/`public_repo`) and fine-grained PAT (`Contents: Read and write`, plus `Administration: Read and write` for creation/pushes) options; a 404 on an existing repository now explains that the repository may not exist or may be private/invisible to the token, and suggests granting access or choosing another name.
-- **Help & tests:** App Icons Help explains Sana vs Flux and the new retry/fallback behaviour; GitHub and Environment Help explain fine-grained tokens, rate limits and repository access. README and website updated. **1169 tests pass.** Version 0.98.0 (144).
-
-### 🆕 Version 0.97.0 — Session memory that learns across runs, safer build repair, nested Verify paths
-
-- **Session memory:** the agent now learns durable local lessons between sessions from real runs — project conventions (`@Observable`, `NavigationStack`, SwiftData, Swift Testing, localization, AppTheme), task records, build results and compiler fixes. Before Create / Edit / Fix with AI it recalls the most relevant project and technology memories as a `LEARNED SESSION MEMORY` prompt section and logs `Recalled N session memories: “…”`; project memories never leak to other projects and everything is secret-redacted in SQLite.
-- **Higher-level lesson distillation:** an optional end-of-run pass, using the **same provider, model and token as the run**, turns each successful Create/Edit/Fix into up to 5 structured lessons (title, text, scope, tags, confidence). Similar lower-confidence memories are rejected and older similar ones are marked **SUPERSEDED**; pinned memories are protected. Failures never affect the AI task.
-- **Memory Center (Settings → Automation):** a complete local memory manager with keyword + semantic search (NaturalLanguage sentence embeddings with lexical fallback), scope filters, Show superseded, pin/unpin, Add/Edit/Delete, manual facts, export/import JSON merging, and clear all — with separate toggles for learning/recall and lesson distillation.
-- **Safer Fix with AI:** device-install failures (CoreDevice connection reset/invalidated), Simulator install/launch failures, signing/provisioning failures and post-export failures are no longer sent to Fix with AI as Swift repairs. Archive + IPA export success followed by a device connection error now shows a clear reconnect/unlock/rebuild message instead of failing with “The response contained neither file blocks nor a JSON object.” Swift compiler errors still repair normally.
-- **Verify with Terminal nested source folders:** projects whose Swift sources live beside the Xcode project (for example `StorySpark/App/…` next to `StorySpark.xcodeproj`) now resolve changed-file paths correctly before `swiftc -parse` and the Simulator `xcodebuild` check, instead of failing with “Verification failed before swiftc reported a syntax error”.
-- **Help, website and docs:** Automation Help has a full Session memory topic with a Memory Center screenshot; Fix with AI and Build & Install Help explain when AI repair is skipped; Agent Terminal Help documents nested source folders. README and website updated. **1157 tests pass.** Version 0.97.0 (143).
-
-<p align="center">
-  <img src="docs/screenshots/session-memory.png" alt="Session memory Memory Center in Settings → Automation showing learning and lesson-distillation toggles, search and scope filters, Semantic and Show superseded checkboxes, Add/Export/Import buttons, stored/pinned counts and project memory cards with pin, Edit and Delete controls" width="760">
-</p>
-
-### 🆕 Version 0.96.0 — Permission rules & auto mode, fallback chain, checkpoints timeline, background sessions
-
-- **Permission rules & auto mode:** new Settings → Automation card with ordered Allow / Ask / Deny rules for Any tool, Shell command, Read path, Write/edit/delete, MCP tool and Web access, wildcard patterns, presets (block `rm -rf`, block `.env` writes, block `.ssh`, ask `git push`, allow `git status`) and an auto mode that runs safe/read and ordinary workspace writes while still prompting for deletes, moves, risky shell commands, MCP/web calls and secret paths. Deny wins, Ask forces a prompt, folder trust still applies.
-- **Fallback model & provider chain:** Settings → AI ordered chain of saved profiles tried on timeouts, rate limits, context overflow, provider/API and network errors with a visible `Fallback model: switching from … to …` log line and last-switch display; cancellation and invalid prompts never switch and the working fallback stays for the rest of the run.
-- **Checkpoints & rewind timeline:** **Timeline…** next to Revert opens per-project checkpoints recorded after each Edit/Fix prompt and each mutating workspace tool step, with Preview Diff, Restore to Here (reverts newer backups, keeps checkpoint changes, restores `.iosproject` snapshot, transcript and Xcode project) and Restore & Fork Prompt (puts the earlier prompt back in the editor / clipboard).
-- **Background sessions & notifications:** builds and Create/Edit/Fix with AI are tracked in SQLite with status, summary and secret-redacted output tail; macOS notifications on completion/failure/cancel open the session result sheet on click; Settings → Automation lists sessions with View Result/Clear Finished, interrupted tasks are marked on next launch, and tasks keep going while pages switch or the main window closes.
-- **Help & docs:** Automation Help covers permission rules/auto mode and background sessions; AI Settings Help covers the fallback chain; Edit with AI Help covers the checkpoint timeline. **1112 tests pass.** Version 0.96.0 (142).
-
-### 🆕 Version 0.95.0 — OpenAI-compatible provider setup and live Codex usage refresh
-
-- **OpenAI-compatible providers card:** new section in **Settings → AI** to add any OpenAI-compatible server or gateway (LM Studio, Ollama, vLLM, llama.cpp, LiteLLM, Azure-style proxies, hosted gateways) with a Display name, Base URL and optional API key.
-- **Retrieve Models:** one button calls `GET {Base URL}/models` with the endpoint Bearer key, shows how many models were returned, caches the list per endpoint URL in SQLite and fills the Model picker (you can also type a model ID). **Add Provider / Save Changes**, **Edit**, **Delete** and **Use with AI** manage saved endpoints; **Use with AI** activates the provider/model, saves it to **Saved provider & model choices** and refreshes the model list.
-- **Separate keys per endpoint:** OpenAI-compatible keys are stored in the protected SQLite `tokens` table under `custom|<Base URL>`, so multiple compatible servers can keep different keys even when they share model IDs. The legacy Custom key still works as a fallback.
-- **Custom profile names:** saved profiles for custom endpoints now show the provider name (for example `LM Studio · llama3.2`) in AI Settings and prompt pickers.
-- **Codex usage refresh on open:** opening Settings → AI (or invoking AI Settings again) refreshes Codex sign-in status and live-fetches the 5-hour session and weekly usage windows automatically; cached bars show immediately, Refresh usage and Sign out stay available, and failed refreshes keep the last known values with an error message.
-- **Help & docs:** AI providers help now covers the OpenAI-compatible setup step by step, per-endpoint keys, model retrieval/caching and Codex auto-refresh. **1079 tests pass.** Version 0.95.0 (141).
-
-### 🆕 Version 0.93.1 — Return to a running build from Help or About without UI corruption
-
-- **Open Help/About during a build:** the running build, Fix with AI or verification keeps going while Help/About covers Build & Install; closing Help/About (Close or Start) returns to the same running task instead of resetting it.
-- **Fixed title-bar overlap:** removed the `.ignoresSafeArea()` window background from About and stopped stripping the window styleMask/toolbar in the size lock. The window now explicitly restores a visible, opaque title bar and fixed content size after page switches, so “iOS Build Assistant” no longer overlaps the Build & Install header or leaves content under the title bar.
-- **Help updated:** Build & Install Help explains what happens when opening Help or About while a build is running.
-- **Tests:** 1067 tests pass. Version 0.93.1 (139).
-
-### 🆕 Version 0.87.0 — Per-project MCP servers and Agent Skills (New Project & Edit with AI)
-
-- **Per-project MCP & Skills activation:** global Settings → MCP and Settings → Skills stay the defaults, but every project can override them. Open the **MCP & skills for this project** card in New Project and Edit with AI and press **Configure for This Project…**.
-- **MCP servers per project:** toggle **Use MCP servers in this project** and each server independently — enable a server disabled globally, disable one enabled globally, or press **Use global** to follow the global setting again. The project master switch makes automatic MCP context, MCP agent tools and `@mcp:` mentions skip MCP for that project; a server turned off for the project is skipped even if mentioned. Global MCP settings are never changed.
-- **Skills per project:** toggle each Agent Skill for the project — globally disabled skills can be turned on for one app and globally enabled skills can be turned off. A project-off skill is excluded from automatic injection and `/skill-id` / `@skill-id` mentions for that project; project-on skills apply automatically (DeepSeek-only skills still follow the provider/model rule). **Use global** per row and **Reset to Global Settings** clear overrides.
-- **Persistence:** overrides live in SQLite under `project.agentOverrides.<folder-hash>` for existing projects, are saved immediately by the sheet, stored with New Project drafts/autosave until creation, restored on Edit with AI/Fix with AI, and copied when duplicating a project. Agent output logs project-disabled skills/servers and MCP master state before each run; Fix with AI and Verify with Terminal use the same project switches.
-- **Sequential Thinking built-in:** added the official Sequential Thinking local stdio MCP server (`npx --yes --package @modelcontextprotocol/server-sequential-thinking mcp-server-sequential-thinking`) as a built-in disabled preset, seeded once on existing installations without touching other servers or tokens, plus a **Sequential Thinking** one-click local preset. It appears in Settings → MCP with an `HTTP`/`Local stdio` badge, starts only on demand and can be toggled globally or per project.
-- **About screen refresh:** the artwork is smaller so more room goes to the product story — Free & open source · MIT, Bring your own AI key and No account · no telemetry pills, a fuller description of the free MIT license, local owner-only data and native SwiftUI Apple Silicon build, plus Website, GitHub and Help links.
-- **Docs and tests:** Help topic MCP, Skills & External Agents gained a Per-project MCP & Skills section with a screenshot; New Project, Edit with AI and Settings & Database topics, README and website updated. 978 tests pass including per-project override round-trip, global isolation, MCP tool eligibility, skill filtering/invocation, draft persistence and duplicate copying; Debug/Release builds have zero source warnings. Version 0.87.0 (129).
-
-[Full release history in CHANGELOG.md](CHANGELOG.md)
-
----
-
 ## ✨ At a glance
 
 | 🧰 Tool check | 🏗 Build | 🔐 Sign | 📤 Export | 📲 Install |
@@ -163,7 +112,7 @@ That is macOS quarantine, not a corrupted app. After dragging **iOS Build Assist
 - **Subagents & live steering:** workspace-tool runs expose a read-only `delegate_subagent` child agent and a **Steer the agent while it works** queue in Create/Edit/Fix with AI; follow-ups are injected at the next tool/model step without restarting.
 - **Plan-only and editable plans:** optional Plan-only mode previews the plan and files without writing; the approval dialog lets you edit the plan before approving.
 - **Tools tab (Settings → Tools):** Doctor diagnostics, portable preset bundles (commands + hooks + rules, built-in build/test-before-finishing preset), MCP prompts discovery importing `/mcp-…` commands, active instructions/context inspection, unused Swift dry-run/backup/undo cleanup, and project slash commands saved under `.iosbuildassistant/commands/*.md`.
-- **Plain-language Help + PDF:** Start Here guide for non-programmers, Tools Help topic, and **Save Complete Help as PDF…** exporting every Help topic into one A4 PDF.
+- **Plain-language Help + PDF with drawn guides:** Start Here guide for non-programmers, Tools and What's New Help topics, and **Save Complete Help as PDF…** exporting every Help topic into one A4 PDF with 13 hand-drawn Excalidraw-style visual guide pages.
 - **Configurable workspace tool budget:** Settings → Automation → Workspace tool rounds sets how many tool-call turns the coding agent may take (default 32, range 4–200, saved in SQLite as `agent.workspaceToolMaxRounds.v1`) before it must return a final answer; applies to native/text tool calling and Codex OAuth/CLI runs.
 - **Safe build repair classification:** Fix with AI is offered for Swift compiler errors and genuine source/build failures — never for device-install/CoreDevice connection resets after a successful archive + export, Simulator install/launch problems, signing/provisioning failures or post-export handoffs. Those show an actionable next step instead of asking a model to change Swift files.
 - **Verify with Terminal for nested app folders:** changed Swift paths relative to a nested app source folder (for example `StorySpark/App/...`) are resolved to the Xcode project folder automatically for `swiftc -parse` and the Simulator build check.
@@ -540,7 +489,7 @@ The built app is at `.build/Build/Products/Release/iOS Build Assistant.app`. You
 The script regenerates the project, builds an Apple Silicon (arm64) Release app (`ARCHS=arm64`, verified arm64-only with `lipo`), ad-hoc signs and verifies the app, stages it with an Applications symlink and volume icon, and creates and verifies:
 
 ```text
-dist/iOS-Build-Assistant-1.0.0.dmg
+dist/iOS-Build-Assistant-1.0.1.dmg
 ```
 
 For a Gatekeeper-clean release, sign with your **Developer ID Application** certificate and notarize the DMG (first store a notarytool profile once with `xcrun notarytool store-credentials AC_PASSWORD`):

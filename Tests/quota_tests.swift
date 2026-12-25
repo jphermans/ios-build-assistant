@@ -4934,6 +4934,30 @@ func runTests() async {
             check(pdf.numberOfPages >= 1, "help PDF export contains at least one page")
         } else { check(false, "help PDF export can be opened as a PDF") }
         check(HelpPDFExporter.plainInline("Use **bold**, `code` and [Help](https://example.com)") == "Use bold, code and Help (https://example.com)", "help PDF removes Markdown markers for clean printable text")
+        check(HelpDiagramCatalog.all.count >= 12 && Set(HelpDiagramCatalog.all.map(\.docID)).count == HelpDiagramCatalog.all.count, "Excalidraw-style visual guides cover at least 12 help topics once each")
+        let diagramIDsValid = HelpDiagramCatalog.all.allSatisfy { diagram in
+            let nodeIDs = Set(diagram.nodes.map(\.id))
+            let inBounds = diagram.nodes.allSatisfy { $0.x >= 0 && $0.y >= 0 && $0.x + $0.width <= 1.001 && $0.y + $0.height <= 1.001 && $0.width > 0.1 && $0.height > 0.08 }
+            let arrowsValid = diagram.arrows.allSatisfy { nodeIDs.contains($0.from) && nodeIDs.contains($0.to) && $0.from != $0.to }
+            return nodeIDs.count == diagram.nodes.count && inBounds && arrowsValid && !diagram.title.isEmpty && !diagram.caption.isEmpty
+        }
+        check(diagramIDsValid, "every diagram has unique nodes inside the canvas and arrows between existing nodes")
+        let diagramDoc = HelpMarkdown.parse(text: """
+        ---
+        id: start-here
+        title: Start Here
+        subtitle: Diagram test
+        category: Getting started
+        order: 0
+        ---
+        Plain language guide body.
+        """)
+        let withDiagram = HelpPDFExporter.pdfData(docs: [diagramDoc], includeDiagrams: true)
+        let withoutDiagram = HelpPDFExporter.pdfData(docs: [diagramDoc], includeDiagrams: false)
+        let withPages = (CGDataProvider(data: withDiagram as CFData).flatMap { CGPDFDocument($0) })?.numberOfPages ?? 0
+        let withoutPages = (CGDataProvider(data: withoutDiagram as CFData).flatMap { CGPDFDocument($0) })?.numberOfPages ?? 0
+        check(withPages == withoutPages + 1 && withDiagram.count > withoutDiagram.count + 5_000, "Help PDF inserts an Excalidraw-style diagram page before a topic when a guide exists")
+
         check(HelpMarkdown.parse(text: """
         ---
         id: start-here
