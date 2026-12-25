@@ -7,7 +7,7 @@ category: AI tools
 order: 19
 ---
 
-![Help Center: Agent Terminal topic with approval rules, tools, persistent session and environment safety, and Version 0.96.0 (142) footer.](help-agent-terminal)
+![Help Center: Agent Terminal topic with approval rules, tools, persistent session and environment safety, and Version 0.97.0 (143) footer.](help-agent-terminal)
 
 ## What it is
 
@@ -54,6 +54,7 @@ What happens when you press it:
 2. **Full build check second:** if the syntax step passes, an approved, quiet `xcodebuild build` runs for the project's scheme and configuration **Debug** on the generic **iOS Simulator** destination with code signing disabled. It uses its own cache under `~/Library/Caches/iOS Build Assistant/VerifyDerivedData` and does not replace your normal build in Build & Install.
 3. **One AI correction turn (configurable):** if either stage reports Swift syntax or compiler errors, those diagnostics are sent back to the same provider/model that made the change. The corrected files are applied with a backup (Revert Last AI Edit / Fix still restores them), then both stages are verified again. By default there is 1 correction turn; set 1–3 in **Settings → Terminal → Verify with Terminal settings**.
 4. **Setup failures are not sent to the AI:** a missing scheme, no iOS Simulator destination, unavailable Xcode/xcodebuild, a project that cannot be opened, a timeout or denied approval is reported as a verification setup failure, so the AI is not asked to “fix” a toolchain or permission problem.
+5. **Nested source folders work too:** for projects whose Swift sources live in their own folder beside the Xcode project (for example `StorySpark/App/…` next to `StorySpark.xcodeproj`), changed-file paths are resolved from the app source folder to the project folder automatically before `swiftc -parse` and `xcodebuild` run.
 
 Requirements and controls:
 - Enable **Agent Terminal** in **Settings → Terminal** and trust the project folder on the first terminal call (**Trust This Folder** saves `.iosbuildassistant/terminal-approvals.json` for that project). If the terminal folder is not trusted/denied, the syntax check result is kept and the build check is skipped and reported.

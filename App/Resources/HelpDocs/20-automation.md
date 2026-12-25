@@ -9,13 +9,14 @@ order: 20
 
 ## Overview
 
-**Settings → Automation** collects five features inspired by modern terminal coding agents:
+**Settings → Automation** collects features inspired by modern terminal coding agents:
 
 1. **Plan approval gate** — review the agent's plan before any file is written.
 2. **Agent hooks** — custom shell commands around tool calls (validate, format, block, log).
 3. **Custom slash commands** — reusable prompts such as `/review` or `/localize`.
 4. **Project instruction files** — `AGENTS.md`, `CLAUDE.md`, `.cursorrules` loaded into Edit/Fix with AI.
-5. **Token usage & context tracking** — tokens, estimated cost and a context-window meter, including **total tokens used per project saved in SQLite**.
+5. **Session memory** — local lessons learned between sessions, with a Memory Center, pin/edit/search and export/import.
+6. **Token usage & context tracking** — tokens, estimated cost and a context-window meter, including **total tokens used per project saved in SQLite**.
 
 All settings live in `settings.sqlite3` and apply to the next AI run.
 
@@ -245,23 +246,25 @@ Add an `AGENTS.md` (or `CLAUDE.md`) at the project root for project-wide convent
 - All loaded files are combined in the order above; if two instructions conflict, the more specific nested file appears later and should win, but avoid contradictions.
 - Toggle off in **Settings → Automation** (stored as `agent.projectInstructions.v1`) to ignore these files.
 
-## Session memory (Phase 1–3)
+## Session memory
 
-The **Session memory** card in Settings → Automation makes the agent smarter between sessions without changing the model itself. It combines deterministic capture, an optional end-of-run LLM distiller and a Memory Center, all stored locally in SQLite (`agent.sessionLessons.v1`, max 200) with secrets redacted.
+The **Session memory** card in Settings → Automation makes the agent smarter between sessions without changing the model itself. It combines automatic capture, optional end-of-run lesson distillation and a Memory Center, all stored locally in SQLite (`agent.sessionLessons.v1`, max 200) with secrets redacted.
 
-### Phase 1 — deterministic capture
+![Session memory Memory Center in Settings → Automation: learning and lesson-distillation toggles, search and scope filters, Semantic and Show superseded checkboxes, Add/Export/Import buttons, stored/pinned/superseded counts, and memory cards with pin, Edit and Delete controls.](help-session-memory)
+
+### What is captured automatically
 - **Project conventions** detected from applied Swift files: `@Observable` state, `NavigationStack` navigation, SwiftData (`@Model`/`ModelContainer`), Swift Testing (`import Testing`), `Localizable.xcstrings` / `String(localized:)`, `App/` source layout and AppTheme usage.
 - **Task records** after an AI apply/create: prompt summary, files touched and provider/model (no full response bodies).
 - **Build results** after Build & Install: scheme, configuration, target, success/failure, compiler error count/summary.
 - **Compiler-fix lessons** after successful Fix with AI: error signatures, changed files and model.
 Project lessons stay tied to the project folder and are never returned for other projects. Toggle **Learn and recall from AI sessions** off (`agent.sessionMemory.enabled.v1`) to stop capture, distillation and recall.
 
-### Phase 2 — LLM distiller
-The **LLM distiller at end of AI runs** toggle (`agent.sessionMemory.distiller.v1`, default on) runs fire-and-forget after a successful Create/Edit/Fix with AI (HTTP/OpenAI-compatible/Anthropic/Google/Codex provider runs; external agents are skipped). It uses the **same provider/model/token as the run** to turn the session (prompt, changed files, selected file excerpts, outcome) into at most 5 structured JSON lessons: title, text, scope (`project`, `technology` or `global`), tags and confidence 0–1. Failures are ignored and never affect the AI task.
+### Optional: distill higher-level lessons after AI runs
+The **Distill higher-level lessons after AI runs** toggle (`agent.sessionMemory.distiller.v1`, default on) runs fire-and-forget after a successful Create/Edit/Fix with AI (HTTP/OpenAI-compatible/Anthropic/Google/Codex provider runs; external agents are skipped). It uses the **same provider/model/token as the run** to turn the session (prompt, changed files, selected file excerpts, outcome) into at most 5 structured JSON lessons: title, text, scope (`project`, `technology` or `global`), tags and confidence 0–1. Failures are ignored and never affect the AI task.
 
 **Confidence and superseding:** a new distilled lesson that is similar to an older memory (same scope/project, token-overlap ≥ 0.58) supersedes the old one when its confidence is not lower; the old memory is marked **SUPERSEDED**, hidden from recall/search (unless **Show superseded** is on) and kept for history. A lower-confidence similar lesson is rejected. **Pinned** memories are protected from superseding; a higher-confidence similar lesson only refreshes their confidence. Distilled text is redacted; prompts tell the model never to include secrets.
 
-### Phase 3 — Memory Center
+### Memory Center
 The Session memory card is a full local Memory Center:
 - **Search:** keywords plus local NaturalLanguage sentence-embedding similarity (**Semantic** checkbox), scope filter (Project/Technology/Global), **Show superseded**.
 - **Pin:** the pin button gives a memory a recall boost and protects it from superseding.

@@ -6,9 +6,9 @@ struct AgentLessonEditorTarget: Identifiable {
     var lesson: AgentLesson?
 }
 
-/// Settings → Automation → Session memory full Memory Center (Phase 1–3):
-/// deterministic + LLM-learned lessons, pin/edit/delete, manual add, hybrid
-/// semantic search, export/import and toggles for learning and distillation.
+/// Settings → Automation → Session memory: deterministic capture plus
+/// optional end-of-run lesson distillation, pin/edit/delete, manual add,
+/// hybrid local semantic search, export/import and learning toggles.
 @MainActor
 struct AgentMemoryCenterView: View {
     @Environment(\.appFontScale) private var appFontScale
@@ -42,13 +42,13 @@ struct AgentMemoryCenterView: View {
                     .font(.system(size: 20 * appFontScale, weight: .semibold))
                 Text("Session memory")
                     .font(.system(size: 19 * appFontScale, weight: .bold))
-                Text("Phase 1–3")
+                Text("Local")
                     .font(.system(size: 11 * appFontScale, weight: .bold))
                     .foregroundStyle(.secondary)
                     .padding(.horizontal, 7).padding(.vertical, 2)
                     .background(Color.primary.opacity(0.08), in: Capsule())
             }
-            Text("The agent learns durable local facts between sessions in three layers: (1) deterministic capture of project conventions, tasks, build results and compiler fixes; (2) an optional end-of-run LLM distiller that turns the same run into up to 5 JSON lessons with confidence and supersedes older similar lower-confidence memories; (3) this Memory Center with pin/edit/add/delete, hybrid local semantic search, and JSON export/import. Relevant memories are injected into the next Create/Edit/Fix with AI run as a “LEARNED SESSION MEMORY” section and the live log shows “Recalled N session memories: …”. Project memories never leak to other projects; all text is secret-redacted; no API keys are stored.")
+            Text("The agent remembers durable local facts between sessions. It automatically captures project conventions, tasks, build results and compiler fixes; after successful AI runs an optional helper using the same provider and model can distill up to 5 higher-level lessons with confidence and replace older similar lower-confidence memories. This Memory Center adds pin/edit/add/delete, local keyword + semantic search, and JSON export/import. Relevant memories are injected into the next Create/Edit/Fix with AI run as a “LEARNED SESSION MEMORY” section and the live log shows “Recalled N session memories: …”. Project memories never leak to other projects; all text is secret-redacted; no API keys are stored.")
                 .font(.system(size: 13 * appFontScale))
                 .foregroundStyle(.secondary)
                 .fixedSize(horizontal: false, vertical: true)
@@ -56,7 +56,7 @@ struct AgentMemoryCenterView: View {
             Toggle(isOn: $learnEnabled) {
                 VStack(alignment: .leading, spacing: 2) {
                     Text("Learn and recall from AI sessions").font(.system(size: 15 * appFontScale, weight: .semibold))
-                    Text("Master switch for deterministic capture/recall and the LLM distiller. Off stops learning, distillation and prompt injection.")
+                    Text("Master switch for automatic capture/recall and end-of-run lesson distillation. Off stops learning, distillation and prompt injection.")
                         .font(.system(size: 13 * appFontScale)).foregroundStyle(.secondary)
                 }
             }
@@ -70,8 +70,8 @@ struct AgentMemoryCenterView: View {
 
             Toggle(isOn: $distillerEnabled) {
                 VStack(alignment: .leading, spacing: 2) {
-                    Text("LLM distiller at end of AI runs (Phase 2)").font(.system(size: 14 * appFontScale, weight: .semibold))
-                    Text("Uses the same provider/model as the run to extract up to 5 higher-level lessons (confidence + superseding). Fire-and-forget after Create/Edit/Fix; failures never affect the task.")
+                    Text("Distill higher-level lessons after AI runs").font(.system(size: 14 * appFontScale, weight: .semibold))
+                    Text("Uses the same provider and model as the run to extract up to 5 higher-level lessons with confidence and superseding. Runs after Create/Edit/Fix without blocking; failures never affect the task.")
                         .font(.system(size: 12.5 * appFontScale)).foregroundStyle(.secondary)
                 }
             }
@@ -79,7 +79,7 @@ struct AgentMemoryCenterView: View {
             .disabled(!learnEnabled)
             .onChange(of: distillerEnabled) { _, value in
                 AgentLessonStore.distillerEnabled = value
-                notice = value ? "LLM distillation is on — the next AI run will also distill lessons." : "LLM distillation is off — only deterministic Phase 1 capture runs."
+                notice = value ? "Lesson distillation is on — the next AI run will also distill lessons." : "Lesson distillation is off — only automatic capture from edits, builds and fixes runs."
                 noticeIsError = false
             }
 
@@ -136,7 +136,7 @@ struct AgentMemoryCenterView: View {
             }
 
             if lessons.isEmpty {
-                Text("No session memories yet. Apply an Edit with AI, create an app, finish a build or run Fix with AI to capture deterministic lessons; the LLM distiller adds higher-level lessons after AI applies.")
+                Text("No session memories yet. Apply an Edit with AI, create an app, finish a build or run Fix with AI to capture lessons automatically; lesson distillation adds higher-level lessons after AI applies.")
                     .font(.system(size: 13 * appFontScale)).foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
             } else if visibleLessons.isEmpty {
