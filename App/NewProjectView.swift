@@ -17,7 +17,7 @@ extension Notification.Name {
     private var experiencePolicy: AppExperiencePolicy { AppExperiencePolicy(experienceMode) }
     @FocusState private var focusedField: Field?
     @State private var name = ""
-    @State private var organization = "com.example"
+    @State private var organization = AppIdentityStore.loadOrganizationIdentifier()
     @State private var minimum = "18.0"
     @State private var initialVersion = NewProjectRequest.defaultVersion
     @State private var devices = ProjectDeviceSupport.universal
@@ -259,13 +259,15 @@ extension Notification.Name {
     private var developerIdentityAvailable: Bool {
         !developerIdentityName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || developerIdentityHasLogo
     }
-    private var developerIdentity: DeveloperIdentity {
-        DeveloperIdentity(name: developerIdentityName, logoPNG: DeveloperIdentityStore().loadLogoPNG())
+    private var developerIdentity: DeveloperIdentity? {
+        guard useDeveloperIdentityInAbout, developerIdentityAvailable else { return nil }
+        let identity = DeveloperIdentity(name: developerIdentityName, logoPNG: DeveloperIdentityStore().loadLogoPNG())
+        return identity.isAvailable ? identity : nil
     }
     /// Every created app keeps the saved developer identity: exact canonical
     /// name ("JPHsystems") and the saved logo asset when available.
     private var aboutIdentityInstruction: String? {
-        guard developerIdentityAvailable, !adaptMode else { return nil }
+        guard useDeveloperIdentityInAbout, developerIdentityAvailable, !adaptMode else { return nil }
         let name = DeveloperIdentityStore.canonicalName(developerIdentityName)
         var parts: [String] = []
         parts.append("Include an About screen with a developer credit that uses exactly \"\(name)\" — do not add spaces or change capitalization.")
@@ -715,6 +717,8 @@ extension Notification.Name {
         }
         .task {
             if experiencePolicy.isEasy { includeTests = false }
+            if experiencePolicy.isAdvanced { identityDetailsExpanded = true }
+            organization = AppIdentityStore.loadOrganizationIdentifier()
             slashCommands = AgentSlashCommandStore.load()
             selectedCapabilities = normalizedCapabilities(AppleCapabilitySelectionStore.load())
             selectedPermissions = AppPermissionSelectionStore.load()
@@ -759,6 +763,8 @@ extension Notification.Name {
             if newMode == .easy {
                 includeTests = false
                 errorMessage = nil
+            } else {
+                identityDetailsExpanded = true
             }
         }
         .onChange(of: includeTests) { _, isOn in
@@ -816,7 +822,16 @@ extension Notification.Name {
             // when the app name changes. Regenerate or Preview icon generates a
             // fresh icon with the new name.
         }
-        .onChange(of: organization) { errorMessage = nil }
+        .onChange(of: organization) { _, newValue in
+            errorMessage = nil
+            let trimmed = newValue.trimmingCharacters(in: .whitespacesAndNewlines)
+            if AppIdentityStore.isValidOrganization(trimmed) {
+                AppIdentityStore.saveOrganizationIdentifier(trimmed)
+            }
+        }
+        .onReceive(NotificationCenter.default.publisher(for: .developerIdentityChanged)) { _ in
+            refreshDeveloperIdentity()
+        }
         .onChange(of: minimum) { errorMessage = nil }
         .onChange(of: initialVersion) { errorMessage = nil }
         .onChange(of: devices) { errorMessage = nil }
@@ -1062,7 +1077,7 @@ extension Notification.Name {
                             .foregroundStyle(.secondary)
                     }
                     .help("Change the organization identifier used to build the Bundle ID. The default com.example works for Simulator testing.")
-                    .onAppear { if !organizationLooksValid { identityDetailsExpanded = true } }
+                    .onAppear { if !organizationLooksValid || experiencePolicy.isAdvanced { identityDetailsExpanded = true } }
                 }
 
                 if developerIdentityAvailable && !adaptMode {
@@ -3960,7 +3975,7 @@ extension Notification.Name {
     }
     private func loadHelloWorldExample() {
         name = "HelloWorld"
-        organization = "com.example"
+        organization = AppIdentityStore.loadOrganizationIdentifier()
         minimum = "18.0"
         initialVersion = NewProjectRequest.defaultVersion
         devices = .universal
@@ -4453,7 +4468,7 @@ extension Notification.Name {
     /// App, AI, saved provider/model choices, developer identity, Skills or MCP settings).
     private func resetProjectFieldsAfterClean() {
         name = ""
-        organization = "com.example"
+        organization = AppIdentityStore.loadOrganizationIdentifier()
         minimum = "18.0"
         initialVersion = NewProjectRequest.defaultVersion
         devices = ProjectDeviceSupport.universal
@@ -4715,29 +4730,47 @@ extension Notification.Name {
 
     private var developerIdentityCallout: some View {
         let displayName = developerIdentityName.isEmpty ? "your studio" : "\"\(developerIdentityName)\""
-        let logoNote = developerIdentityHasLogo ? " and shows your saved DeveloperLogo image" : ""
-        let nameText = "Every new app credits \(displayName) exactly\(logoNote) in its About screen."
-        let hintText = developerIdentityHasLogo ? " Change these in App Settings › App." : " Add a logo in App Settings to include it too. Change these in App Settings › App."
+        let logoNote = developerIdentityHasLogo ? " and logo" : ""
+        let included = useDeveloperIdentityInAbout
+        let nameText = included
+            ? "New apps include \(displayName)\(logoNote) on their About screen."
+            : "New apps will not include a developer credit or logo."
+        let hintText = developerIdentityHasLogo ? " Manage the name and logo in Settings → App." : " Add a logo in Settings → App if you want one."
         return VStack(alignment: .leading, spacing: 9) {
             Divider().opacity(0.6).padding(.vertical, 1)
-            HStack(alignment: .top, spacing: 7) {
-                Image(systemName: "person.crop.circle.badge.checkmark")
-                    .appFont(.caption)
-                    .foregroundStyle(appAccent)
-                VStack(alignment: .leading, spacing: 2) {
-                    Text("Developer identity included automatically")
-                        .appFont(.caption, weight: .semibold)
-                    Text(nameText + hintText)
+            VStack(alignment: .leading, spacing: 7) {
+                HStack(alignment: .top, spacing: 7) {
+                    Image(systemName: included ? "person.crop.circle.badge.checkmark" : "person.crop.circle.badge.xmark")
                         .appFont(.caption)
-                        .foregroundStyle(.secondary)
-                        .fixedSize(horizontal: false, vertical: true)
+                        .foregroundStyle(included ? appAccent : .secondary)
+                    VStack(alignment: .leading, spacing: 2) {
+                        if experiencePolicy.isAdvanced {
+                            Toggle("Include developer name and logo in the About screen", isOn: Binding(
+                                get: { useDeveloperIdentityInAbout },
+                                set: { newValue in
+                                    useDeveloperIdentityInAbout = newValue
+                                    DeveloperIdentityStore().saveIncludeInAbout(newValue)
+                                }
+                            ))
+                            .toggleStyle(.switch)
+                            .controlSize(.small)
+                            .help("Turn on to credit your saved developer name and logo in this new app's About screen. Turn off to build an app without developer branding.")
+                        } else {
+                            Text(included ? "Developer identity included automatically" : "Developer identity is turned off in Settings")
+                                .appFont(.caption, weight: .semibold)
+                        }
+                        Text(nameText + hintText)
+                            .appFont(.caption)
+                            .foregroundStyle(.secondary)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
                 }
             }
             .padding(9)
             .frame(maxWidth: .infinity, alignment: .leading)
             .background(appAccent.opacity(0.07), in: RoundedRectangle(cornerRadius: 9, style: .continuous))
             .overlay(RoundedRectangle(cornerRadius: 9, style: .continuous).strokeBorder(appAccent.opacity(0.18)))
-            .help("The saved Developer name (canonical JPHsystems) and logo from App Settings are bundled into every created app's About screen automatically.")
+            .help("The saved developer name and logo from Settings → App can be included or omitted in new apps' About screen.")
         }
     }
 
@@ -4749,7 +4782,7 @@ extension Notification.Name {
         let store = DeveloperIdentityStore()
         developerIdentityName = store.loadName()
         developerIdentityHasLogo = store.loadLogoPNG() != nil
-        useDeveloperIdentityInAbout = developerIdentityAvailable
+        useDeveloperIdentityInAbout = developerIdentityAvailable && store.loadIncludeInAbout()
     }
 
     private var currentDraft: ProjectDraft {
@@ -6013,8 +6046,8 @@ extension Notification.Name {
                     selectedCapabilities: capabilities,
                     selectedPackages: selectedPackages,
                     includeTests: includeTests,
-                    developerIdentityName: identity.name,
-                    developerIdentityHasLogo: identity.hasLogo,
+                    developerIdentityName: identity?.name ?? "",
+                    developerIdentityHasLogo: identity?.hasLogo ?? false,
                     referenceImage: referenceImage,
                     externalAgent: selectedAgent,
                     toolApproval: { request in

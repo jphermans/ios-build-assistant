@@ -72,6 +72,13 @@ That is macOS quarantine, not a corrupted app. After dragging **iOS Build Assist
 
 ## 🆕 What's New
 
+### 🆕 Version 1.1.1 — Mode badge, persistent App identity, and developer name/logo toggle
+
+- **Mode at a glance:** Build & Install and Settings headers now show a coloured **Easy mode** / **Advanced mode** badge that opens the mode chooser.
+- **Organization identifier saved in SQLite:** Settings → App → **App identity** stores your Bundle ID prefix (e.g. `io.yourname`) for all future apps. Advanced New Project shows **Bundle ID & Identifier details** expanded with the saved prefix prefilled; Easy uses the same prefix. Invalid values are rejected; “Use com.example” resets it.
+- **Developer name & logo on/off:** Settings → App → Developer identity has a switch **Include developer name and logo in new apps’ About screen**; Advanced New Project shows the same switch in the App step. Off creates apps without developer branding or the DeveloperLogo asset; on includes the About credit and logo. Saved in SQLite (`app.developerIncludeInAbout.v1`).
+- Help topic/diagram updated; README, CHANGELOG and website updated. Version 1.1.1 (153) — **test** branch.
+
 ### 🆕 Version 1.1.0 — Easy & Advanced setup mode in one app
 
 - **First-run Setup mode chooser:** pick **Easy — Beginner** (recommended) or **Advanced — Experienced**; switch anytime in **Settings → App → Setup mode** or **Settings & Help → Setup Mode…**. One binary, one project library and one SQLite database; switching never deletes settings.
@@ -85,18 +92,6 @@ That is macOS quarantine, not a corrupted app. After dragging **iOS Build Assist
 - **Deep links too:** Open URL uses the same boot and app-install checks.
 - **Readable errors:** shutdown, booting/busy, invalid device and missing-app failures map to short actionable messages; unknown failures show the action and first detail lines. The status bar now shows the warning icon for a failed Simulator event instead of a green checkmark, and the full message is logged.
 - **Help & visual guides:** new **Simulate a push notification or deep link reliably** Help topic and a 16th Excalidraw-style visual guide page in the Complete Help PDF; Build & Install Help updated. README, CHANGELOG and website updated. Version 1.0.5 (151).
-
-### 🆕 Version 1.0.4 — Correct app scheme selection for pulled repos, clearer build failures, and Save Build Log
-
-- **Fixed builds failing with “Expected one .app … found 0. Check the scheme builds one iOS app.”** Pulled repositories with a local Swift package expose package products (e.g. `A0Core`, `A0Realtime`, `A0GenerativeUI`) as Xcode schemes, and the alphabetical first scheme was chosen. Build & Install now resolves the real app scheme:
-  - scans shared/user `.xcscheme` files for a `.app` BuildableName;
-  - prefers the app scheme matching the project/workspace name (e.g. `AgentZeroSpike`), then a non-test app scheme;
-  - ignores package product/library/framework schemes even when they sort first.
-  - Agent Terminal verification fallback uses the same resolver.
-- **Preflight + clearer archive errors:** manually choosing a non-app scheme stops before archiving and lists the app schemes; an archive with no `.app` now names the wrong-scheme cause instead of blaming signing.
-- **Failure classifier fixed:** normal archive lines such as `GatherProvisioningInputs` are no longer misclassified as provisioning/signing failures; wrong-scheme/product failures get their own message and skip Fix with AI. Real signing errors still classify as code signing.
-- **Save Build Log… button** is now in the Build Log header and in the bottom status bar of Build & Install (always visible). It saves a secret-redacted `.log` with project name/path, scheme, status, timestamp, full transcript, failure summary and parsed compiler errors — and stays usable on failed builds even if no output was captured yet. Default name: `<App>-build-<timestamp>.log`.
-- **Help & visual guides:** new **App scheme, build errors & saving the build log** Help topic and a 15th Excalidraw-style visual guide page in the Complete Help PDF; Build & Install Help updated. README, CHANGELOG and website updated. **1236 tests pass** (scheme resolver, preflight/no-.app classifier, signing false-positive guard and real signing classification). Version 1.0.4 (150).
 
 ## ✨ At a glance
 
@@ -490,7 +485,7 @@ The built app is at `.build/Build/Products/Release/iOS Build Assistant.app`. You
 The script regenerates the project, builds an Apple Silicon (arm64) Release app (`ARCHS=arm64`, verified arm64-only with `lipo`), ad-hoc signs and verifies the app, stages it with an Applications symlink and volume icon, and creates and verifies:
 
 ```text
-dist/iOS-Build-Assistant-1.1.0.dmg
+dist/iOS-Build-Assistant-1.1.1.dmg
 ```
 
 For a Gatekeeper-clean release, sign with your **Developer ID Application** certificate and notarize the DMG (first store a notarytool profile once with `xcrun notarytool store-credentials AC_PASSWORD`):

@@ -74,6 +74,8 @@ enum SettingsTab: String, CaseIterable, Identifiable {
     @State private var agentMemoryRuns: [AgentMemoryEntry] = []
     @State private var developerName = DeveloperIdentityStore().loadName()
     @State private var developerLogoPNG: Data? = DeveloperIdentityStore().loadLogoPNG()
+    @State private var includeDeveloperIdentityInAbout = DeveloperIdentityStore().loadIncludeInAbout()
+    @State private var organizationIdentifier = AppIdentityStore.loadOrganizationIdentifier()
     @State private var showMoreOptions = false
     @State private var confirmCleanProjectData = false
 
@@ -129,6 +131,7 @@ enum SettingsTab: String, CaseIterable, Identifiable {
                         appearancePanel
                         themePanel
                         developerPanel
+                        appIdentityPanel
                         behaviorPanel
                         if experiencePolicy.showsSettingsMoreOptions {
                             moreOptionsPanel
@@ -224,7 +227,7 @@ enum SettingsTab: String, CaseIterable, Identifiable {
                 .background(appAccent.opacity(0.12), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
             VStack(alignment: .leading, spacing: 3) {
                 Text("Make the app feel like yours").appFont(.callout, weight: .semibold)
-                Text("Appearance and preferences save immediately. Your name and logo are included automatically in every new app’s About screen (DeveloperAboutView + DeveloperLogo). Text, font sizes and reset options live under the collapsed drawer below.")
+                Text("Appearance and preferences save immediately. Set your organization identifier once for future Bundle IDs and choose whether your developer name and logo are included in new apps’ About screens. Text, font sizes and reset options live under the collapsed drawer below in Advanced.")
                     .appFont(.caption)
                     .foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
@@ -292,6 +295,14 @@ enum SettingsTab: String, CaseIterable, Identifiable {
                     .foregroundStyle(.secondary)
             }
             Spacer()
+            Label("\(experience.mode.shortTitle) mode", systemImage: experience.mode.icon)
+                .appFont(.caption, weight: .semibold)
+                .foregroundStyle(experience.mode == .easy ? Color.green : appAccent)
+                .padding(.horizontal, 10)
+                .padding(.vertical, 6)
+                .background((experience.mode == .easy ? Color.green : appAccent).opacity(0.12), in: Capsule())
+                .overlay(Capsule().strokeBorder((experience.mode == .easy ? Color.green : appAccent).opacity(0.28)))
+                .help("Current setup mode — change it in App → Setup mode")
             Label(settingsBadgeTitle, systemImage: settingsBadgeIcon)
                 .appFont(.caption, weight: .semibold)
                 .foregroundStyle(appAccent)
@@ -565,6 +576,22 @@ enum SettingsTab: String, CaseIterable, Identifiable {
                     .appFont(.caption)
                     .foregroundStyle(.secondary)
 
+                Toggle("Include developer name and logo in new apps’ About screen", isOn: $includeDeveloperIdentityInAbout)
+                    .toggleStyle(.switch)
+                    .controlSize(.small)
+                    .help("When on, New Project adds the saved developer name and logo to generated SwiftUI starter apps and instructs the AI to include an About screen with this identity. Turn off to create apps without a developer credit or logo.")
+                    .onChange(of: includeDeveloperIdentityInAbout) { _, newValue in
+                        DeveloperIdentityStore().saveIncludeInAbout(newValue)
+                        status = SettingsStatus(message: newValue ? "Developer name and logo will be included in new apps’ About screen." : "Developer name and logo will not be included in new apps.", isError: false)
+                        NotificationCenter.default.post(name: .developerIdentityChanged, object: nil)
+                    }
+                Text(includeDeveloperIdentityInAbout
+                     ? "New apps include your developer name\(developerLogoPNG == nil ? "" : " and logo") in their About screen. Toggle off if you want apps without developer branding."
+                     : "New apps will not include a developer credit or logo. Your saved name and logo stay here for later.")
+                    .appFont(.caption)
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+
                 fieldLabel("Developer logo")
                 HStack(alignment: .center, spacing: 14) {
                     ZStack {
@@ -601,6 +628,50 @@ enum SettingsTab: String, CaseIterable, Identifiable {
                             .fixedSize(horizontal: false, vertical: true)
                     }
                     Spacer(minLength: 0)
+                }
+            }
+        }
+    }
+
+    private var appIdentityPanel: some View {
+        panel("App identity", icon: "number.circle.fill") {
+            VStack(alignment: .leading, spacing: 10) {
+                Text("Set your organization identifier once and every new app uses it for the Bundle ID (organization identifier + app name). Saved in settings.sqlite3 for later use. Example: com.yourname → com.yourname.MyApp.")
+                    .appFont(.caption)
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+                fieldLabel("Organization identifier (Bundle ID prefix)")
+                HStack(spacing: 8) {
+                    TextField(AppIdentityStore.defaultOrganization, text: $organizationIdentifier)
+                        .textFieldStyle(.roundedBorder)
+                        .frame(maxWidth: 320)
+                        .accessibilityLabel("Organization identifier")
+                        .help("Reverse-DNS prefix such as com.yourname or io.studio. Lowercase letters, digits, dots and hyphens; at least one dot.")
+                        .onChange(of: organizationIdentifier) { _, newValue in
+                            let trimmed = newValue.trimmingCharacters(in: .whitespacesAndNewlines)
+                            guard AppIdentityStore.isValidOrganization(trimmed) else { return }
+                            if AppIdentityStore.saveOrganizationIdentifier(trimmed) {
+                                status = SettingsStatus(message: "Organization identifier saved: \(trimmed). New apps use \(trimmed).YourApp.", isError: false)
+                            }
+                        }
+                    Button("Use com.example") {
+                        organizationIdentifier = AppIdentityStore.defaultOrganization
+                        AppIdentityStore.resetOrganizationIdentifier()
+                        status = SettingsStatus(message: "Organization identifier reset to com.example.", isError: false)
+                    }
+                    .controlSize(.small)
+                    .disabled(organizationIdentifier == AppIdentityStore.defaultOrganization)
+                }
+                HStack(spacing: 6) {
+                    Image(systemName: AppIdentityStore.isValidOrganization(organizationIdentifier) ? "checkmark.circle.fill" : "exclamationmark.triangle.fill")
+                        .foregroundStyle(AppIdentityStore.isValidOrganization(organizationIdentifier) ? Color.green : Color.orange)
+                        .appFont(.caption)
+                    Text(AppIdentityStore.isValidOrganization(organizationIdentifier)
+                         ? "Bundle ID preview: \(organizationIdentifier.trimmingCharacters(in: .whitespacesAndNewlines)).YourApp"
+                         : "Use a valid reverse-DNS prefix such as com.yourname or io.studio (letters, digits, dots and hyphens, at least one dot).")
+                        .appFont(.caption)
+                        .foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
                 }
             }
         }
@@ -1647,6 +1718,8 @@ enum SettingsTab: String, CaseIterable, Identifiable {
         appearanceMode = AppearanceStore.load()
         developerName = DeveloperIdentityStore().loadName()
         developerLogoPNG = DeveloperIdentityStore().loadLogoPNG()
+        includeDeveloperIdentityInAbout = DeveloperIdentityStore().loadIncludeInAbout()
+        organizationIdentifier = AppIdentityStore.loadOrganizationIdentifier()
         let key = AITokenStore.token(provider: settings.provider, baseURL: settings.trimmedBaseURL.isEmpty ? settings.provider.defaultBaseURL : settings.baseURL)
         apiKey = key
         loadedKey = key.trimmingCharacters(in: .whitespacesAndNewlines)

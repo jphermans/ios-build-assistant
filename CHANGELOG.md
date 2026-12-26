@@ -2,6 +2,18 @@
 
 Complete release history for **iOS Build Assistant**. The latest releases are highlighted in the [README](README.md#-whats-new); the older release notes below are preserved verbatim from the README, newest first.
 
+### 🆕 Version 1.0.4 — Correct app scheme selection for pulled repos, clearer build failures, and Save Build Log
+
+- **Fixed builds failing with “Expected one .app … found 0. Check the scheme builds one iOS app.”** Pulled repositories with a local Swift package expose package products (e.g. `A0Core`, `A0Realtime`, `A0GenerativeUI`) as Xcode schemes, and the alphabetical first scheme was chosen. Build & Install now resolves the real app scheme:
+  - scans shared/user `.xcscheme` files for a `.app` BuildableName;
+  - prefers the app scheme matching the project/workspace name (e.g. `AgentZeroSpike`), then a non-test app scheme;
+  - ignores package product/library/framework schemes even when they sort first.
+  - Agent Terminal verification fallback uses the same resolver.
+- **Preflight + clearer archive errors:** manually choosing a non-app scheme stops before archiving and lists the app schemes; an archive with no `.app` now names the wrong-scheme cause instead of blaming signing.
+- **Failure classifier fixed:** normal archive lines such as `GatherProvisioningInputs` are no longer misclassified as provisioning/signing failures; wrong-scheme/product failures get their own message and skip Fix with AI. Real signing errors still classify as code signing.
+- **Save Build Log… button** is now in the Build Log header and in the bottom status bar of Build & Install (always visible). It saves a secret-redacted `.log` with project name/path, scheme, status, timestamp, full transcript, failure summary and parsed compiler errors — and stays usable on failed builds even if no output was captured yet. Default name: `<App>-build-<timestamp>.log`.
+- **Help & visual guides:** new **App scheme, build errors & saving the build log** Help topic and a 15th Excalidraw-style visual guide page in the Complete Help PDF; Build & Install Help updated. README, CHANGELOG and website updated. **1236 tests pass** (scheme resolver, preflight/no-.app classifier, signing false-positive guard and real signing classification). Version 1.0.4 (150).
+
 ### 🆕 Version 1.0.3 — Editing pulled repositories: structure-aware project.yml updates and readable XcodeGen errors
 
 - **Fixed XcodeGen rollback when adding/changing code in a pulled repo:** pulled repositories keep their own `project.yml` layout (e.g. a local Swift package at `.`, 4-space global settings, quoted `MARKETING_VERSION`/`CURRENT_PROJECT_VERSION`, extra targets and explicit `schemes:` after `targets:`). Three structure bugs caused XcodeGen to reject the edited project and roll everything back:

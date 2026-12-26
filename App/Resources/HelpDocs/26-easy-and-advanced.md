@@ -16,9 +16,21 @@ iOS Build Assistant works the same way whether you are new to iOS development or
 
 Nothing is implemented twice: both modes share the same projects, AI keys, developer identity and `settings.sqlite3` database. Switching modes never deletes your settings.
 
+## See the current mode at a glance
+
+The Build & Install header always shows a coloured **Easy mode** or **Advanced mode** badge on the left, next to the app icon; Settings also shows it in the header. Click the badge to open the mode chooser and switch.
+
 ## How to switch
 
-Open **Settings → App → Setup mode** and click Easy or Advanced. You can also open **Settings & Help → Setup Mode…** from the Build & Install header. The change applies immediately to every window.
+Open **Settings → App → Setup mode** and click Easy or Advanced. You can also click the mode badge or open **Settings & Help → Setup Mode…** from the Build & Install header. The change applies immediately to every window.
+
+## App identity saved in the database
+
+**Settings → App → App identity** stores your **Organization identifier** (Bundle ID prefix, e.g. `io.yourname`) in `settings.sqlite3`. Every new app — Easy or Advanced — uses that prefix for its Bundle ID (`io.yourname.AppName`), and the Advanced New Project App step shows **Bundle ID & Identifier details** expanded with the saved prefix prefilled. Invalid prefixes are rejected and the last good value is kept; “Use com.example” resets it.
+
+## Developer name and logo on/off
+
+**Settings → App → Developer identity** now has a switch: **Include developer name and logo in new apps’ About screen**. Advanced New Project also shows the same switch in the App step, so you can choose per new app whether your saved developer name and logo appear on its About screen or not. Turning it off creates an app without developer branding and without the DeveloperLogo asset; turning it on restores the automatic About screen credit and logo.
 
 Until you choose for the first time, the full Advanced interface stays visible so existing users do not lose controls unexpectedly.
 

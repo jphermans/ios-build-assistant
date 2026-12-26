@@ -75,7 +75,7 @@ enum HelpDiagramCatalog {
         HelpDiagramDefinition(
             docID: "easy-and-advanced",
             title: "Easy vs Advanced setup in one app",
-            caption: "One app, one shared project library and database. On first launch choose Easy (beginner) or Advanced (experienced); change it anytime in Settings → App → Setup mode. Easy hides technical controls and uses safe defaults; Advanced keeps every existing control and adds a Build tab with clean/quiet/jobs/.xcresult options. Switching never deletes settings or projects.",
+            caption: "One app, one shared project library and database. On first launch choose Easy (beginner) or Advanced (experienced); change it anytime in Settings → App → Setup mode. Easy hides technical controls and uses safe defaults; Advanced keeps every existing control and adds a Build tab with clean/quiet/jobs/.xcresult options. Switching never deletes settings or projects. The header always shows the current mode; Settings → App stores the organization identifier and toggles developer name/logo inclusion.",
             nodes: [
                 .init(id: "chooser", x: 0.03, y: 0.06, width: 0.29, height: 0.18, text: "First launch\nPick Easy or Advanced once", color: .blue, fontSize: 8.8),
                 .init(id: "easy", x: 0.36, y: 0.06, width: 0.28, height: 0.18, text: "Easy — beginner\nApp / AI / Publish · Simulator default · simple wizard", color: .green, fontSize: 8.4),

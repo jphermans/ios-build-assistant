@@ -276,6 +276,23 @@ import UniformTypeIdentifiers
                     Text("Build & Install").appFont(.title2, weight: .bold)
                     Text("Turn an idea into a running iPhone or iPad app — without opening Xcode.").foregroundStyle(.secondary)
                 }
+                Button { showingExperienceChooser = true } label: {
+                    HStack(spacing: 5) {
+                        Image(systemName: experience.mode.icon)
+                            .font(.system(size: 10 * appFontScale, weight: .semibold))
+                        Text(experience.mode == .easy ? "Easy mode" : "Advanced mode")
+                            .appFont(.caption, weight: .semibold)
+                    }
+                    .foregroundStyle(experience.mode == .easy ? Color.green : appAccent)
+                    .padding(.horizontal, 9)
+                    .padding(.vertical, 5)
+                    .background((experience.mode == .easy ? Color.green : appAccent).opacity(0.12), in: Capsule())
+                    .overlay(Capsule().strokeBorder((experience.mode == .easy ? Color.green : appAccent).opacity(0.30)))
+                }
+                .buttonStyle(.plain)
+                .help("Current setup mode: \(experience.mode.title). Click to switch between Easy and Advanced. Saved in settings.sqlite3.")
+                .accessibilityLabel("Setup mode: \(experience.mode.shortTitle)")
+                .accessibilityHint("Opens the Easy and Advanced setup chooser")
                 Spacer(minLength: 8)
                 if headerButtonCount > 4 {
                     VStack(alignment: .trailing, spacing: 6) {

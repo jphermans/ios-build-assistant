@@ -51,6 +51,7 @@ struct DeveloperIdentity: Equatable {
 struct DeveloperIdentityStore {
     static let nameKey = "app.developerName.v1"
     static let logoDBKey = "app.developerLogo.png"
+    static let includeInAboutKey = "app.developerIncludeInAbout.v1"
     static let logoFileName = "DeveloperLogo.png"
     static let developerDirectoryName = "Developer"
     static let defaultApplicationSupportFolder = "iOS Build Assistant"
@@ -94,6 +95,17 @@ struct DeveloperIdentityStore {
 
     var logoFileURL: URL {
         developerDirectory.appendingPathComponent(Self.logoFileName)
+    }
+
+    /// Whether new apps should include the saved developer name and logo on
+    /// their About screen. Defaults to true to preserve existing behavior.
+    func loadIncludeInAbout() -> Bool {
+        SettingsDatabase.bool(forKey: Self.includeInAboutKey, default: true)
+    }
+
+    func saveIncludeInAbout(_ include: Bool) {
+        SettingsDatabase.set(include, forKey: Self.includeInAboutKey)
+        NotificationCenter.default.post(name: .developerIdentityChanged, object: nil)
     }
 
     func loadName() -> String {
