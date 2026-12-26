@@ -10,8 +10,8 @@ enum AppWindowMetrics {
 }
 
 enum AppWindows {
-    static let marketingVersion = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "1.4.0"
-    static let buildNumber = Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? "159"
+    static let marketingVersion = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "1.4.1"
+    static let buildNumber = Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? "160"
 
     @MainActor private static func focusMainWindow() {
         NSApp.activate(ignoringOtherApps: true)
@@ -80,7 +80,7 @@ struct AboutView: View {
             if let icon = NSApp.applicationIconImage {
                 Image(nsImage: icon).resizable().frame(width: 82, height: 82)
             }
-            Text("iOS Build Assistant").appFont(.title2, weight: .bold)
+            Text("iOS Build Assistant").appFont(.title2, weight: .bold).foregroundStyle(appAccent)
             Text("Version \(AppWindows.marketingVersion) (build \(AppWindows.buildNumber))").foregroundStyle(.secondary)
             Text("Compiler + AI app builder")
                 .appFont(.caption, weight: .semibold)

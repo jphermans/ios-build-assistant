@@ -276,6 +276,7 @@ import UniformTypeIdentifiers
                     VStack(alignment: .leading, spacing: 3) {
                         Text("Build & Install")
                             .appFont(.title2, weight: .bold)
+                            .foregroundStyle(appAccent)
                             .lineLimit(1)
                             .fixedSize(horizontal: true, vertical: false)
                         Text("Turn an idea into a running iPhone or iPad app — without opening Xcode.")
@@ -727,6 +728,7 @@ import UniformTypeIdentifiers
                     .foregroundStyle(appAccent)
                 Text("What would you like to do?")
                     .appFont(.title2, weight: .bold)
+                    .foregroundStyle(appAccent)
                 Text("Start with an idea and let AI build the app, continue a project, pull one from GitHub, or manage your simulators. Everything stays in this one window.")
                     .appFont(.callout)
                     .foregroundStyle(.secondary)
@@ -1131,6 +1133,7 @@ import UniformTypeIdentifiers
                         .foregroundStyle(appAccent)
                     Text(stepTitle(wizardStep))
                         .appFont(.title3, weight: .bold)
+                        .foregroundStyle(appAccent)
                     Text(stepQuestion(wizardStep))
                         .appFont(.callout)
                         .foregroundStyle(.secondary)

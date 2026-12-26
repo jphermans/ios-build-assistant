@@ -2,6 +2,11 @@
 
 Complete release history for **iOS Build Assistant**. The latest releases are highlighted in the [README](README.md#-whats-new); the older release notes below are preserved verbatim from the README, newest first.
 
+### 🆕 Version 1.3.2 — Framework badges in projects + clean Build & Install header
+
+- **Framework badge in the project library and Recent Projects:** every project row now shows what it was built with — SwiftUI (Swift bird, orange), WebView (Safari icon, teal) or Capacitor (stack icon, accent) — as a compact icon + label capsule with a tooltip. Framework plugins declare their own `badgeTitle` and `iconName` in `FrameworkCatalog`; future plugins added there are labelled automatically in Open Project from Database, Recent Projects and the wizard without touching the project lists. **1340 tests pass.**
+- **Build & Install header fixed:** the title, subtitle and Easy/Advanced mode badge no longer squeeze into vertical letter stacks at normal window widths. The header now uses a clean brand row (app icon, one-line title and subtitle, fixed-width mode pill, Settings & Help menu) with the project action buttons aligned on their own row beneath it.
+
 ### 🆕 Version 1.3.1 — Capacitor requirement fix (private Node.js npm/npx PATH)
 
 - **Fixed “Requirements not met: npm: Not found” after installing the private Node.js runtime:** npm and npx are JavaScript files whose shebang is `#!/usr/bin/env node`. A macOS app launched from Finder has a minimal PATH, so `npm --version`, `npm install` and `npx cap sync ios` could not find `node` even though the private Node.js runtime was installed and Node.js showed OK. The app now builds an app-scoped environment that prepends the managed Node.js `bin` directory (and any resolved Node directory) to PATH for version checks, `npm install`, optional `npm run build` and `npx cap sync ios`. The requirement Doctor and Build & Install no longer depend on your login shell, Homebrew or a globally installed Node.js; the private runtime in `~/Library/Application Support/iOS Build Assistant/Frameworks/node` is used first and remains removable with **Remove private Node.js**. Regression tests cover the managed Node bin PATH, npm resolution and `npm --version` in a minimal PATH. **1335 tests pass.** Version 1.3.1 (156).

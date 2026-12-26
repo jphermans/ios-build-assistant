@@ -178,7 +178,7 @@ struct DevicesSimulatorsView: View {
             .frame(width: 44, height: 44)
             .accessibilityHidden(true)
             VStack(alignment: .leading, spacing: 2) {
-                Text("Devices & Simulators").appFont(.title2, weight: .bold)
+                Text("Devices & Simulators").appFont(.title2, weight: .bold).foregroundStyle(appAccent)
                 Text("Inspect simulators and paired devices, boot or erase them, manage installed apps and follow live console logs.")
                     .appFont(.caption)
                     .foregroundStyle(.secondary)

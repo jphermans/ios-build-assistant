@@ -296,7 +296,7 @@ enum SettingsTab: String, CaseIterable, Identifiable {
             .frame(width: 48, height: 48)
             .accessibilityHidden(true)
             VStack(alignment: .leading, spacing: 3) {
-                Text(settingsTitle).appFont(.title2, weight: .bold)
+                Text(settingsTitle).appFont(.title2, weight: .bold).foregroundStyle(appAccent)
                 Text(settingsSubtitle)
                     .foregroundStyle(.secondary)
             }

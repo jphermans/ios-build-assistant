@@ -145,7 +145,7 @@ struct HelpView: View {
                         .font(.system(size: 19, weight: .semibold))
                         .foregroundStyle(appAccent)
                     VStack(alignment: .leading, spacing: 1) {
-                        Text("Help Center").appFont(.headline, weight: .bold)
+                        Text("Help Center").appFont(.headline, weight: .bold).foregroundStyle(appAccent)
                         Text("iOS Build Assistant").appFont(.caption2).foregroundStyle(.secondary)
                     }
                     Spacer(minLength: 4)

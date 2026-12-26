@@ -952,7 +952,7 @@ extension Notification.Name {
             .frame(width: 48, height: 48)
             .accessibilityHidden(true)
             VStack(alignment: .leading, spacing: 3) {
-                Text(adaptMode ? "Edit with AI" : "New iOS Project").appFont(.title2, weight: .bold)
+                Text(adaptMode ? "Edit with AI" : "New iOS Project").appFont(.title2, weight: .bold).foregroundStyle(appAccent)
                 Text(adaptMode ? "Refine the loaded app with prompts — keep existing features or change the icon." : "Create a SwiftUI app and an Xcode project without opening Xcode.").foregroundStyle(.secondary)
             }
             Spacer()
