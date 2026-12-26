@@ -73,6 +73,25 @@ enum HelpDiagramCatalog {
 
     static let all: [HelpDiagramDefinition] = [
         HelpDiagramDefinition(
+            docID: "build-scheme-log",
+            title: "Building a pulled repo: app scheme & build log",
+            caption: "A pulled project with a local Swift package lists package products as schemes (for example A0Core) plus the real app scheme. Build & Install now reads the .xcscheme files, prefers the scheme that builds a .app (matching the project name), and rejects library/product schemes with a clear message. Save Build Log… is available in the Build Log header and bottom status bar and writes a redacted .log with project, scheme, status, failure and compiler errors.",
+            nodes: [
+                .init(id: "open", x: 0.03, y: 0.06, width: 0.29, height: 0.18, text: "Project opened\n.xcschemes + local Swift package products", color: .blue, fontSize: 8.6),
+                .init(id: "resolve", x: 0.36, y: 0.06, width: 0.28, height: 0.18, text: "Pick app scheme\n.xcscheme builds .app; prefer project name", color: .yellow, fontSize: 8.5),
+                .init(id: "build", x: 0.69, y: 0.06, width: 0.29, height: 0.18, text: "App scheme runs\narchive contains the .app, not A0Core.o", color: .green, fontSize: 8.6),
+                .init(id: "wrong", x: 0.69, y: 0.40, width: 0.29, height: 0.18, text: "Manually pick A0Core?\npreflight lists the app schemes", color: .red, fontSize: 8.6),
+                .init(id: "classify", x: 0.36, y: 0.40, width: 0.28, height: 0.18, text: "Clear failure reason\nwrong scheme ≠ signing error; no AI fix", color: .purple, fontSize: 8.4),
+                .init(id: "save", x: 0.03, y: 0.40, width: 0.29, height: 0.18, text: "Save Build Log…\nheader + bottom bar → redacted .log", color: .orange, fontSize: 8.6),
+                .init(id: "note", x: 0.03, y: 0.70, width: 0.94, height: 0.18, text: "The saved log includes project path, scheme, status, timestamp, failure summary and compiler errors; saving also works when a failure happens before output was logged. Normal archive steps like GatherProvisioningInputs are no longer mistaken for signing failures.", color: .gray, shape: .note, fontSize: 8.6)
+            ],
+            arrows: [
+                .init(from: "open", to: "resolve"), .init(from: "resolve", to: "build"),
+                .init(from: "resolve", to: "wrong"), .init(from: "wrong", to: "classify"),
+                .init(from: "classify", to: "save")
+            ]
+        ),
+        HelpDiagramDefinition(
             docID: "pulled-repo-edits",
             title: "Editing a pulled repository safely",
             caption: "Pulled repositories keep their own project.yml layout: 4- or 8-space settings blocks, extra targets, explicit schemes, quoted versions and local packages. The app inserts permissions at the matching indentation, adds a unit-test target inside targets: (before schemes:) and to the app scheme's Test action, and updates every version/build line while preserving its own indentation. If XcodeGen still fails, the readable parser error and offending YAML line are shown and every file is restored.",

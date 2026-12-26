@@ -261,10 +261,9 @@ enum AgentTerminalVerification {
         let discovered = await Task.detached(priority: .userInitiated) { () -> [String] in
             (try? BuildTools().schemes(containerURL)) ?? []
         }.value
-        let chosenScheme = discovered.first(where: { $0 == container.defaultScheme })
-            ?? discovered.first
-            ?? container.defaultScheme
-        return makeBuildCommand(container: container, scheme: chosenScheme, folder: folder)
+        let chosenScheme = SchemeResolver.preferredScheme(from: discovered, project: containerURL)
+        let fallbackScheme = chosenScheme.isEmpty ? container.defaultScheme : chosenScheme
+        return makeBuildCommand(container: container, scheme: fallbackScheme, folder: folder)
     }
 
     // MARK: - Result parsing

@@ -59,7 +59,7 @@ enum AppIconGenerator {
     static let aiHordeProviderName = "AI Horde (free fallback)"
     static let aiHordeSubmitURL = URL(string: "https://aihorde.net/api/v2/generate/async")!
     static let aiHordeAnonymousKey = "0000000000"
-    static let aiHordeClientAgent = "iOSBuildAssistant:1.0.3:https://github.com/jphermans/ios-build-assistant"
+    static let aiHordeClientAgent = "iOSBuildAssistant:1.0.4:https://github.com/jphermans/ios-build-assistant"
 
     /// Builds a prompt that follows Apple's Icon Composer / iOS 26 guidance:
     /// a bold, centered, full-bleed symbol without baked-in text, borders or

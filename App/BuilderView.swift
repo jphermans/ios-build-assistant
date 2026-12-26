@@ -288,6 +288,11 @@ import UniformTypeIdentifiers
                 Text(status).lineLimit(2).help(status)
                 Spacer()
                 simulatorQuickActionButtons
+                Button { saveLog() } label: { Label("Save Build Log…", systemImage: "square.and.arrow.down") }
+                    .controlSize(.small)
+                    .disabled(!canSaveLog)
+                    .help("Save the current build log as a redacted .log file (includes project, scheme, status and failure details).")
+                    .accessibilityLabel("Save Build Log")
                 if let folder = result { Button("Show Output") { NSWorkspace.shared.open(folder) } }
             }.padding(.horizontal, 17).padding(.vertical, 12)
         }.frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -1379,7 +1384,10 @@ import UniformTypeIdentifiers
                     .disabled(fixingWithAI)
                     .help("Go back to the last setup step to change choices and build again")
                 }
-                Button("Save Log…") { saveLog() }.disabled(log.isEmpty)
+                Button { saveLog() } label: { Label("Save Build Log…", systemImage: "square.and.arrow.down") }
+                    .controlSize(.small)
+                    .disabled(!canSaveLog)
+                    .help("Save the current build log as a redacted .log file (includes project, scheme, status and failure details).")
             }
             if let outputFolder = result, !failure, !busy {
                 VStack(alignment: .leading, spacing: 8) {
@@ -3446,7 +3454,8 @@ import UniformTypeIdentifiers
                 if !repairLog.isEmpty { log += "\n" + repairLog + (repairLog.hasSuffix("\n") ? "" : "\n") }
                 switch details {
                 case .success(let list):
-                    schemes = list; scheme = list.first ?? ""
+                    schemes = list
+                    scheme = SchemeResolver.preferredScheme(from: list, project: url)
                     if list.isEmpty { setError("No schemes found. Make sure the scheme is shared.") } else {
                         setIdleStatus()
                         if wizardStep == .project { wizardStep = .settings }
@@ -4003,12 +4012,55 @@ import UniformTypeIdentifiers
 
     private func setError(_ message: String) { failure = true; status = message; log += "\nError: \(message)\n" }
 
+    private var canSaveLog: Bool {
+        !log.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+            || failure || !buildFailureSummary.isEmpty || !status.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+    }
+
+    private func buildLogTextForSaving() -> String {
+        let formatter = ISO8601DateFormatter()
+        let projectName = project?.deletingPathExtension().lastPathComponent ?? "no project"
+        var parts: [String] = [
+            "iOS Build Assistant — Build Log",
+            "Project: \(projectName)\(project.map { " (\($0.path))" } ?? "")",
+            "Scheme: \(scheme.isEmpty ? "—" : scheme)",
+            "Status: \(status.isEmpty ? "—" : status)",
+            "Generated: \(formatter.string(from: Date()))",
+            ""
+        ]
+        let trimmedLog = log.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !trimmedLog.isEmpty {
+            parts.append(log)
+        }
+        if trimmedLog.isEmpty || (failure && !buildFailureSummary.isEmpty && !log.contains(buildFailureSummary)) {
+            if !buildFailureSummary.isEmpty { parts.append("\nFailure: \(buildFailureSummary)") }
+            if !buildErrors.isEmpty {
+                parts.append("\nCompiler errors:")
+                parts.append(contentsOf: buildErrors.map { "\($0.locationLabel): \($0.message)" })
+            }
+            if trimmedLog.isEmpty && !status.isEmpty { parts.append("\nStatus: \(status)") }
+        }
+        return SecretRedactor.redactAppText(parts.joined(separator: "\n"))
+    }
+
     private func saveLog() {
         let panel = NSSavePanel()
-        panel.nameFieldStringValue = "build.log"
+        panel.title = "Save Build Log"
+        panel.prompt = "Save"
+        panel.canCreateDirectories = true
+        panel.isExtensionHidden = false
+        let formatter = DateFormatter()
+        formatter.locale = Locale(identifier: "en_US_POSIX")
+        formatter.dateFormat = "yyyy-MM-dd-HHmmss"
+        let base = project?.deletingPathExtension().lastPathComponent ?? "build"
+        panel.nameFieldStringValue = "\(base)-build-\(formatter.string(from: Date())).log"
         if panel.runModal() == .OK, let url = panel.url {
-            do { try SecretRedactor.redactAppText(log).write(to: url, atomically: true, encoding: .utf8) }
-            catch { setError(error.localizedDescription) }
+            do {
+                try buildLogTextForSaving().write(to: url, atomically: true, encoding: .utf8)
+                status = "Build log saved: \(url.path)"
+            } catch {
+                setError("Could not save build log: \(error.localizedDescription)")
+            }
         }
     }
 }

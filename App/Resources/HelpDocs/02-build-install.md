@@ -142,3 +142,10 @@ When everything succeeds, the Build Log shows a green **Build complete — your 
 **Help opens in its own separate window.** You can read Help side by side while Build & Install is building, fixing or verifying: the running task keeps going and its log stays live in the main window. Move or resize the Help window (minimum 760×520), keep it on another display/Space or close it at any time — closing Help does not touch the Builder state. The Help window remembers its size and position between launches.
 
 **About** remains a page over the main window. Opening About while Build & Install works also keeps the build, AI fix or verification running in the background; **Close** returns to the same running task. **Start** in Help/About does not unload a project while a build, fix or project load is active. The main window keeps its standard opaque title bar and fixed size after page switches, so the window title never overlaps the Build & Install header.
+
+## Which scheme is used?
+
+Build & Install picks the app-building scheme automatically. For pulled projects with a local Swift package, product schemes such as `A0Core` appear in Xcode's scheme list but build a library, not an `.app` — the app now prefers the `.xcscheme` whose BuildableName ends in `.app` and matches the project name (for example `AgentZeroSpike`). Choosing a non-app scheme manually stops with a clear message listing the available app schemes instead of blaming signing.
+
+**Save Build Log…** is in the Build Log header and in the bottom status bar. It saves a secret-redacted `.log` file containing the project, scheme, status, timestamp, full transcript, failure summary and parsed compiler errors, even when a failure happened before any output was logged.
+

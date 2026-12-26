@@ -5196,6 +5196,60 @@ func runTests() async {
         check(reason.contains("mapping values are not allowed") && reason.contains("CURRENT_PROJECT_VERSION: 1") && !reason.hasSuffix("^"), "XcodeGen failure reason includes the readable error and offending YAML line instead of a bare caret")
     }
 
+    // MARK: App scheme selection, archive diagnostics and build-log classification (1.0.4)
+    do {
+        let fm = FileManager.default
+        let root = fm.temporaryDirectory.appendingPathComponent("iosba-scheme-\(UUID().uuidString)", isDirectory: true)
+        defer { try? fm.removeItem(at: root) }
+        let proj = root.appendingPathComponent("MyApp.xcodeproj", isDirectory: true)
+        let schemesDir = proj.appendingPathComponent("xcshareddata/xcschemes", isDirectory: true)
+        try! fm.createDirectory(at: schemesDir, withIntermediateDirectories: true)
+        let appScheme = """
+        <?xml version="1.0" encoding="UTF-8"?>
+        <Scheme LastUpgradeVersion="1600" version="1.7">
+           <BuildAction>
+              <BuildActionEntries>
+                 <BuildActionEntry buildForRunning="YES">
+                    <BuildableReference BuildableIdentifier="primary" BlueprintIdentifier="ABC" BuildableName="MyApp.app" BlueprintName="MyApp"/>
+                 </BuildActionEntry>
+              </BuildActionEntries>
+           </BuildAction>
+        </Scheme>
+        """
+        let uiScheme = appScheme.replacingOccurrences(of: "MyApp.app", with: "MyApp.app").replacingOccurrences(of: "BlueprintName=\"MyApp\"", with: "BlueprintName=\"MyApp\"")
+        let frameworkScheme = appScheme.replacingOccurrences(of: "MyApp.app", with: "A0Core.framework")
+        try! appScheme.write(to: schemesDir.appendingPathComponent("MyApp.xcscheme"), atomically: true, encoding: .utf8)
+        try! uiScheme.write(to: schemesDir.appendingPathComponent("MyAppUITests.xcscheme"), atomically: true, encoding: .utf8)
+        try! frameworkScheme.write(to: schemesDir.appendingPathComponent("A0Core.xcscheme"), atomically: true, encoding: .utf8)
+        let appSchemes = SchemeResolver.appSchemeNames(for: proj)
+        check(appSchemes.contains("MyApp") && appSchemes.contains("MyAppUITests") && !appSchemes.contains("A0Core"), "scheme resolver discovers schemes that build .app and ignores framework/library schemes")
+        let listed = ["A0Core", "A0Realtime", "MyApp", "MyAppUITests", "Zeta"]
+        check(SchemeResolver.preferredScheme(from: listed, project: proj) == "MyApp", "preferred scheme picks the app scheme matching the project name over alphabetically earlier package product schemes")
+        let otherProject = root.appendingPathComponent("Container.xcodeproj", isDirectory: true)
+        try! fm.createDirectory(at: otherProject, withIntermediateDirectories: true)
+        let proj2 = root.appendingPathComponent("Container2.xcodeproj", isDirectory: true)
+        let schemes2 = proj2.appendingPathComponent("xcshareddata/xcschemes", isDirectory: true)
+        try! fm.createDirectory(at: schemes2, withIntermediateDirectories: true)
+        try! appScheme.replacingOccurrences(of: "MyApp", with: "RealApp").write(to: schemes2.appendingPathComponent("RealApp.xcscheme"), atomically: true, encoding: .utf8)
+        try! appScheme.replacingOccurrences(of: "MyApp", with: "RealApp").write(to: schemes2.appendingPathComponent("RealAppTests.xcscheme"), atomically: true, encoding: .utf8)
+        check(SchemeResolver.preferredScheme(from: ["A0Core", "RealAppTests", "RealApp"], project: proj2) == "RealApp", "preferred scheme picks a non-test app scheme when none matches the project name")
+        check(SchemeResolver.isKnownAppScheme("A0Core", project: proj) == false && SchemeResolver.isKnownAppScheme("MyApp", project: proj) == true, "known app-scheme check rejects a package product scheme and accepts the app scheme")
+
+        let archiveLog = """
+        $ xcodebuild -project AgentZeroSpike.xcodeproj -scheme A0Core -configuration Release -destination generic/platform=iOS Simulator archive
+        GatherProvisioningInputs
+        ** ARCHIVE SUCCEEDED **
+        Error: Expected one .app in /tmp/App.xcarchive/Products/Applications, found 0. Check the scheme builds one iOS app.
+        """
+        let schemeFailure = BuildFailureClassifier.assess(log: archiveLog, failureSummary: "Expected one .app in Products/Applications, found 0. Check the scheme builds one iOS app.", parsedErrorCount: 0)
+        check(schemeFailure.category == .schemeOrProduct && !schemeFailure.isFixableWithAI && schemeFailure.userMessage.contains("app scheme"), "no-.app archive with GatherProvisioningInputs is classified as wrong scheme, not signing")
+        let signingLog = "error: No profiles for 'com.example.app' were found\nSigning for \"MyApp\" requires a development team."
+        let signingFailure = BuildFailureClassifier.assess(log: signingLog, failureSummary: "No profiles for com.example.app were found", parsedErrorCount: 0)
+        check(signingFailure.category == .codeSigning && !signingFailure.isFixableWithAI, "real provisioning profile failures remain classified as code signing")
+        let neutralLog = "GatherProvisioningInputs\nCreateBuildDescription\nsome unexpected failure without compiler diagnostics"
+        check(BuildFailureClassifier.assess(log: neutralLog, failureSummary: "unexpected failure", parsedErrorCount: 0).category != .codeSigning, "normal GatherProvisioningInputs archive steps do not trigger the signing classifier")
+    }
+
     print("\nAll profile, model cache and settings tests passed.")
 }
 

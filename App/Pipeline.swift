@@ -265,6 +265,11 @@ struct BuildTools: @unchecked Sendable {
         if request.target != .simulator, request.export == .appStore, request.installID != nil { throw BuildError("App Store Connect exports cannot be installed directly.") }
         let project = try projectArgs(request.project)
         let cwd = request.project.deletingLastPathComponent()
+        if SchemeResolver.isKnownAppScheme(request.scheme, project: request.project) == false {
+            let appSchemes = SchemeResolver.appSchemeNames(for: request.project)
+            let choices = appSchemes.isEmpty ? "the iOS app scheme" : appSchemes.joined(separator: ", ")
+            throw BuildError("The selected scheme “\(request.scheme)” does not build an iOS app (it is probably a Swift package library/product scheme). Choose an app scheme instead: \(choices).")
+        }
         let version = String(decoding: try run("/usr/bin/xcodebuild", ["-version"], stage: "Check Xcode", capture: true), as: UTF8.self)
         let major = version.split(whereSeparator: { $0 == " " || $0 == "." || $0.isNewline }).dropFirst().first.flatMap { Int($0) } ?? 0
         guard major >= 16 else { throw BuildError("Select a full Xcode 16 or newer installation in xcode-select. The Command Line Tools alone do not include the iOS SDK.") }
@@ -367,7 +372,14 @@ struct BuildTools: @unchecked Sendable {
                 stage("Retrying archive after signing repair…")
             }
         }
-        let app = try onlyArtifact(in: archive.appendingPathComponent("Products/Applications"), extension: "app")
+        let app: URL
+        do {
+            app = try onlyArtifact(in: archive.appendingPathComponent("Products/Applications"), extension: "app")
+        } catch {
+            let appSchemes = SchemeResolver.appSchemeNames(for: request.project)
+            let hint = appSchemes.isEmpty ? "" : " App schemes: \(appSchemes.joined(separator: ", "))."
+            throw BuildError("Archive succeeded, but the selected scheme “\(request.scheme)” produced no .app in Products/Applications. The scheme probably builds a Swift package library or framework instead of the iOS app. Choose the App scheme and build again.\(hint)")
+        }
         if request.target == .simulator {
             if let id = request.installID {
                 try installSimulatorApp(app, id: id, openSimulator: request.openSimulator)
@@ -890,6 +902,7 @@ enum BuildFailureCategory: String, Equatable {
     case deviceInstall
     case simulatorInstall
     case codeSigning
+    case schemeOrProduct
     case postBuildSuccess
 }
 
@@ -949,6 +962,17 @@ enum BuildFailureClassifier {
                 userMessage: "Build failed while installing or launching in the Simulator. Boot the Simulator, check the selected device, then build again. Fix with AI is skipped because the Swift build itself did not report a compiler error."
             )
         }
+        let noAppMarkers = [
+            "expected one .app", "produced no .app", "no .app was found",
+            "check the scheme builds one ios app", "does not build an ios app"
+        ]
+        if containsAny(noAppMarkers) {
+            return BuildFailureAssessment(
+                category: .schemeOrProduct,
+                isFixableWithAI: false,
+                userMessage: "Build failed because the selected scheme did not produce an iOS .app. Choose the app scheme in the Scheme menu (usually named after your app), not a Swift package product scheme such as a library/framework product, then build again. Fix with AI is skipped because the Swift code compiled successfully and no source change can fix the wrong scheme."
+            )
+        }
         let archiveSucceeded = containsAny(["** archive succeeded **", "** build succeeded **"])
         let exportSucceeded = containsAny(["** export succeeded **"])
         if archiveSucceeded && exportSucceeded {
@@ -962,7 +986,7 @@ enum BuildFailureClassifier {
             "provisioning profile", "no profiles for", "requires a development team", "code signing",
             "codesign", "signing certificate", "failed to register bundle identifier", "signing for \"",
             "doesn't include the application-identifier", "doesn't include the ",
-            "entitlements file", "entitlement", "team identifier", "provisioning"
+            "entitlements file", "no signing certificate", "no identities are available for signing"
         ]
         if containsAny(signingMarkers) {
             return BuildFailureAssessment(

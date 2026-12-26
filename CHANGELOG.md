@@ -2,6 +2,13 @@
 
 Complete release history for **iOS Build Assistant**. The latest releases are highlighted in the [README](README.md#-whats-new); the older release notes below are preserved verbatim from the README, newest first.
 
+### 🆕 Version 1.0.1 — Hand-drawn Excalidraw-style visual guides in the Complete Help PDF + What's New tour
+
+- **Visual guide pages in the Help PDF:** 13 new hand-drawn Excalidraw-style diagrams explain the key topics on full pages before each topic: From idea to app, Build & Install, Creating a new app, Edit with AI — the safe loop, Fix with AI, What the AI can use, GitHub push/pull, Making the app icon, Publishing to the App Store, Agent Terminal trust & approvals, Approvals/hooks/memory, Settings → Tools at a glance, and a What's New visual tour. Each page has pastel sticky cards, wobbly double strokes, diamond decisions and hand-drawn arrows, plus a short plain-language caption. Drawn as vector graphics with CoreGraphics (`App/HelpDiagrams.swift`), so they stay crisp and the PDF stays self-contained.
+- **New Help topic — What's New — visual tour of 1.0:** plain-language tour of the new features (plan-only/editable plans, live steering & subagents, active instructions/context, preset bundles, Doctor, MCP prompts, project commands, unused Swift cleanup, Lottie preview, library category filters, complete Help PDF) with its own diagram page.
+- **Help updates:** Start Here and Tools topics mention the visual guide pages and sidebar/footer PDF button; PDF cover lists the number of visual guides. PDF page layout adjusted so diagrams and captions have clean spacing; Agent Terminal and Tools diagram titles/cards polished.
+- **Standing rule:** every new feature or improvement now gets a plain-language Help section and a matching `HelpDiagramCatalog` entry so the exported PDF explains it visually. README and website updated. **1206 tests pass** (including 13-diagram validation and PDF diagram-page tests). Version 1.0.1 (147).
+
 ### 🆕 Version 1.0.0 — Complete agent workflow: subagents, live steering, plan-only, presets, Doctor, MCP prompts, safer cleanup and a printable plain-language Help manual
 
 - **Subagents:** workspace-tool runs now expose a read-only `delegate_subagent` tool. The main agent can hand a focused investigation or planning question to a child agent with a fresh, bounded context; the child cannot edit files and returns concise findings. Works with API providers using native/text tool calling; external agents and Codex manage their own tools.
