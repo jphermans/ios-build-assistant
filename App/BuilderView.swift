@@ -517,10 +517,17 @@ import UniformTypeIdentifiers
                         bundleID: bundleID,
                         associatedDomains: SimulatorQuickActions.associatedDomains(inProjectFolder: projectFolder),
                         suggestedURL: SimulatorQuickActions.suggestedEventURL(projectFolder: projectFolder, bundleID: bundleID),
-                        projectFolder: projectFolder
+                        projectFolder: projectFolder,
+                        buildFolder: info.folder
                     ) { message, isError in
                         log += "\nSimulator event: \(message)\n"
-                        status = isError ? message : "Simulator event sent: \(message)"
+                        if isError {
+                            failure = true
+                            status = message
+                        } else {
+                            if !busy { failure = false }
+                            status = "Simulator event sent: \(message)"
+                        }
                     }
                 }
             }

@@ -11,6 +11,7 @@ struct SimulatorEventSheet: View {
     let associatedDomains: [String]
     let suggestedURL: String
     let projectFolder: URL?
+    let buildFolder: URL?
     let onEvent: (String, Bool) -> Void
 
     @Environment(\.dismiss) private var dismiss
@@ -32,12 +33,13 @@ struct SimulatorEventSheet: View {
     @State private var presetName = ""
     @State private var storeMessage: String?
 
-    init(udid: String, bundleID: String, associatedDomains: [String], suggestedURL: String, projectFolder: URL? = nil, onEvent: @escaping (String, Bool) -> Void) {
+    init(udid: String, bundleID: String, associatedDomains: [String], suggestedURL: String, projectFolder: URL? = nil, buildFolder: URL? = nil, onEvent: @escaping (String, Bool) -> Void) {
         self.udid = udid
         self.bundleID = bundleID
         self.associatedDomains = associatedDomains
         self.suggestedURL = suggestedURL
         self.projectFolder = projectFolder
+        self.buildFolder = buildFolder
         self.onEvent = onEvent
         _urlString = State(initialValue: suggestedURL)
     }
@@ -472,12 +474,13 @@ struct SimulatorEventSheet: View {
         let targetUDID = udid
         let targetBundle = bundleID
         let folder = projectFolder
+        let buildFolder = buildFolder
         let pushTitle = title
         let pushBody = body
         let pushCustom = customJSON
         let label = sourceName ?? pushTitle
         DispatchQueue.global(qos: .userInitiated).async {
-            let outcome = Result { try SimulatorQuickActions.sendPushNotification(udid: targetUDID, bundleID: targetBundle, title: pushTitle, body: pushBody, badge: badge, customJSON: pushCustom) }
+            let outcome = Result { try SimulatorQuickActions.sendPushNotification(udid: targetUDID, bundleID: targetBundle, title: pushTitle, body: pushBody, badge: badge, customJSON: pushCustom, buildFolder: buildFolder) }
             DispatchQueue.main.async {
                 sendingPush = false
                 switch outcome {
@@ -517,9 +520,11 @@ struct SimulatorEventSheet: View {
         statusIsError = false
         let targetUDID = udid
         let folder = projectFolder
+        let buildFolder = buildFolder
+        let targetBundle = bundleID
         let label = sourceName ?? targetURL
         DispatchQueue.global(qos: .userInitiated).async {
-            let outcome = Result { try SimulatorQuickActions.openURL(udid: targetUDID, urlString: targetURL) }
+            let outcome = Result { try SimulatorQuickActions.openURL(udid: targetUDID, urlString: targetURL, bundleID: targetBundle, buildFolder: buildFolder) }
             DispatchQueue.main.async {
                 openingURL = false
                 switch outcome {

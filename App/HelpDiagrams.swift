@@ -73,6 +73,25 @@ enum HelpDiagramCatalog {
 
     static let all: [HelpDiagramDefinition] = [
         HelpDiagramDefinition(
+            docID: "simulate-events",
+            title: "Simulate a push or deep link reliably",
+            caption: "The Simulator can be shut down after a build or its app uninstalled, which made xcrun simctl push fail with “Unable to lookup in current state: Shutdown”. Simulate Event now boots the recorded Simulator automatically, reinstalls the last built .app when needed, opens the Simulator window, and shows a short readable error instead of a raw CoreSimulator domain message.",
+            nodes: [
+                .init(id: "sheet", x: 0.03, y: 0.06, width: 0.29, height: 0.18, text: "Simulate Event…\nPush notification or deep link", color: .blue, fontSize: 8.7),
+                .init(id: "boot", x: 0.36, y: 0.06, width: 0.28, height: 0.18, text: "Boot Simulator\nsimctl bootstatus -b (if shut down)", color: .yellow, fontSize: 8.5),
+                .init(id: "install", x: 0.69, y: 0.06, width: 0.29, height: 0.18, text: "Check installed app\nreinstall last .app if missing", color: .purple, fontSize: 8.6),
+                .init(id: "send", x: 0.69, y: 0.40, width: 0.29, height: 0.18, text: "Send\nsimctl push / openurl + open Simulator window", color: .green, fontSize: 8.5),
+                .init(id: "error", x: 0.36, y: 0.40, width: 0.28, height: 0.18, text: "Readable error\n“Simulator was shut down…” not a domain 405 dump", color: .red, fontSize: 8.3),
+                .init(id: "status", x: 0.03, y: 0.40, width: 0.29, height: 0.18, text: "Honest status bar\nerror shows a warning, not green check", color: .orange, fontSize: 8.6),
+                .init(id: "note", x: 0.03, y: 0.70, width: 0.94, height: 0.18, text: "Common causes handled automatically: Simulator was closed after the build, app was deleted or the Simulator was reset. If the recorded Simulator no longer exists, build & run again to pick a valid device. Real failures show short guidance plus the first detail lines.", color: .gray, shape: .note, fontSize: 8.5)
+            ],
+            arrows: [
+                .init(from: "sheet", to: "boot"), .init(from: "boot", to: "install"),
+                .init(from: "install", to: "send"), .init(from: "send", to: "error"),
+                .init(from: "error", to: "status")
+            ]
+        ),
+        HelpDiagramDefinition(
             docID: "build-scheme-log",
             title: "Building a pulled repo: app scheme & build log",
             caption: "A pulled project with a local Swift package lists package products as schemes (for example A0Core) plus the real app scheme. Build & Install now reads the .xcscheme files, prefers the scheme that builds a .app (matching the project name), and rejects library/product schemes with a clear message. Save Build Log… is available in the Build Log header and bottom status bar and writes a redacted .log with project, scheme, status, failure and compiler errors.",

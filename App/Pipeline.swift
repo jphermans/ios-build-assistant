@@ -671,7 +671,61 @@ enum SimulatorQuickActions {
         return payload
     }
 
-    static func sendPushNotification(udid: String, bundleID: String, title: String, body: String, badge: Int? = nil, customJSON: String = "") throws -> String {
+    /// Boots the recorded Simulator if needed (`bootstatus -b`) so `simctl push`
+    /// and `simctl openurl` do not fail with "Unable to lookup in current state:
+    /// Shutdown" after the user closed the Simulator following a build.
+    static func ensureSimulatorBooted(udid: String) throws {
+        let id = udid.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !id.isEmpty else { throw BuildError("No simulator was recorded for the last build.") }
+        do {
+            _ = try runCapture(["simctl", "bootstatus", id, "-b"])
+        } catch {
+            throw BuildError(friendlySimulatorError(error.localizedDescription, action: "Boot the Simulator"))
+        }
+    }
+
+    /// Reinstalls the last built `.app` when the Simulator was reset or the app
+    /// was deleted, so a test push can find its target bundle.
+    static func ensureAppInstalled(udid: String, bundleID: String, buildFolder: URL?) throws {
+        let id = udid.trimmingCharacters(in: .whitespacesAndNewlines)
+        let bundle = bundleID.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !id.isEmpty, !bundle.isEmpty else { throw BuildError("No installed Simulator app was recorded for the last build.") }
+        if let container = try? runCapture(["simctl", "get_app_container", id, bundle, "app"]), !container.isEmpty { return }
+        guard let buildFolder, let app = appBundleURL(inBuildFolder: buildFolder, bundleID: bundle) else {
+            throw BuildError("The app \(bundle) is not installed on this Simulator. Press Reset App (or Build & Run on Simulator) to install the last build, then try again.")
+        }
+        do {
+            _ = try runCapture(["simctl", "install", id, app.path])
+        } catch {
+            throw BuildError(friendlySimulatorError(error.localizedDescription, action: "Install \(bundle) on the Simulator"))
+        }
+    }
+
+    /// Maps raw CoreSimulator errors (often multi-line with domains/codes) to a
+    /// short readable message for the status bar while keeping enough detail.
+    static func friendlySimulatorError(_ raw: String, action: String) -> String {
+        let lower = raw.lowercased()
+        if lower.contains("unable to lookup in current state: shutdown") || lower.contains("shutdown") && lower.contains("simerror") {
+            return "The Simulator was shut down. It is booted automatically for this test — try again, or press Build & Run on Simulator."
+        }
+        if lower.contains("unable to lookup in current state: booted") || lower.contains("device is busy") {
+            return "The Simulator is busy or still booting. Wait a few seconds and try again."
+        }
+        if lower.contains("not installed") || lower.contains("failed to find application") || lower.contains("application not found") || lower.contains("no such application") {
+            return "The app is not installed on this Simulator. Press Reset App or Build & Run on Simulator to install the last build, then try again."
+        }
+        if lower.contains("invalid device") || lower.contains("no devices are booted") {
+            return "The recorded Simulator is no longer available. Build & Run on Simulator again to select a valid device."
+        }
+        if lower.contains("unable to boot") || lower.contains("bootstatus") || lower.contains("timeout") {
+            return "Could not boot the Simulator. Open Simulator or build & run once, then try again."
+        }
+        let lines = raw.split(whereSeparator: \.isNewline).map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }
+        let detail = lines.prefix(2).joined(separator: " ")
+        return detail.isEmpty ? "\(action) failed." : "\(action) failed: \(detail)"
+    }
+
+    static func sendPushNotification(udid: String, bundleID: String, title: String, body: String, badge: Int? = nil, customJSON: String = "", buildFolder: URL? = nil) throws -> String {
         let udid = udid.trimmingCharacters(in: .whitespacesAndNewlines)
         let bundleID = bundleID.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !udid.isEmpty, !bundleID.isEmpty else { throw BuildError("No installed Simulator app was recorded for the last build.") }
@@ -681,7 +735,14 @@ enum SimulatorQuickActions {
         let file = fm.temporaryDirectory.appendingPathComponent("IOSBA-push-\(UUID().uuidString.lowercased()).apns")
         defer { try? fm.removeItem(at: file) }
         try data.write(to: file, options: .atomic)
-        _ = try runCapture(["simctl", "push", udid, bundleID, file.path])
+        try ensureSimulatorBooted(udid: udid)
+        try ensureAppInstalled(udid: udid, bundleID: bundleID, buildFolder: buildFolder)
+        DeviceManager.openSimulatorGUI(udid: udid)
+        do {
+            _ = try runCapture(["simctl", "push", udid, bundleID, file.path])
+        } catch {
+            throw BuildError(friendlySimulatorError(error.localizedDescription, action: "Send test push"))
+        }
         let label = (payload["aps"] as? [String: Any])?["alert"] as? [String: Any]
         let titleText = label?["title"] as? String
         return titleText.map { "Sent test push notification “\($0)” to \(bundleID)." } ?? "Sent test push notification to \(bundleID)."
@@ -698,11 +759,20 @@ enum SimulatorQuickActions {
         return trimmed
     }
 
-    static func openURL(udid: String, urlString: String) throws -> String {
+    static func openURL(udid: String, urlString: String, bundleID: String? = nil, buildFolder: URL? = nil) throws -> String {
         let udid = udid.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !udid.isEmpty else { throw BuildError("No simulator was recorded for the last build.") }
         let url = try validateEventURL(urlString)
-        _ = try runCapture(["simctl", "openurl", udid, url])
+        try ensureSimulatorBooted(udid: udid)
+        if let bundleID, !bundleID.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            try ensureAppInstalled(udid: udid, bundleID: bundleID, buildFolder: buildFolder)
+        }
+        DeviceManager.openSimulatorGUI(udid: udid)
+        do {
+            _ = try runCapture(["simctl", "openurl", udid, url])
+        } catch {
+            throw BuildError(friendlySimulatorError(error.localizedDescription, action: "Open URL"))
+        }
         return "Opened \(url) in the Simulator."
     }
 

@@ -5250,6 +5250,21 @@ func runTests() async {
         check(BuildFailureClassifier.assess(log: neutralLog, failureSummary: "unexpected failure", parsedErrorCount: 0).category != .codeSigning, "normal GatherProvisioningInputs archive steps do not trigger the signing classifier")
     }
 
+    // MARK: Simulator push/openURL boot + app-install recovery (1.0.5)
+    do {
+        let shutdown = SimulatorQuickActions.friendlySimulatorError("An error was encountered processing the command (domain=com.apple.CoreSimulator.SimError, code=405):\nUnable to lookup in current state: Shutdown", action: "Send test push")
+        check(shutdown.lowercased().contains("shut down") && !shutdown.contains("domain=") && shutdown.count < 180, "shutdown simulator push error is mapped to a short boot hint")
+        let notInstalled = SimulatorQuickActions.friendlySimulatorError("An error was encountered processing the command (domain=com.apple.CoreSimulator.SimError, code=3):\nThe application could not be found or is not installed", action: "Send test push")
+        check(notInstalled.lowercased().contains("not installed") && notInstalled.lowercased().contains("reset app"), "missing app push error suggests reinstalling the last build")
+        let invalid = SimulatorQuickActions.friendlySimulatorError("Invalid device: ABC", action: "Open URL")
+        check(invalid.lowercased().contains("invalid device") || invalid.lowercased().contains("no longer available"), "invalid simulator message is readable")
+        let generic = SimulatorQuickActions.friendlySimulatorError("first detail line\nsecond detail line", action: "Send test push")
+        check(generic == "Send test push failed: first detail line second detail line", "generic simulator errors keep the action and first two detail lines")
+        var bootThrew = false
+        do { try SimulatorQuickActions.ensureSimulatorBooted(udid: "   ") } catch { bootThrew = true }
+        check(bootThrew, "ensureSimulatorBooted rejects a blank simulator id")
+    }
+
     print("\nAll profile, model cache and settings tests passed.")
 }
 

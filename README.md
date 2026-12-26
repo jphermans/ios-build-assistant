@@ -72,6 +72,13 @@ That is macOS quarantine, not a corrupted app. After dragging **iOS Build Assist
 
 ## 🆕 What's New
 
+### 🆕 Version 1.0.5 — Simulate Event boots the Simulator, reinstalls the app, and shows honest errors
+
+- **Fixed test push failing after closing the Simulator:** `simctl push` failed with `An error was encountered processing the command (domain=com.apple.CoreSimulator.SimError, code=405): Unable to lookup in current state: Shutdown` (truncated in the status bar). Simulate Event now boots the recorded Simulator automatically (`simctl bootstatus -b`), reinstalls the last built `.app` when it is missing, and brings the Simulator window to the front before sending a push.
+- **Deep links too:** Open URL uses the same boot and app-install checks.
+- **Readable errors:** shutdown, booting/busy, invalid device and missing-app failures map to short actionable messages; unknown failures show the action and first detail lines. The status bar now shows the warning icon for a failed Simulator event instead of a green checkmark, and the full message is logged.
+- **Help & visual guides:** new **Simulate a push notification or deep link reliably** Help topic and a 16th Excalidraw-style visual guide page in the Complete Help PDF; Build & Install Help updated. README, CHANGELOG and website updated. Version 1.0.5 (151).
+
 ### 🆕 Version 1.0.4 — Correct app scheme selection for pulled repos, clearer build failures, and Save Build Log
 
 - **Fixed builds failing with “Expected one .app … found 0. Check the scheme builds one iOS app.”** Pulled repositories with a local Swift package expose package products (e.g. `A0Core`, `A0Realtime`, `A0GenerativeUI`) as Xcode schemes, and the alphabetical first scheme was chosen. Build & Install now resolves the real app scheme:
@@ -93,13 +100,6 @@ That is macOS quarantine, not a corrupted app. After dragging **iOS Build Assist
 - **Readable XcodeGen failure reason:** no more blank “XcodeGen could not refresh the Xcode project:” banner — the parser error and offending YAML line are shown in the banner and log before files are restored.
 - Verified against a real pulled repository (local package at `.` plus explicit schemes and AppIcon.png): photo-permission auto-add and unit-test target addition now both regenerate the project and apply successfully.
 - **Help:** new **Editing a pulled repo safely** topic plus a 14th Excalidraw-style visual guide page in the Complete Help PDF; GitHub Help updated. README, CHANGELOG and website updated. **1229 tests pass**, including 4/8-space permission insertion, target-before-schemes + explicit scheme Test action, per-line version/build indentation and readable XcodeGen error extraction. Version 1.0.3 (149).
-
-### 🆕 Version 1.0.2 — Pull from a repository link and load the repo's own app icon
-
-- **Repository link field in Pull from GitHub:** paste a full GitHub link such as `https://github.com/owner/repo.git` (also `https://github.com/owner/repo`, `/tree/<branch>` links, `github.com/owner/repo` without scheme, and SSH `git@github.com:owner/repo.git`). Owner, repository and branch are filled in automatically; press **Use Link** or just continue. Leave **Branch** empty to use the repository's standard default branch; `/tree/<branch>` links fill the branch automatically. Manually edited owner/repository fields still win over a previously pasted link.
-- **Repo app icon loaded as the app icon:** when a pulled project opens, the app reads its `AppIcon.appiconset` and uses the actual artwork in the repository, even when it uses another filename such as `AppIcon.png`, `Icon-1024.png` or a legacy multi-size icon set. Images listed in `Contents.json` are preferred and the largest pixel area wins; anything non-compliant is center-cropped/flattened/resized to 1024×1024 opaque PNG. The app writes `AppIcon-1024.png` plus Dark and Tinted variants and `Contents.json`, keeps the original repository file, and only uses the bundled standard icon when no repo icon exists at all. The same icon appears as the current icon in Edit with AI and ships on the next build.
-- **Pulled checkout is the source of truth:** after Clone/Pull the app now re-imports the checkout from disk into `settings.sqlite3` before opening, instead of materializing an older database copy over the freshly pulled files/icon.
-- Help GitHub, App icons and Start Here topics updated; GitHub PDF visual guide explains the link field and repo-icon loading. **1221 tests pass**, including repo-icon normalization/selection, `ProjectAdapter` icon loading, DB re-import and repository-link parsing tests. Version 1.0.2 (148).
 
 ## ✨ At a glance
 
@@ -493,7 +493,7 @@ The built app is at `.build/Build/Products/Release/iOS Build Assistant.app`. You
 The script regenerates the project, builds an Apple Silicon (arm64) Release app (`ARCHS=arm64`, verified arm64-only with `lipo`), ad-hoc signs and verifies the app, stages it with an Applications symlink and volume icon, and creates and verifies:
 
 ```text
-dist/iOS-Build-Assistant-1.0.4.dmg
+dist/iOS-Build-Assistant-1.0.5.dmg
 ```
 
 For a Gatekeeper-clean release, sign with your **Developer ID Application** certificate and notarize the DMG (first store a notarytool profile once with `xcrun notarytool store-credentials AC_PASSWORD`):
