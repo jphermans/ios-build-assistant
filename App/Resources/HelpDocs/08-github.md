@@ -53,6 +53,10 @@ If you edited files outside the app, you don't need to run `git add` or `git com
 
 Leave **Branch** empty to use the repository's standard default branch for a clone (or the current branch for an existing checkout). If the link contains `/tree/<branch>`, that branch is filled in automatically. You can still enter or edit the owner, repository and branch manually; manually edited owner/repository fields win over the link. Turn off **Use saved GitHub Personal Access Token for private repositories** when cloning something public; it's a handy way to fetch a repository without involving a token at all.
 
+### Editing a pulled repository
+
+Pulled repos keep their own `project.yml` layout (local packages, extra targets, explicit schemes, quoted versions). Add / Edit with AI updates permissions, unit-test targets and version numbers in a structure-aware way, preserves each line's indentation and inserts test targets before `schemes:`. If XcodeGen still reports a problem, the readable parser error and offending YAML line are shown instead of a blank banner and all files are rolled back. See **Editing a pulled repo safely** for details and the visual guide page in the Complete Help PDF.
+
 ### The repository app icon is loaded automatically
 
 When a pulled project opens, the app reads its `AppIcon.appiconset` and uses the icon that is actually in the repository — even when it has another filename such as `AppIcon.png`, `Icon-1024.png` or an older multi-size Xcode icon set. Images listed in `Contents.json` are preferred and the largest pixel size wins. The artwork is copied/normalized to `AppIcon-1024.png` and gets the full `AppIcon-1024-dark.png` and `AppIcon-1024-tinted.png` variants with an updated `Contents.json`; the original file is left in place. The standard JPHsystems fallback icon is used only when the repository contains no icon image at all. The same icon is shown in Edit with AI as the project's current app icon and is used for the next build.

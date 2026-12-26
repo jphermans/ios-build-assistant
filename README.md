@@ -72,6 +72,16 @@ That is macOS quarantine, not a corrupted app. After dragging **iOS Build Assist
 
 ## 🆕 What's New
 
+### 🆕 Version 1.0.3 — Editing pulled repositories: structure-aware project.yml updates and readable XcodeGen errors
+
+- **Fixed XcodeGen rollback when adding/changing code in a pulled repo:** pulled repositories keep their own `project.yml` layout (e.g. a local Swift package at `.`, 4-space global settings, quoted `MARKETING_VERSION`/`CURRENT_PROJECT_VERSION`, extra targets and explicit `schemes:` after `targets:`). Three structure bugs caused XcodeGen to reject the edited project and roll everything back:
+  - **Permission keys** (`INFOPLIST_KEY_*`) are now inserted at the indentation of the surrounding settings block (4 spaces global or 8 spaces target) instead of always 8 spaces.
+  - **Unit-test targets** are inserted inside the top-level `targets:` section (before `schemes:`) instead of appended to the end of the file, and are added to the explicit app scheme's `test.targets` Test action when the repo defines `schemes:`.
+  - **Version/build updates** (`syncMarketingVersion`, `syncBuildNumber`) now preserve each matching line's own indentation instead of reusing the first line's indent, so global + target/test-target `MARKETING_VERSION` / `CURRENT_PROJECT_VERSION` lines stay valid YAML.
+- **Readable XcodeGen failure reason:** no more blank “XcodeGen could not refresh the Xcode project:” banner — the parser error and offending YAML line are shown in the banner and log before files are restored.
+- Verified against a real pulled repository (local package at `.` plus explicit schemes and AppIcon.png): photo-permission auto-add and unit-test target addition now both regenerate the project and apply successfully.
+- **Help:** new **Editing a pulled repo safely** topic plus a 14th Excalidraw-style visual guide page in the Complete Help PDF; GitHub Help updated. README, CHANGELOG and website updated. **1229 tests pass**, including 4/8-space permission insertion, target-before-schemes + explicit scheme Test action, per-line version/build indentation and readable XcodeGen error extraction. Version 1.0.3 (149).
+
 ### 🆕 Version 1.0.2 — Pull from a repository link and load the repo's own app icon
 
 - **Repository link field in Pull from GitHub:** paste a full GitHub link such as `https://github.com/owner/repo.git` (also `https://github.com/owner/repo`, `/tree/<branch>` links, `github.com/owner/repo` without scheme, and SSH `git@github.com:owner/repo.git`). Owner, repository and branch are filled in automatically; press **Use Link** or just continue. Leave **Branch** empty to use the repository's standard default branch; `/tree/<branch>` links fill the branch automatically. Manually edited owner/repository fields still win over a previously pasted link.
@@ -85,20 +95,6 @@ That is macOS quarantine, not a corrupted app. After dragging **iOS Build Assist
 - **New Help topic — What's New — visual tour of 1.0:** plain-language tour of the new features (plan-only/editable plans, live steering & subagents, active instructions/context, preset bundles, Doctor, MCP prompts, project commands, unused Swift cleanup, Lottie preview, library category filters, complete Help PDF) with its own diagram page.
 - **Help updates:** Start Here and Tools topics mention the visual guide pages and sidebar/footer PDF button; PDF cover lists the number of visual guides. PDF page layout adjusted so diagrams and captions have clean spacing; Agent Terminal and Tools diagram titles/cards polished.
 - **Standing rule:** every new feature or improvement now gets a plain-language Help section and a matching `HelpDiagramCatalog` entry so the exported PDF explains it visually. README and website updated. **1206 tests pass** (including 13-diagram validation and PDF diagram-page tests). Version 1.0.1 (147).
-
-### 🆕 Version 1.0.0 — Complete agent workflow: subagents, live steering, plan-only, presets, Doctor, MCP prompts, safer cleanup and a printable plain-language Help manual
-
-- **Subagents:** workspace-tool runs now expose a read-only `delegate_subagent` tool. The main agent can hand a focused investigation or planning question to a child agent with a fresh, bounded context; the child cannot edit files and returns concise findings. Works with API providers using native/text tool calling; external agents and Codex manage their own tools.
-- **Live steering / queued messages:** while Create with AI, Edit with AI or Fix with AI is running, type a follow-up in the new **Steer the agent while it works** field and press **Queue**. The update is injected at the next model step in workspace-tool runs without restarting the request; Fix with AI also shows a clearer Stopping status.
-- **Plan-only mode & editable plans:** **Plan only — show the plan and don't write files** (below the prompt and in Settings → Automation) previews the agent's plan and prepared files without writing. The plan approval dialog's plan box is now **editable**; edited plans are saved for verification and logged.
-- **Project slash commands on disk:** custom commands can live in `.iosbuildassistant/commands/<name>.md` inside a project. New **Save to Project Folder…** / **Load from Project Folder…** buttons in Automation write/read them with simple front matter, and project commands load automatically with priority over global commands of the same name.
-- **Active instructions & context:** Edit with AI shows an **Active instructions & context** panel listing every `AGENTS.md` / `CLAUDE.md` / `.cursorrules` file with sizes and truncation, plus estimated Swift context. A **Context warning** appears in the live output when prompt plus sources exceed about 180,000 characters.
-- **GitHub Pull link + repo icon:** paste a repository link like `https://github.com/owner/repo.git` (empty branch = default branch) and the repo's own AppIcon (including `AppIcon.png`/legacy sets) is loaded, normalized to Light/Dark/Tinted and used for the app.
-- **Preset bundles:** **Settings → Tools → Preset bundles** saves, exports, imports and applies portable bundles of slash commands, hooks and permission rules (no tokens or machine paths). Built-in bundles include **Require build/test before finishing** (a Stop syntax check plus `/build-test` command) and **Safe diff review**.
-- **Doctor & diagnostics:** **Settings → Tools → Doctor & diagnostics** checks Xcode, xcodebuild, Swift, XcodeGen, Git, optional Node/uv tools, SQLite/permissions, stored key account names (never values), MCP servers, skills, Agent Terminal, automation and memory. Save or copy a redacted support report.
-- **MCP prompts & skill discovery:** **Settings → Tools** discovers `prompts/list` entries from enabled remote HTTP or on-demand local stdio MCP servers and imports any prompt as a `/mcp-<server>-<prompt>` slash command.
-- **Safe unused Swift cleanup:** **Settings → Tools** offers dry-run analysis, moving unused files into `.iosbuildassistant-backups/unused-swift-<timestamp>/` and **Undo Last Cleanup** that restores them. **Project library** now also filters by App Store category; **Lottie** uploads get an eye-button preview sheet (Lottie/dotLottie web player when online).
-- **Plain-language Help + complete Help PDF:** new **Start Here — Plain-Language Guide** topic explains every feature for non-programmers; new **Tools — Doctor, presets, MCP prompts & cleanup** topic covers the Tools tab; Edit with AI, Fix with AI and Automation Help updated. A new **Save Complete Help as PDF…** button in the Help footer exports every Help topic into one printable A4 PDF manual. README and website updated. **1203 tests pass.** Version 1.0.0 (146).
 
 ## ✨ At a glance
 
@@ -492,7 +488,7 @@ The built app is at `.build/Build/Products/Release/iOS Build Assistant.app`. You
 The script regenerates the project, builds an Apple Silicon (arm64) Release app (`ARCHS=arm64`, verified arm64-only with `lipo`), ad-hoc signs and verifies the app, stages it with an Applications symlink and volume icon, and creates and verifies:
 
 ```text
-dist/iOS-Build-Assistant-1.0.2.dmg
+dist/iOS-Build-Assistant-1.0.3.dmg
 ```
 
 For a Gatekeeper-clean release, sign with your **Developer ID Application** certificate and notarize the DMG (first store a notarytool profile once with `xcrun notarytool store-credentials AC_PASSWORD`):

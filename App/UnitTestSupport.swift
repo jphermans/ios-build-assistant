@@ -99,6 +99,138 @@ enum UnitTestSupport {
         ].joined(separator: "\n")
     }
 
+    /// Inserts a target block at the end of the top-level `targets:` section
+    /// instead of blindly appending to the end of the file. Pulled projects
+    /// often have `schemes:` after `targets:`; appending there puts the target
+    /// under schemes and makes XcodeGen fail.
+    static func insertingTargetBlock(_ block: String, into yml: String) -> String {
+        var lines = yml.components(separatedBy: "\n")
+        guard let targetsIndex = lines.firstIndex(where: {
+            let trimmed = $0.trimmingCharacters(in: .whitespaces)
+            return trimmed == "targets:" && !$0.hasPrefix(" ") && !$0.hasPrefix("\t")
+        }) else {
+            var trimmed = yml
+            while trimmed.hasSuffix("\n") { trimmed.removeLast() }
+            return trimmed + "\n" + block + "\n"
+        }
+        var insertIndex = lines.count
+        if targetsIndex + 1 < lines.count {
+            for index in (targetsIndex + 1)..<lines.count {
+                let line = lines[index]
+                let trimmed = line.trimmingCharacters(in: .whitespaces)
+                if trimmed.isEmpty || trimmed.hasPrefix("#") { continue }
+                if !(line.hasPrefix(" ") || line.hasPrefix("\t")) {
+                    insertIndex = index
+                    break
+                }
+            }
+        }
+        // Trim trailing blank lines right before the insertion point so the
+        // new block attaches to targets cleanly, then leave one separator line.
+        while insertIndex > targetsIndex + 1, lines[insertIndex - 1].trimmingCharacters(in: .whitespaces).isEmpty {
+            lines.remove(at: insertIndex - 1)
+            insertIndex -= 1
+        }
+        var blockLines = block.components(separatedBy: "\n")
+        blockLines.append("")
+        lines.insert(contentsOf: blockLines, at: insertIndex)
+        return lines.joined(separator: "\n")
+    }
+
+    /// Adds the test target to an explicit `schemes:` app scheme's
+    /// `test.targets` list. Returns nil when there is no explicit scheme for
+    /// the app (generated projects use the target `scheme:` syntax instead).
+    static func addingTestTargetToExplicitScheme(in yml: String, appName: String, testsName: String) -> String? {
+        var lines = yml.components(separatedBy: "\n")
+        guard let schemesIndex = lines.firstIndex(where: {
+            let trimmed = $0.trimmingCharacters(in: .whitespaces)
+            return trimmed == "schemes:" && !$0.hasPrefix(" ") && !$0.hasPrefix("\t")
+        }) else { return nil }
+        // Find the app scheme block under schemes:.
+        var schemeStart: Int?
+        var schemeIndent = ""
+        for index in (schemesIndex + 1)..<lines.count {
+            let line = lines[index]
+            let trimmed = line.trimmingCharacters(in: .whitespaces)
+            if trimmed.isEmpty || trimmed.hasPrefix("#") { continue }
+            if !(line.hasPrefix(" ") || line.hasPrefix("\t")) { break }
+            let indent = String(line.prefix(while: { $0 == " " || $0 == "\t" }))
+            if trimmed == "\(appName):" && (schemeStart == nil || indent.count < schemeIndent.count) {
+                schemeStart = index
+                schemeIndent = indent
+            }
+        }
+        guard let start = schemeStart else { return nil }
+        var end = lines.count
+        for index in (start + 1)..<lines.count {
+            let line = lines[index]
+            let trimmed = line.trimmingCharacters(in: .whitespaces)
+            if trimmed.isEmpty || trimmed.hasPrefix("#") { continue }
+            let indent = String(line.prefix(while: { $0 == " " || $0 == "\t" }))
+            if indent.count <= schemeIndent.count {
+                let candidate = line.trimmingCharacters(in: .whitespaces)
+                if candidate == "\(appName):" && indent == schemeIndent {
+                    // Another scheme with the same name cannot exist; stop at next sibling.
+                    end = index
+                    break
+                }
+                if indent == schemeIndent {
+                    // Next sibling scheme or top-level mapping.
+                    end = index
+                    break
+                }
+                if indent.count < schemeIndent.count { end = index; break }
+            }
+        }
+        // Skip if already listed anywhere in this scheme block.
+        let blockText = lines[start..<end].joined(separator: "\n")
+        if blockText.range(of: #"(?m)^[ \t]*-[ \t]*\#(testsName)[ \t]*$"#, options: .regularExpression) != nil {
+            return yml
+        }
+        let baseIndent = schemeIndent + "  "
+        // Find a test: section inside the scheme.
+        if let testIndex = (start + 1..<max(start + 1, end)).first(where: {
+            lines[$0].trimmingCharacters(in: .whitespaces) == "test:"
+        }) {
+            let testIndent = String(lines[testIndex].prefix(while: { $0 == " " || $0 == "\t" }))
+            let testEnd: Int = {
+                for index in (testIndex + 1)..<end {
+                    let line = lines[index]
+                    let trimmed = line.trimmingCharacters(in: .whitespaces)
+                    if trimmed.isEmpty || trimmed.hasPrefix("#") { continue }
+                    let indent = String(line.prefix(while: { $0 == " " || $0 == "\t" }))
+                    if indent.count <= testIndent.count { return index }
+                }
+                return end
+            }()
+            if let targetsIndex = (testIndex + 1..<max(testIndex + 1, testEnd)).first(where: {
+                lines[$0].trimmingCharacters(in: .whitespaces) == "targets:"
+            }) {
+                let targetsIndent = String(lines[targetsIndex].prefix(while: { $0 == " " || $0 == "\t" }))
+                var insertAt = targetsIndex + 1
+                for index in (targetsIndex + 1)..<max(targetsIndex + 1, testEnd) {
+                    let line = lines[index]
+                    let trimmed = line.trimmingCharacters(in: .whitespaces)
+                    if trimmed.isEmpty || trimmed.hasPrefix("#") { continue }
+                    let indent = String(line.prefix(while: { $0 == " " || $0 == "\t" }))
+                    if indent.count <= targetsIndent.count { break }
+                    if trimmed.hasPrefix("-") { insertAt = index + 1 }
+                }
+                lines.insert("\(targetsIndent)  - \(testsName)", at: insertAt)
+                return lines.joined(separator: "\n")
+            } else {
+                let targetListIndent = testIndent + "  "
+                lines.insert(contentsOf: ["\(targetListIndent)targets:", "\(targetListIndent)  - \(testsName)"], at: testIndex + 1)
+                return lines.joined(separator: "\n")
+            }
+        }
+        let testIndent = baseIndent + "  "
+        let targetsIndent = testIndent + "  "
+        let newLines = ["\(baseIndent)test:", "\(testIndent)targets:", "\(targetsIndent)- \(testsName)"]
+        lines.insert(contentsOf: newLines, at: end)
+        return lines.joined(separator: "\n")
+    }
+
     static func hasUnitTestTarget(inProjectYML yml: String) -> Bool {
         yml.range(of: #"(?m)^[ \t]*type:[ \t]*['\"]?bundle\.unit-test['\"]?[ \t]*$"#, options: .regularExpression) != nil
     }
@@ -138,13 +270,18 @@ enum UnitTestSupport {
             }
         }
 
-        // 2. Append the bundle.unit-test target when it is not already present.
+        // 2. Add the bundle.unit-test target when it is not already present.
         let hasTargetName = text.components(separatedBy: "\n").contains { $0.trimmingCharacters(in: .whitespaces) == "\(testsName):" }
         if !hasUnitTestTarget(inProjectYML: text) || !hasTargetName {
-            var trimmed = text
-            while trimmed.hasSuffix("\n") { trimmed.removeLast() }
             let block = testTargetBlock(appName: app, bundleID: bundleID, version: version, devicesFamily: devicesFamily)
-            text = trimmed + "\n" + block + "\n"
+            text = insertingTargetBlock(block, into: text)
+            changed = true
+        }
+
+        // 3. For projects with explicit `schemes:` (common in pulled repos),
+        // include the new test target in the app scheme's Test action too.
+        if let updatedScheme = addingTestTargetToExplicitScheme(in: text, appName: app, testsName: testsName), updatedScheme != text {
+            text = updatedScheme
             changed = true
         }
         return changed ? text : yml

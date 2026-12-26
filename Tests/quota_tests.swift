@@ -5095,6 +5095,107 @@ func runTests() async {
         if let id = sync2?.project.id { _ = ProjectFileStore.deleteProject(id: id) }
     }
 
+    // MARK: Pulled repo edits — project.yml structure preservation (1.0.3)
+    do {
+        let fm = FileManager.default
+        let yml = """
+        name: AgentZeroSpike
+        options:
+          bundleIdPrefix: local.agentzero
+          deploymentTarget:
+            iOS: "17.0"
+        packages:
+          AgentZeroIOS:
+            path: .
+        settings:
+          base:
+            SWIFT_VERSION: "6.0"
+            TARGETED_DEVICE_FAMILY: "1,2"
+            GENERATE_INFOPLIST_FILE: YES
+            INFOPLIST_KEY_UIApplicationSceneManifest_Generation: YES
+            INFOPLIST_KEY_CFBundleDisplayName: Agent Zero
+            CURRENT_PROJECT_VERSION: "9"
+            MARKETING_VERSION: "0.1.0"
+            ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
+        targets:
+          AgentZeroSpike:
+            type: application
+            platform: iOS
+            settings:
+              base:
+                PRODUCT_BUNDLE_IDENTIFIER: com.example.agentzero
+            sources:
+              - App
+          A0UITests:
+            type: bundle.ui-testing
+            platform: iOS
+            sources: Tests/A0UITests
+            dependencies:
+              - target: AgentZeroSpike
+        schemes:
+          AgentZeroSpike:
+            build:
+              targets:
+                AgentZeroSpike: all
+            test:
+              targets:
+                - A0UITests
+          AgentZeroDeviceAcceptance:
+            build:
+              targets:
+                AgentZeroSpike: all
+            test:
+              targets:
+                - A0UITests
+        """
+        let withPermission = AppPermission.addingProjectYMLSettings(yml, appName: "AgentZeroSpike", permissions: [.photoLibrary])
+        check(withPermission.contains("\n    INFOPLIST_KEY_NSPhotoLibraryUsageDescription:") && !withPermission.contains("\n        INFOPLIST_KEY_NSPhotoLibraryUsageDescription:"), "permission insertion matches a 4-space global settings block in a pulled repo")
+        let targetScoped = "name: Demo\ntargets:\n  Demo:\n    settings:\n      base:\n        GENERATE_INFOPLIST_FILE: YES\n"
+        let withTargetPermission = AppPermission.addingProjectYMLSettings(targetScoped, appName: "Demo", permissions: [.photoLibrary])
+        check(withTargetPermission.contains("\n        INFOPLIST_KEY_NSPhotoLibraryUsageDescription:"), "permission insertion still matches an 8-space target settings block")
+
+        let testYML = UnitTestSupport.addingTestTarget(toProjectYML: yml, appName: "AgentZeroSpike", bundleID: "com.example.agentzero", version: "0.1.0", devicesFamily: "1,2")
+        let lines = testYML.components(separatedBy: "\n")
+        if let targetsIndex = lines.firstIndex(of: "targets:"), let schemesIndex = lines.firstIndex(of: "schemes:"), let testTargetIndex = lines.firstIndex(where: { $0 == "  AgentZeroSpikeTests:" }) {
+            check(testTargetIndex > targetsIndex && testTargetIndex < schemesIndex, "unit-test target is inserted inside the targets section, before explicit schemes")
+        } else { check(false, "unit-test target insertion keeps targets before schemes") }
+        if let schemeStart = lines.firstIndex(of: "  AgentZeroSpike:"), let schemeEnd = lines.firstIndex(of: "  AgentZeroDeviceAcceptance:") {
+            let schemeText = lines[schemeStart..<schemeEnd].joined(separator: "\n")
+            check(schemeText.contains("- A0UITests") && schemeText.contains("- AgentZeroSpikeTests"), "unit-test target is added to the explicit app scheme Test action")
+        } else { check(false, "explicit app scheme exists and receives the test target") }
+        check(UnitTestSupport.addingTestTarget(toProjectYML: testYML, appName: "AgentZeroSpike", bundleID: "com.example.agentzero", version: "0.1.0", devicesFamily: "1,2") == testYML, "unit-test target insertion is idempotent")
+
+        let versionRoot = fm.temporaryDirectory.appendingPathComponent("iosba-version-indent-\(UUID().uuidString)", isDirectory: true)
+        defer { try? fm.removeItem(at: versionRoot) }
+        try! fm.createDirectory(at: versionRoot, withIntermediateDirectories: true)
+        let multiVersionYML = """
+        name: Demo
+        settings:
+          base:
+            MARKETING_VERSION: "0.1.0"
+            CURRENT_PROJECT_VERSION: "9"
+        targets:
+          DemoTests:
+            type: bundle.unit-test
+            platform: iOS
+            settings:
+              base:
+                MARKETING_VERSION: 0.1.0
+                CURRENT_PROJECT_VERSION: 1
+        """
+        try! multiVersionYML.write(to: versionRoot.appendingPathComponent("project.yml"), atomically: true, encoding: .utf8)
+        let changedVersion = (try? ProjectCreator.syncMarketingVersion(in: versionRoot, version: "0.2.0")) ?? false
+        let changedBuild = (try? ProjectCreator.syncBuildNumber(in: versionRoot, build: "10")) ?? false
+        let syncedYML = (try? String(contentsOf: versionRoot.appendingPathComponent("project.yml"), encoding: .utf8)) ?? ""
+        check(changedVersion && changedBuild && syncedYML.contains("\n    MARKETING_VERSION: 0.2.0\n") && syncedYML.contains("\n        MARKETING_VERSION: 0.2.0\n"), "version sync updates every MARKETING_VERSION while preserving each line's indentation")
+        let targetBuildLineOK = syncedYML.contains("\n        CURRENT_PROJECT_VERSION: 10\n") || syncedYML.hasSuffix("\n        CURRENT_PROJECT_VERSION: 10")
+        check(syncedYML.contains("\n    CURRENT_PROJECT_VERSION: 10\n") && targetBuildLineOK, "build number sync updates every CURRENT_PROJECT_VERSION while preserving each line's indentation")
+
+        let rawFailure = "Parsing project spec failed: 78:32: error: scanner: mapping values are not allowed in this context:\n        CURRENT_PROJECT_VERSION: 1\n                               ^"
+        let reason = ProjectCreator.xcodegenFailureReason(from: rawFailure)
+        check(reason.contains("mapping values are not allowed") && reason.contains("CURRENT_PROJECT_VERSION: 1") && !reason.hasSuffix("^"), "XcodeGen failure reason includes the readable error and offending YAML line instead of a bare caret")
+    }
+
     print("\nAll profile, model cache and settings tests passed.")
 }
 

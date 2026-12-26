@@ -296,14 +296,20 @@ enum AppPermission: String, CaseIterable, Codable, Hashable, Identifiable {
         guard !additions.isEmpty else { return yml }
         var lines = yml.components(separatedBy: "\n")
         let insertAfter: Int
-        if let last = lines.lastIndex(where: { $0.contains("INFOPLIST_KEY_") }) {
+        if let last = lines.lastIndex(where: { $0.contains("INFOPLIST_KEY_") && !$0.trimmingCharacters(in: .whitespaces).hasPrefix("#") }) {
             insertAfter = last
-        } else if let generated = lines.firstIndex(where: { $0.contains("GENERATE_INFOPLIST_FILE") }) {
+        } else if let generated = lines.firstIndex(where: { $0.contains("GENERATE_INFOPLIST_FILE") && !$0.trimmingCharacters(in: .whitespaces).hasPrefix("#") }) {
             insertAfter = generated
         } else {
             return yml
         }
-        lines.insert(contentsOf: additions, at: insertAfter + 1)
+        // Match the indentation of the surrounding settings block. Generated
+        // projects put these keys at 8 spaces (target-level settings), while
+        // pulled repositories often use 4 spaces under their global settings.
+        // Inserting 8-space lines into a 4-space block breaks the YAML parser.
+        let indent = String(lines[insertAfter].prefix(while: { $0 == " " || $0 == "\t" }))
+        let reindented = additions.map { indent + $0.trimmingCharacters(in: .whitespaces) }
+        lines.insert(contentsOf: reindented, at: insertAfter + 1)
         return lines.joined(separator: "\n")
     }
 

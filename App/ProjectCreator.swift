@@ -271,7 +271,7 @@ struct ProjectCreator {
         if !generated.output.isEmpty { log(generated.output + "\n") }
         guard generated.succeeded else {
             if !folderExisted { try? fm.removeItem(at: folder) }
-            let reason = generated.output.split(whereSeparator: \.isNewline).last.map(String.init) ?? "XcodeGen failed."
+            let reason = ProjectCreator.xcodegenFailureReason(from: generated.output)
             throw BuildError("XcodeGen could not generate the project: \(reason)." + (folderExisted ? " The existing folder was kept." : ""))
         }
         guard fm.fileExists(atPath: request.project.path) else {
@@ -533,14 +533,17 @@ struct ProjectCreator {
         guard let regex = try? NSRegularExpression(pattern: pattern) else { return false }
         let ns = text as NSString
         let matches = regex.matches(in: text, range: NSRange(location: 0, length: ns.length))
-        guard let first = matches.first else { return false }
+        guard !matches.isEmpty else { return false }
         let oldValues = matches.compactMap { match -> String? in
             match.numberOfRanges > 2 && match.range(at: 2).location != NSNotFound ? ns.substring(with: match.range(at: 2)).trimmingCharacters(in: .whitespacesAndNewlines) : nil
         }
         guard oldValues.contains(where: { $0 != trimmed }) else { return false }
-        let indent = ns.substring(with: first.range(at: 1))
-        let replacement = "\(indent)CURRENT_PROJECT_VERSION: \(trimmed)"
-        text = regex.stringByReplacingMatches(in: text, range: NSRange(location: 0, length: ns.length), withTemplate: NSRegularExpression.escapedTemplate(for: replacement))
+        let mutable = NSMutableString(string: text)
+        for match in matches.reversed() {
+            let indent = ns.substring(with: match.range(at: 1))
+            mutable.replaceCharacters(in: match.range, with: "\(indent)CURRENT_PROJECT_VERSION: \(trimmed)")
+        }
+        text = mutable as String
         try text.write(to: ymlURL, atomically: true, encoding: .utf8)
         log("Build number: updated project.yml CURRENT_PROJECT_VERSION to \(trimmed) (was \(Set(oldValues).sorted().joined(separator: ", "))).\n")
         return true
@@ -649,14 +652,20 @@ struct ProjectCreator {
         let pattern = #"(?m)^([ \t]*)MARKETING_VERSION:[ \t]*"?([^"\n]+?)"?[ \t]*$"#
         guard let regex = try? NSRegularExpression(pattern: pattern) else { return false }
         let ns = text as NSString
-        guard let match = regex.firstMatch(in: text, range: NSRange(location: 0, length: ns.length)) else { return false }
-        let current = ns.substring(with: match.range(at: 2)).trimmingCharacters(in: .whitespacesAndNewlines)
-        guard current != trimmed else { return false }
-        let indent = ns.substring(with: match.range(at: 1))
-        let replacement = "\(indent)MARKETING_VERSION: \(trimmed)"
-        text = regex.stringByReplacingMatches(in: text, range: NSRange(location: 0, length: ns.length), withTemplate: NSRegularExpression.escapedTemplate(for: replacement))
+        let matches = regex.matches(in: text, range: NSRange(location: 0, length: ns.length))
+        guard !matches.isEmpty else { return false }
+        let currentValues = matches.compactMap { match -> String? in
+            match.numberOfRanges > 2 && match.range(at: 2).location != NSNotFound ? ns.substring(with: match.range(at: 2)).trimmingCharacters(in: .whitespacesAndNewlines) : nil
+        }
+        guard currentValues.contains(where: { $0 != trimmed }) else { return false }
+        let mutable = NSMutableString(string: text)
+        for match in matches.reversed() {
+            let indent = ns.substring(with: match.range(at: 1))
+            mutable.replaceCharacters(in: match.range, with: "\(indent)MARKETING_VERSION: \(trimmed)")
+        }
+        text = mutable as String
         try text.write(to: ymlURL, atomically: true, encoding: .utf8)
-        log("App version: kept current version \(trimmed) in project.yml (was \(current)).\n")
+        log("App version: kept current version \(trimmed) in project.yml (was \(Set(currentValues).sorted().joined(separator: ", "))).\n")
         return true
     }
 
@@ -675,10 +684,37 @@ struct ProjectCreator {
         let result = SetupChecker.runCommand("/usr/bin/env", ["xcodegen", "generate"], currentDirectory: folder)
         if !result.output.isEmpty { log(result.output.trimmingCharacters(in: .whitespacesAndNewlines)) }
         guard result.succeeded else {
-            let reason = result.output.split(whereSeparator: \.isNewline).last.map(String.init) ?? "XcodeGen failed."
+            let reason = xcodegenFailureReason(from: result.output)
             throw BuildError("XcodeGen could not refresh the Xcode project: \(reason). Your files were restored.")
         }
         return true
+    }
+
+    /// Turns raw XcodeGen output into a readable error reason. XcodeGen often
+    /// ends with an indented caret line (`^`) pointing at the offending YAML
+    /// column, which used to leave the error message blank.
+    static func xcodegenFailureReason(from output: String) -> String {
+        let rawLines = output.split(whereSeparator: \.isNewline).map { String($0).trimmingCharacters(in: .whitespaces) }
+        let useful = rawLines.filter { line in
+            guard !line.isEmpty else { return false }
+            let stripped = line.filter { $0 != " " && $0 != "\t" }
+            if stripped.isEmpty { return false }
+            if stripped.allSatisfy({ $0 == "^" || $0 == "~" || $0 == "|" }) { return false }
+            return true
+        }
+        let errorLines = useful.filter { line in
+            line.localizedCaseInsensitiveContains("error:") || line.localizedCaseInsensitiveContains("failed") || line.localizedCaseInsensitiveContains("Decoding failed")
+        }
+        var chosen = errorLines.isEmpty ? Array(useful.suffix(2)) : Array(errorLines.suffix(2))
+        if chosen.isEmpty { chosen = ["XcodeGen failed."] }
+        // Include the offending YAML line immediately after a parser error when available.
+        if let lastErrorIndex = useful.lastIndex(where: { $0.localizedCaseInsensitiveContains("error:") || $0.localizedCaseInsensitiveContains("Parsing project spec failed") }),
+           lastErrorIndex + 1 < useful.count,
+           !chosen.contains(useful[lastErrorIndex + 1]) {
+            chosen.append(useful[lastErrorIndex + 1])
+        }
+        let message = chosen.joined(separator: " · ")
+        return message.count > 500 ? String(message.prefix(500)) + "…" : message
     }
 
     private func write(_ text: String, to url: URL) throws {

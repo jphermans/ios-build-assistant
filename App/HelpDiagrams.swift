@@ -73,6 +73,24 @@ enum HelpDiagramCatalog {
 
     static let all: [HelpDiagramDefinition] = [
         HelpDiagramDefinition(
+            docID: "pulled-repo-edits",
+            title: "Editing a pulled repository safely",
+            caption: "Pulled repositories keep their own project.yml layout: 4- or 8-space settings blocks, extra targets, explicit schemes, quoted versions and local packages. The app inserts permissions at the matching indentation, adds a unit-test target inside targets: (before schemes:) and to the app scheme's Test action, and updates every version/build line while preserving its own indentation. If XcodeGen still fails, the readable parser error and offending YAML line are shown and every file is restored.",
+            nodes: [
+                .init(id: "repo", x: 0.03, y: 0.06, width: 0.29, height: 0.18, text: "Pulled repository\nproject.yml, explicit schemes, local package", color: .blue, fontSize: 8.6),
+                .init(id: "apply", x: 0.36, y: 0.06, width: 0.28, height: 0.18, text: "Apply AI edit\nnew / changed Swift files", color: .yellow, fontSize: 8.8),
+                .init(id: "yaml", x: 0.69, y: 0.06, width: 0.29, height: 0.18, text: "YAML-aware updates\nsame indent · target before schemes · per-line version · scheme test action", color: .purple, fontSize: 8.2),
+                .init(id: "xcodegen", x: 0.69, y: 0.42, width: 0.29, height: 0.16, text: "xcodegen generate\nreparse project", color: .orange, fontSize: 8.8),
+                .init(id: "build", x: 0.36, y: 0.42, width: 0.28, height: 0.16, text: "Build & Run\nnew files included", color: .green, fontSize: 8.8),
+                .init(id: "error", x: 0.03, y: 0.42, width: 0.29, height: 0.16, text: "XcodeGen error?\nreadable reason + YAML line, then rollback", color: .red, fontSize: 8.4),
+                .init(id: "note", x: 0.03, y: 0.70, width: 0.94, height: 0.18, text: "Never blindly append to project.yml or reuse the first line's indentation. Pulled repos such as Agent Zero use 4-space global settings, quoted CURRENT_PROJECT_VERSION / MARKETING_VERSION lines and schemes after targets. Every edit is backed up before writing.", color: .gray, shape: .note, fontSize: 8.6)
+            ],
+            arrows: [
+                .init(from: "repo", to: "apply"), .init(from: "apply", to: "yaml"),
+                .init(from: "yaml", to: "xcodegen"), .init(from: "xcodegen", to: "build")
+            ]
+        ),
+        HelpDiagramDefinition(
             docID: "whats-new",
             title: "What's new — a visual tour of 1.0",
             caption: "Each improvement is optional and reversible: review a plan before writing, steer or delegate while the AI works, see the rules and context it uses, carry settings in presets, run Doctor, import MCP prompts, clean unused Swift files safely, preview Lottie animations and save this complete Help manual with its visual guides.",
