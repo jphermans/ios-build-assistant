@@ -21,8 +21,13 @@ struct FrameworkDevicePlugin: Identifiable, Codable, Hashable {
 struct FrameworkPlugin: Identifiable, Codable, Equatable {
     let id: String
     let name: String
+    /// Compact label shown next to a project in the library and recent list.
+    let badgeTitle: String
     let tagline: String
     let summary: String
+    /// SF Symbol shown in project rows, the wizard and Settings. New framework
+    /// plugins only need to set this and `badgeTitle`; every project badge,
+    /// picker and settings row reads them from the catalog automatically.
     let iconName: String
     let devicePlugins: [FrameworkDevicePlugin]
     let requiresNodeMajor: Int?
@@ -38,6 +43,7 @@ enum FrameworkCatalog {
     static let webview = FrameworkPlugin(
         id: "webview",
         name: "Vanilla WebView — Zero Dependency",
+        badgeTitle: "WebView",
         tagline: "HTML / CSS / JavaScript in WKWebView",
         summary: "Build the whole UI in modern HTML5, CSS3 and JavaScript inside www/ and host it in Apple's built-in WKWebView with a tiny native bridge. No external tools or packages — ideal for instant smoke tests and prototypes.",
         iconName: "safari.fill",
@@ -55,6 +61,7 @@ enum FrameworkCatalog {
     static let capacitor = FrameworkPlugin(
         id: "capacitor",
         name: "Capacitor — Web / HTML / JS",
+        badgeTitle: "Capacitor",
         tagline: "Ionic Capacitor 9 with native device plugins",
         summary: "Build the app in HTML/CSS/JavaScript and wrap it with Ionic Capacitor 9 using Swift Package Manager. Select official @capacitor/* device plugins per app; each plugin adds its npm package, SPM product and required Info.plist privacy keys automatically.",
         iconName: "square.stack.3d.up.fill",
@@ -332,7 +339,7 @@ enum FrameworkRequirements {
         let requiredNode = plugin.requiresNodeMajor ?? nodeMinimumMajor
         if let nodeActual, let nodeMajor, nodeMajor >= requiredNode {
             items.append(FrameworkRequirement(id: "node", title: "Node.js", detail: "\(nodeActual) (requires \(requiredNode)+)", satisfied: true, remedy: nil))
-        } else if let nodeActual, let nodeMajor {
+        } else if let nodeActual {
             items.append(FrameworkRequirement(id: "node", title: "Node.js", detail: "\(nodeActual) found · \(plugin.name) requires Node.js \(requiredNode)+ · install a private runtime in ~/Library/Application Support/iOS Build Assistant/Frameworks/node", satisfied: false, remedy: nodeRemedy))
         } else {
             items.append(FrameworkRequirement(id: "node", title: "Node.js", detail: "Not installed · requires Node.js \(requiredNode)+ · installs privately in ~/Library/Application Support/iOS Build Assistant/Frameworks/node (easy to remove)", satisfied: false, remedy: nodeRemedy))
@@ -552,6 +559,23 @@ enum FrameworkRequirements {
 
 enum FrameworkSupport {
     static let webExtensions: Set<String> = ["html", "css", "js", "ts", "json", "svg"]
+
+    /// Badge metadata for a project's framework. Native SwiftUI projects use a
+    /// built-in fallback; every framework plugin (current or future) supplies
+    /// its own badge title and SF Symbol in FrameworkCatalog.
+    struct ProjectFrameworkBadgeInfo: Equatable {
+        let id: String
+        let title: String
+        let iconName: String
+        let isNative: Bool
+    }
+
+    static func projectBadge(for frameworkID: String?) -> ProjectFrameworkBadgeInfo {
+        if let id = frameworkID, let plugin = FrameworkCatalog.plugin(id: id) {
+            return ProjectFrameworkBadgeInfo(id: id, title: plugin.badgeTitle, iconName: plugin.iconName, isNative: false)
+        }
+        return ProjectFrameworkBadgeInfo(id: "swiftui", title: "SwiftUI", iconName: "swift", isNative: true)
+    }
     static let webviewID = "webview"
     static let capacitorID = "capacitor"
     static let capacitorMajor = "9"

@@ -11,6 +11,10 @@ order: 22
 
 The Complete Help PDF includes a hand-drawn Excalidraw-style visual guide page before this topic (and before every other diagrammed topic). It shows recent improvements on one page. Press **Save Complete Help as PDF…** in the Help sidebar or footer to get it.
 
+## Framework badges and a clean Build & Install header (1.3.2)
+
+Every project in **Open Project from Database** and **Recent Projects** now shows a small framework badge next to its name: orange Swift bird for SwiftUI, teal Safari icon for WebView, and the stack icon for Capacitor. The badge reads `badgeTitle` and `iconName` from `FrameworkCatalog`, so future framework plugins get their own icon and label everywhere automatically. The **Build & Install** header no longer squeezes the title, subtitle and Easy/Advanced pill into vertical letter stacks: the brand row holds the app icon, one-line title/subtitle, fixed-width mode pill and Settings & Help menu, with the project action buttons on their own row beneath.
+
 ## Capacitor requirements fixed (1.3.1)
 
 After installing the private Node.js runtime, requirement checks and builds now run `npm --version`, `npm install` and `npx cap sync ios` with the app's own managed Node.js `bin` directory on PATH. This fixes “Requirements not met: npm: Not found” on Macs where the app launched from Finder had no `node` on its minimal PATH — no login shell, Homebrew or global npm dependency is needed. **Settings → Frameworks** still shows the private runtime under `~/Library/Application Support/iOS Build Assistant/Frameworks/node` with **Remove private Node.js**.

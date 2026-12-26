@@ -233,6 +233,7 @@ struct ProjectPickerSheet: View {
                     if !project.version.isEmpty {
                         Text("v\(project.version)").appFont(.caption).foregroundStyle(.secondary)
                     }
+                    ProjectFrameworkBadge(frameworkPluginID: project.frameworkPluginID, compact: true)
                     if meta.archived {
                         Text("ARCHIVED").font(.system(size: 8.5 * appFontScale, weight: .heavy)).foregroundStyle(.secondary)
                     }

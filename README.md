@@ -72,6 +72,11 @@ That is macOS quarantine, not a corrupted app. After dragging **iOS Build Assist
 
 ## 🆕 What's New
 
+### 🆕 Version 1.3.2 — Framework badges in projects + clean Build & Install header
+
+- **Framework badge in the project library and Recent Projects:** every project row now shows what it was built with — SwiftUI (Swift bird, orange), WebView (Safari icon, teal) or Capacitor (stack icon, accent) — as a compact icon + label capsule with a tooltip. Framework plugins declare their own `badgeTitle` and `iconName` in `FrameworkCatalog`; future plugins added there are labelled automatically in Open Project from Database, Recent Projects and the wizard without touching the project lists. **1340 tests pass.**
+- **Build & Install header fixed:** the title, subtitle and Easy/Advanced mode badge no longer squeeze into vertical letter stacks at normal window widths. The header now uses a clean brand row (app icon, one-line title and subtitle, fixed-width mode pill, Settings & Help menu) with the project action buttons aligned on their own row beneath it.
+
 ### 🆕 Version 1.3.1 — Capacitor requirement fix (private Node.js npm/npx PATH)
 
 - **Fixed “Requirements not met: npm: Not found” after installing the private Node.js runtime:** npm and npx are JavaScript files whose shebang is `#!/usr/bin/env node`. A macOS app launched from Finder has a minimal PATH, so `npm --version`, `npm install` and `npx cap sync ios` could not find `node` even though the private Node.js runtime was installed and Node.js showed OK. The app now builds an app-scoped environment that prepends the managed Node.js `bin` directory (and any resolved Node directory) to PATH for version checks, `npm install`, optional `npm run build` and `npx cap sync ios`. The requirement Doctor and Build & Install no longer depend on your login shell, Homebrew or a globally installed Node.js; the private runtime in `~/Library/Application Support/iOS Build Assistant/Frameworks/node` is used first and remains removable with **Remove private Node.js**. Regression tests cover the managed Node bin PATH, npm resolution and `npm --version` in a minimal PATH. **1335 tests pass.** Version 1.3.1 (156).
@@ -85,15 +90,6 @@ That is macOS quarantine, not a corrupted app. After dragging **iOS Build Assist
 - **Private, easy-to-uninstall runtimes:** Install downloads Node.js 24+ into `~/Library/Application Support/iOS Build Assistant/Frameworks/node` (SHA-256 verified, no admin rights, no Homebrew or `/usr/local` changes) with a **Remove private Node.js** button in Settings → Frameworks. Capacitor npm packages install only into each project's own `node_modules` folder, so deleting the project removes them completely.
 - **Web-app pipeline:** the AI writes HTML/CSS/JS under `www/` (`www/index.html`, `www/styles.css`, `www/app.js`, …) and keeps a thin native shell (`WebViewBridge.swift` or `CapacitorBridgeView.swift`, AppDelegate/SceneDelegate/CAPBridgeViewController). `project.yml` includes the `www/` folder reference or the Capacitor 9 `CapApp-SPM` local package and Info.plist keys. Build runs `npm install`, an optional `npm run build`, and `npx cap sync ios` with visible streamed output before XcodeGen/Xcode; full debug scheme listing falls back to `.xcscheme` files before dependencies are installed.
 - Help topic **Framework Plugins — WebView & Capacitor** + 19th Excalidraw-style visual guide page; CLI `--framework <id> --device-plugin <id> --iphone-duo`, `--framework-check <id>`, `--prepare-framework <folder>`; README, CHANGELOG and website updated. **1331 tests pass.** Version 1.3.0 (155).
-
-### 🆕 Version 1.2.0 — Backup & Sync across Macs
-
-- **Settings → Backup & Sync** (also in the Settings & Help menu; visible in Easy and Advanced): move your complete setup to a MacBook or another Apple computer with a `.iosbasetup` backup file or iCloud Drive.
-- **Included:** settings, appearance/theme, Easy/Advanced mode, App identity (organization identifier), developer name/logo + include toggle, AI providers/models/profiles, Skills, MCP servers, External Agents, automation/hooks/slash commands/rules, project library + file snapshots, saved icons and build history.
-- **Tokens optional + encrypted:** turn on “Include API keys and tokens” and enter a passphrase (6+ chars) to include AI/GitHub/App Store Connect/MCP/agent/Codex tokens. The whole SQLite snapshot is encrypted with AES-GCM using a PBKDF2-HMAC-SHA256 key (210,000 rounds). Without a passphrase, the tokens table is securely removed (secure_delete + VACUUM) and never exported.
-- **iCloud Drive transfer:** “Save Backup to iCloud Drive” writes `iCloud Drive/iOS Build Assistant/iOS Build Assistant Setup.iosbasetup`; “Import Setup from iCloud Drive” previews and imports it on the other Mac. One-click snapshot transfer — the live SQLite database is never shared between Macs.
-- **Safe import:** preview shows counts/size/encryption/date; importing saves an automatic safety copy under `SetupBackups/settings-before-import-*.sqlite3` before replacing the database, then offers Restart Now.
-- Help topic **Backup & Sync across Macs** + 18th Excalidraw-style visual guide page; README, CHANGELOG and website updated. Version 1.2.0 (154).
 
 ## ✨ At a glance
 
@@ -293,7 +289,7 @@ The demo app uses five SwiftUI files — `App/ContentView.swift`, `Models/Greeti
 ### 📖 Built-in Help & About
 
 <p align="center">
-  <img src="docs/screenshots/help.png" alt="Built-in Help Center showing the Agent Terminal topic with approval rules, persistent session details and Version 0.84.0 (125) footer" width="620">
+  <img src="docs/screenshots/help.png" alt="Built-in Help Center showing the Start Here topic with navigation, search and the Version 1.3.2 footer" width="620">
   <br>
   <sub>Help → iOS Build Assistant Help (⌘?) opens in the same window and covers new projects, the tool check, destinations, signing, export methods and troubleshooting.</sub>
 </p>
@@ -492,7 +488,7 @@ The built app is at `.build/Build/Products/Release/iOS Build Assistant.app`. You
 The script regenerates the project, builds an Apple Silicon (arm64) Release app (`ARCHS=arm64`, verified arm64-only with `lipo`), ad-hoc signs and verifies the app, stages it with an Applications symlink and volume icon, and creates and verifies:
 
 ```text
-dist/iOS-Build-Assistant-1.3.1.dmg
+dist/iOS-Build-Assistant-1.3.2.dmg
 ```
 
 For a Gatekeeper-clean release, sign with your **Developer ID Application** certificate and notarize the DMG (first store a notarytool profile once with `xcrun notarytool store-credentials AC_PASSWORD`):

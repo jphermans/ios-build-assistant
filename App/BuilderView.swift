@@ -201,10 +201,6 @@ import UniformTypeIdentifiers
         appTheme.canvas(for: appearance)
     }
 
-    private var headerButtonCount: Int {
-        project == nil ? 4 : 7
-    }
-
     private var appWorking: Bool {
         busy || materializingProjectFile || fixingWithAI || verifyingUI || loadingSchemes
     }
@@ -274,43 +270,45 @@ import UniformTypeIdentifiers
 
     var body: some View {
         VStack(spacing: 0) {
-            HStack(spacing: 14) {
-                Image(nsImage: NSApp.applicationIconImage).resizable().frame(width: 50, height: 50).accessibilityHidden(true)
-                VStack(alignment: .leading, spacing: 3) {
-                    Text("Build & Install").appFont(.title2, weight: .bold)
-                    Text("Turn an idea into a running iPhone or iPad app — without opening Xcode.").foregroundStyle(.secondary)
-                }
-                Button { showingExperienceChooser = true } label: {
-                    HStack(spacing: 5) {
-                        Image(systemName: experience.mode.icon)
-                            .font(.system(size: 10 * appFontScale, weight: .semibold))
-                        Text(experience.mode == .easy ? "Easy mode" : "Advanced mode")
-                            .appFont(.caption, weight: .semibold)
+            VStack(alignment: .leading, spacing: 10) {
+                HStack(spacing: 14) {
+                    Image(nsImage: NSApp.applicationIconImage).resizable().frame(width: 50, height: 50).accessibilityHidden(true)
+                    VStack(alignment: .leading, spacing: 3) {
+                        Text("Build & Install")
+                            .appFont(.title2, weight: .bold)
+                            .lineLimit(1)
+                            .fixedSize(horizontal: true, vertical: false)
+                        Text("Turn an idea into a running iPhone or iPad app — without opening Xcode.")
+                            .foregroundStyle(.secondary)
+                            .lineLimit(1)
+                            .truncationMode(.tail)
                     }
-                    .foregroundStyle(experience.mode == .easy ? Color.green : appAccent)
-                    .padding(.horizontal, 9)
-                    .padding(.vertical, 5)
-                    .background((experience.mode == .easy ? Color.green : appAccent).opacity(0.12), in: Capsule())
-                    .overlay(Capsule().strokeBorder((experience.mode == .easy ? Color.green : appAccent).opacity(0.30)))
-                }
-                .buttonStyle(.plain)
-                .help("Current setup mode: \(experience.mode.title). Click to switch between Easy and Advanced. Saved in settings.sqlite3.")
-                .accessibilityLabel("Setup mode: \(experience.mode.shortTitle)")
-                .accessibilityHint("Opens the Easy and Advanced setup chooser")
-                Spacer(minLength: 8)
-                if headerButtonCount > 4 {
-                    VStack(alignment: .trailing, spacing: 6) {
-                        HStack(spacing: 8) { projectHeaderButtons }
-                        HStack(spacing: 8) { utilityHeaderButtons }
+                    .layoutPriority(1)
+                    Button { showingExperienceChooser = true } label: {
+                        HStack(spacing: 5) {
+                            Image(systemName: experience.mode.icon)
+                                .font(.system(size: 10 * appFontScale, weight: .semibold))
+                            Text(experience.mode == .easy ? "Easy mode" : "Advanced mode")
+                                .appFont(.caption, weight: .semibold)
+                                .lineLimit(1)
+                        }
+                        .foregroundStyle(experience.mode == .easy ? Color.green : appAccent)
+                        .padding(.horizontal, 9)
+                        .padding(.vertical, 5)
+                        .background((experience.mode == .easy ? Color.green : appAccent).opacity(0.12), in: Capsule())
+                        .overlay(Capsule().strokeBorder((experience.mode == .easy ? Color.green : appAccent).opacity(0.30)))
+                        .fixedSize(horizontal: true, vertical: false)
                     }
-                    .fixedSize(horizontal: true, vertical: false)
-                } else {
-                    HStack(spacing: 8) {
-                        projectHeaderButtons
-                        utilityHeaderButtons
-                    }
+                    .buttonStyle(.plain)
+                    .help("Current setup mode: \(experience.mode.title). Click to switch between Easy and Advanced. Saved in settings.sqlite3.")
+                    .accessibilityLabel("Setup mode: \(experience.mode.shortTitle)")
+                    .accessibilityHint("Opens the Easy and Advanced setup chooser")
+                    Spacer(minLength: 8)
+                    utilityHeaderButtons
                 }
-            }.padding(.horizontal, 22).padding(.vertical, 16)
+                HStack(spacing: 8) { projectHeaderButtons }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+            }.padding(.horizontal, 22).padding(.vertical, 14)
             Divider()
             if showingWizard {
                 wizardView
@@ -840,7 +838,10 @@ import UniformTypeIdentifiers
                                 Image(systemName: "clock.arrow.circlepath")
                                     .foregroundStyle(appAccent)
                                 VStack(alignment: .leading, spacing: 1) {
-                                    Text(stored.name).appFont(.callout, weight: .semibold)
+                                    HStack(spacing: 6) {
+                                        Text(stored.name).appFont(.callout, weight: .semibold)
+                                        ProjectFrameworkBadge(frameworkPluginID: stored.frameworkPluginID, compact: true)
+                                    }
                                     Text("\(stored.bundleID) · Updated \(stored.updatedLabel)")
                                         .appFont(.caption)
                                         .foregroundStyle(.secondary)

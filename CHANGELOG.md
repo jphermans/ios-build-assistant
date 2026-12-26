@@ -2,6 +2,15 @@
 
 Complete release history for **iOS Build Assistant**. The latest releases are highlighted in the [README](README.md#-whats-new); the older release notes below are preserved verbatim from the README, newest first.
 
+### 🆕 Version 1.2.0 — Backup & Sync across Macs
+
+- **Settings → Backup & Sync** (also in the Settings & Help menu; visible in Easy and Advanced): move your complete setup to a MacBook or another Apple computer with a `.iosbasetup` backup file or iCloud Drive.
+- **Included:** settings, appearance/theme, Easy/Advanced mode, App identity (organization identifier), developer name/logo + include toggle, AI providers/models/profiles, Skills, MCP servers, External Agents, automation/hooks/slash commands/rules, project library + file snapshots, saved icons and build history.
+- **Tokens optional + encrypted:** turn on “Include API keys and tokens” and enter a passphrase (6+ chars) to include AI/GitHub/App Store Connect/MCP/agent/Codex tokens. The whole SQLite snapshot is encrypted with AES-GCM using a PBKDF2-HMAC-SHA256 key (210,000 rounds). Without a passphrase, the tokens table is securely removed (secure_delete + VACUUM) and never exported.
+- **iCloud Drive transfer:** “Save Backup to iCloud Drive” writes `iCloud Drive/iOS Build Assistant/iOS Build Assistant Setup.iosbasetup`; “Import Setup from iCloud Drive” previews and imports it on the other Mac. One-click snapshot transfer — the live SQLite database is never shared between Macs.
+- **Safe import:** preview shows counts/size/encryption/date; importing saves an automatic safety copy under `SetupBackups/settings-before-import-*.sqlite3` before replacing the database, then offers Restart Now.
+- Help topic **Backup & Sync across Macs** + 18th Excalidraw-style visual guide page; README, CHANGELOG and website updated. Version 1.2.0 (154).
+
 ### 🆕 Version 1.1.1 — Mode badge, persistent App identity, and developer name/logo toggle
 
 - **Mode at a glance:** Build & Install and Settings headers now show a coloured **Easy mode** / **Advanced mode** badge that opens the mode chooser.

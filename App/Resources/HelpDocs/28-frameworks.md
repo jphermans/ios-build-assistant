@@ -98,3 +98,7 @@ The Complete Help PDF includes a hand-drawn visual guide page for this topic bef
 - **Easy and Advanced setup** for where the Frameworks tab and framework picker appear.
 - **Environment & Setup** for Xcode, XcodeGen and Node.js toolchain checks.
 - **Settings Database** for where framework and device plugin choices are stored.
+
+## Framework badges across the app
+
+Projects created with a framework plugin are labelled everywhere a project list appears — **Open Project from Database**, **Recent Projects**, project pickers and wizard summaries. Native projects show the SwiftUI badge; each `FrameworkPlugin` declares `badgeTitle` (short label such as Capacitor or WebView) and `iconName` (SF Symbol, such as `square.stack.3d.up.fill` or `safari.fill`) in `FrameworkCatalog`. Adding a future plugin to the catalog with those two fields automatically gives it the correct icon and label in every project list and picker, with no changes to the list views.

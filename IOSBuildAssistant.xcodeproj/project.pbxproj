@@ -77,6 +77,7 @@
 		63721F0E755C877A591F8D57 /* AgentWorkspaceTools.swift in Sources */ = {isa = PBXBuildFile; fileRef = E3CC12D3A4D05A4C90EAA531 /* AgentWorkspaceTools.swift */; };
 		64D91F35F7C6FC0EA30664BA /* help-unit-tests.png in Resources */ = {isa = PBXBuildFile; fileRef = 3B8BC3BFDFEB5E60B6A6B8F2 /* help-unit-tests.png */; };
 		664C2E49EC1343766DFD8026 /* AppWindows.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2D37460FD6D09341949458EE /* AppWindows.swift */; };
+		67ADF815C2694919920229B0 /* ProjectFrameworkBadge.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4607D8806D12998D8E1982AB /* ProjectFrameworkBadge.swift */; };
 		67B43E584B2B7D15BDF658D7 /* AgentTerminalVerification.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8F387FF0BDE96A8C7FC4E54C /* AgentTerminalVerification.swift */; };
 		6B29CCD4752D5E478728BDD5 /* help-signing.png in Resources */ = {isa = PBXBuildFile; fileRef = F8B704F03842DA76CF5259CD /* help-signing.png */; };
 		6B7C734B0B9FC9DDB08CDDE4 /* help-github-push.png in Resources */ = {isa = PBXBuildFile; fileRef = FEA0F3F02704951B077A751E /* help-github-push.png */; };
@@ -264,6 +265,7 @@
 		42B9C5FE881CDDB1174E6284 /* help-capabilities.png */ = {isa = PBXFileReference; lastKnownFileType = image.png; path = "help-capabilities.png"; sourceTree = "<group>"; };
 		44EC4205D0021352CB00301B /* 08-github.md */ = {isa = PBXFileReference; lastKnownFileType = net.daringfireball.markdown; path = "08-github.md"; sourceTree = "<group>"; };
 		4563B8E4EB54D9143B076DA3 /* TierSwitchSheet.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TierSwitchSheet.swift; sourceTree = "<group>"; };
+		4607D8806D12998D8E1982AB /* ProjectFrameworkBadge.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ProjectFrameworkBadge.swift; sourceTree = "<group>"; };
 		48C4EF14C87ED088BD62B7F3 /* SchemeResolver.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SchemeResolver.swift; sourceTree = "<group>"; };
 		491D70ED54B6C49DF130AEA8 /* ScreenAwake.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ScreenAwake.swift; sourceTree = "<group>"; };
 		49285D7419A5AB90B01DB602 /* BackgroundSessions.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BackgroundSessions.swift; sourceTree = "<group>"; };
@@ -540,6 +542,7 @@
 				BB1876D39F5159B8C76EB7DF /* ProjectDraft.swift */,
 				D86692E525134FE531815473 /* ProjectFileLoader.swift */,
 				7BF49CDB7968559B3FF0BBBF /* ProjectFileStore.swift */,
+				4607D8806D12998D8E1982AB /* ProjectFrameworkBadge.swift */,
 				FFAEAE407FD682D16FFE0E66 /* ProjectInstructionStore.swift */,
 				070B90FC6B6BD2A712B6059A /* ProjectLibraryStore.swift */,
 				68685FE4964BC8665F9B75E3 /* ProjectPickerSheet.swift */,
@@ -901,6 +904,7 @@
 				D27EF5FFFD3774A9B878131A /* ProjectDraft.swift in Sources */,
 				D8D787B12610C33C0FCF6E6E /* ProjectFileLoader.swift in Sources */,
 				E11F9F6C2089FD7F128C1309 /* ProjectFileStore.swift in Sources */,
+				67ADF815C2694919920229B0 /* ProjectFrameworkBadge.swift in Sources */,
 				7F6590DE63F82DFCE27FA5C3 /* ProjectInstructionStore.swift in Sources */,
 				A6BD29341F806830BDE630A2 /* ProjectLibraryStore.swift in Sources */,
 				E2BA2394069644184A17F290 /* ProjectPickerSheet.swift in Sources */,
@@ -944,7 +948,7 @@
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
 				ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME = AccentColor;
 				COMBINE_HIDPI_IMAGES = YES;
-				CURRENT_PROJECT_VERSION = 156;
+				CURRENT_PROJECT_VERSION = 157;
 				ENABLE_APP_INTENTS_METADATA = NO;
 				ENABLE_APP_SANDBOX = NO;
 				GENERATE_INFOPLIST_FILE = YES;
@@ -956,7 +960,7 @@
 					"$(inherited)",
 					"@executable_path/../Frameworks",
 				);
-				MARKETING_VERSION = 1.3.1;
+				MARKETING_VERSION = 1.3.2;
 				OTHER_LDFLAGS = "-lsqlite3";
 				PRODUCT_BUNDLE_IDENTIFIER = io.jphsystems.IOSBuildAssistant;
 				PRODUCT_NAME = "iOS Build Assistant";
@@ -1035,7 +1039,7 @@
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
 				ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME = AccentColor;
 				COMBINE_HIDPI_IMAGES = YES;
-				CURRENT_PROJECT_VERSION = 156;
+				CURRENT_PROJECT_VERSION = 157;
 				ENABLE_APP_INTENTS_METADATA = NO;
 				ENABLE_APP_SANDBOX = NO;
 				GENERATE_INFOPLIST_FILE = YES;
@@ -1047,7 +1051,7 @@
 					"$(inherited)",
 					"@executable_path/../Frameworks",
 				);
-				MARKETING_VERSION = 1.3.1;
+				MARKETING_VERSION = 1.3.2;
 				OTHER_LDFLAGS = "-lsqlite3";
 				PRODUCT_BUNDLE_IDENTIFIER = io.jphsystems.IOSBuildAssistant;
 				PRODUCT_NAME = "iOS Build Assistant";
