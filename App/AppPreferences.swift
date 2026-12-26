@@ -128,6 +128,7 @@ extension EnvironmentValues {
 @MainActor struct AppPreferencesHost<Content: View>: View {
     @ObservedObject private var model = AppPreferencesModel.shared
     @ObservedObject private var themeModel = AppThemeModel.shared
+    @ObservedObject private var experienceModel = AppExperienceModel.shared
     private let content: Content
 
     init(@ViewBuilder content: () -> Content) {
@@ -143,6 +144,7 @@ extension EnvironmentValues {
             .environment(\.autoOpenOutput, model.prefs.autoOpenOutput)
             .environment(\.appTheme, themeModel.theme)
             .environment(\.appAccent, themeModel.theme.accentForeground)
+            .environment(\.appExperienceMode, experienceModel.mode)
             .tint(themeModel.theme.accentForeground)
             .accentColor(themeModel.theme.accentColor)
             .font(.system(size: 13 * model.prefs.fontSize.scale))

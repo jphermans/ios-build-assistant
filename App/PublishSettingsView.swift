@@ -8,6 +8,7 @@ import UniformTypeIdentifiers
 @MainActor struct PublishSettingsView: View {
     @Environment(\.appFontScale) private var appFontScale
     @Environment(\.appAccent) private var appAccent
+    @Environment(\.appExperienceMode) private var experienceMode
     @State private var issuerID = ""
     @State private var keyID = ""
     @State private var privateKeyInput = ""
@@ -35,7 +36,20 @@ import UniformTypeIdentifiers
             VStack(alignment: .leading, spacing: 14) {
                 publishGuide
                 credentialsPanel
-                listingUploadPanel
+                if AppExperiencePolicy(experienceMode).showsPublishListingUpload {
+                    listingUploadPanel
+                } else {
+                    HStack(alignment: .top, spacing: 8) {
+                        Image(systemName: "info.circle").foregroundStyle(appAccent).appFont(.caption)
+                        Text("The App Store listing (ASO) upload is hidden in Easy mode. Switch to Advanced in Settings → App → Setup mode to upload metadata.json and screenshots.")
+                            .appFont(.caption)
+                            .foregroundStyle(.secondary)
+                            .fixedSize(horizontal: false, vertical: true)
+                        Spacer(minLength: 0)
+                    }
+                    .padding(10)
+                    .background(appAccent.opacity(0.05), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                }
                 afterUploadPanel
             }
             .padding(18)

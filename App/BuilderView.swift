@@ -33,6 +33,8 @@ import UniformTypeIdentifiers
     @Environment(\.autoOpenOutput) private var autoOpenOutput
     @Environment(\.logFontScale) private var logFontScale
     @Environment(\.appFontScale) private var appFontScale
+    @Environment(\.appExperienceMode) private var experienceMode
+    @ObservedObject private var experience = AppExperienceModel.shared
     @State private var project: URL?
     @State private var projectChoices: [URL] = []
     @State private var chooseProject = false
@@ -133,6 +135,9 @@ import UniformTypeIdentifiers
     @State private var gitPushStatus: GitPushStatus = .empty
     @State private var recentProjects: [StoredProject] = []
     @State private var recentlyCreatedProject: URL?
+    @State private var showingExperienceChooser = false
+
+    private var experiencePolicy: AppExperiencePolicy { AppExperiencePolicy(experienceMode) }
 
     private enum WizardStep: Int, CaseIterable, Hashable {
         case project = 0, settings, signing, review
@@ -219,12 +224,14 @@ import UniformTypeIdentifiers
             Button { AppWindows.showAdaptProject(url: project) } label: { Label("Edit with AI…", systemImage: "pencil.and.sparkles") }
                 .help("Refine or extend this project with natural-language prompts — incremental Swift edits, no Xcode and no starting over")
                 .disabled(busy || materializingProjectFile)
-            Button { verifyProjectWithTerminal() } label: { Label("Verify with Terminal", systemImage: "checkmark.shield") }
-                .fixedSize(horizontal: true, vertical: false)
-                .disabled(busy || materializingProjectFile || fixingWithAI || !AgentTerminalSettings.isEnabled)
-                .help(AgentTerminalSettings.isEnabled
-                      ? "Run swiftc -parse on every project Swift file, then an approved xcodebuild iOS Simulator build check with an AI correction turn for any errors."
-                      : "Agent Terminal is off — enable it in Settings → Terminal to verify this project.")
+            if experiencePolicy.showsBuilderVerifyWithTerminal {
+                Button { verifyProjectWithTerminal() } label: { Label("Verify with Terminal", systemImage: "checkmark.shield") }
+                    .fixedSize(horizontal: true, vertical: false)
+                    .disabled(busy || materializingProjectFile || fixingWithAI || !AgentTerminalSettings.isEnabled)
+                    .help(AgentTerminalSettings.isEnabled
+                          ? "Run swiftc -parse on every project Swift file, then an approved xcodebuild iOS Simulator build check with an AI correction turn for any errors."
+                          : "Agent Terminal is off — enable it in Settings → Terminal to verify this project.")
+            }
             Button { openPublishSheet(for: project) } label: { pushButtonLabel() }
                 .fixedSize(horizontal: true, vertical: false)
                 .help(pushButtonHelp)
@@ -236,10 +243,18 @@ import UniformTypeIdentifiers
         Menu {
             Button { AppWindows.showSettings(tab: .app) } label: { Label("App Settings…", systemImage: "gearshape") }
             Button { AppWindows.showSettings(tab: .ai) } label: { Label("AI Settings…", systemImage: "sparkles") }
-            Button { AppWindows.showSettings(tab: .terminal) } label: { Label("Terminal Settings…", systemImage: "terminal") }
-            Button { AppWindows.showSettings(tab: .publish) } label: { Label("Publish Settings…", systemImage: "paperplane") }
+            if experiencePolicy.showsSettingsTab(.publish) {
+                Button { AppWindows.showSettings(tab: .publish) } label: { Label("Publish Settings…", systemImage: "paperplane") }
+            }
+            if experiencePolicy.isAdvanced {
+                Button { AppWindows.showSettings(tab: .terminal) } label: { Label("Terminal Settings…", systemImage: "terminal") }
+            }
             Divider()
             Button { AppWindows.showHelp() } label: { Label("Help", systemImage: "questionmark.circle") }
+            Divider()
+            Button { showingExperienceChooser = true } label: {
+                Label("Setup Mode: \(experience.mode.shortTitle)…", systemImage: "person.2.wave.2")
+            }
             if let availableUpdate {
                 Divider()
                 Button { UpdateChecker.open(availableUpdate) } label: {
@@ -300,6 +315,11 @@ import UniformTypeIdentifiers
             .onChange(of: appWorking, initial: true) { _, working in
                 AppWorkState.shared.setWorking(working, reason: "builder")
             }
+            .sheet(isPresented: $showingExperienceChooser) {
+                ExperienceModeChooserView {
+                    showingExperienceChooser = false
+                }
+            }
             .task {
                 checkSetup()
                 loadXcodeSigning()
@@ -307,6 +327,14 @@ import UniformTypeIdentifiers
                 refreshBackupState()
                 refreshLocalGitState()
                 refreshRecentProjects()
+                if experience.mode == .easy {
+                    if target == .phone { target = .simulator }
+                    configuration = target == .simulator ? "Debug" : "Release"
+                }
+                if !experience.hasChosenMode || ProcessInfo.processInfo.environment["IOSBA_FORCE_EXPERIENCE_CHOOSER"] == "1" {
+                    try? await Task.sleep(nanoseconds: 350_000_000)
+                    showingExperienceChooser = true
+                }
                 if let demoPath = ProcessInfo.processInfo.environment["IOSBA_OPEN_PROJECT"], !demoPath.isEmpty {
                     try? await Task.sleep(nanoseconds: 400_000_000)
                     openProjectURL(URL(fileURLWithPath: demoPath))
@@ -418,6 +446,16 @@ import UniformTypeIdentifiers
                     let suggested = GitHubPublisher.suggestedDescription(in: folder)
                     publishTarget = GitHubPublishTarget(folder: folder, appName: info.appName, initialDescription: suggested.isEmpty ? "Offline notes app with tags and search." : suggested, linkedRepo: nil)
                 }
+            }
+            .onChange(of: experienceMode) { _, newMode in
+                let policy = AppExperiencePolicy(newMode)
+                if newMode == .easy {
+                    if target == .phone { target = .simulator }
+                    configuration = target == .simulator ? "Debug" : "Release"
+                    export = .development
+                    signing = .automatic
+                }
+                if !policy.showsSigningStep && wizardStep == .signing { wizardStep = .review }
             }
             .onChange(of: target) {
                 if wizardStep == .signing && target == .simulator { wizardStep = .review }
@@ -571,7 +609,10 @@ import UniformTypeIdentifiers
     }
 
     private var wizardSteps: [WizardStep] {
-        target == .simulator ? [.project, .settings, .review] : [.project, .settings, .signing, .review]
+        if target == .simulator || !experiencePolicy.showsSigningStep {
+            return [.project, .settings, .review]
+        }
+        return [.project, .settings, .signing, .review]
     }
 
     private var wizardIndex: Int {
@@ -875,14 +916,16 @@ import UniformTypeIdentifiers
                     .controlSize(.small)
                     .disabled(busy || materializingProjectFile)
                     .help("Refine or extend the new app with a prompt")
-                    Button { verifyProjectWithTerminal() } label: {
-                        Label("Verify with Terminal", systemImage: "checkmark.shield")
+                    if experiencePolicy.showsBuilderVerifyWithTerminal {
+                        Button { verifyProjectWithTerminal() } label: {
+                            Label("Verify with Terminal", systemImage: "checkmark.shield")
+                        }
+                        .controlSize(.small)
+                        .disabled(busy || materializingProjectFile || fixingWithAI || !AgentTerminalSettings.isEnabled)
+                        .help(AgentTerminalSettings.isEnabled
+                              ? "Check this new project with swiftc -parse and an iOS Simulator xcodebuild verification, with one AI correction turn for errors."
+                              : "Agent Terminal is off — enable it in Settings → Terminal to verify this project.")
                     }
-                    .controlSize(.small)
-                    .disabled(busy || materializingProjectFile || fixingWithAI || !AgentTerminalSettings.isEnabled)
-                    .help(AgentTerminalSettings.isEnabled
-                          ? "Check this new project with swiftc -parse and an iOS Simulator xcodebuild verification, with one AI correction turn for errors."
-                          : "Agent Terminal is off — enable it in Settings → Terminal to verify this project.")
                     Button { openPublishSheet(for: project) } label: {
                         Label("Push to GitHub…", systemImage: "arrow.up.to.line.circle")
                     }
@@ -1094,7 +1137,7 @@ import UniformTypeIdentifiers
                 }
                 Spacer()
                 if wizardStep == .review {
-                    if projectHasTests {
+                    if projectHasTests && experiencePolicy.showsBuilderRunTestsHelpers {
                         Button { runTestsOnSimulator() } label: {
                             Label(runningTests ? "Running Tests…" : "Run Tests", systemImage: "checkmark.diamond")
                         }
@@ -1155,7 +1198,7 @@ import UniformTypeIdentifiers
                             .fixedSize(horizontal: false, vertical: true)
                     }
                     Spacer(minLength: 8)
-                    if projectHasTests {
+                    if projectHasTests && experiencePolicy.showsBuilderRunTestsHelpers {
                         Button { runTestsOnSimulator() } label: {
                             Label(runningTests ? "Running Tests…" : "Run Tests", systemImage: "checkmark.diamond")
                         }
@@ -1186,9 +1229,11 @@ import UniformTypeIdentifiers
                     .appFont(.caption2, weight: .semibold)
                     .foregroundStyle(.tertiary)
                 summaryFact("Project", projectSummary)
-                summaryFact("Build", buildSummary)
-                if target != .simulator {
-                    summaryFact("Signing", signingSummary)
+                if experiencePolicy.isAdvanced {
+                    summaryFact("Build", buildSummary)
+                    if target != .simulator {
+                        summaryFact("Signing", signingSummary)
+                    }
                 }
                 summaryFact("Output", outputSummary)
             }
@@ -1246,18 +1291,22 @@ import UniformTypeIdentifiers
                     .disabled(simulatorActionBusy)
                     .help("Capture a clean PNG screenshot of the running Simulator app into this build's output folder and reveal it in Finder (xcrun simctl io <udid> screenshot)")
                     .accessibilityLabel("Capture Simulator Screenshot")
-                Button { sendSimulatorScreenshotToEditWithAI() } label: {
-                    Label("Edit with AI from Screenshot…", systemImage: "pencil.and.sparkles")
-                }
-                .controlSize(.small)
-                .disabled(simulatorActionBusy || materializingProjectFile)
-                .help("Capture a fresh Simulator screenshot and open it as the Reference Image in Edit with AI, focused on the AI change request. Reuses the last captured screenshot if the simulator was just shut down.")
-                .accessibilityLabel("Edit with AI from Screenshot")
-                Button { openSimulatorAppData() } label: { Label("App Data", systemImage: "folder.badge.gearshape") }
+                if experiencePolicy.showsBuilderEditWithScreenshot {
+                    Button { sendSimulatorScreenshotToEditWithAI() } label: {
+                        Label("Edit with AI from Screenshot…", systemImage: "pencil.and.sparkles")
+                    }
                     .controlSize(.small)
-                    .disabled(simulatorActionBusy || verifyingUI)
-                    .help("Reveal this app's sandbox data container in Finder to inspect SwiftData stores, UserDefaults and cached files (xcrun simctl get_app_container)")
-                    .accessibilityLabel("Open Simulator App Data Container")
+                    .disabled(simulatorActionBusy || materializingProjectFile)
+                    .help("Capture a fresh Simulator screenshot and open it as the Reference Image in Edit with AI, focused on the AI change request. Reuses the last captured screenshot if the simulator was just shut down.")
+                    .accessibilityLabel("Edit with AI from Screenshot")
+                }
+                if experiencePolicy.showsBuilderAppData {
+                    Button { openSimulatorAppData() } label: { Label("App Data", systemImage: "folder.badge.gearshape") }
+                        .controlSize(.small)
+                        .disabled(simulatorActionBusy || verifyingUI)
+                        .help("Reveal this app's sandbox data container in Finder to inspect SwiftData stores, UserDefaults and cached files (xcrun simctl get_app_container)")
+                        .accessibilityLabel("Open Simulator App Data Container")
+                }
                 Button { resetSimulatorApp() } label: { Label("Reset App", systemImage: "arrow.counterclockwise") }
                     .controlSize(.small)
                     .disabled(simulatorActionBusy || verifyingUI)
@@ -1268,17 +1317,19 @@ import UniformTypeIdentifiers
                     .disabled(simulatorActionBusy || verifyingUI)
                     .help("Send a test push notification or open a deep link / Universal Link in the Simulator for this app.")
                     .accessibilityLabel("Simulate Simulator Event")
-                Button { verifySimulatorUI() } label: { Label(verifyingUI ? "Verifying UI…" : "Verify UI", systemImage: "checkmark.rectangle.stack") }
-                    .controlSize(.small)
-                    .disabled(simulatorActionBusy || fixingWithAI || materializingProjectFile)
-                    .help("Launch the app, take a local screenshot for OCR (never uploaded), check recent crash logs, and ask the AI verifier to check the compact numbered text snapshot against the project's last <plan>.")
-                    .accessibilityLabel("Verify Simulator UI")
-                if verifyingUI {
-                    Button("Stop") { stopSimulatorUIVerification() }
+                if experiencePolicy.showsBuilderVerifyUI {
+                    Button { verifySimulatorUI() } label: { Label(verifyingUI ? "Verifying UI…" : "Verify UI", systemImage: "checkmark.rectangle.stack") }
                         .controlSize(.small)
-                        .tint(.red)
-                        .help("Cancel AI Simulator UI verification.")
-                        .accessibilityLabel("Stop Verify UI")
+                        .disabled(simulatorActionBusy || fixingWithAI || materializingProjectFile)
+                        .help("Launch the app, take a local screenshot for OCR (never uploaded), check recent crash logs, and ask the AI verifier to check the compact numbered text snapshot against the project's last <plan>.")
+                        .accessibilityLabel("Verify Simulator UI")
+                    if verifyingUI {
+                        Button("Stop") { stopSimulatorUIVerification() }
+                            .controlSize(.small)
+                            .tint(.red)
+                            .help("Cancel AI Simulator UI verification.")
+                            .accessibilityLabel("Stop Verify UI")
+                    }
                 }
             }
         }
@@ -1295,7 +1346,7 @@ import UniformTypeIdentifiers
                     .truncationMode(.middle)
                 Spacer(minLength: 6)
                 simulatorQuickActionButtons
-                if let project {
+                if let project, experiencePolicy.showsBuilderHistory {
                     Button {
                         openBuildHistory(for: project)
                     } label: {
@@ -1305,7 +1356,7 @@ import UniformTypeIdentifiers
                     .help("Show recent builds for this project from settings.sqlite3, compare with the previous build, reuse settings or rerun.")
                     .accessibilityLabel("Build History")
                 }
-                if projectHasTests {
+                if projectHasTests && experiencePolicy.showsBuilderRunTestsHelpers {
                     Button { runTestsOnSimulator() } label: {
                         Label(runningTests ? "Running Tests…" : "Run Tests", systemImage: "checkmark.diamond")
                     }
@@ -2617,7 +2668,7 @@ import UniformTypeIdentifiers
                     .controlSize(.small)
                     .disabled(materializingProjectFile || busy)
                     .help("Edit this project with AI — add features like a Leaderboard, fix or change code, or replace the app icon without recreating the app. Files are backed up first.")
-                    if projectHasTests {
+                    if projectHasTests && experiencePolicy.showsBuilderRunTestsHelpers {
                         Button { runTestsOnSimulator() } label: {
                             Label(runningTests ? "Running Tests…" : "Run Tests", systemImage: "checkmark.diamond")
                         }
@@ -2632,7 +2683,7 @@ import UniformTypeIdentifiers
                     .fixedSize(horizontal: true, vertical: false)
                     .disabled(materializingProjectFile || busy)
                     .help(pushButtonHelp)
-                    if !localGitAvailable && !initializingGit {
+                    if experiencePolicy.showsBuilderInitializeGit && !localGitAvailable && !initializingGit {
                         Button { initializeLocalGitRepository() } label: {
                             Label("Initialize Git Repository", systemImage: "arrow.triangle.branch")
                         }
@@ -2652,18 +2703,20 @@ import UniformTypeIdentifiers
                         .disabled(materializingProjectFile || busy)
                         .help("Restore the files changed by the last Edit with AI from its backup and remove files created by that edit, then refresh the Xcode project.")
                     }
-                    Button {
-                        timelinePresentation = AgentTimelinePresentation(folder: projectFolderURL(project))
-                    } label: {
-                        Label("Timeline…", systemImage: "clock.arrow.circlepath")
+                    if experiencePolicy.showsBuilderTimeline {
+                        Button {
+                            timelinePresentation = AgentTimelinePresentation(folder: projectFolderURL(project))
+                        } label: {
+                            Label("Timeline…", systemImage: "clock.arrow.circlepath")
+                        }
+                        .controlSize(.small)
+                        .disabled(materializingProjectFile || busy)
+                        .help("Open the checkpoint timeline: preview diffs, restore to an earlier checkpoint (code, .iosproject and transcript) or fork a prompt")
                     }
-                    .controlSize(.small)
-                    .disabled(materializingProjectFile || busy)
-                    .help("Open the checkpoint timeline: preview diffs, restore to an earlier checkpoint (code, .iosproject and transcript) or fork a prompt")
                 }
                 if loadingSchemes {
                     HStack { ProgressView().controlSize(.small); Text("Reading schemes…") }
-                } else {
+                } else if experiencePolicy.showsSchemePicker {
                     HStack {
                         Picker("Scheme", selection: $scheme) {
                             if schemes.isEmpty { Text("No schemes").tag("") }
@@ -2672,6 +2725,10 @@ import UniformTypeIdentifiers
                         Button { loadSchemes(project) } label: { Image(systemName: "arrow.clockwise") }
                             .accessibilityLabel("Reload schemes").help("Reload schemes")
                     }
+                } else {
+                    Text("Using the app scheme automatically: \(scheme.isEmpty ? "detecting…" : scheme)")
+                        .appFont(.caption)
+                        .foregroundStyle(.secondary)
                 }
             } else {
                 Text("Open an .xcodeproj, .xcworkspace or .iosproject file.")
@@ -2682,16 +2739,21 @@ import UniformTypeIdentifiers
 
     private var buildSettingsContent: some View {
         VStack(alignment: .leading, spacing: 9) {
-            row("Configuration") {
-                HStack {
-                    TextField("Release", text: $configuration).accessibilityLabel("Configuration")
-                    Menu { Button("Release") { configuration = "Release" }; Button("Debug") { configuration = "Debug" } } label: { Image(systemName: "chevron.down") }
-                        .menuStyle(.borderlessButton).fixedSize().accessibilityLabel("Common configurations")
+            if experiencePolicy.showsBuilderConfigurationField {
+                row("Configuration") {
+                    HStack {
+                        TextField("Release", text: $configuration).accessibilityLabel("Configuration")
+                        Menu { Button("Release") { configuration = "Release" }; Button("Debug") { configuration = "Debug" } } label: { Image(systemName: "chevron.down") }
+                            .menuStyle(.borderlessButton).fixedSize().accessibilityLabel("Common configurations")
+                    }
                 }
+                Text("Use Release for a finished app; Debug only when you need extra compiler diagnostics.")
+                    .appFont(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+            } else {
+                Text("Easy setup chooses the right configuration automatically: Debug for Simulator and Release for iPhone/iPad.")
+                    .appFont(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
             }
-            Text("Use Release for a finished app; Debug only when you need extra compiler diagnostics.")
-                .appFont(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
-            if target == .simulator && configuration.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() == "debug" {
+            if experiencePolicy.showsBuilderFastDebugToggle && target == .simulator && configuration.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() == "debug" {
                 Toggle("Fast Simulator Debug build (skip archive)", isOn: Binding(
                     get: { fastSimulatorDebugBuild },
                     set: { value in
@@ -2705,6 +2767,7 @@ import UniformTypeIdentifiers
                 Text("Fast Debug runs xcodebuild build directly into this run's DerivedData folder and installs the .app with simctl — no archive/export packaging. Turn it off when you need an .xcarchive for inspection.")
                     .appFont(.caption2).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
             }
+            if experiencePolicy.showsBuilderVersionControls {
             Divider().opacity(0.4)
             Text("VERSION & BUILD NUMBER — FOR TESTFLIGHT / APP STORE")
                 .appFont(.caption2, weight: .semibold)
@@ -2763,6 +2826,7 @@ import UniformTypeIdentifiers
             }
             Text("Increment the build number before each TestFlight or App Store upload, or bump the patch/minor version for a release. The change is written to project.yml and the Xcode project is regenerated before archiving.")
                 .appFont(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+            }
             Divider().opacity(0.4)
             Text("DESTINATION — WHERE WILL THE APP RUN?")
                 .appFont(.caption2, weight: .semibold)
@@ -2776,11 +2840,18 @@ import UniformTypeIdentifiers
             .pickerStyle(.segmented)
             .tint(appTheme.accentColor)
             .help("iPhone & iPhone Duo builds for all iPhones including iPhone Duo; iPhone & iPad uses the generic iOS destination and lists paired iPhones and iPads for installation; Simulator builds for the Simulator SDK and skips signing.")
-            destinationExplanation
-            Divider().opacity(0.4)
-            row("Minimum iOS") { TextField("18.0", text: $minimum).accessibilityLabel("Minimum iOS version") }
-            Text("The oldest iOS version the app runs on. Keep 18.0 unless you need to support older iPhones or iPads.")
-                .appFont(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+            if experiencePolicy.showsBuilderDestinationDetails {
+                destinationExplanation
+            } else {
+                Text("Simulator runs on this Mac without signing. iPhone/iPad installs on a connected device.")
+                    .appFont(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+            }
+            if experiencePolicy.showsBuilderMinimumField {
+                Divider().opacity(0.4)
+                row("Minimum iOS") { TextField("18.0", text: $minimum).accessibilityLabel("Minimum iOS version") }
+                Text("The oldest iOS version the app runs on. Keep 18.0 unless you need to support older iPhones or iPads.")
+                    .appFont(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+            }
         }
     }
 
@@ -2896,11 +2967,13 @@ import UniformTypeIdentifiers
                 Text(output?.path ?? defaultOutput?.path ?? "build/ next to your project")
                     .appFont(.caption).lineLimit(1).truncationMode(.middle).help(output?.path ?? defaultOutput?.path ?? "Default output folder")
                 Spacer(minLength: 4)
-                Button("Change…") { output = folderPanel(message: "Choose where to save build runs") ?? output }
-                    .controlSize(.small)
-                if output != nil { Button("Reset") { output = nil }.controlSize(.small) }
+                if experiencePolicy.showsBuilderOutputCustomization {
+                    Button("Change…") { output = folderPanel(message: "Choose where to save build runs") ?? output }
+                        .controlSize(.small)
+                    if output != nil { Button("Reset") { output = nil }.controlSize(.small) }
+                }
             }
-            if target == .simulator && projectHasTests {
+            if target == .simulator && projectHasTests && experiencePolicy.showsBuilderRunTestsAfterBuild {
                 Toggle("Run unit tests after building", isOn: Binding(get: { runTestsAfterBuild }, set: { value in
                     runTestsAfterBuild = value
                     SettingsDatabase.set(value, forKey: "build.runTestsAfterBuild")
@@ -3891,9 +3964,23 @@ import UniformTypeIdentifiers
     private func startBuild() {
         guard canStart, let project, let output = output ?? defaultOutput else { return }
         showingWizard = false
-        var buildRequest = BuildRequest(project: project, scheme: scheme, configuration: configuration.trimmingCharacters(in: .whitespacesAndNewlines), minimum: minimum.trimmingCharacters(in: .whitespacesAndNewlines), target: target, signing: signing, team: target == .simulator ? "" : team.trimmingCharacters(in: .whitespacesAndNewlines), profile: profile, exportProfile: exportProfile, export: export, installID: allowsInstall && install ? device : nil, output: output)
-        buildRequest.extraSigning = target != .simulator && extraSigning
-        buildRequest.fastSimulatorBuild = target == .simulator && configuration.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() == "debug" && fastSimulatorDebugBuild
+        let effectiveConfiguration = experiencePolicy.isEasy
+            ? (target == .simulator ? "Debug" : "Release")
+            : configuration.trimmingCharacters(in: .whitespacesAndNewlines)
+        let effectiveExport: Export = experiencePolicy.isEasy ? .development : export
+        let effectiveSigning: Signing = experiencePolicy.isEasy ? .automatic : signing
+        var buildRequest = BuildRequest(project: project, scheme: scheme, configuration: effectiveConfiguration, minimum: minimum.trimmingCharacters(in: .whitespacesAndNewlines), target: target, signing: effectiveSigning, team: target == .simulator ? "" : team.trimmingCharacters(in: .whitespacesAndNewlines), profile: profile, exportProfile: exportProfile, export: effectiveExport, installID: allowsInstall && install ? device : nil, output: output)
+        buildRequest.extraSigning = experiencePolicy.isAdvanced && target != .simulator && extraSigning
+        if experiencePolicy.isAdvanced {
+            let advanced = BuildAdvancedSettingsStore.load()
+            buildRequest.cleanBeforeBuild = advanced.cleanBeforeBuild
+            buildRequest.quietXcodebuild = advanced.quietXcodebuild
+            buildRequest.jobs = advanced.jobs
+            buildRequest.keepResultBundle = advanced.keepResultBundle
+            buildRequest.fastSimulatorBuild = target == .simulator && effectiveConfiguration.lowercased() == "debug" && fastSimulatorDebugBuild
+        } else {
+            buildRequest.fastSimulatorBuild = false
+        }
         let request = buildRequest
         let buildStartedAt = Date()
         busy = true; failure = false; result = nil; log = ""; status = "Checking build tools and Swift source files…"

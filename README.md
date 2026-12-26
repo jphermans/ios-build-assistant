@@ -72,6 +72,13 @@ That is macOS quarantine, not a corrupted app. After dragging **iOS Build Assist
 
 ## 🆕 What's New
 
+### 🆕 Version 1.1.0 — Easy & Advanced setup mode in one app
+
+- **First-run Setup mode chooser:** pick **Easy — Beginner** (recommended) or **Advanced — Experienced**; switch anytime in **Settings → App → Setup mode** or **Settings & Help → Setup Mode…**. One binary, one project library and one SQLite database; switching never deletes settings.
+- **Easy mode:** only App, AI and Publish settings tabs; simple New Project with safe defaults (organization `com.example`, iOS 18.0, version 0.1.0, tests off, plan review on); advanced drawers hidden (Skills, MCP, capabilities, Swift Packages, tests, plan/steering, permissions checklist, extra signing); Build & Install defaults to Simulator (Debug) / device (Release), auto-selects the app scheme and hides scheme/signing/version/configuration/minimum/fast-debug/history/Verify UI/Timeline/Git controls while keeping Build, Fix with AI, Save Build Log, Screenshot, Reset App, Simulate Event and Edit with AI. Publish hides ASO listing upload.
+- **Advanced mode:** keeps every existing screen/control unchanged and adds a new **Settings → Build** tab: Clean before building, Quiet xcodebuild output, Parallel jobs (0 auto or 2–32), Keep `.xcresult` bundle — stored in SQLite and passed as safe xcodebuild arguments. Agent Terminal fallback etc. untouched.
+- **Help & visual guides:** new **Easy and Advanced setup** Help topic and a 17th Excalidraw-style visual guide page in the Complete Help PDF; Start Here Help updated. README, CHANGELOG and website updated. Version 1.1.0 (152) — implemented on the **test** branch.
+
 ### 🆕 Version 1.0.5 — Simulate Event boots the Simulator, reinstalls the app, and shows honest errors
 
 - **Fixed test push failing after closing the Simulator:** `simctl push` failed with `An error was encountered processing the command (domain=com.apple.CoreSimulator.SimError, code=405): Unable to lookup in current state: Shutdown` (truncated in the status bar). Simulate Event now boots the recorded Simulator automatically (`simctl bootstatus -b`), reinstalls the last built `.app` when it is missing, and brings the Simulator window to the front before sending a push.
@@ -90,16 +97,6 @@ That is macOS quarantine, not a corrupted app. After dragging **iOS Build Assist
 - **Failure classifier fixed:** normal archive lines such as `GatherProvisioningInputs` are no longer misclassified as provisioning/signing failures; wrong-scheme/product failures get their own message and skip Fix with AI. Real signing errors still classify as code signing.
 - **Save Build Log… button** is now in the Build Log header and in the bottom status bar of Build & Install (always visible). It saves a secret-redacted `.log` with project name/path, scheme, status, timestamp, full transcript, failure summary and parsed compiler errors — and stays usable on failed builds even if no output was captured yet. Default name: `<App>-build-<timestamp>.log`.
 - **Help & visual guides:** new **App scheme, build errors & saving the build log** Help topic and a 15th Excalidraw-style visual guide page in the Complete Help PDF; Build & Install Help updated. README, CHANGELOG and website updated. **1236 tests pass** (scheme resolver, preflight/no-.app classifier, signing false-positive guard and real signing classification). Version 1.0.4 (150).
-
-### 🆕 Version 1.0.3 — Editing pulled repositories: structure-aware project.yml updates and readable XcodeGen errors
-
-- **Fixed XcodeGen rollback when adding/changing code in a pulled repo:** pulled repositories keep their own `project.yml` layout (e.g. a local Swift package at `.`, 4-space global settings, quoted `MARKETING_VERSION`/`CURRENT_PROJECT_VERSION`, extra targets and explicit `schemes:` after `targets:`). Three structure bugs caused XcodeGen to reject the edited project and roll everything back:
-  - **Permission keys** (`INFOPLIST_KEY_*`) are now inserted at the indentation of the surrounding settings block (4 spaces global or 8 spaces target) instead of always 8 spaces.
-  - **Unit-test targets** are inserted inside the top-level `targets:` section (before `schemes:`) instead of appended to the end of the file, and are added to the explicit app scheme's `test.targets` Test action when the repo defines `schemes:`.
-  - **Version/build updates** (`syncMarketingVersion`, `syncBuildNumber`) now preserve each matching line's own indentation instead of reusing the first line's indent, so global + target/test-target `MARKETING_VERSION` / `CURRENT_PROJECT_VERSION` lines stay valid YAML.
-- **Readable XcodeGen failure reason:** no more blank “XcodeGen could not refresh the Xcode project:” banner — the parser error and offending YAML line are shown in the banner and log before files are restored.
-- Verified against a real pulled repository (local package at `.` plus explicit schemes and AppIcon.png): photo-permission auto-add and unit-test target addition now both regenerate the project and apply successfully.
-- **Help:** new **Editing a pulled repo safely** topic plus a 14th Excalidraw-style visual guide page in the Complete Help PDF; GitHub Help updated. README, CHANGELOG and website updated. **1229 tests pass**, including 4/8-space permission insertion, target-before-schemes + explicit scheme Test action, per-line version/build indentation and readable XcodeGen error extraction. Version 1.0.3 (149).
 
 ## ✨ At a glance
 
@@ -493,7 +490,7 @@ The built app is at `.build/Build/Products/Release/iOS Build Assistant.app`. You
 The script regenerates the project, builds an Apple Silicon (arm64) Release app (`ARCHS=arm64`, verified arm64-only with `lipo`), ad-hoc signs and verifies the app, stages it with an Applications symlink and volume icon, and creates and verifies:
 
 ```text
-dist/iOS-Build-Assistant-1.0.5.dmg
+dist/iOS-Build-Assistant-1.1.0.dmg
 ```
 
 For a Gatekeeper-clean release, sign with your **Developer ID Application** certificate and notarize the DMG (first store a notarytool profile once with `xcrun notarytool store-credentials AC_PASSWORD`):

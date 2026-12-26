@@ -13,6 +13,7 @@ enum SettingsTab: String, CaseIterable, Identifiable {
     case skills = "Skills"
     case externalAgents = "External Agents"
     case automation = "Automation"
+    case build = "Build"
     case tools = "Tools"
     case publish = "Publish"
 
@@ -24,6 +25,8 @@ enum SettingsTab: String, CaseIterable, Identifiable {
     @Environment(\.appTheme) private var appTheme
     @Environment(\.appAccent) private var appAccent
     @Environment(\.appFontScale) private var appFontScale
+    @Environment(\.appExperienceMode) private var experienceMode
+    @ObservedObject private var experience = AppExperienceModel.shared
     @ObservedObject private var preferences = AppPreferencesModel.shared
     @ObservedObject private var themeModel = AppThemeModel.shared
     @FocusState private var focusedField: Field?
@@ -91,6 +94,8 @@ enum SettingsTab: String, CaseIterable, Identifiable {
         appTheme.canvas(for: appearance)
     }
 
+    private var experiencePolicy: AppExperiencePolicy { AppExperiencePolicy(experienceMode) }
+
     private var currentSettings: AISettings {
         AISettings(provider: provider, baseURL: baseURL.trimmingCharacters(in: .whitespacesAndNewlines), model: model.trimmingCharacters(in: .whitespacesAndNewlines))
     }
@@ -120,19 +125,28 @@ enum SettingsTab: String, CaseIterable, Identifiable {
                     if selectedTab == .app { appSettingsGuide }
                     if selectedTab == .ai { aiSettingsGuide }
                     if selectedTab == .app {
+                        experienceSetupPanel
                         appearancePanel
                         themePanel
                         developerPanel
                         behaviorPanel
-                        moreOptionsPanel
+                        if experiencePolicy.showsSettingsMoreOptions {
+                            moreOptionsPanel
+                        } else {
+                            easyTextSizePanel
+                        }
                     } else if selectedTab == .ai {
                         aiProviderCard
-                        OpenAICompatibleProvidersView { custom in
-                            useOpenAICompatibleProvider(custom)
+                        if experiencePolicy.showsAIFallbackAndProfiles {
+                            OpenAICompatibleProvidersView { custom in
+                                useOpenAICompatibleProvider(custom)
+                            }
+                            AIFallbackChainView()
+                            codexCard
+                            aiProfilesCard
+                        } else {
+                            easyAIAdvancedNote
                         }
-                        AIFallbackChainView()
-                        codexCard
-                        aiProfilesCard
                     } else if selectedTab == .mcp {
                         MCPSettingsView()
                     } else if selectedTab == .terminal {
@@ -143,6 +157,8 @@ enum SettingsTab: String, CaseIterable, Identifiable {
                         ExternalAgentsSettingsView()
                     } else if selectedTab == .automation {
                         AutomationSettingsView()
+                    } else if selectedTab == .build {
+                        BuildSettingsView()
                     } else if selectedTab == .tools {
                         WorkspaceToolsSettingsView()
                     } else if selectedTab == .publish {
@@ -180,8 +196,14 @@ enum SettingsTab: String, CaseIterable, Identifiable {
         .task { load() }
         .onReceive(NotificationCenter.default.publisher(for: .settingsTabRequested)) { notification in
             if let raw = notification.object as? String, let tab = SettingsTab(rawValue: raw) {
-                selectedTab = tab
+                selectedTab = experiencePolicy.showsSettingsTab(tab) ? tab : .app
                 if tab == .ai && loaded { refreshCodexWhenOpeningAISettings() }
+            }
+        }
+        .onChange(of: experienceMode) { _, _ in
+            if !experiencePolicy.showsSettingsTab(selectedTab) {
+                selectedTab = .app
+                status = SettingsStatus(message: "Setup mode changed — advanced tabs are hidden in Easy mode. Switch to Advanced to configure them.", isError: false)
             }
         }
         .onChange(of: selectedTab) { _, newTab in
@@ -290,6 +312,7 @@ enum SettingsTab: String, CaseIterable, Identifiable {
         case .skills: return "Agent Skills"
         case .externalAgents: return "External Agents"
         case .automation: return "Automation"
+        case .build: return "Build"
         case .tools: return "Tools"
         case .publish: return "App Store Publishing"
         }
@@ -304,6 +327,7 @@ enum SettingsTab: String, CaseIterable, Identifiable {
         case .skills: return "Reusable SKILL.md instructions injected into the coding agent during Create with AI."
         case .externalAgents: return "Local CLI/ACP agents and HTTP endpoints you can select per prompt alongside provider/model profiles."
         case .automation: return "Plan approval, project instructions, hooks, custom slash commands and token/usage tracking."
+        case .build: return "Advanced-only build tweaks: clean builds, quiet output, parallel jobs and .xcresult bundles."
         case .tools: return "Doctor diagnostics, preset bundles, MCP prompts, shared slash commands and safe unused Swift cleanup."
         case .publish: return "App Store Connect API key for TestFlight and App Store uploads, stored only in the protected SQLite tokens table."
         }
@@ -318,6 +342,7 @@ enum SettingsTab: String, CaseIterable, Identifiable {
         case .skills: return "Skills"
         case .externalAgents: return "Agents"
         case .automation: return "Auto"
+        case .build: return "Build"
         case .tools: return "Tools"
         case .publish: return "Publish"
         }
@@ -332,6 +357,7 @@ enum SettingsTab: String, CaseIterable, Identifiable {
         case .skills: return "book.closed.fill"
         case .externalAgents: return "terminal.fill"
         case .automation: return "gearshape.2.fill"
+        case .build: return "hammer.circle.fill"
         case .tools: return "wrench.and.screwdriver.fill"
         case .publish: return "paperplane.fill"
         }
@@ -346,6 +372,7 @@ enum SettingsTab: String, CaseIterable, Identifiable {
         case .skills: return "SKILL.md files are saved immediately; toggles apply to the next generation."
         case .externalAgents: return "Profiles live in the external_agents table; tokens stay masked under agent.<id>."
         case .automation: return "Saved in settings.sqlite3: plan approval, instruction files, hooks, slash commands and usage."
+        case .build: return "Applied as safe xcodebuild arguments on the next build; Easy mode ignores these tweaks."
         case .tools: return "Doctor, presets, MCP prompts and source cleanup — actions run only when you press a button."
         case .publish: return "App Store Connect API credentials live in the protected tokens table and power TestFlight uploads."
         }
@@ -354,14 +381,14 @@ enum SettingsTab: String, CaseIterable, Identifiable {
     private var tabBar: some View {
         HStack(spacing: 12) {
             Picker("Setup", selection: $selectedTab) {
-                ForEach(SettingsTab.allCases) { tab in
+                ForEach(experiencePolicy.visibleSettingsTabs) { tab in
                     Text(tab.rawValue).tag(tab)
                 }
             }
             .pickerStyle(.segmented)
             .tint(appTheme.accentColor)
             .labelsHidden()
-            .frame(width: 820)
+            .frame(width: experiencePolicy.isAdvanced ? 900 : 360)
             .accessibilityLabel("Settings area")
             Spacer(minLength: 8)
             Text(tabHint)
@@ -602,6 +629,114 @@ enum SettingsTab: String, CaseIterable, Identifiable {
         DeveloperIdentityStore().removeLogo()
         developerLogoPNG = nil
         status = SettingsStatus(message: "Developer logo removed.", isError: false)
+    }
+
+    private var experienceSetupPanel: some View {
+        panel("Setup mode", icon: "person.2.wave.2") {
+            VStack(alignment: .leading, spacing: 10) {
+                Text("Choose how much of the app you want to see. Both modes share the same projects, AI keys and saved settings; nothing is deleted when you switch. Easy hides technical tabs and build tweaks; Advanced shows everything.")
+                    .appFont(.caption)
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+                HStack(alignment: .top, spacing: 10) {
+                    ForEach(AppExperienceMode.allCases) { mode in
+                        let selected = experience.mode == mode
+                        Button {
+                            experience.setMode(mode)
+                            selectedTab = .app
+                            showMoreOptions = false
+                            status = SettingsStatus(message: "Setup mode set to \(mode.shortTitle).", isError: false)
+                        } label: {
+                            HStack(alignment: .top, spacing: 9) {
+                                Image(systemName: mode.icon)
+                                    .foregroundStyle(selected ? appAccent : .secondary)
+                                    .font(.system(size: 16 * appFontScale, weight: .semibold))
+                                VStack(alignment: .leading, spacing: 2) {
+                                    Text(mode.title).appFont(.callout, weight: .semibold)
+                                    Text(mode == .easy ? "Beginner — essentials only" : "Experienced — every setting and tool")
+                                        .appFont(.caption2).foregroundStyle(.secondary)
+                                }
+                                Spacer(minLength: 2)
+                                if selected {
+                                    Image(systemName: "checkmark.circle.fill").foregroundStyle(appAccent)
+                                }
+                            }
+                            .padding(10)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .background(selected ? appAccent.opacity(0.12) : .primary.opacity(0.03), in: RoundedRectangle(cornerRadius: 9, style: .continuous))
+                            .overlay(RoundedRectangle(cornerRadius: 9, style: .continuous).strokeBorder(selected ? appAccent.opacity(0.55) : .primary.opacity(0.08), lineWidth: selected ? 1.4 : 1))
+                        }
+                        .buttonStyle(.plain)
+                        .help(mode.summary)
+                        .accessibilityLabel("\(mode.title) setup mode\(selected ? ", selected" : "")")
+                    }
+                }
+                if experiencePolicy.isEasy {
+                    HStack(alignment: .top, spacing: 8) {
+                        Image(systemName: "info.circle.fill").foregroundStyle(appAccent).appFont(.caption)
+                        Text("Easy keeps App, AI and Publish settings. MCP, Terminal, Skills, External Agents, Automation, Build overrides and Tools are hidden. Switch to Advanced whenever you need them — your saved advanced settings are kept.")
+                            .appFont(.caption)
+                            .foregroundStyle(.secondary)
+                            .fixedSize(horizontal: false, vertical: true)
+                        Spacer(minLength: 4)
+                        Button("Switch to Advanced") {
+                            experience.setMode(.advanced)
+                            status = SettingsStatus(message: "Setup mode set to Advanced.", isError: false)
+                        }
+                        .controlSize(.small)
+                        .help("Show every settings tab, build tweak and agent tool")
+                    }
+                    .padding(9)
+                    .background(appAccent.opacity(0.06), in: RoundedRectangle(cornerRadius: 9, style: .continuous))
+                    .overlay(RoundedRectangle(cornerRadius: 9, style: .continuous).strokeBorder(appAccent.opacity(0.16)))
+                }
+            }
+        }
+    }
+
+    private var easyTextSizePanel: some View {
+        panel("Text size", icon: "textformat.size") {
+            VStack(alignment: .leading, spacing: 9) {
+                fieldLabel("Font size")
+                Picker("Font size", selection: fontSizeBinding) {
+                    ForEach(AppFontSize.allCases) { size in
+                        Text(size.rawValue).tag(size)
+                    }
+                }
+                .pickerStyle(.segmented)
+                .tint(appTheme.accentColor)
+                .labelsHidden()
+                .frame(width: 430)
+                .help("Scales the interface text across every window immediately. Default follows the system text size.")
+                Text("Build log font size, reset options and developer cleanup controls are available in Advanced mode.")
+                    .appFont(.caption)
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+        }
+    }
+
+    private var easyAIAdvancedNote: some View {
+        HStack(alignment: .top, spacing: 9) {
+            Image(systemName: "lock.shield").foregroundStyle(appAccent).appFont(.callout)
+            VStack(alignment: .leading, spacing: 2) {
+                Text("Advanced AI options are hidden in Easy mode")
+                    .appFont(.caption, weight: .semibold)
+                Text("Compatible provider endpoints, fallback chain, Codex CLI login/usage and multiple saved profiles are available in Advanced. The provider, key and model above are all you need to create and edit apps.")
+                    .appFont(.caption)
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            Spacer(minLength: 4)
+            Button("Switch to Advanced") {
+                experience.setMode(.advanced)
+                status = SettingsStatus(message: "Setup mode set to Advanced.", isError: false)
+            }
+            .controlSize(.small)
+        }
+        .padding(11)
+        .background(appAccent.opacity(0.05), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).strokeBorder(appAccent.opacity(0.14)))
     }
 
     private var appearancePanel: some View {
@@ -1458,7 +1593,7 @@ enum SettingsTab: String, CaseIterable, Identifiable {
                     .lineLimit(2)
                     .help(status.message)
             } else {
-                Image(systemName: selectedTab == .app || selectedTab == .terminal || selectedTab == .skills || selectedTab == .externalAgents || selectedTab == .automation || selectedTab == .tools || selectedTab == .publish ? "checkmark.circle" : "lock.shield").foregroundStyle(.secondary)
+                Image(systemName: selectedTab == .app || selectedTab == .terminal || selectedTab == .skills || selectedTab == .externalAgents || selectedTab == .automation || selectedTab == .build || selectedTab == .tools || selectedTab == .publish ? "checkmark.circle" : "lock.shield").foregroundStyle(.secondary)
                 Text(footerHint).appFont(.callout).foregroundStyle(.secondary)
             }
         }
@@ -1473,6 +1608,7 @@ enum SettingsTab: String, CaseIterable, Identifiable {
         case .terminal: return "Agent terminal is off by default; folder trust and command approvals apply."
         case .externalAgents: return "Profiles are saved in settings.sqlite3; tokens are protected and masked."
         case .automation: return "Plan approval, hooks and slash commands apply to the next AI run."
+        case .build: return "Advanced build options are saved locally and apply to the next build."
         case .tools: return "Presets, diagnostics and source cleanup are saved locally; deleting a preset never deletes your commands or hooks."
         case .publish: return "App Store Connect key is stored in the protected SQLite tokens table."
         }

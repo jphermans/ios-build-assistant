@@ -2,6 +2,16 @@
 
 Complete release history for **iOS Build Assistant**. The latest releases are highlighted in the [README](README.md#-whats-new); the older release notes below are preserved verbatim from the README, newest first.
 
+### 🆕 Version 1.0.3 — Editing pulled repositories: structure-aware project.yml updates and readable XcodeGen errors
+
+- **Fixed XcodeGen rollback when adding/changing code in a pulled repo:** pulled repositories keep their own `project.yml` layout (e.g. a local Swift package at `.`, 4-space global settings, quoted `MARKETING_VERSION`/`CURRENT_PROJECT_VERSION`, extra targets and explicit `schemes:` after `targets:`). Three structure bugs caused XcodeGen to reject the edited project and roll everything back:
+  - **Permission keys** (`INFOPLIST_KEY_*`) are now inserted at the indentation of the surrounding settings block (4 spaces global or 8 spaces target) instead of always 8 spaces.
+  - **Unit-test targets** are inserted inside the top-level `targets:` section (before `schemes:`) instead of appended to the end of the file, and are added to the explicit app scheme's `test.targets` Test action when the repo defines `schemes:`.
+  - **Version/build updates** (`syncMarketingVersion`, `syncBuildNumber`) now preserve each matching line's own indentation instead of reusing the first line's indent, so global + target/test-target `MARKETING_VERSION` / `CURRENT_PROJECT_VERSION` lines stay valid YAML.
+- **Readable XcodeGen failure reason:** no more blank “XcodeGen could not refresh the Xcode project:” banner — the parser error and offending YAML line are shown in the banner and log before files are restored.
+- Verified against a real pulled repository (local package at `.` plus explicit schemes and AppIcon.png): photo-permission auto-add and unit-test target addition now both regenerate the project and apply successfully.
+- **Help:** new **Editing a pulled repo safely** topic plus a 14th Excalidraw-style visual guide page in the Complete Help PDF; GitHub Help updated. README, CHANGELOG and website updated. **1229 tests pass**, including 4/8-space permission insertion, target-before-schemes + explicit scheme Test action, per-line version/build indentation and readable XcodeGen error extraction. Version 1.0.3 (149).
+
 ### 🆕 Version 1.0.2 — Pull from a repository link and load the repo's own app icon
 
 - **Repository link field in Pull from GitHub:** paste a full GitHub link such as `https://github.com/owner/repo.git` (also `https://github.com/owner/repo`, `/tree/<branch>` links, `github.com/owner/repo` without scheme, and SSH `git@github.com:owner/repo.git`). Owner, repository and branch are filled in automatically; press **Use Link** or just continue. Leave **Branch** empty to use the repository's standard default branch; `/tree/<branch>` links fill the branch automatically. Manually edited owner/repository fields still win over a previously pasted link.

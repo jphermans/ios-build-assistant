@@ -73,6 +73,21 @@ enum HelpDiagramCatalog {
 
     static let all: [HelpDiagramDefinition] = [
         HelpDiagramDefinition(
+            docID: "easy-and-advanced",
+            title: "Easy vs Advanced setup in one app",
+            caption: "One app, one shared project library and database. On first launch choose Easy (beginner) or Advanced (experienced); change it anytime in Settings → App → Setup mode. Easy hides technical controls and uses safe defaults; Advanced keeps every existing control and adds a Build tab with clean/quiet/jobs/.xcresult options. Switching never deletes settings or projects.",
+            nodes: [
+                .init(id: "chooser", x: 0.03, y: 0.06, width: 0.29, height: 0.18, text: "First launch\nPick Easy or Advanced once", color: .blue, fontSize: 8.8),
+                .init(id: "easy", x: 0.36, y: 0.06, width: 0.28, height: 0.18, text: "Easy — beginner\nApp / AI / Publish · Simulator default · simple wizard", color: .green, fontSize: 8.4),
+                .init(id: "advanced", x: 0.69, y: 0.06, width: 0.29, height: 0.18, text: "Advanced — experienced\nAll 10 tabs + Build: clean, quiet, jobs, .xcresult", color: .purple, fontSize: 8.4),
+                .init(id: "shared", x: 0.36, y: 0.40, width: 0.28, height: 0.18, text: "Shared data\nSame projects, keys and SQLite — nothing deleted", color: .yellow, fontSize: 8.4),
+                .init(id: "switch", x: 0.03, y: 0.40, width: 0.29, height: 0.18, text: "Switch anytime\nSettings → App → Setup mode", color: .orange, fontSize: 8.8),
+                .init(id: "safe", x: 0.69, y: 0.40, width: 0.29, height: 0.18, text: "Safe defaults\nEasy ignores advanced tweaks; clear switch hints", color: .blue, fontSize: 8.4),
+                .init(id: "note", x: 0.03, y: 0.70, width: 0.94, height: 0.18, text: "Easy hides advanced New Project drawers (Skills, MCP, capabilities, SPM, tests, plan controls), scheme picker, signing step, version bumps, History/Verify UI/Timeline, and MCP/Terminal/Skills/External Agents/Automation/Build/Tools settings. Advanced keeps every existing control unchanged.", color: .gray, shape: .note, fontSize: 8.4)
+            ],
+            arrows: []
+        ),
+        HelpDiagramDefinition(
             docID: "simulate-events",
             title: "Simulate a push or deep link reliably",
             caption: "The Simulator can be shut down after a build or its app uninstalled, which made xcrun simctl push fail with “Unable to lookup in current state: Shutdown”. Simulate Event now boots the recorded Simulator automatically, reinstalls the last built .app when needed, opens the Simulator window, and shows a short readable error instead of a raw CoreSimulator domain message.",

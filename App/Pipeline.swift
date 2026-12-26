@@ -80,6 +80,12 @@ struct BuildRequest {
     /// directly with `xcodebuild build` into a per-run DerivedData folder and
     /// install the resulting .app, skipping archive/export packaging.
     var fastSimulatorBuild = false
+    /// Advanced-only build tweaks from Settings → Build. Defaults preserve
+    /// normal behavior; Easy mode does not populate these.
+    var cleanBeforeBuild = false
+    var quietXcodebuild = false
+    var jobs = 0
+    var keepResultBundle = false
 }
 
 struct BuildTools: @unchecked Sendable {
@@ -282,15 +288,23 @@ struct BuildTools: @unchecked Sendable {
         if request.target == .simulator, normalizedConfiguration.lowercased() == "debug", request.fastSimulatorBuild {
             let derived = output.appendingPathComponent("DerivedData", isDirectory: true)
             try fm.createDirectory(at: derived, withIntermediateDirectories: true)
-            let fastArgs = project + [
+            var fastArgs = project + [
                 "-scheme", request.scheme,
                 "-configuration", normalizedConfiguration,
                 "-destination", request.target.xcode,
                 "-derivedDataPath", derived.path,
                 "IPHONEOS_DEPLOYMENT_TARGET=\(request.minimum)",
-                "CODE_SIGNING_ALLOWED=NO",
-                "build"
+                "CODE_SIGNING_ALLOWED=NO"
             ]
+            if request.quietXcodebuild { fastArgs.append("-quiet") }
+            if request.jobs > 1 { fastArgs += ["-jobs", String(min(request.jobs, 32))] }
+            if request.keepResultBundle {
+                let resultURL = output.appendingPathComponent("Build.xcresult", isDirectory: true)
+                try? fm.removeItem(at: resultURL)
+                fastArgs += ["-resultBundlePath", resultURL.path]
+            }
+            if request.cleanBeforeBuild { fastArgs.append("clean") }
+            fastArgs.append("build")
             stage("Building fast Simulator Debug app…")
             try run("/usr/bin/xcodebuild", fastArgs, stage: "Fast Simulator build", at: cwd)
             let products = derived.appendingPathComponent("Build/Products", isDirectory: true)
@@ -306,6 +320,13 @@ struct BuildTools: @unchecked Sendable {
         }
         let archive = output.appendingPathComponent("App.xcarchive")
         var args = project + ["-scheme", request.scheme, "-configuration", request.configuration, "-destination", request.target.xcode, "-archivePath", archive.path, "IPHONEOS_DEPLOYMENT_TARGET=\(request.minimum)"]
+        if request.quietXcodebuild { args.append("-quiet") }
+        if request.jobs > 1 { args += ["-jobs", String(min(request.jobs, 32))] }
+        if request.keepResultBundle {
+            let resultURL = output.appendingPathComponent("Build.xcresult", isDirectory: true)
+            try? fm.removeItem(at: resultURL)
+            args += ["-resultBundlePath", resultURL.path]
+        }
         var team = request.team
         var manualExportUUID: String?
         if request.target == .simulator {
@@ -341,7 +362,8 @@ struct BuildTools: @unchecked Sendable {
                 outerLog(line)
             }
             do {
-                try runner.run("/usr/bin/xcodebuild", args + ["archive"], stage: archiveAttempt == 1 ? "Archive" : "Archive (signing repair \(archiveAttempt - 1))", at: cwd)
+                let actions = request.cleanBeforeBuild ? ["clean", "archive"] : ["archive"]
+                try runner.run("/usr/bin/xcodebuild", args + actions, stage: archiveAttempt == 1 ? "Archive" : "Archive (signing repair \(archiveAttempt - 1))", at: cwd)
                 break
             } catch {
                 // Automatic signing can produce a profile whose entitlement

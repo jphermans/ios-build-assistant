@@ -80,11 +80,13 @@
 		6B7C734B0B9FC9DDB08CDDE4 /* help-github-push.png in Resources */ = {isa = PBXBuildFile; fileRef = FEA0F3F02704951B077A751E /* help-github-push.png */; };
 		6C20023D40F1A67E649D5A60 /* SkillsStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1E3F2B69BB19DB74BE692D55 /* SkillsStore.swift */; };
 		6C35216DDFC7B9BAA686C212 /* AgentSubagent.swift in Sources */ = {isa = PBXBuildFile; fileRef = CF6956BE5DB9FA734258BF8D /* AgentSubagent.swift */; };
+		6C825382EF8A5C7B469FEF07 /* BuildAdvancedSettings.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2E966DD1E473497BC37394E6 /* BuildAdvancedSettings.swift */; };
 		6D7D694A2FF99F38F53E541E /* PromptFileLoader.swift in Sources */ = {isa = PBXBuildFile; fileRef = 30C634EBA38432E8DBCF82DA /* PromptFileLoader.swift */; };
 		6F4C911E652F776D525CE3A5 /* ProviderKeysView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 521113F23DC3239760D60EAF /* ProviderKeysView.swift */; };
 		7030DA96A577ACBB7B543184 /* 06-ai-settings.md in Resources */ = {isa = PBXBuildFile; fileRef = 0D4F3BA7DD860215859C5860 /* 06-ai-settings.md */; };
 		713524821B92B5FE511EF9D3 /* AgentLessonDistiller.swift in Sources */ = {isa = PBXBuildFile; fileRef = 90FB9D9C0132835ECACCC004 /* AgentLessonDistiller.swift */; };
 		74B8CEB053880EB3C786471D /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = 6E4579C0A9A020295DB693B3 /* Assets.xcassets */; };
+		763A146E65E244EC813E385A /* 26-easy-and-advanced.md in Resources */ = {isa = PBXBuildFile; fileRef = 3F37E8C98EC3E94516A887D0 /* 26-easy-and-advanced.md */; };
 		77A9BE80D013EF43BE5BE7C8 /* ProjectContextCache.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2F8E19C0DEAB0EC3C315064D /* ProjectContextCache.swift */; };
 		78ACC095BD337C47B7CF09BB /* SwiftPackages.swift in Sources */ = {isa = PBXBuildFile; fileRef = 83AA3D5DC9FDA4CE9BDD9C0F /* SwiftPackages.swift */; };
 		79B1595D7A63233EC18E9C54 /* help-edit-ai.png in Resources */ = {isa = PBXBuildFile; fileRef = D81449EB5AD2D52909A5C7AD /* help-edit-ai.png */; };
@@ -195,6 +197,7 @@
 		FA11BD97471C1CC4DCFF72F1 /* CodingAgent.swift in Sources */ = {isa = PBXBuildFile; fileRef = 009FDC8401C449AEC94FC644 /* CodingAgent.swift */; };
 		FA5ABBC42D1220E1FFEDAA43 /* Main.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6579DA74F2CB6B900485C9F7 /* Main.swift */; };
 		FA972EBA9D999E459585D5A2 /* SettingsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2C3210FA7BA7E7E81442FBB1 /* SettingsView.swift */; };
+		FB4BE93ECD4FAE3FDB05665F /* AppExperience.swift in Sources */ = {isa = PBXBuildFile; fileRef = AC448EB5AA234DFA93D23E10 /* AppExperience.swift */; };
 		FBD6E4110BACC51FD976F4DE /* AIProfiles.swift in Sources */ = {isa = PBXBuildFile; fileRef = BD4CF935310072899DDD8600 /* AIProfiles.swift */; };
 		FDC2CA772770CA355D361865 /* AgentEditBackup.swift in Sources */ = {isa = PBXBuildFile; fileRef = 75DEA29AD193CDA2314BEC69 /* AgentEditBackup.swift */; };
 /* End PBXBuildFile section */
@@ -232,6 +235,7 @@
 		2C3210FA7BA7E7E81442FBB1 /* SettingsView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SettingsView.swift; sourceTree = "<group>"; };
 		2D094720876B27497DB7212B /* SimulatorUIVerification.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SimulatorUIVerification.swift; sourceTree = "<group>"; };
 		2D37460FD6D09341949458EE /* AppWindows.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppWindows.swift; sourceTree = "<group>"; };
+		2E966DD1E473497BC37394E6 /* BuildAdvancedSettings.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BuildAdvancedSettings.swift; sourceTree = "<group>"; };
 		2F8E19C0DEAB0EC3C315064D /* ProjectContextCache.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ProjectContextCache.swift; sourceTree = "<group>"; };
 		30C634EBA38432E8DBCF82DA /* PromptFileLoader.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PromptFileLoader.swift; sourceTree = "<group>"; };
 		314F9240FFC3F932C546BCD7 /* AgentToolRuntime.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AgentToolRuntime.swift; sourceTree = "<group>"; };
@@ -243,6 +247,7 @@
 		39144A3D30BC6C3333CA5D45 /* AgentPlanApproval.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AgentPlanApproval.swift; sourceTree = "<group>"; };
 		3A907A9CF10D8A3FA5BA0D19 /* AgentSteering.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AgentSteering.swift; sourceTree = "<group>"; };
 		3B8BC3BFDFEB5E60B6A6B8F2 /* help-unit-tests.png */ = {isa = PBXFileReference; lastKnownFileType = image.png; path = "help-unit-tests.png"; sourceTree = "<group>"; };
+		3F37E8C98EC3E94516A887D0 /* 26-easy-and-advanced.md */ = {isa = PBXFileReference; lastKnownFileType = net.daringfireball.markdown; path = "26-easy-and-advanced.md"; sourceTree = "<group>"; };
 		3F470844F0C95EF3CC479EFE /* ProjectCreator.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ProjectCreator.swift; sourceTree = "<group>"; };
 		408AB750A96E8EFBABE52F3F /* FloatingAgentIconCustomization.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FloatingAgentIconCustomization.swift; sourceTree = "<group>"; };
 		41B79CB3581881DE60C3964B /* TierSwitch.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TierSwitch.swift; sourceTree = "<group>"; };
@@ -327,6 +332,7 @@
 		A798E7EB02DC1196BCB05EEC /* Appearance.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Appearance.swift; sourceTree = "<group>"; };
 		A8D53BD1105DE0A03709B7D9 /* LegacySettingsMigration.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LegacySettingsMigration.swift; sourceTree = "<group>"; };
 		A8E74BB116B9B6BEC6228358 /* help-ai-settings.png */ = {isa = PBXFileReference; lastKnownFileType = image.png; path = "help-ai-settings.png"; sourceTree = "<group>"; };
+		AC448EB5AA234DFA93D23E10 /* AppExperience.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppExperience.swift; sourceTree = "<group>"; };
 		AF7FF741D0191E333E29A024 /* help-simulator-actions.png */ = {isa = PBXFileReference; lastKnownFileType = image.png; path = "help-simulator-actions.png"; sourceTree = "<group>"; };
 		AFC6835996234DEEC91F9ACD /* XcodeSigning.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = XcodeSigning.swift; sourceTree = "<group>"; };
 		B204E73B12E70719A96C785C /* help-app-settings.png */ = {isa = PBXFileReference; lastKnownFileType = image.png; path = "help-app-settings.png"; sourceTree = "<group>"; };
@@ -444,6 +450,7 @@
 				B6B3A226EB7491A1AAAC3C11 /* AIProvider.swift */,
 				704DEDFD1B686ECA044ED243 /* AppCategories.swift */,
 				A798E7EB02DC1196BCB05EEC /* Appearance.swift */,
+				AC448EB5AA234DFA93D23E10 /* AppExperience.swift */,
 				DD9B7B9D230C43111E7EF201 /* AppFont.swift */,
 				0833AF477A70843F6E8E5678 /* AppIconGenerator.swift */,
 				F029957D449C34A20EA28C56 /* AppleCapabilities.swift */,
@@ -459,6 +466,7 @@
 				1E43F94D4356C130082BC962 /* AutomationSettingsView.swift */,
 				49285D7419A5AB90B01DB602 /* BackgroundSessions.swift */,
 				495D535CAFAFC607BCF6BB92 /* BinaryInspector.swift */,
+				2E966DD1E473497BC37394E6 /* BuildAdvancedSettings.swift */,
 				578E549B025F725AC1EEF5FA /* BuildEntitlementRepair.swift */,
 				DDF43522C50B21EF9A81663C /* BuilderView.swift */,
 				682124F5D35AADF0C9584864 /* BuildHistorySheet.swift */,
@@ -582,6 +590,7 @@
 				3332D24756A8F88BF0856CAF /* 23-pulled-repo-edits.md */,
 				59EB0C40179BB0D77B07C793 /* 24-build-scheme-log.md */,
 				C1B083B00DEBA098C116EC7E /* 25-simulate-events.md */,
+				3F37E8C98EC3E94516A887D0 /* 26-easy-and-advanced.md */,
 			);
 			path = HelpDocs;
 			sourceTree = "<group>";
@@ -713,6 +722,7 @@
 				CDB44ABD54C5E3DD1B538D25 /* 23-pulled-repo-edits.md in Resources */,
 				B781108540F0AAAD340FB6B0 /* 24-build-scheme-log.md in Resources */,
 				947B2EE2E63546EB79ABA51A /* 25-simulate-events.md in Resources */,
+				763A146E65E244EC813E385A /* 26-easy-and-advanced.md in Resources */,
 				C2110C76C9DAB3DE74F731D1 /* AboutHero.png in Resources */,
 				74B8CEB053880EB3C786471D /* Assets.xcassets in Resources */,
 				2475AEA5BB40BBE87099F7A0 /* DefaultAppIcon.png in Resources */,
@@ -790,6 +800,7 @@
 				5D17412792D74444CA578033 /* AgentWorkingStatusView.swift in Sources */,
 				63721F0E755C877A591F8D57 /* AgentWorkspaceTools.swift in Sources */,
 				7F2B2F5915F6812B9ACB04AE /* AppCategories.swift in Sources */,
+				FB4BE93ECD4FAE3FDB05665F /* AppExperience.swift in Sources */,
 				90AB438B916B72AF05A6E182 /* AppFont.swift in Sources */,
 				40232AAFC4D982C1A6ED8F41 /* AppIconGenerator.swift in Sources */,
 				445AE85E527B12F0D9982B4F /* AppPermissions.swift in Sources */,
@@ -806,6 +817,7 @@
 				F39C9C945212D9F71C29047B /* AutomationSettingsView.swift in Sources */,
 				AB8FFD3AF901595340A0A7BF /* BackgroundSessions.swift in Sources */,
 				BBE79BEB7B92B23A6D4B12BC /* BinaryInspector.swift in Sources */,
+				6C825382EF8A5C7B469FEF07 /* BuildAdvancedSettings.swift in Sources */,
 				8D71C3153C868351452EA47C /* BuildEntitlementRepair.swift in Sources */,
 				7A7A3F0BD630FA5FCF4D24FA /* BuildHistorySheet.swift in Sources */,
 				D37EEC3ECF059DF99274964C /* BuildHistoryStore.swift in Sources */,
@@ -900,7 +912,7 @@
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
 				ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME = AccentColor;
 				COMBINE_HIDPI_IMAGES = YES;
-				CURRENT_PROJECT_VERSION = 151;
+				CURRENT_PROJECT_VERSION = 152;
 				ENABLE_APP_INTENTS_METADATA = NO;
 				ENABLE_APP_SANDBOX = NO;
 				GENERATE_INFOPLIST_FILE = YES;
@@ -912,7 +924,7 @@
 					"$(inherited)",
 					"@executable_path/../Frameworks",
 				);
-				MARKETING_VERSION = 1.0.5;
+				MARKETING_VERSION = 1.1.0;
 				OTHER_LDFLAGS = "-lsqlite3";
 				PRODUCT_BUNDLE_IDENTIFIER = io.jphsystems.IOSBuildAssistant;
 				PRODUCT_NAME = "iOS Build Assistant";
@@ -991,7 +1003,7 @@
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
 				ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME = AccentColor;
 				COMBINE_HIDPI_IMAGES = YES;
-				CURRENT_PROJECT_VERSION = 151;
+				CURRENT_PROJECT_VERSION = 152;
 				ENABLE_APP_INTENTS_METADATA = NO;
 				ENABLE_APP_SANDBOX = NO;
 				GENERATE_INFOPLIST_FILE = YES;
@@ -1003,7 +1015,7 @@
 					"$(inherited)",
 					"@executable_path/../Frameworks",
 				);
-				MARKETING_VERSION = 1.0.5;
+				MARKETING_VERSION = 1.1.0;
 				OTHER_LDFLAGS = "-lsqlite3";
 				PRODUCT_BUNDLE_IDENTIFIER = io.jphsystems.IOSBuildAssistant;
 				PRODUCT_NAME = "iOS Build Assistant";

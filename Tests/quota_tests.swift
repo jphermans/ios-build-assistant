@@ -5265,6 +5265,48 @@ func runTests() async {
         check(bootThrew, "ensureSimulatorBooted rejects a blank simulator id")
     }
 
+    // MARK: Easy / Advanced experience policy + advanced build settings (1.1.0)
+    do {
+        let easy = AppExperiencePolicy(.easy)
+        let advanced = AppExperiencePolicy(.advanced)
+        check(!easy.isAdvanced && easy.isEasy && advanced.isAdvanced, "experience policy distinguishes Easy and Advanced modes")
+        check(easy.visibleSettingsTabs == [.app, .ai, .publish], "Easy mode shows only App, AI and Publish settings tabs")
+        check(advanced.visibleSettingsTabs == SettingsTab.allCases && advanced.visibleSettingsTabs.contains(.build) && advanced.visibleSettingsTabs.contains(.mcp), "Advanced mode shows every settings tab including Build")
+        check(!easy.showsNewProjectAdvancedOptions && !easy.showsOrganizationIdentifier && !easy.showsAIPlanOptions && !easy.showsAITestsToggle && !easy.showsAIFallbackAndProfiles && !easy.showsPublishListingUpload && !easy.showsSettingsMoreOptions, "Easy mode hides advanced New Project, AI, Publish and Settings controls")
+        check(!easy.showsSchemePicker && !easy.showsSigningStep && !easy.showsBuilderVersionControls && !easy.showsBuilderFastDebugToggle && !easy.showsBuilderMinimumField && !easy.showsBuilderHistory && !easy.showsBuilderVerifyUI, "Easy mode hides advanced Build & Install controls and quick actions")
+        check(advanced.showsNewProjectAdvancedOptions && advanced.showsOrganizationIdentifier && advanced.showsAIPlanOptions && advanced.showsSchemePicker && advanced.showsSigningStep && advanced.showsBuilderVersionControls && advanced.showsBuilderHistory && advanced.showsBuilderVerifyUI, "Advanced mode keeps every existing control visible")
+        check(!easy.effectiveIncludeTests && easy.effectiveConfigurationForSimulator == "Debug" && easy.effectiveConfigurationForDevice == "Release" && advanced.effectiveIncludeTests && advanced.effectiveConfigurationForSimulator == "" && advanced.effectiveConfigurationForDevice == "", "Easy mode applies safe defaults for tests and configuration")
+
+        let originalMode = AppExperienceStore.load()
+        AppExperienceStore.save(.easy)
+        check(AppExperienceStore.load() == .easy, "experience mode persists in SQLite")
+        AppExperienceStore.save(.advanced)
+        check(AppExperienceStore.load() == .advanced, "experience mode updates in SQLite")
+        if let originalMode { AppExperienceStore.save(originalMode) } else { SettingsDatabase.remove(forKey: AppExperienceStore.storageKey) }
+
+        let clamped = BuildAdvancedSettings(cleanBeforeBuild: true, quietXcodebuild: true, jobs: 99, keepResultBundle: true)
+        check(clamped.jobs == 32, "advanced build jobs are clamped to 32")
+        check(BuildAdvancedSettings.normalizedJobs(1) == 0 && BuildAdvancedSettings.normalizedJobs(0) == 0 && BuildAdvancedSettings.normalizedJobs(4) == 4, "advanced build jobs normalize 0/1 to automatic and keep valid counts")
+        check(clamped.extraArguments == ["-quiet", "-jobs", "32"], "advanced build settings produce safe argv arguments in order")
+        let zero = BuildAdvancedSettings()
+        check(zero.extraArguments.isEmpty && zero.jobs == 0, "default advanced build settings add no xcodebuild arguments")
+        let temp = FileManager.default.temporaryDirectory.appendingPathComponent("iosba-adv-build-\(UUID().uuidString)", isDirectory: true)
+        try! FileManager.default.createDirectory(at: temp, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: temp) }
+        var args: [String] = []
+        let resultURL = zero.withResultBundle(&args, outputFolder: temp)
+        check(resultURL == nil && args.isEmpty, "result bundle path is not added when disabled")
+        let withResult = BuildAdvancedSettings(keepResultBundle: true)
+        var resultArgs: [String] = []
+        let addedURL = withResult.withResultBundle(&resultArgs, outputFolder: temp)
+        check(addedURL == temp.appendingPathComponent("Build.xcresult", isDirectory: true) && resultArgs.contains("-resultBundlePath") && resultArgs.last == addedURL?.path, "result bundle adds -resultBundlePath in the output folder")
+        let originalBuild = BuildAdvancedSettingsStore.load()
+        BuildAdvancedSettingsStore.save(clamped)
+        check(BuildAdvancedSettingsStore.load() == clamped, "advanced build settings persist in SQLite")
+        if originalBuild == BuildAdvancedSettings() { BuildAdvancedSettingsStore.reset() } else { BuildAdvancedSettingsStore.save(originalBuild) }
+        check(BuildAdvancedSettingsStore.load() == originalBuild, "advanced build settings restore after test")
+    }
+
     print("\nAll profile, model cache and settings tests passed.")
 }
 

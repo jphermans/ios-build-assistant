@@ -96,3 +96,7 @@ Everything important stays on your Mac: settings, tokens, projects, backups, mem
 - **Settings → Automation → Session memory** can be turned off, cleared or exported at any time.
 - **Revert Last AI Edit** and **Timeline** undo AI changes; **Backups** are stored inside the project's `.iosbuildassistant-backups` folder.
 - Help topics are available for every area: click them in the sidebar on the left. The search field matches titles, headings and full text.
+
+## Easy or Advanced?
+
+On first launch choose **Easy** for a clutter-free beginner workflow or **Advanced** for every setting and build tweak. Switch anytime in Settings → App → Setup mode; projects, AI keys and saved settings are shared and nothing is deleted.

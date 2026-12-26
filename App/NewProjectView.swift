@@ -12,6 +12,9 @@ extension Notification.Name {
     @Environment(\.appAccent) private var appAccent
     @Environment(\.logFontScale) private var logFontScale
     @Environment(\.appFontScale) private var appFontScale
+    @Environment(\.appExperienceMode) private var experienceMode
+
+    private var experiencePolicy: AppExperiencePolicy { AppExperiencePolicy(experienceMode) }
     @FocusState private var focusedField: Field?
     @State private var name = ""
     @State private var organization = "com.example"
@@ -667,7 +670,11 @@ extension Notification.Name {
                                 adaptProjectPanel
                             case .change:
                                 aiPanel
-                                advancedOptionsSection
+                                if experiencePolicy.showsNewProjectAdvancedOptions {
+                                    advancedOptionsSection
+                                } else {
+                                    easyAdvancedNotice
+                                }
                             case .icon: adaptIconPanel
                             case .apply: adaptReviewPanel
                             }
@@ -677,7 +684,11 @@ extension Notification.Name {
                                 projectPanel
                             case .ai:
                                 aiPanel
-                                advancedOptionsSection
+                                if experiencePolicy.showsNewProjectAdvancedOptions {
+                                    advancedOptionsSection
+                                } else {
+                                    easyAdvancedNotice
+                                }
                             case .target:
                                 targetPanel
                                 locationPanel
@@ -703,6 +714,7 @@ extension Notification.Name {
             AppWorkState.shared.setWorking(working, reason: "new-project")
         }
         .task {
+            if experiencePolicy.isEasy { includeTests = false }
             slashCommands = AgentSlashCommandStore.load()
             selectedCapabilities = normalizedCapabilities(AppleCapabilitySelectionStore.load())
             selectedPermissions = AppPermissionSelectionStore.load()
@@ -742,6 +754,15 @@ extension Notification.Name {
             }
             if ProcessInfo.processInfo.environment["IOSBA_DEMO_AGENT_LOG"] == "1" { seedDemoAgentLog() }
             if !focusPromptAfterAdaptLoad { focusedField = .name }
+        }
+        .onChange(of: experienceMode) { _, newMode in
+            if newMode == .easy {
+                includeTests = false
+                errorMessage = nil
+            }
+        }
+        .onChange(of: includeTests) { _, isOn in
+            if experiencePolicy.isEasy && isOn { includeTests = false }
         }
         .onChange(of: extraSigningEnabled) { _, isOn in
             errorMessage = nil
@@ -919,6 +940,29 @@ extension Notification.Name {
         focusedField = .prompt
     }
 
+    private var easyAdvancedNotice: some View {
+        HStack(alignment: .top, spacing: 9) {
+            Image(systemName: "info.circle.fill").foregroundStyle(appAccent).appFont(.caption)
+            VStack(alignment: .leading, spacing: 2) {
+                Text("Easy setup uses smart defaults")
+                    .appFont(.caption, weight: .semibold)
+                Text("Skills, MCP servers, capabilities, Swift Packages and unit-test generation are hidden. Your app still gets the standard icon, permissions based on your prompt and a working Xcode project. Switch to Advanced to customize everything.")
+                    .appFont(.caption)
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            Spacer(minLength: 4)
+            Button("Switch to Advanced") {
+                AppExperienceModel.shared.setMode(.advanced)
+            }
+            .controlSize(.small)
+            .help("Show advanced New Project options: Skills, MCP, capabilities, Swift Packages, plan controls and unit tests")
+        }
+        .padding(10)
+        .background(appAccent.opacity(0.06), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).strokeBorder(appAccent.opacity(0.16)))
+    }
+
     private var advancedOptionsSection: some View {
         VStack(alignment: .leading, spacing: 8) {
             Text("ADVANCED OPTIONS — OPTIONAL")
@@ -997,27 +1041,29 @@ extension Notification.Name {
                 .background(.primary.opacity(0.04), in: RoundedRectangle(cornerRadius: 7, style: .continuous))
                 .help("Bundle ID used by Xcode and Signing: organization identifier + app name. It is generated automatically from the organization identifier.")
 
-                DisclosureGroup(isExpanded: $identityDetailsExpanded) {
-                    VStack(alignment: .leading, spacing: 6) {
-                        fieldLabel("Organization identifier")
-                        TextField("com.example", text: $organization)
-                            .textFieldStyle(.roundedBorder)
-                            .accessibilityLabel("Organization identifier")
-                            .focused($focusedField, equals: .organization)
-                            .help("Reverse-DNS organization identifier (e.g. com.example). Combined with the app name it becomes the bundle ID.")
-                        Text("Use your own reverse-DNS prefix, for example com.yourname. The Bundle ID above updates as you type.")
-                            .appFont(.caption)
+                if experiencePolicy.showsOrganizationIdentifier {
+                    DisclosureGroup(isExpanded: $identityDetailsExpanded) {
+                        VStack(alignment: .leading, spacing: 6) {
+                            fieldLabel("Organization identifier")
+                            TextField("com.example", text: $organization)
+                                .textFieldStyle(.roundedBorder)
+                                .accessibilityLabel("Organization identifier")
+                                .focused($focusedField, equals: .organization)
+                                .help("Reverse-DNS organization identifier (e.g. com.example). Combined with the app name it becomes the bundle ID.")
+                            Text("Use your own reverse-DNS prefix, for example com.yourname. The Bundle ID above updates as you type.")
+                                .appFont(.caption)
+                                .foregroundStyle(.secondary)
+                                .fixedSize(horizontal: false, vertical: true)
+                        }
+                        .padding(.top, 6)
+                    } label: {
+                        Label("Bundle ID & Identifier details", systemImage: "number.circle")
+                            .appFont(.caption, weight: .semibold)
                             .foregroundStyle(.secondary)
-                            .fixedSize(horizontal: false, vertical: true)
                     }
-                    .padding(.top, 6)
-                } label: {
-                    Label("Bundle ID & Identifier details", systemImage: "number.circle")
-                        .appFont(.caption, weight: .semibold)
-                        .foregroundStyle(.secondary)
+                    .help("Change the organization identifier used to build the Bundle ID. The default com.example works for Simulator testing.")
+                    .onAppear { if !organizationLooksValid { identityDetailsExpanded = true } }
                 }
-                .help("Change the organization identifier used to build the Bundle ID. The default com.example works for Simulator testing.")
-                .onAppear { if !organizationLooksValid { identityDetailsExpanded = true } }
 
                 if developerIdentityAvailable && !adaptMode {
                     developerIdentityCallout
@@ -1113,6 +1159,7 @@ extension Notification.Name {
                         .controlSize(.small)
                         .disabled(busy)
                         .help("Load a prompt from a .txt or Markdown (.md) file instead of typing it. Markdown formatting is removed before the prompt is used.")
+                    if experiencePolicy.showsAISlashAndMentionMenus {
                     Menu {
                         Section("Skills for this run") {
                             if allSkills.isEmpty {
@@ -1166,6 +1213,7 @@ extension Notification.Name {
                     .controlSize(.small)
                     .disabled(busy)
                     .help("Insert a custom slash command at the start of the prompt. Use /command-name arguments; $ARGUMENTS in the template receives the rest. Manage commands in Settings → Automation.")
+                    }
                         Spacer(minLength: 4)
                     }
                 }
@@ -1200,29 +1248,31 @@ extension Notification.Name {
                         .foregroundStyle(.secondary)
                         .fixedSize(horizontal: false, vertical: true)
                 }
-                Toggle(isOn: $reviewPlanBeforeWriting) {
-                    Text("Review plan before writing files")
-                        .appFont(.caption)
+                if experiencePolicy.showsAIPlanOptions {
+                    Toggle(isOn: $reviewPlanBeforeWriting) {
+                        Text("Review plan before writing files")
+                            .appFont(.caption)
+                    }
+                    .toggleStyle(.switch)
+                    .controlSize(.small)
+                    .disabled(busy)
+                    .help("When enabled, the coding agent shows its plan and the files it wants to write and asks Approve or Cancel before anything is written. Configure default in Settings → Automation.")
+                    .onChange(of: reviewPlanBeforeWriting) { _, newValue in
+                        SettingsDatabase.set(newValue, forKey: "agent.planApproval.v1")
+                    }
+                    Toggle(isOn: $planOnlyMode) {
+                        Text("Plan only — show the plan and don't write files")
+                            .appFont(.caption)
+                    }
+                    .toggleStyle(.switch)
+                    .controlSize(.small)
+                    .disabled(busy)
+                    .help("When enabled, the agent returns its plan and prepared files but nothing is written until you turn Plan only off and run again. Useful to review large changes first.")
+                    .onChange(of: planOnlyMode) { _, newValue in
+                        AgentPlanPolicy.planOnly = newValue
+                    }
                 }
-                .toggleStyle(.switch)
-                .controlSize(.small)
-                .disabled(busy)
-                .help("When enabled, the coding agent shows its plan and the files it wants to write and asks Approve or Cancel before anything is written. Configure default in Settings → Automation.")
-                .onChange(of: reviewPlanBeforeWriting) { _, newValue in
-                    SettingsDatabase.set(newValue, forKey: "agent.planApproval.v1")
-                }
-                Toggle(isOn: $planOnlyMode) {
-                    Text("Plan only — show the plan and don't write files")
-                        .appFont(.caption)
-                }
-                .toggleStyle(.switch)
-                .controlSize(.small)
-                .disabled(busy)
-                .help("When enabled, the agent returns its plan and prepared files but nothing is written until you turn Plan only off and run again. Useful to review large changes first.")
-                .onChange(of: planOnlyMode) { _, newValue in
-                    AgentPlanPolicy.planOnly = newValue
-                }
-                if busy {
+                if busy && experiencePolicy.showsAISteering {
                     VStack(alignment: .leading, spacing: 4) {
                         HStack(spacing: 6) {
                             Image(systemName: "arrowshape.turn.up.right.fill").foregroundStyle(appAccent)
@@ -1242,7 +1292,7 @@ extension Notification.Name {
                             .fixedSize(horizontal: false, vertical: true)
                     }
                 }
-                if adaptMode, let adapted = adaptedProject {
+                if adaptMode, let adapted = adaptedProject, experiencePolicy.showsActiveInstructions {
                     activeInstructionsPanel(adapted)
                 }
 
@@ -1297,15 +1347,19 @@ extension Notification.Name {
                 }
 
                 referenceImageSection
-                Toggle(adaptMode ? "Generate / update unit tests (Swift Testing)" : "Generate unit tests (Swift Testing)", isOn: $includeTests)
-                    .toggleStyle(.checkbox)
-                    .controlSize(.small)
-                    .disabled(busy)
-                    .help(adaptMode
-                          ? "Ask the coding agent to generate or update 1–3 focused Swift Testing files in <AppName>Tests/ testing models, @Observable stores, edge cases and data transformations, and wire the bundle.unit-test target into project.yml and the scheme Test action. With an empty change request, only unit tests are generated."
-                          : "Include an <AppName>Tests Swift Testing unit-test target in the generated Xcode project and scheme. With an AI prompt the agent writes 1–3 focused test files for models and @Observable stores; a plain starter gets a starter test file. Swift Testing (import Testing, @Test, #expect), never XCTest.")
+                if experiencePolicy.showsAITestsToggle {
+                    Toggle(adaptMode ? "Generate / update unit tests (Swift Testing)" : "Generate unit tests (Swift Testing)", isOn: $includeTests)
+                        .toggleStyle(.checkbox)
+                        .controlSize(.small)
+                        .disabled(busy)
+                        .help(adaptMode
+                              ? "Ask the coding agent to generate or update 1–3 focused Swift Testing files in <AppName>Tests/ testing models, @Observable stores, edge cases and data transformations, and wire the bundle.unit-test target into project.yml and the scheme Test action. With an empty change request, only unit tests are generated."
+                              : "Include an <AppName>Tests Swift Testing unit-test target in the generated Xcode project and scheme. With an AI prompt the agent writes 1–3 focused test files for models and @Observable stores; a plain starter gets a starter test file. Swift Testing (import Testing, @Test, #expect), never XCTest.")
+                }
                 promptProfilePickerRow
-                PermissionPickerView(selected: $selectedPermissions, autoDetected: autoDetectedPermissions)
+                if experiencePolicy.isAdvanced {
+                    PermissionPickerView(selected: $selectedPermissions, autoDetected: autoDetectedPermissions)
+                }
                 HStack(alignment: .top, spacing: 7) {
                     Image(systemName: aiReady ? "checkmark.circle.fill" : "exclamationmark.triangle.fill")
                         .foregroundStyle(aiReady ? Color.green : Color.orange)
@@ -1884,6 +1938,7 @@ extension Notification.Name {
                     .foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
 
+                if experiencePolicy.showsNewProjectMinimumAndVersion {
                 HStack(alignment: .bottom, spacing: 12) {
                     VStack(alignment: .leading, spacing: 5) {
                         fieldLabel("Minimum iOS")
@@ -1929,7 +1984,9 @@ extension Notification.Name {
                         .padding(.bottom, 5)
                     Spacer(minLength: 0)
                 }
+                }
 
+                if experiencePolicy.showsAppCategories {
                 VStack(alignment: .leading, spacing: 5) {
                     fieldLabel("App categories")
                     Menu {
@@ -1971,6 +2028,7 @@ extension Notification.Name {
                         .appFont(.caption)
                         .foregroundStyle(.secondary)
                         .fixedSize(horizontal: false, vertical: true)
+                }
                 }
             }
         }

@@ -689,6 +689,11 @@ struct IOSBuildAssistant: App {
                 try? await Task.sleep(nanoseconds: 1_200_000_000)
                 AppWindows.showSettings(tab: .terminal)
             }
+        } else if args.contains("--show-build-settings") {
+            Task { @MainActor in
+                try? await Task.sleep(nanoseconds: 1_200_000_000)
+                AppWindows.showSettings(tab: .build)
+            }
         } else if args.contains("--show-tools-settings") {
             DispatchQueue.main.asyncAfter(deadline: .now() + 1.2) {
                 AppWindows.showSettings(tab: .tools)
