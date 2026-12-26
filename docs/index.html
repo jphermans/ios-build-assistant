@@ -84,7 +84,7 @@
       <div class="container-wide hero-content">
         <div class="eyebrow reveal">
           <span class="pulse-dot" aria-hidden="true"></span>
-          Native macOS <span class="sep">·</span> Apple Silicon <span class="sep">·</span> <span data-release-version>v1.4.2</span>
+          Native macOS <span class="sep">·</span> Apple Silicon <span class="sep">·</span> <span data-release-version>v1.4.3</span>
         </div>
         <h1 class="hero-title">
           <span class="line"><span>Build iOS apps.</span></span>
@@ -99,7 +99,7 @@
           <a class="btn btn-primary btn-lg shine" data-download href="https://github.com/jphermans/ios-build-assistant/releases/latest" target="_blank" rel="noopener">
             <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3v12m0 0 5-5m-5 5-5-5M5 20h14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>
             Download for macOS
-            <span class="btn-note" data-release-version>v1.4.2</span>
+            <span class="btn-note" data-release-version>v1.4.3</span>
           </a>
           <a class="btn btn-ghost btn-lg" href="#features">
             Explore features
@@ -585,7 +585,7 @@
       <div class="container">
         <div class="section-head reveal">
           <span class="kicker">Release notes</span>
-          <h2>What’s new in <span class="grad-text" data-release-version>v1.4.2</span></h2>
+          <h2>What’s new in <span class="grad-text" data-release-version>v1.4.3</span></h2>
           <p>Every release is published on GitHub with a DMG and full notes. The latest release details below stay in sync with GitHub.</p>
         </div>
 
@@ -594,11 +594,12 @@
             <div class="release-glow" aria-hidden="true"></div>
             <div class="release-head">
               <span class="release-badge">Latest release</span>
-              <span class="release-version" data-release-version>v1.4.2</span>
+              <span class="release-version" data-release-version>v1.4.3</span>
             </div>
             <h3 id="latest-release-title">Framework Plugins (WebView &amp; Capacitor 9), Backup &amp; Sync, Easy &amp; Advanced setup and plain-language Help</h3>
-            <p class="release-date" id="latest-release-date">December 2026 · iOS Build Assistant 1.4.2 (161)</p>
+            <p class="release-date" id="latest-release-date">December 2026 · iOS Build Assistant 1.4.3 (162)</p>
             <ul class="release-list" id="latest-release-highlights">
+              <li><strong>Delete project backups and bounded backup retention (1.4.3)</strong> — deleting a project now removes its app-managed AI backups (<code>~/Library/Application Support/iOS Build Assistant/Backups/&lt;project-hash&gt;/</code>), checkpoint history and local <code>.iosbuildassistant-backups</code> folder so no orphaned data stays on disk. Retention keeps only the 5 newest AI backups per project, 20 checkpoints per project and 2 local prune snapshots; existing projects are pruned automatically at launch and backups for projects no longer in the library are removed.</li>
               <li><strong>One combined Gruvbox theme (1.4.2)</strong> — Gruvbox Dark and Gruvbox Light are merged into a single <strong>Gruvbox</strong> theme: dark canvas #282828 warm charcoal from Gruvbox Dark and light canvas #fbf1c7 warm parchment from Gruvbox Light, sharing a burnt-orange accent. Appearance (Light/Dark/System) picks the dark or light canvas; saved Gruvbox Dark/Light selections migrate automatically. The picker now shows 7 themes.</li>
               <li><strong>Theme-coloured page titles (1.4.1)</strong> — Build &amp; Install, Start Here, wizard step titles, New iOS Project / Edit with AI, Settings, Devices &amp; Simulators, About and Help Center now use the selected theme's accent colour instead of plain black/white; switch Midnight, Ocean, Forest, Sunrise, Lavender, Graphite, Gruvbox Dark or Gruvbox Light and every title recolours immediately.</li>
               <li><strong>Gruvbox Dark &amp; Light themes, framework cleanup and lean backup &amp; sync (1.4.0)</strong> — Settings → App → Theme now offers <strong>Gruvbox Dark</strong> (warm charcoal #282828, gruvbox amber/orange accents) and <strong>Gruvbox Light</strong> (warm parchment #fbf1c7, gruvbox dark-red/orange accents), later consolidated into one Gruvbox theme in 1.4.2. Turning off Capacitor in Settings → Frameworks asks whether to delete the local framework runtime (Cancel / Disable — Keep Framework / Disable &amp; Delete Framework; project folders and node_modules are untouched). Backup &amp; Sync now skips Capacitor/WebView framework projects, their www/ + ios/App shells, node_modules and framework runtimes so backups stay small; the preview reports how many framework projects were skipped.</li>
@@ -855,7 +856,7 @@ keeping the existing game and screens unchanged.</pre>
               <div class="download-top">
                 <div>
                   <span class="mini-label">Latest release</span>
-                  <h3>iOS Build Assistant <span class="version-chip" data-release-version>v1.4.2</span></h3>
+                  <h3>iOS Build Assistant <span class="version-chip" data-release-version>v1.4.3</span></h3>
                   <p>Apple Silicon (arm64) · macOS 14+ · Free &amp; open source</p>
                 </div>
                 <a class="btn btn-primary btn-lg shine" data-download href="https://github.com/jphermans/ios-build-assistant/releases/latest" target="_blank" rel="noopener">
@@ -1075,7 +1076,7 @@ IOS_BUILD_ASSISTANT_NOTARY_PROFILE="AC_PASSWORD" \
           <a class="btn btn-primary btn-lg shine" data-download href="https://github.com/jphermans/ios-build-assistant/releases/latest" target="_blank" rel="noopener">
             <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3v12m0 0 5-5m-5 5-5-5M5 20h14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>
             Download for macOS
-            <span class="btn-note" data-release-version>v1.4.2</span>
+            <span class="btn-note" data-release-version>v1.4.3</span>
           </a>
           <a class="btn btn-ghost btn-lg" href="https://github.com/jphermans/ios-build-assistant" target="_blank" rel="noopener">
             <svg viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M12 .6a11.4 11.4 0 0 0-3.6 22.2c.6.1.8-.2.8-.6v-2c-3.3.7-4-1.4-4-1.4-.5-1.3-1.2-1.7-1.2-1.7-1-.7.1-.7.1-.7 1.1.1 1.7 1.2 1.7 1.2 1 1.7 2.7 1.2 3.3.9.1-.7.4-1.2.7-1.5-2.6-.3-5.4-1.3-5.4-5.8 0-1.3.5-2.3 1.2-3.2-.1-.3-.5-1.5.1-3.1 0 0 1-.3 3.3 1.2a11 11 0 0 1 6 0c2.3-1.5 3.3-1.2 3.3-1.2.6 1.6.2 2.8.1 3.1.7.9 1.2 1.9 1.2 3.2 0 4.5-2.8 5.5-5.4 5.8.4.4.8 1.1.8 2.2v3.3c0 .4.2.7.8.6A11.4 11.4 0 0 0 12 .6Z"/></svg>
@@ -1133,7 +1134,7 @@ IOS_BUILD_ASSISTANT_NOTARY_PROFILE="AC_PASSWORD" \
     </div>
     <div class="container-wide footer-bottom">
       <span>© <span id="year">2026</span> JPHsystems · Built with SwiftUI · MIT License</span>
-      <span class="footer-status"><span class="pulse-dot tiny" aria-hidden="true"></span> Latest release: <span data-release-version>v1.4.2</span></span>
+      <span class="footer-status"><span class="pulse-dot tiny" aria-hidden="true"></span> Latest release: <span data-release-version>v1.4.3</span></span>
     </div>
   </footer>
 

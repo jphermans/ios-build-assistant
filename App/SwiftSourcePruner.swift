@@ -160,8 +160,33 @@ enum SwiftSourcePruner {
         }
         if !removed.isEmpty {
             log("Swift source check: removed \(removed.count) unused Swift file\(removed.count == 1 ? "" : "s"); kept \(result.needed.count). Backup: \(backup.path)\n")
+            pruneLocalBackups(projectRoot: projectRoot)
         }
         return PruneResult(removed: removed, backupFolder: removed.isEmpty ? nil : backup.path, keptCount: result.needed.count)
+    }
+
+    /// Keeps only the newest `keeping` local `.iosbuildassistant-backups`
+    /// snapshots for a project and removes older ones to save disk space.
+    @discardableResult
+    static func pruneLocalBackups(projectRoot: URL, keeping: Int = 2) -> Int {
+        let fm = FileManager.default
+        let root = projectRoot.appendingPathComponent(".iosbuildassistant-backups", isDirectory: true)
+        guard let entries = try? fm.contentsOfDirectory(at: root, includingPropertiesForKeys: [.isDirectoryKey, .contentModificationDateKey], options: []) else { return 0 }
+        let folders = entries.filter { (try? $0.resourceValues(forKeys: [.isDirectoryKey]))?.isDirectory == true }
+            .sorted { a, b in
+                let da = (try? a.resourceValues(forKeys: [.contentModificationDateKey]))?.contentModificationDate ?? .distantPast
+                let db = (try? b.resourceValues(forKeys: [.contentModificationDateKey]))?.contentModificationDate ?? .distantPast
+                if da != db { return da > db }
+                return a.lastPathComponent > b.lastPathComponent
+            }
+        var removed = 0
+        for folder in folders.dropFirst(max(0, keeping)) {
+            if (try? fm.removeItem(at: folder)) != nil { removed += 1 }
+        }
+        if let remaining = try? fm.contentsOfDirectory(atPath: root.path), remaining.isEmpty {
+            try? fm.removeItem(at: root)
+        }
+        return removed
     }
 
     /// Dry-run only: inspects the source tree and reports which Swift files are

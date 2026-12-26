@@ -232,7 +232,22 @@ enum ProjectFileStore {
 
     @discardableResult
     static func deleteProject(id: String) -> Bool {
-        SettingsDatabase.deleteProject(id: id)
+        let folderPath = SettingsDatabase.project(id: id)?.folderPath
+        let removed = SettingsDatabase.deleteProject(id: id)
+        if removed, let folderPath { cleanupBackupsForDeletedProject(folderPath: folderPath) }
+        return removed
+    }
+
+    /// Removes all app-managed backups, checkpoints and local backup folders for
+    /// a deleted project so no orphaned backup data is kept.
+    static func cleanupBackupsForDeletedProject(folderPath: String) {
+        let folder = URL(fileURLWithPath: folderPath, isDirectory: true)
+        ProjectBackupStore.deleteAllBackups(forProjectFolder: folder)
+        AgentCheckpointStore.clear(projectFolder: folder)
+        let local = folder.appendingPathComponent(".iosbuildassistant-backups", isDirectory: true)
+        if FileManager.default.fileExists(atPath: local.path) {
+            try? FileManager.default.removeItem(at: local)
+        }
     }
 
     /// Deletes a project from the database and optionally removes its working
@@ -248,6 +263,7 @@ enum ProjectFileStore {
         let folderPath = record.folderPath
         guard deletingFolder else {
             let removed = SettingsDatabase.deleteProject(id: id)
+            if removed { cleanupBackupsForDeletedProject(folderPath: folderPath) }
             return ProjectDeletionResult(databaseRemoved: removed, folderRemoved: false, folderPath: folderPath, errorMessage: removed ? nil : "Could not remove \(record.name) from the database.")
         }
         let fm = FileManager.default
@@ -258,10 +274,12 @@ enum ProjectFileStore {
         if exists {
             guard isDirectory.boolValue else {
                 let removed = SettingsDatabase.deleteProject(id: id)
+                if removed { cleanupBackupsForDeletedProject(folderPath: folderPath) }
                 return ProjectDeletionResult(databaseRemoved: removed, folderRemoved: false, folderPath: folderPath, errorMessage: removed ? "Removed from the database; the working path was not a folder and was left untouched." : "Could not remove \(record.name) from the database.")
             }
             if let safety = folderDeletionSafetyIssue(folder: folder, projectID: id) {
                 let removed = SettingsDatabase.deleteProject(id: id)
+                if removed { cleanupBackupsForDeletedProject(folderPath: folderPath) }
                 return ProjectDeletionResult(
                     databaseRemoved: removed,
                     folderRemoved: false,
@@ -284,6 +302,7 @@ enum ProjectFileStore {
             }
         }
         let removed = SettingsDatabase.deleteProject(id: id)
+        if removed { cleanupBackupsForDeletedProject(folderPath: folderPath) }
         return ProjectDeletionResult(
             databaseRemoved: removed,
             folderRemoved: folderRemoved,
@@ -341,7 +360,7 @@ enum ProjectFileStore {
     @discardableResult
     static func deleteProject(folder: URL) -> Bool {
         guard let record = SettingsDatabase.project(folderPath: folder.standardizedFileURL.path) else { return false }
-        return SettingsDatabase.deleteProject(id: record.id)
+        return deleteProject(id: record.id)
     }
 
     static func fileData(projectID: String, path: String) -> Data? {

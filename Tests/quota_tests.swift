@@ -5325,6 +5325,56 @@ func runTests() async {
         }
     }
 
+    // MARK: Backup retention and deletion cleanup (1.4.3)
+    do {
+        do {
+        let fm = FileManager.default
+        let originalBackupDir = ProcessInfo.processInfo.environment["IOSBA_BACKUPS_DIR"]
+        let backupRoot = fm.temporaryDirectory.appendingPathComponent("iosba-retention-root-\(UUID().uuidString)", isDirectory: true)
+        setenv("IOSBA_BACKUPS_DIR", backupRoot.path, 1)
+        let projectFolder = fm.temporaryDirectory.appendingPathComponent("iosba-retention-proj-\(UUID().uuidString)", isDirectory: true)
+        try? fm.createDirectory(at: projectFolder.appendingPathComponent("App"), withIntermediateDirectories: true)
+        try? "import SwiftUI\nstruct ContentView {}\n".write(to: projectFolder.appendingPathComponent("App/ContentView.swift"), atomically: true, encoding: .utf8)
+        let localBackup = projectFolder.appendingPathComponent(".iosbuildassistant-backups/unused-swift-old")
+        try? fm.createDirectory(at: localBackup, withIntermediateDirectories: true)
+        try? "old".write(to: localBackup.appendingPathComponent("Old.swift"), atomically: true, encoding: .utf8)
+        let savedProject = try ProjectFileStore.saveProject(folder: projectFolder, name: "RetentionProj", bundleID: "com.example.RetentionProj")
+        for index in 0..<8 {
+            let dir = try ProjectBackupStore.beginBackup(projectFolder: projectFolder, root: backupRoot, now: Date(timeIntervalSince1970: 1_800_000_000 + Double(index)))
+            let manifest = ProjectEditBackup(id: dir.lastPathComponent, projectFolder: projectFolder.standardizedFileURL.path, createdAt: "2026-01-0\(index + 1)T10:00:00.000Z", changedFiles: ["App/ContentView.swift"], createdFiles: [], overwrittenFiles: ["App/ContentView.swift"], summary: "Backup \(index)")
+            try ProjectBackupStore.saveManifest(manifest, in: dir)
+        }
+        check(ProjectBackupStore.allBackups(forProjectFolder: projectFolder, root: backupRoot).count == ProjectBackupStore.maxBackupsPerProject, "per-project AI backups are capped at \(ProjectBackupStore.maxBackupsPerProject) newest snapshots")
+        let manifestForCheckpoint = ProjectBackupStore.allBackups(forProjectFolder: projectFolder, root: backupRoot).first?.manifest
+        _ = AgentCheckpointStore.recordPrompt(projectFolder: projectFolder, manifest: manifestForCheckpoint, title: "Retention checkpoint", prompt: "test")
+        check(!AgentCheckpointStore.list(projectFolder: projectFolder).isEmpty, "test project has a checkpoint before deletion")
+        let localRoot = projectFolder.appendingPathComponent(".iosbuildassistant-backups")
+        for index in 0..<4 {
+            let dir = localRoot.appendingPathComponent("unused-swift-\(index)")
+            try? fm.createDirectory(at: dir, withIntermediateDirectories: true)
+            try? "x".write(to: dir.appendingPathComponent("A.swift"), atomically: true, encoding: .utf8)
+            try? fm.setAttributes([.modificationDate: Date(timeIntervalSince1970: 1_800_000_000 + Double(index))], ofItemAtPath: dir.path)
+        }
+        _ = SwiftSourcePruner.pruneLocalBackups(projectRoot: projectFolder, keeping: 2)
+        let localRemaining = (try? fm.contentsOfDirectory(atPath: localRoot.path))?.filter { $0.hasPrefix("unused-swift-") }.count ?? 0
+        check(localRemaining == 2, "local .iosbuildassistant-backups keeps only the newest 2 prune snapshots")
+        _ = ProjectFileStore.deleteProject(id: savedProject.project.id)
+        check(!fm.fileExists(atPath: ProjectBackupStore.projectRoot(for: projectFolder, root: backupRoot).path), "deleting a project removes its app-managed AI backup folder")
+        check(AgentCheckpointStore.list(projectFolder: projectFolder).isEmpty, "deleting a project removes its checkpoint history")
+        check(!fm.fileExists(atPath: localRoot.path) || ((try? fm.contentsOfDirectory(atPath: localRoot.path))?.isEmpty ?? true), "deleting a project removes its local backup folder")
+        // Existing/orphan project backup folders are pruned at launch when not in the library.
+        let orphanDir = try ProjectBackupStore.beginBackup(projectFolder: URL(fileURLWithPath: "/tmp/orphan-\(UUID().uuidString)"), root: backupRoot)
+        try? ProjectBackupStore.saveManifest(ProjectEditBackup(id: orphanDir.lastPathComponent, projectFolder: orphanDir.deletingLastPathComponent().path, createdAt: "2026-02-01T00:00:00.000Z", changedFiles: [], createdFiles: [], overwrittenFiles: [], summary: "Orphan"), in: orphanDir)
+        let pruneResult = ProjectBackupStore.pruneAll(root: backupRoot, activeProjectFolders: [])
+        check(pruneResult.removedProjects >= 1 && ((try? fm.contentsOfDirectory(atPath: backupRoot.path))?.isEmpty ?? true), "startup retention removes backup folders for deleted/orphan projects")
+        try? fm.removeItem(at: projectFolder)
+        try? fm.removeItem(at: backupRoot)
+        if let originalBackupDir { setenv("IOSBA_BACKUPS_DIR", originalBackupDir, 1) } else { unsetenv("IOSBA_BACKUPS_DIR") }
+        } catch {
+            check(false, "backup retention test error: \(error)")
+        }
+    }
+
     // MARK: Framework plugins (1.3.0)
     do {
         let originalEnabled = FrameworkPluginStore.enabledIDs()

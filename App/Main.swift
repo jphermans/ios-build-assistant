@@ -749,6 +749,16 @@ struct IOSBuildAssistant: App {
             try? await Task.sleep(nanoseconds: 500_000_000)
             MenuBarAgentIconController.shared.start()
         }
+        // Backup retention: cap per-project AI backups/checkpoints and remove
+        // orphans for deleted projects, including existing projects on launch.
+        Task.detached(priority: .utility) {
+            let activeFolders = Set(ProjectFileStore.projects().map { $0.folderURL })
+            _ = ProjectBackupStore.pruneAll(activeProjectFolders: activeFolders)
+            _ = AgentCheckpointStore.prune(activeProjectFolders: activeFolders)
+            for folder in activeFolders {
+                _ = SwiftSourcePruner.pruneLocalBackups(projectRoot: folder)
+            }
+        }
         // Screenshot/automation hooks: open Help or About at launch without
         // driving the menu bar (used by the release screenshot capture).
         let args = CommandLine.arguments

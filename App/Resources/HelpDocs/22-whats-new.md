@@ -11,6 +11,11 @@ order: 22
 
 The Complete Help PDF includes a hand-drawn Excalidraw-style visual guide page before this topic (and before every other diagrammed topic). It shows recent improvements on one page. Press **Save Complete Help as PDF…** in the Help sidebar or footer to get it.
 
+## Delete project backups and cap backup history (1.4.3)
+
+- **Deleting a project also deletes its backups:** AI edit backups (`~/Library/Application Support/iOS Build Assistant/Backups/<project-hash>/`), checkpoint history and local `.iosbuildassistant-backups` are removed with the project.
+- **Backup retention for every project:** only the newest **5 AI backup snapshots per project**, **20 checkpoints per project** and **2 local unused-Swift prune snapshots** are kept. Existing projects are pruned automatically at app launch, and orphan backup folders for projects that no longer exist are removed.
+
 ## One combined Gruvbox theme (1.4.2)
 
 **Gruvbox** is now a single theme with a dark and a light variant: the dark canvas is Gruvbox Dark (`#282828` warm charcoal, gruvbox amber foregrounds) and the light canvas is Gruvbox Light (`#fbf1c7` warm parchment, gruvbox dark-red foregrounds), with a shared burnt-orange accent. Appearance (Light/Dark/System) selects the matching canvas. Previously saved **Gruvbox Dark** or **Gruvbox Light** choices migrate automatically to **Gruvbox**; the theme picker now lists 7 themes.

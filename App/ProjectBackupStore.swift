@@ -35,8 +35,14 @@ struct ProjectBackupRevertResult {
 /// `~/Library/Application Support/iOS Build Assistant/Backups/<project-hash>/<timestamp>/`.
 enum ProjectBackupStore {
     static let folderName = "Backups"
+    /// Keep only a small rolling history of AI edit backups per project so they
+    /// never accumulate without bound.
+    static let maxBackupsPerProject = 5
 
     static var defaultRootURL: URL {
+        if let override = ProcessInfo.processInfo.environment["IOSBA_BACKUPS_DIR"], !override.isEmpty {
+            return URL(fileURLWithPath: override, isDirectory: true)
+        }
         let base = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first
             ?? URL(fileURLWithPath: NSHomeDirectory()).appendingPathComponent("Library/Application Support", isDirectory: true)
         return base.appendingPathComponent("iOS Build Assistant", isDirectory: true)
@@ -89,6 +95,8 @@ enum ProjectBackupStore {
     static func saveManifest(_ manifest: ProjectEditBackup, in backupDir: URL) throws {
         let data = try JSONEncoder().encode(manifest)
         try data.write(to: backupDir.appendingPathComponent("manifest.json"), options: .atomic)
+        let folder = URL(fileURLWithPath: manifest.projectFolder, isDirectory: true)
+        prune(forProjectFolder: folder, root: backupDir.deletingLastPathComponent().deletingLastPathComponent(), keeping: maxBackupsPerProject)
     }
 
     static func loadManifest(in backupDir: URL) -> ProjectEditBackup? {
@@ -178,5 +186,86 @@ enum ProjectBackupStore {
             return (manifest, dir)
         }
         .sorted { $0.0.createdAt > $1.0.createdAt }
+    }
+
+    // MARK: - Retention and deletion
+
+    /// Prunes one project's backups to the newest `keeping` snapshots (reverted
+    /// ones included) and removes the project folder when empty.
+    @discardableResult
+    static func prune(forProjectFolder folder: URL, root: URL = defaultRootURL, keeping: Int = maxBackupsPerProject) -> Int {
+        let projectRootURL = projectRoot(for: folder, root: root)
+        let removed = pruneProjectRoot(projectRootURL, keeping: keeping)
+        removeProjectRootIfEmpty(projectRootURL)
+        return removed
+    }
+
+    private static func pruneProjectRoot(_ projectRoot: URL, keeping: Int) -> Int {
+        let fm = FileManager.default
+        guard let entries = try? fm.contentsOfDirectory(at: projectRoot, includingPropertiesForKeys: [.isDirectoryKey], options: [.skipsHiddenFiles]) else { return 0 }
+        let limit = max(0, keeping)
+        var snapshots: [(dir: URL, createdAt: String)] = []
+        var removed = 0
+        for entry in entries {
+            guard (try? entry.resourceValues(forKeys: [.isDirectoryKey]))?.isDirectory == true else { continue }
+            if let manifest = loadManifest(in: entry) {
+                snapshots.append((entry, manifest.createdAt))
+            } else if let attrs = try? fm.attributesOfItem(atPath: entry.path),
+                      let mod = attrs[.modificationDate] as? Date,
+                      Date().timeIntervalSince(mod) > 3600 {
+                // Failed/abandoned backup without a manifest — remove after an hour.
+                try? fm.removeItem(at: entry)
+                removed += 1
+            }
+        }
+        snapshots.sort { $0.createdAt > $1.createdAt }
+        for item in snapshots.dropFirst(limit) {
+            try? fm.removeItem(at: item.dir)
+            removed += 1
+        }
+        return removed
+    }
+
+    private static func removeProjectRootIfEmpty(_ projectRoot: URL) {
+        let fm = FileManager.default
+        guard let entries = try? fm.contentsOfDirectory(atPath: projectRoot.path), entries.isEmpty else { return }
+        try? fm.removeItem(at: projectRoot)
+    }
+
+    /// Prunes every project's backups on startup (including existing projects).
+    /// When `activeProjectFolders` is supplied, backup folders for projects no
+    /// longer in the library are removed entirely.
+    @discardableResult
+    static func pruneAll(root: URL = defaultRootURL, activeProjectFolders: Set<URL>? = nil, keeping: Int = maxBackupsPerProject) -> (removedProjects: Int, removedSnapshots: Int) {
+        let fm = FileManager.default
+        guard let entries = try? fm.contentsOfDirectory(at: root, includingPropertiesForKeys: [.isDirectoryKey], options: [.skipsHiddenFiles]) else { return (0, 0) }
+        let activeHashes: Set<String>? = activeProjectFolders.map { folders in
+            Set(folders.map { projectHash(for: $0) })
+        }
+        var removedProjects = 0
+        var removedSnapshots = 0
+        for entry in entries {
+            guard (try? entry.resourceValues(forKeys: [.isDirectoryKey]))?.isDirectory == true else { continue }
+            if let activeHashes, !activeHashes.contains(entry.lastPathComponent) {
+                if (try? fm.removeItem(at: entry)) != nil { removedProjects += 1 }
+                continue
+            }
+            removedSnapshots += pruneProjectRoot(entry, keeping: keeping)
+            removeProjectRootIfEmpty(entry)
+        }
+        return (removedProjects, removedSnapshots)
+    }
+
+    /// Deletes all AI edit backups for a project (used when the project itself
+    /// is deleted).
+    @discardableResult
+    static func deleteAllBackups(forProjectFolder folder: URL, root: URL = defaultRootURL) -> Bool {
+        let fm = FileManager.default
+        let projectRootURL = projectRoot(for: folder, root: root)
+        guard fm.fileExists(atPath: projectRootURL.path) else { return false }
+        do {
+            try fm.removeItem(at: projectRootURL)
+            return true
+        } catch { return false }
     }
 }

@@ -19,7 +19,7 @@ Most things live in a single database: `~/Library/Application Support/iOS Build 
 
 No loose settings JSON or plist files are left in Application Support. Older folders from previous versions (autosave drafts, saved icons, model cache) are imported into the database and removed the first time the app runs.
 
-Project source files also exist on disk in the folder you chose. The database snapshot is what makes Open Project… fast and lets an imported project reopen even if you move the folder. Backups of applied AI edits live under `Application Support/iOS Build Assistant/Backups/`, outside project folders.
+Project source files also exist on disk in the folder you chose. The database snapshot is what makes Open Project… fast and lets an imported project reopen even if you move the folder. Backups of applied AI edits live under `Application Support/iOS Build Assistant/Backups/`, outside project folders. Only the newest 5 snapshots per project are kept; existing projects are pruned at launch, and deleting a project removes its backup folder, checkpoints and local `.iosbuildassistant-backups` to save space.
 
 ## Tokens and privacy
 

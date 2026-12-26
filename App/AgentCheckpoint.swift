@@ -97,6 +97,32 @@ enum AgentCheckpointStore {
         DispatchQueue.main.async { NotificationCenter.default.post(name: .agentCheckpointAdded, object: nil) }
     }
 
+    static let maxPerProject = 20
+
+    /// Caps checkpoints per project (newest kept) and drops checkpoints for
+    /// projects that no longer exist when `activeProjectFolders` is supplied.
+    @discardableResult
+    static func prune(activeProjectFolders: Set<URL>? = nil, keeping: Int = maxPerProject) -> Int {
+        let items = load()
+        let activePaths = activeProjectFolders.map { Set($0.map { $0.standardizedFileURL.path }) }
+        var kept: [AgentCheckpoint] = []
+        var dropped = 0
+        let grouped = Dictionary(grouping: items, by: \.projectFolder)
+        for (folder, group) in grouped {
+            if let activePaths, !activePaths.contains(folder) {
+                dropped += group.count
+                continue
+            }
+            let sorted = group.sorted { $0.createdAt > $1.createdAt }
+            kept.append(contentsOf: sorted.prefix(max(0, keeping)))
+            dropped += max(0, sorted.count - max(0, keeping))
+        }
+        if dropped > 0 {
+            save(kept.sorted { $0.createdAt < $1.createdAt })
+        }
+        return dropped
+    }
+
     private static func projectFileSnapshot(folder: URL) -> (name: String, contents: String)? {
         let fm = FileManager.default
         let entries = (try? fm.contentsOfDirectory(at: folder, includingPropertiesForKeys: nil, options: [.skipsHiddenFiles])) ?? []

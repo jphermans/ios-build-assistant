@@ -72,6 +72,11 @@ That is macOS quarantine, not a corrupted app. After dragging **iOS Build Assist
 
 ## 🆕 What's New
 
+### 🆕 Version 1.4.3 — Delete project backups and keep backup history small
+
+- **Deleting a project deletes its backups too:** removing a project (Remove from Database Only or Delete Project and Folder) now also deletes its app-managed AI edit backups under `~/Library/Application Support/iOS Build Assistant/Backups/<project-hash>/`, its checkpoint history and any local `.iosbuildassistant-backups` folder, so no orphaned backup data is left behind.
+- **Bounded backup retention, including existing projects:** AI edit backups are capped at the **5 newest snapshots per project** (older ones are pruned automatically when saving and at app launch). Checkpoints are capped at **20 per project**. Local `.iosbuildassistant-backups` keep only the **2 newest** unused-Swift prune snapshots. On launch the app prunes every existing project's backups/checkpoints and removes backup folders for projects no longer in the library. **1358 tests pass.** Version 1.4.3 (162).
+
 ### 🆕 Version 1.4.2 — One combined Gruvbox theme (dark + light)
 
 - **Gruvbox is now a single theme** with a dark and light variant: its dark canvas comes from Gruvbox Dark (`#282828` warm charcoal with gruvbox amber foregrounds) and its light canvas comes from Gruvbox Light (`#fbf1c7` warm parchment with gruvbox dark-red foregrounds), sharing one gruvbox burnt-orange accent. Appearance (Light / Dark / System) or the window appearance chooses the matching canvas. Existing saved **Gruvbox Dark** or **Gruvbox Light** selections migrate automatically to **Gruvbox**. The app now has **7 themes** (Midnight, Ocean, Forest, Sunrise, Lavender, Graphite, Gruvbox). **1351 tests pass.** Version 1.4.2 (161).
@@ -79,12 +84,6 @@ That is macOS quarantine, not a corrupted app. After dragging **iOS Build Assist
 ### 🆕 Version 1.4.1 — Page titles use your chosen theme colour
 
 - **Theme-coloured titles:** the main page titles — **Build & Install**, **Start Here: What would you like to do?**, wizard step titles, **New iOS Project / Edit with AI**, **Settings**, **Devices & Simulators**, **About** and **Help Center** — now use the selected theme's accent colour instead of plain black/white, so switching between Midnight, Ocean, Forest, Sunrise, Lavender, Graphite, Gruvbox Dark or Gruvbox Light immediately recolours every title. **1350 tests pass.** Version 1.4.1 (160).
-
-### 🆕 Version 1.4.0 — Gruvbox Dark & Light themes, delete framework when deselecting Capacitor, lean backup & sync
-
-- **Two new themes — Gruvbox Dark and Gruvbox Light:** Gruvbox Dark uses the warm retro charcoal `#282828` canvas with gruvbox amber/orange accents; Gruvbox Light uses the warm parchment `#fbf1c7` canvas with gruvbox dark-red/orange accents. Both are selectable in **Settings → App → Theme**, persist in `settings.sqlite3` (`app.theme.v1`) and keep distinct canvases, button accents and readable accent foregrounds. There are now **7 themes** (Midnight, Ocean, Forest, Sunrise, Lavender, Graphite, Gruvbox with dark + light variants). **1350 tests pass.**
-- **Ask before deleting the Capacitor framework:** switching Capacitor off in **Settings → Frameworks** now opens a confirmation — **Cancel**, **Disable — Keep Framework**, or **Disable & Delete Framework**. Deleting removes the local framework runtime from `~/Library/Application Support/iOS Build Assistant/Frameworks` (private Node.js/framework files), reports the freed size, and leaves existing project folders and their `node_modules` untouched.
-- **Backups and sync skip framework content:** `.iosbasetup` export/import and iCloud Drive sync now exclude Capacitor/WebView projects, their stored `www/` + `ios/App`/`CapApp-SPM` files, `node_modules` and framework runtimes so backups stay small and fast. The backup preview reports how many framework projects were skipped; native SwiftUI projects are still included. Transfer framework projects with Git/GitHub or recreate them on the other Mac. Version 1.4.0 (159).
 
 ## ✨ At a glance
 
@@ -284,7 +283,7 @@ The demo app uses five SwiftUI files — `App/ContentView.swift`, `Models/Greeti
 ### 📖 Built-in Help & About
 
 <p align="center">
-  <img src="docs/screenshots/help.png" alt="Built-in Help Center showing the Start Here topic with navigation, search and the Version 1.4.2 footer" width="620">
+  <img src="docs/screenshots/help.png" alt="Built-in Help Center showing the Start Here topic with navigation, search and the Version 1.4.3 footer" width="620">
   <br>
   <sub>Help → iOS Build Assistant Help (⌘?) opens in the same window and covers new projects, the tool check, destinations, signing, export methods and troubleshooting.</sub>
 </p>
@@ -483,7 +482,7 @@ The built app is at `.build/Build/Products/Release/iOS Build Assistant.app`. You
 The script regenerates the project, builds an Apple Silicon (arm64) Release app (`ARCHS=arm64`, verified arm64-only with `lipo`), ad-hoc signs and verifies the app, stages it with an Applications symlink and volume icon, and creates and verifies:
 
 ```text
-dist/iOS-Build-Assistant-1.4.2.dmg
+dist/iOS-Build-Assistant-1.4.3.dmg
 ```
 
 For a Gatekeeper-clean release, sign with your **Developer ID Application** certificate and notarize the DMG (first store a notarytool profile once with `xcrun notarytool store-credentials AC_PASSWORD`):
