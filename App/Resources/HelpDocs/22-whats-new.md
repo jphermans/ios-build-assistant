@@ -11,6 +11,12 @@ order: 22
 
 The Complete Help PDF includes a hand-drawn Excalidraw-style visual guide page before this topic (and before every other diagrammed topic). It shows recent improvements on one page. Press **Save Complete Help as PDF…** in the Help sidebar or footer to get it.
 
+## Gruvbox themes, framework cleanup and lean Backup & Sync (1.4.0)
+
+- **Gruvbox Dark and Gruvbox Light themes:** choose them in **Settings → App → Theme**. Gruvbox Dark uses warm retro charcoal `#282828` with gruvbox amber/orange accents; Gruvbox Light uses warm parchment `#fbf1c7` with gruvbox dark-red/orange accents. The app now ships **8 themes**, all with distinct canvases, button accents and readable accent foregrounds.
+- **Deselecting Capacitor asks about deleting the framework:** turning Capacitor off in **Settings → Frameworks** shows **Cancel**, **Disable — Keep Framework** and **Disable & Delete Framework**. Deleting removes `~/Library/Application Support/iOS Build Assistant/Frameworks` (private Node.js/framework runtime) and reports the freed size; project folders and their `node_modules` are never touched.
+- **Backup & Sync excludes framework content:** framework projects (Capacitor/WebView), their `www/`, `ios/App`/`CapApp-SPM`, `node_modules` and framework runtimes are skipped from `.iosbasetup` exports and iCloud Drive sync so backups stay small and fast. The preview reports skipped framework projects; native SwiftUI projects remain included.
+
 ## Capacitor agent, device plugins, responsive checks and Recent Projects refresh (1.3.3)
 
 - **The coding agent now follows the Capacitor/WebView prompt.** Web projects no longer receive SwiftUI-only instructions (AVFoundation/PhotosUI permission code, Swift Packages, Lottie, Swift Unit tests, SwiftUI developer view or capability scaffolds). The developer credit is rendered in the web UI (with `www/DeveloperLogo.png` when a logo is saved), the user prompt reminds the agent this is a `www/` web app, and a highest-priority **WEB FRAMEWORK RULES** section is appended at the end of the system prompt. If a reply still contains SwiftUI files, the automatic correction asks for `www/index.html`, `www/styles.css` and `www/app.js` instead of SwiftUI files. Generated `www/` is copied into `ios/App/App/public` right after creation so the Capacitor app shows the generated app immediately.

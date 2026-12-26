@@ -67,7 +67,7 @@ import UniformTypeIdentifiers
             VStack(alignment: .leading, spacing: 3) {
                 Text("Move your setup to another Mac")
                     .appFont(.callout, weight: .semibold)
-                Text("Export one backup from this Mac and import it on your MacBook or other Apple computer. The backup contains your settings, Easy/Advanced mode, App identity, developer name/logo, AI providers and models, saved profiles, Skills, MCP servers, external agents, automation/hooks/slash commands, project library and build history. API keys and tokens are optional and always passphrase-encrypted. Generated app folders and Xcode/tool installs are not included — sync projects through Git/GitHub and install Xcode/XcodeGen on each Mac.")
+                Text("Export one backup from this Mac and import it on your MacBook or other Apple computer. The backup contains your settings, Easy/Advanced mode, App identity, developer name/logo, AI providers and models, saved profiles, Skills, MCP servers, external agents, automation/hooks/slash commands, native SwiftUI project library and build history. API keys and tokens are optional and always passphrase-encrypted. Capacitor/WebView framework projects and their www/ + ios/App shells, node_modules and private Node.js runtime are deliberately excluded so backups stay small — sync those projects through Git/GitHub and install Xcode/XcodeGen on each Mac.")
                     .appFont(.caption)
                     .foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
@@ -230,7 +230,7 @@ import UniformTypeIdentifiers
                 noteLine("Unsandboxed local database: settings.sqlite3 is owner-only (0600). Backups without tokens contain no credentials.")
                 noteLine("With “Include API keys and tokens” the whole SQLite payload is encrypted using AES-GCM with a PBKDF2-HMAC-SHA256 key derived from your passphrase (210,000 rounds). There is no passphrase recovery.")
                 noteLine("iCloud Drive privacy depends on your Apple ID settings (Advanced Data Protection). Even encrypted, keep the passphrase separate from the backup file.")
-                noteLine("Not included: generated app folders (sync via Git/GitHub), Xcode signing certificates/profiles (sign in to the same Apple ID in Xcode on each Mac), XcodeGen/Homebrew/Xcode installs, and the application itself (download the DMG on the other Mac).")
+                noteLine("Not included: Capacitor/WebView framework projects and framework runtimes (too large — skipped from backup and sync; transfer via Git/GitHub or recreate), generated app folders on disk (sync via Git/GitHub), Xcode signing certificates/profiles (sign in to the same Apple ID in Xcode on each Mac), XcodeGen/Homebrew/Xcode installs, and the application itself (download the DMG on the other Mac).")
             }
         }
     }

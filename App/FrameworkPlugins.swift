@@ -409,6 +409,33 @@ enum FrameworkRequirements {
         } catch { return false }
     }
 
+    /// Deletes the local Capacitor framework runtime files installed under
+    /// ~/Library/Application Support/iOS Build Assistant/Frameworks (the private
+    /// Node.js runtime and any npm cache). Project node_modules folders on disk
+    /// are never touched. Returns the bytes removed.
+    @discardableResult
+    static func removeManagedCapacitorRuntime() -> Int64 {
+        let fm = FileManager.default
+        let root = managedFrameworksRoot()
+        guard fm.fileExists(atPath: root.path) else { return 0 }
+        var bytes: Int64 = 0
+        if let enumerator = fm.enumerator(at: root, includingPropertiesForKeys: [.fileSizeKey, .isRegularFileKey], options: [.skipsHiddenFiles]) {
+            for case let url as URL in enumerator {
+                if let values = try? url.resourceValues(forKeys: [.isRegularFileKey, .fileSizeKey]), values.isRegularFile == true {
+                    bytes += Int64(values.fileSize ?? 0)
+                }
+            }
+        }
+        do {
+            try fm.removeItem(at: root)
+            return bytes
+        } catch {
+            // Fall back to removing the private Node.js runtime if anything in
+            // the root could not be removed.
+            return removeManagedNode() ? bytes : 0
+        }
+    }
+
     /// Runs an explicit install/download action while streaming output. The UI
     /// always calls this from a user-pressed button; nothing installs silently.
     static func runInstall(_ remedy: FrameworkRequirement.Remedy?, onOutput: @escaping @MainActor (String) -> Void, completion: @escaping @MainActor (Bool) -> Void = { _ in }) {

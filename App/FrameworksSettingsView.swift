@@ -12,6 +12,7 @@ import SwiftUI
     @State private var installLog: [String] = []
     @State private var installing = false
     @State private var refreshToken = 0
+    @State private var pendingDisablePlugin: FrameworkPlugin?
 
     private var canvas: Color { appTheme.canvas(for: appearance) }
 
@@ -30,6 +31,42 @@ import SwiftUI
             .frame(maxWidth: .infinity)
         }
         .background(canvas)
+        .alert("Disable Capacitor and delete the framework?", isPresented: Binding(
+            get: { pendingDisablePlugin != nil },
+            set: { if !$0 { pendingDisablePlugin = nil } }
+        )) {
+            Button("Cancel", role: .cancel) { pendingDisablePlugin = nil }
+            Button("Disable — Keep Framework") {
+                if let plugin = pendingDisablePlugin { setEnabled(false, for: plugin, deleteFramework: false) }
+                pendingDisablePlugin = nil
+            }
+            Button("Disable & Delete Framework", role: .destructive) {
+                if let plugin = pendingDisablePlugin { setEnabled(false, for: plugin, deleteFramework: true) }
+                pendingDisablePlugin = nil
+            }
+        } message: {
+            Text("Capacitor will be hidden from New Project. Do you also want to delete the local Capacitor framework runtime from ~/Library/Application Support/iOS Build Assistant/Frameworks? Existing Capacitor projects and their node_modules folders on disk are not touched — delete those separately if you no longer need them.")
+        }
+    }
+
+    private func setEnabled(_ enabled: Bool, for plugin: FrameworkPlugin, deleteFramework: Bool = false) {
+        _ = FrameworkPluginStore.setEnabled(enabled, for: plugin.id)
+        enabledIDs = FrameworkPluginStore.enabledIDs()
+        if !enabled {
+            installLog = []
+            if deleteFramework && plugin.id == FrameworkSupport.capacitorID {
+                let bytes = FrameworkRequirements.removeManagedCapacitorRuntime()
+                let path = FrameworkRequirements.managedFrameworksRoot().path
+                if bytes > 0 {
+                    installLog = ["Deleted Capacitor framework runtime (\(ByteCountFormatter.string(fromByteCount: bytes, countStyle: .file))) from \(path)."]
+                } else if FileManager.default.fileExists(atPath: path) {
+                    installLog = ["Could not delete \(path). Remove it manually in Finder if needed."]
+                } else {
+                    installLog = ["No local Capacitor framework runtime was found at \(path) — nothing to delete. Existing project node_modules folders are untouched."]
+                }
+            }
+        }
+        refreshToken += 1
     }
 
     private var guide: some View {
@@ -77,12 +114,13 @@ import SwiftUI
                 Toggle("Enable \(plugin.name)", isOn: Binding(
                     get: { enabledIDs.contains(plugin.id) },
                     set: { newValue in
-                        _ = FrameworkPluginStore.setEnabled(newValue, for: plugin.id)
-                        enabledIDs = FrameworkPluginStore.enabledIDs()
-                        if !newValue {
-                            installLog = []
+                        if !newValue && plugin.id == FrameworkSupport.capacitorID {
+                            // Ask before removing Capacitor so the user can choose
+                            // whether to keep or delete the local framework runtime.
+                            pendingDisablePlugin = plugin
+                        } else {
+                            setEnabled(newValue, for: plugin)
                         }
-                        refreshToken += 1
                     }
                 ))
                 .toggleStyle(.switch)

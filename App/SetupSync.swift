@@ -47,6 +47,9 @@ struct SetupBackupSummary: Codable, Equatable {
     var externalAgents: Int = 0
     var savedIcons: Int = 0
     var sqliteBytes: Int = 0
+    /// Framework projects and their files are intentionally excluded from
+    /// backup/sync (Capacitor/WebView shells and packages can be very large).
+    var frameworkProjectsSkipped: Int? = nil
 
     var byteSizeText: String {
         ByteCountFormatter.string(fromByteCount: Int64(sqliteBytes), countStyle: .file)
@@ -59,6 +62,9 @@ struct SetupBackupSummary: Codable, Equatable {
         parts.append("\(projects) project\(projects == 1 ? "" : "s") (\(projectFiles) file\(projectFiles == 1 ? "" : "s"))")
         if externalAgents > 0 { parts.append("\(externalAgents) external agent\(externalAgents == 1 ? "" : "s")") }
         if savedIcons > 0 { parts.append("\(savedIcons) saved icon\(savedIcons == 1 ? "" : "s")") }
+        if let skipped = frameworkProjectsSkipped, skipped > 0 {
+            parts.append("\(skipped) framework project\(skipped == 1 ? "" : "s") skipped")
+        }
         parts.append(tokens > 0 ? "\(tokens) token\(tokens == 1 ? "" : "s") included" : "no tokens")
         return parts.joined(separator: " · ")
     }
@@ -171,7 +177,10 @@ enum SetupSync {
         if !includeSecrets {
             try removeTokensFromSnapshot(at: snapshotURL)
         }
-        let summary = try inspectSQLite(at: snapshotURL)
+        let skippedFrameworkProjects = try frameworkProjectCount(in: snapshotURL)
+        try removeFrameworkContentFromSnapshot(at: snapshotURL)
+        var summary = try inspectSQLite(at: snapshotURL)
+        summary.frameworkProjectsSkipped = skippedFrameworkProjects
         let payload = try Data(contentsOf: snapshotURL)
         let metadata = SetupBackupMetadata(
             schemaVersion: 1,
@@ -202,6 +211,52 @@ enum SetupSync {
             throw SetupSyncError.io("Could not remove tokens from the setup backup: \(message)")
         }
         try? FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: url.path)
+    }
+
+    /// SQL predicate matching framework projects: explicit metadata plus files
+    /// that only Capacitor/WebView projects contain (detects older rows).
+    private static let frameworkProjectPredicate = "COALESCE(framework_plugin_id, '') <> '' OR id IN (SELECT project_id FROM project_files WHERE path = 'www/index.html' OR path LIKE 'ios/App/CapApp-SPM/%' OR path = 'App/WebViewBridge.swift' OR path = 'App/CapacitorBridgeView.swift')"
+
+    private static func openSnapshot(_ url: URL, readonly: Bool) throws -> OpaquePointer {
+        var db: OpaquePointer?
+        let flags = readonly ? SQLITE_OPEN_READONLY : SQLITE_OPEN_READWRITE
+        guard sqlite3_open_v2(url.path, &db, flags, nil) == SQLITE_OK, let db else {
+            if let db { sqlite3_close(db) }
+            throw SetupSyncError.io("Could not open the temporary setup snapshot.")
+        }
+        sqlite3_busy_timeout(db, 5000)
+        return db
+    }
+
+    static func frameworkProjectCount(in url: URL) throws -> Int {
+        let db = try openSnapshot(url, readonly: true)
+        defer { sqlite3_close(db) }
+        var statement: OpaquePointer?
+        let sql = "SELECT COUNT(*) FROM projects WHERE \(frameworkProjectPredicate);"
+        guard sqlite3_prepare_v2(db, sql, -1, &statement, nil) == SQLITE_OK, let statement else { return 0 }
+        defer { sqlite3_finalize(statement) }
+        return sqlite3_step(statement) == SQLITE_ROW ? Int(sqlite3_column_int64(statement, 0)) : 0
+    }
+
+    /// Removes framework projects (Capacitor/WebView) and their stored project
+    /// files from a backup snapshot. Framework shells, www assets, node_modules
+    /// or private runtimes can be very large; they stay local and are moved via
+    /// Git/GitHub or recreated on the other Mac. Native SwiftUI projects remain.
+    static func removeFrameworkContentFromSnapshot(at url: URL) throws {
+        let db = try openSnapshot(url, readonly: false)
+        defer { sqlite3_close(db) }
+        let sql = """
+        PRAGMA secure_delete=ON;
+        DELETE FROM projects WHERE \(frameworkProjectPredicate);
+        DELETE FROM project_files WHERE project_id NOT IN (SELECT id FROM projects);
+        VACUUM;
+        """
+        var errorPointer: UnsafeMutablePointer<CChar>?
+        if sqlite3_exec(db, sql, nil, nil, &errorPointer) != SQLITE_OK {
+            let message = errorPointer.map { String(cString: $0) } ?? "unknown SQLite error"
+            sqlite3_free(errorPointer)
+            throw SetupSyncError.io("Could not remove framework content from the setup backup: \(message)")
+        }
     }
 
     static func archiveBytes(for snapshotURL: URL) throws -> Data {
@@ -327,7 +382,7 @@ enum SetupSync {
         let sqliteURL = tempDir.appendingPathComponent("settings.sqlite3")
         try payload.write(to: sqliteURL, options: .atomic)
         try fm.setAttributes([.posixPermissions: 0o600], ofItemAtPath: sqliteURL.path)
-        let summary = try inspectSQLite(at: sqliteURL)
+        _ = try inspectSQLite(at: sqliteURL)
         return SetupBackupContents(metadata: metadata, sqliteData: payload)
     }
 

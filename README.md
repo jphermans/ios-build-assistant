@@ -72,6 +72,12 @@ That is macOS quarantine, not a corrupted app. After dragging **iOS Build Assist
 
 ## 🆕 What's New
 
+### 🆕 Version 1.4.0 — Gruvbox Dark & Light themes, delete framework when deselecting Capacitor, lean backup & sync
+
+- **Two new themes — Gruvbox Dark and Gruvbox Light:** Gruvbox Dark uses the warm retro charcoal `#282828` canvas with gruvbox amber/orange accents; Gruvbox Light uses the warm parchment `#fbf1c7` canvas with gruvbox dark-red/orange accents. Both are selectable in **Settings → App → Theme**, persist in `settings.sqlite3` (`app.theme.v1`) and keep distinct canvases, button accents and readable accent foregrounds. There are now **8 themes** (Midnight, Ocean, Forest, Sunrise, Lavender, Graphite, Gruvbox Dark, Gruvbox Light). **1350 tests pass.**
+- **Ask before deleting the Capacitor framework:** switching Capacitor off in **Settings → Frameworks** now opens a confirmation — **Cancel**, **Disable — Keep Framework**, or **Disable & Delete Framework**. Deleting removes the local framework runtime from `~/Library/Application Support/iOS Build Assistant/Frameworks` (private Node.js/framework files), reports the freed size, and leaves existing project folders and their `node_modules` untouched.
+- **Backups and sync skip framework content:** `.iosbasetup` export/import and iCloud Drive sync now exclude Capacitor/WebView projects, their stored `www/` + `ios/App`/`CapApp-SPM` files, `node_modules` and framework runtimes so backups stay small and fast. The backup preview reports how many framework projects were skipped; native SwiftUI projects are still included. Transfer framework projects with Git/GitHub or recreate them on the other Mac. Version 1.4.0 (159).
+
 ### 🆕 Version 1.3.3 — Capacitor agent reliability, per-project device plugins, responsive checks & Recent Projects refresh
 
 - **Capacitor / WebView coding agent now follows the web prompt:** SwiftUI-only instructions (AVFoundation/PhotosUI permission code, Swift developer identity view, Swift Packages, Lottie, Swift Testing and capability scaffolds) are no longer injected into framework projects. Web projects get a web-specific developer identity section (including `www/DeveloperLogo.png` when a logo is saved), a web reminder in the user prompt and a highest-priority **WEB FRAMEWORK RULES** block at the end of the system prompt. If the model still returns SwiftUI files, the correction prompt now asks for `www/index.html`, `www/styles.css` and `www/app.js` instead of SwiftUI files. Generated `www/` is also mirrored into `ios/App/App/public` immediately after creation so the Capacitor app shows the generated app even before the next `cap sync ios`.
@@ -83,10 +89,6 @@ That is macOS quarantine, not a corrupted app. After dragging **iOS Build Assist
 
 - **Framework badge in the project library and Recent Projects:** every project row now shows what it was built with — SwiftUI (Swift bird, orange), WebView (Safari icon, teal) or Capacitor (stack icon, accent) — as a compact icon + label capsule with a tooltip. Framework plugins declare their own `badgeTitle` and `iconName` in `FrameworkCatalog`; future plugins added there are labelled automatically in Open Project from Database, Recent Projects and the wizard without touching the project lists. **1340 tests pass.**
 - **Build & Install header fixed:** the title, subtitle and Easy/Advanced mode badge no longer squeeze into vertical letter stacks at normal window widths. The header now uses a clean brand row (app icon, one-line title and subtitle, fixed-width mode pill, Settings & Help menu) with the project action buttons aligned on their own row beneath it.
-
-### 🆕 Version 1.3.1 — Capacitor requirement fix (private Node.js npm/npx PATH)
-
-- **Fixed “Requirements not met: npm: Not found” after installing the private Node.js runtime:** npm and npx are JavaScript files whose shebang is `#!/usr/bin/env node`. A macOS app launched from Finder has a minimal PATH, so `npm --version`, `npm install` and `npx cap sync ios` could not find `node` even though the private Node.js runtime was installed and Node.js showed OK. The app now builds an app-scoped environment that prepends the managed Node.js `bin` directory (and any resolved Node directory) to PATH for version checks, `npm install`, optional `npm run build` and `npx cap sync ios`. The requirement Doctor and Build & Install no longer depend on your login shell, Homebrew or a globally installed Node.js; the private runtime in `~/Library/Application Support/iOS Build Assistant/Frameworks/node` is used first and remains removable with **Remove private Node.js**. Regression tests cover the managed Node bin PATH, npm resolution and `npm --version` in a minimal PATH. **1335 tests pass.** Version 1.3.1 (156).
 
 ## ✨ At a glance
 
@@ -286,7 +288,7 @@ The demo app uses five SwiftUI files — `App/ContentView.swift`, `Models/Greeti
 ### 📖 Built-in Help & About
 
 <p align="center">
-  <img src="docs/screenshots/help.png" alt="Built-in Help Center showing the Start Here topic with navigation, search and the Version 1.3.3 footer" width="620">
+  <img src="docs/screenshots/help.png" alt="Built-in Help Center showing the Start Here topic with navigation, search and the Version 1.4.0 footer" width="620">
   <br>
   <sub>Help → iOS Build Assistant Help (⌘?) opens in the same window and covers new projects, the tool check, destinations, signing, export methods and troubleshooting.</sub>
 </p>
@@ -485,7 +487,7 @@ The built app is at `.build/Build/Products/Release/iOS Build Assistant.app`. You
 The script regenerates the project, builds an Apple Silicon (arm64) Release app (`ARCHS=arm64`, verified arm64-only with `lipo`), ad-hoc signs and verifies the app, stages it with an Applications symlink and volume icon, and creates and verifies:
 
 ```text
-dist/iOS-Build-Assistant-1.3.3.dmg
+dist/iOS-Build-Assistant-1.4.0.dmg
 ```
 
 For a Gatekeeper-clean release, sign with your **Developer ID Application** certificate and notarize the DMG (first store a notarytool profile once with `xcrun notarytool store-credentials AC_PASSWORD`):

@@ -13,11 +13,11 @@ Everything stored in the local SQLite database (`~/Library/Application Support/i
 
 - App preferences, appearance/theme, **Easy or Advanced mode**, **App identity** (organization identifier), **Developer identity** (name and logo) and the developer-include toggle;
 - AI providers/models, saved provider/model profiles, Skills, MCP server configuration, External Agents, automation hooks, slash commands, permission rules and presets;
-- Project library, project file snapshots, saved icons and build history.
+- Native SwiftUI project library, project file snapshots, saved icons and build history. Framework projects (Capacitor/WebView) are skipped — the backup preview reports how many framework projects were skipped.
 
 **Optional:** API keys and tokens — AI provider keys, GitHub token, App Store Connect key, MCP tokens, External Agent tokens and Codex OAuth tokens. They are never included unless you turn on **Include API keys and tokens** and enter a passphrase.
 
-**Not included:** generated app folders on disk (sync those through Git/GitHub), Xcode signing certificates/profiles (sign in to the same Apple ID in Xcode on each Mac), Xcode/XcodeGen/Homebrew installations, and the application itself (download the DMG on the other Mac).
+**Not included:** Capacitor/WebView framework projects (their `www/`, `ios/App`, `CapApp-SPM`, `node_modules`, generated shells and private Node.js framework runtime can be very large) — the backup snapshot deliberately skips framework projects and their stored files so backup and sync stay small; transfer them through Git/GitHub or recreate them on the other Mac. Also not included: generated app folders on disk (sync those through Git/GitHub), Xcode signing certificates/profiles (sign in to the same Apple ID in Xcode on each Mac), Xcode/XcodeGen/Homebrew installations, and the application itself (download the DMG on the other Mac).
 
 ## Export from the first Mac
 
@@ -51,7 +51,7 @@ If the passphrase is wrong or the file is damaged, the app reports it and change
 
 - Projects on disk in `~/Developer/...` — sync via Git/GitHub (Push to GitHub / Pull from GitHub).
 - Xcode signing teams, certificates and provisioning profiles — sign in to the same Apple ID in Xcode on each Mac.
-- Installed tools (Xcode, XcodeGen, Homebrew) and the app itself.
+- Installed tools (Xcode, XcodeGen, Homebrew), the private Node.js runtime in `~/Library/Application Support/iOS Build Assistant/Frameworks` and Capacitor `node_modules` packages — none of these framework files are copied or exported into a backup or iCloud sync.
 
 The Complete Help PDF includes a hand-drawn visual guide page for this topic before this topic.
 

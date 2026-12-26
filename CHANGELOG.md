@@ -2,6 +2,10 @@
 
 Complete release history for **iOS Build Assistant**. The latest releases are highlighted in the [README](README.md#-whats-new); the older release notes below are preserved verbatim from the README, newest first.
 
+### 🆕 Version 1.3.1 — Capacitor requirement fix (private Node.js npm/npx PATH)
+
+- **Fixed “Requirements not met: npm: Not found” after installing the private Node.js runtime:** npm and npx are JavaScript files whose shebang is `#!/usr/bin/env node`. A macOS app launched from Finder has a minimal PATH, so `npm --version`, `npm install` and `npx cap sync ios` could not find `node` even though the private Node.js runtime was installed and Node.js showed OK. The app now builds an app-scoped environment that prepends the managed Node.js `bin` directory (and any resolved Node directory) to PATH for version checks, `npm install`, optional `npm run build` and `npx cap sync ios`. The requirement Doctor and Build & Install no longer depend on your login shell, Homebrew or a globally installed Node.js; the private runtime in `~/Library/Application Support/iOS Build Assistant/Frameworks/node` is used first and remains removable with **Remove private Node.js**. Regression tests cover the managed Node bin PATH, npm resolution and `npm --version` in a minimal PATH. **1335 tests pass.** Version 1.3.1 (156).
+
 ### 🆕 Version 1.3.0 — Framework Plugins: Vanilla WebView & Capacitor 9
 
 - **Framework Plugins system** with two built-in web-bridge presets, both **off by default** and configured in **Settings → Frameworks** (Advanced mode only): **Vanilla WebView — Zero Dependency** (Apple `WKWebView` + a lightweight `WKScriptMessageHandler` bridge in `App/WebViewBridge.swift`, no external tools or packages) and **Capacitor — Web / HTML / JS** (Ionic Capacitor 9 via Swift Package Manager with `CAPBridgeViewController` and per-app selectable native device plugins).

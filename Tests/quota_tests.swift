@@ -541,6 +541,8 @@ func runTests() async {
     SettingsDatabase.set("NotATheme", forKey: AppThemeStore.storageKey)
     check(AppThemeStore.load() == .midnight, "unknown stored theme falls back safely to Midnight")
     check(AppTheme.allCases.count >= 6 && AppTheme.ocean.darkCanvas != AppTheme.forest.darkCanvas && AppTheme.ocean.accentColor != AppTheme.sunrise.accentColor, "multiple distinct themes are available with dark/light canvases and accents")
+    check(AppTheme.allCases.map(\.rawValue).contains("Gruvbox Dark") && AppTheme.allCases.map(\.rawValue).contains("Gruvbox Light"), "Gruvbox Dark and Gruvbox Light are available themes")
+    check(AppTheme.gruvboxDark.darkCanvas != AppTheme.gruvboxLight.lightCanvas && AppTheme.gruvboxDark.accentColor != AppTheme.gruvboxLight.accentColor && AppTheme.gruvboxDark.subtitle.contains("Retro") && AppTheme.gruvboxLight.subtitle.contains("Retro"), "Gruvbox Dark and Light use retro palettes with distinct canvases and accents")
     let themes = AppTheme.allCases
     let pairsDistinct = themes.allSatisfy { a in
         themes.allSatisfy { b in
@@ -5287,6 +5289,32 @@ func runTests() async {
             _ = try SetupSync.replaceLocalDatabase(with: encContents)
             check(SettingsDatabase.string(forKey: "sync.test.setting") == "sync-test-setting", "import restores settings from the backup")
             SettingsDatabase.deleteToken(account: "sync.test.token")
+            // Backup snapshots exclude Capacitor/WebView framework projects and their files.
+            let fxDir = FileManager.default.temporaryDirectory.appendingPathComponent("iosba-fx-backup-\(UUID().uuidString)", isDirectory: true)
+            try FileManager.default.createDirectory(at: fxDir, withIntermediateDirectories: true)
+            let fxDB = fxDir.appendingPathComponent("snapshot.sqlite3")
+            let sql = """
+            CREATE TABLE projects (id TEXT PRIMARY KEY, name TEXT, framework_plugin_id TEXT NOT NULL DEFAULT '');
+            CREATE TABLE project_files (project_id TEXT NOT NULL, path TEXT NOT NULL, data BLOB NOT NULL);
+            INSERT INTO projects VALUES ('native','Native',''), ('cap','Cap','capacitor'), ('legacycap','LegacyCap','');
+            INSERT INTO project_files VALUES ('native','App/ContentView.swift',X'01'), ('cap','www/index.html',X'02'), ('cap','ios/App/CapApp-SPM/Package.swift',X'03'), ('legacycap','www/index.html',X'04'), ('legacycap','App/WebViewBridge.swift',X'05');
+            """
+            let process = Process()
+            process.executableURL = URL(fileURLWithPath: "/usr/bin/sqlite3")
+            process.arguments = [fxDB.path, sql]
+            try process.run(); process.waitUntilExit()
+            let frameworkCountBefore = try SetupSync.frameworkProjectCount(in: fxDB)
+            check(process.terminationStatus == 0 && frameworkCountBefore == 2, "backup identifies Capacitor/WebView framework projects by metadata and files")
+            try SetupSync.removeFrameworkContentFromSnapshot(at: fxDB)
+            let afterCount = try SetupSync.frameworkProjectCount(in: fxDB)
+            let fileCountProcess = Process()
+            fileCountProcess.executableURL = URL(fileURLWithPath: "/usr/bin/sqlite3")
+            fileCountProcess.arguments = [fxDB.path, "SELECT COUNT(*) FROM project_files WHERE project_id='native';"]
+            let outPipe = Pipe(); fileCountProcess.standardOutput = outPipe
+            try fileCountProcess.run(); fileCountProcess.waitUntilExit()
+            let nativeFiles = String(decoding: outPipe.fileHandleForReading.readDataToEndOfFile(), as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines)
+            check(afterCount == 0 && nativeFiles == "1", "backup removes framework projects/files but keeps native SwiftUI projects")
+            try? FileManager.default.removeItem(at: fxDir)
         } catch {
             check(false, "backup & sync test error: \(error)")
         }
@@ -5494,6 +5522,16 @@ func runTests() async {
         check(FrameworkSupport.projectBadge(for: "unknown-future-plugin").isNative, "unknown framework IDs fall back to the SwiftUI badge")
         check(toolPaths.first == fakeBin.path, "tool search paths put the managed Node bin directory first")
         check(minimalEnv["PATH"]?.hasPrefix(fakeBin.path + ":") == true, "framework tool environment prepends the managed Node bin to a minimal PATH")
+        let removeRoot = FileManager.default.temporaryDirectory.appendingPathComponent("iosba-fw-remove-\(UUID().uuidString)", isDirectory: true)
+        let removeBin = removeRoot.appendingPathComponent("node/bin", isDirectory: true)
+        try? FileManager.default.createDirectory(at: removeBin, withIntermediateDirectories: true)
+        try? Data(repeating: 7, count: 2048).write(to: removeBin.appendingPathComponent("node"))
+        let previousRemoveDir = ProcessInfo.processInfo.environment["IOSBA_FRAMEWORKS_DIR"]
+        setenv("IOSBA_FRAMEWORKS_DIR", removeRoot.path, 1)
+        let removedBytes = FrameworkRequirements.removeManagedCapacitorRuntime()
+        if let previousRemoveDir { setenv("IOSBA_FRAMEWORKS_DIR", previousRemoveDir, 1) } else { unsetenv("IOSBA_FRAMEWORKS_DIR") }
+        check(removedBytes >= 2048 && !FileManager.default.fileExists(atPath: removeRoot.path), "disabling Capacitor can delete its local framework runtime folder")
+        try? FileManager.default.removeItem(at: removeRoot)
         check(resolvedNpm == fakeBin.appendingPathComponent("npm").path, "npm resolves from the managed Node runtime")
         check(resolvedVersion == "11.21.3", "npm --version runs with the managed Node directory on PATH")
         try? FileManager.default.removeItem(at: fakeFrameworks)
