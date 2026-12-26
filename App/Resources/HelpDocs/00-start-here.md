@@ -13,6 +13,26 @@ iOS Build Assistant helps you create and improve iPhone and iPad apps on your Ma
 
 You do **not** need to know how to code to use it. You only need a clear idea of the app you want, and an AI provider (your own API key, a local Codex login, or an external agent such as Claude Code).
 
+## Easy mode or Advanced mode
+
+On first launch the app asks whether you are a beginner or an experienced user:
+
+- **Easy — Beginner** keeps things simple. You see only the App, AI, Publish and Backup settings tabs, New Project uses safe defaults, and Build & Install chooses the Simulator and app scheme for you. Technical controls such as schemes, signing details, build settings and history are hidden.
+- **Advanced — Experienced** shows every settings tab and every build option, plus **Settings → Build** for clean builds, quiet xcodebuild output, parallel jobs and keeping `.xcresult` bundles.
+
+You can switch at any time from the coloured **Easy mode / Advanced mode** badge in the header, **Settings → App → Setup mode**, or **Settings & Help → Setup Mode…**. Switching never deletes anything: both modes share the same projects, settings and saved keys. In Settings → App you can also save your **App identity** (organization/Bundle ID prefix) and decide in **Developer identity** whether new apps include your developer name and logo.
+
+## Move your setup to another Mac (Backup & Sync)
+
+**Settings → Backup & Sync** (available in both Easy and Advanced, also from the Settings & Help menu) lets you carry your whole setup to a MacBook or another Apple computer:
+
+1. Choose whether to **Include API keys and tokens**. Off is safest: tokens are removed securely from the backup. On requires a passphrase of at least 6 characters; the whole backup is then encrypted with AES-GCM and PBKDF2-HMAC-SHA256.
+2. Press **Export Setup Backup…** to save a `.iosbasetup` file, or **Save Backup to iCloud Drive** to put the same file in **iCloud Drive → iOS Build Assistant**. Wait for iCloud to sync before using the other Mac.
+3. On the other Mac open **Settings → Backup & Sync**, enter the same passphrase if the backup was encrypted, and press **Import Setup Backup…** or **Import Setup from iCloud Drive**.
+4. Review the preview (how many settings, skills, projects, agents and tokens are inside) and press **Replace Local Setup**. The app automatically saves a safety copy of the current database under `SetupBackups/`, then offers **Restart Now** so all windows load the imported setup.
+
+**Included:** settings, appearance, Easy/Advanced mode, App identity, developer name/logo, AI providers/models/profiles, Skills, MCP servers, External Agents, automation/hooks/slash commands, project library, saved icons and build history. **Not included:** generated app folders on disk (sync those with Git/GitHub), Xcode signing certificates/profiles (sign in with the same Apple ID in Xcode on each Mac), Xcode/XcodeGen installs and the app itself. This is a snapshot hand-off, not a live shared database, so two Macs never open the same database at once.
+
 ## The basic flow
 
 1. **Open the app** and choose **New Project** to create a new app, or **Open Project** to work on an existing one from the project library.
@@ -77,7 +97,7 @@ The Start screen keeps a library of every project in a small database on your Ma
 - **Environment & tools** on the Start screen checks Xcode, Simulator, Git and other tools.
 - **Doctor & diagnostics** in **Settings → Tools** checks Xcode, xcodebuild, Swift, XcodeGen, Git, Node/uv tools, the database, MCP servers, skills, Agent Terminal, automation and memory. Save the report or copy it when asking for help. It never includes token values or API keys.
 - **Unused Swift cleanup** in **Settings → Tools** can analyze a project without changing anything, show which Swift files appear unused, move them into a timestamped backup folder, or undo that move.
-- **Help PDF**: press **Save Complete Help as PDF…** in the Help sidebar header or footer to save every Help topic into one printable PDF manual. The PDF includes hand-drawn Excalidraw-style visual guide pages before the key topics, including a What's New visual tour.
+- **Help PDF**: press **Save Complete Help as PDF…** in the Help sidebar header or footer to save every Help topic into one printable PDF manual. The PDF includes 18 hand-drawn Excalidraw-style visual guide pages before the key topics, including Easy vs Advanced, Backup & Sync and a What's New visual tour.
 
 ## GitHub, build and publishing
 

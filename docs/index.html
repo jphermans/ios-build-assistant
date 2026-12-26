@@ -423,13 +423,22 @@
             <p>Generate a Swift Testing target for new or existing projects, run tests on any Simulator, parse XCTest and Swift Testing results, and send failures back to Edit with AI.</p>
           </article>
 
+          <article class="feature-card reveal" style="--delay: 345ms">
+            <div class="feature-icon icon-amber">
+              <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h7l2-2h7v14H4z" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"/><path d="M8 12h8M8 16h5" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg>
+            </div>
+            <h3>Easy &amp; Advanced, plus Backup &amp; Sync</h3>
+            <p>First launch asks <strong>Easy — Beginner</strong> or <strong>Advanced — Experienced</strong>; switch anytime without losing settings. Easy keeps only App, AI, Publish and Backup tabs with safe defaults and Simulator-first builds; Advanced exposes every control and adds a Build tab. <strong>Settings → Backup &amp; Sync</strong> moves the whole setup to another Mac with a <code>.iosbasetup</code> file or iCloud Drive; tokens are optional and passphrase-encrypted with AES-GCM + PBKDF2.</p>
+            <div class="feature-tags"><span>Easy / Advanced mode</span><span>Saved App identity</span><span>Developer logo toggle</span><span>Backup &amp; Sync</span><span>iCloud Drive transfer</span><span>Encrypted tokens</span></div>
+          </article>
+
           <article class="feature-card feature-wide reveal" style="--delay: 370ms">
             <div class="feature-icon icon-green">
               <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3l7 3v5c0 4.4-2.9 8-7 10-4.1-2-7-5.6-7-10V6l7-3Z" fill="none" stroke="currentColor" stroke-width="1.8"/><path d="M12 9v6M9 12h6" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg>
             </div>
             <h3>Private by design, open at heart</h3>
-            <p>Settings, tokens, skills, MCP config and project files live in an owner-only local SQLite database. No account, no telemetry and no background service. Free and open source under the MIT license — inspect it, build it, and make it yours.</p>
-            <div class="feature-tags"><span>Owner-only SQLite</span><span>No telemetry</span><span>MIT License</span><span>GitHub push &amp; pull</span><span>6 themes</span></div>
+            <p>Settings, tokens, skills, MCP config and project files live in an owner-only local SQLite database. Move them with <strong>Backup &amp; Sync</strong> — optional tokens are encrypted with AES-GCM + PBKDF2, or stripped with <code>secure_delete</code> + <code>VACUUM</code> when you leave them out. No account, no telemetry and no background service. Free and open source under the MIT license — inspect it, build it, and make it yours.</p>
+            <div class="feature-tags"><span>Owner-only SQLite</span><span>Backup &amp; Sync</span><span>Encrypted tokens</span><span>No telemetry</span><span>MIT License</span><span>GitHub push &amp; pull</span><span>6 themes</span></div>
           </article>
 
           <article class="feature-card reveal" style="--delay: 420ms">
@@ -582,7 +591,7 @@
               <span class="release-badge">Latest release</span>
               <span class="release-version" data-release-version>v1.2.0</span>
             </div>
-            <h3 id="latest-release-title">Subagents, live steering, presets, Doctor, MCP prompts and printable plain-language Help</h3>
+            <h3 id="latest-release-title">Easy &amp; Advanced setup, Backup &amp; Sync across Macs, saved identity and plain-language Help</h3>
             <p class="release-date" id="latest-release-date">December 2026 · iOS Build Assistant 1.2.0 (154)</p>
             <ul class="release-list" id="latest-release-highlights">
               <li><strong>Backup &amp; Sync across Macs (1.2.0)</strong> — Settings → Backup &amp; Sync exports/imports a complete <code>.iosbasetup</code> database snapshot (settings, Easy/Advanced mode, App identity, developer identity, AI profiles, Skills, MCP, agents, project library) and can save/load it through iCloud Drive. Optional API keys/tokens are encrypted with AES-GCM + PBKDF2; imports keep an automatic safety copy before replacing local data.</li>

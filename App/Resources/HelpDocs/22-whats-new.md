@@ -1,7 +1,7 @@
 ---
 id: whats-new
-title: What's New — visual tour of 1.0
-subtitle: Recent improvements explained in plain words, with a hand-drawn guide page in the PDF manual.
+title: What's New — visual tour
+subtitle: Recent improvements explained in plain words, with hand-drawn guide pages in the PDF manual.
 icon: sparkles
 category: What's new
 order: 22
@@ -9,7 +9,15 @@ order: 22
 
 ## The visual guide
 
-The Complete Help PDF includes a hand-drawn Excalidraw-style visual guide page before this topic (and before every other diagrammed topic). It shows the whole 1.0 improvement set on one page. Press **Save Complete Help as PDF…** in the Help sidebar or footer to get it.
+The Complete Help PDF includes a hand-drawn Excalidraw-style visual guide page before this topic (and before every other diagrammed topic). It shows recent improvements on one page. Press **Save Complete Help as PDF…** in the Help sidebar or footer to get it.
+
+## Carry your whole setup to another Mac
+
+**Settings → Backup & Sync** exports a `.iosbasetup` snapshot of the complete local setup — settings, Easy/Advanced mode, App identity, developer name/logo, AI providers and profiles, Skills, MCP, external agents, automation, project library, icons and history — and imports it on another Mac. You can also save and load the same snapshot through **iCloud Drive → iOS Build Assistant**. Tokens are optional and always passphrase-encrypted (AES-GCM + PBKDF2-HMAC-SHA256); without a passphrase they are removed securely from the backup. Import shows a preview, saves an automatic safety copy under `SetupBackups/`, then offers **Restart Now**. See the **Backup & Sync across Macs** topic and its visual guide page.
+
+## Easy mode and Advanced mode in one app
+
+On first launch choose **Easy — Beginner** or **Advanced — Experienced**; switch anytime from the coloured mode badge, **Settings → App → Setup mode** or **Settings & Help → Setup Mode…**. Easy shows only App, AI, Publish and Backup settings, uses safe New Project defaults and Simulator-first builds; Advanced keeps every existing control and adds **Settings → Build** (clean, quiet output, parallel jobs, `.xcresult`). Both modes share projects, keys and settings and nothing is deleted when switching. **Settings → App** also stores your **App identity** (Bundle ID prefix) and lets you include or omit your developer name and logo in new apps. See the **Easy and Advanced setup** topic and its visual guide page.
 
 ## Review before writing
 
