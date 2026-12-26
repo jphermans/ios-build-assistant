@@ -2,6 +2,13 @@
 
 Complete release history for **iOS Build Assistant**. The latest releases are highlighted in the [README](README.md#-whats-new); the older release notes below are preserved verbatim from the README, newest first.
 
+### 🆕 Version 1.1.1 — Mode badge, persistent App identity, and developer name/logo toggle
+
+- **Mode at a glance:** Build & Install and Settings headers now show a coloured **Easy mode** / **Advanced mode** badge that opens the mode chooser.
+- **Organization identifier saved in SQLite:** Settings → App → **App identity** stores your Bundle ID prefix (e.g. `io.yourname`) for all future apps. Advanced New Project shows **Bundle ID & Identifier details** expanded with the saved prefix prefilled; Easy uses the same prefix. Invalid values are rejected; “Use com.example” resets it.
+- **Developer name & logo on/off:** Settings → App → Developer identity has a switch **Include developer name and logo in new apps’ About screen**; Advanced New Project shows the same switch in the App step. Off creates apps without developer branding or the DeveloperLogo asset; on includes the About credit and logo. Saved in SQLite (`app.developerIncludeInAbout.v1`).
+- Help topic/diagram updated; README, CHANGELOG and website updated. Version 1.1.1 (153).
+
 ### 🆕 Version 1.1.0 — Easy & Advanced setup mode in one app
 
 - **First-run Setup mode chooser:** pick **Easy — Beginner** (recommended) or **Advanced — Experienced**; switch anytime in **Settings → App → Setup mode** or **Settings & Help → Setup Mode…**. One binary, one project library and one SQLite database; switching never deletes settings.

@@ -72,6 +72,10 @@ That is macOS quarantine, not a corrupted app. After dragging **iOS Build Assist
 
 ## 🆕 What's New
 
+### 🆕 Version 1.3.1 — Capacitor requirement fix (private Node.js npm/npx PATH)
+
+- **Fixed “Requirements not met: npm: Not found” after installing the private Node.js runtime:** npm and npx are JavaScript files whose shebang is `#!/usr/bin/env node`. A macOS app launched from Finder has a minimal PATH, so `npm --version`, `npm install` and `npx cap sync ios` could not find `node` even though the private Node.js runtime was installed and Node.js showed OK. The app now builds an app-scoped environment that prepends the managed Node.js `bin` directory (and any resolved Node directory) to PATH for version checks, `npm install`, optional `npm run build` and `npx cap sync ios`. The requirement Doctor and Build & Install no longer depend on your login shell, Homebrew or a globally installed Node.js; the private runtime in `~/Library/Application Support/iOS Build Assistant/Frameworks/node` is used first and remains removable with **Remove private Node.js**. Regression tests cover the managed Node bin PATH, npm resolution and `npm --version` in a minimal PATH. **1335 tests pass.** Version 1.3.1 (156).
+
 ### 🆕 Version 1.3.0 — Framework Plugins: Vanilla WebView & Capacitor 9
 
 - **Framework Plugins system** with two built-in web-bridge presets, both **off by default** and configured in **Settings → Frameworks** (Advanced mode only): **Vanilla WebView — Zero Dependency** (Apple `WKWebView` + a lightweight `WKScriptMessageHandler` bridge in `App/WebViewBridge.swift`, no external tools or packages) and **Capacitor — Web / HTML / JS** (Ionic Capacitor 9 via Swift Package Manager with `CAPBridgeViewController` and per-app selectable native device plugins).
@@ -90,13 +94,6 @@ That is macOS quarantine, not a corrupted app. After dragging **iOS Build Assist
 - **iCloud Drive transfer:** “Save Backup to iCloud Drive” writes `iCloud Drive/iOS Build Assistant/iOS Build Assistant Setup.iosbasetup`; “Import Setup from iCloud Drive” previews and imports it on the other Mac. One-click snapshot transfer — the live SQLite database is never shared between Macs.
 - **Safe import:** preview shows counts/size/encryption/date; importing saves an automatic safety copy under `SetupBackups/settings-before-import-*.sqlite3` before replacing the database, then offers Restart Now.
 - Help topic **Backup & Sync across Macs** + 18th Excalidraw-style visual guide page; README, CHANGELOG and website updated. Version 1.2.0 (154).
-
-### 🆕 Version 1.1.1 — Mode badge, persistent App identity, and developer name/logo toggle
-
-- **Mode at a glance:** Build & Install and Settings headers now show a coloured **Easy mode** / **Advanced mode** badge that opens the mode chooser.
-- **Organization identifier saved in SQLite:** Settings → App → **App identity** stores your Bundle ID prefix (e.g. `io.yourname`) for all future apps. Advanced New Project shows **Bundle ID & Identifier details** expanded with the saved prefix prefilled; Easy uses the same prefix. Invalid values are rejected; “Use com.example” resets it.
-- **Developer name & logo on/off:** Settings → App → Developer identity has a switch **Include developer name and logo in new apps’ About screen**; Advanced New Project shows the same switch in the App step. Off creates apps without developer branding or the DeveloperLogo asset; on includes the About credit and logo. Saved in SQLite (`app.developerIncludeInAbout.v1`).
-- Help topic/diagram updated; README, CHANGELOG and website updated. Version 1.1.1 (153).
 
 ## ✨ At a glance
 
@@ -495,7 +492,7 @@ The built app is at `.build/Build/Products/Release/iOS Build Assistant.app`. You
 The script regenerates the project, builds an Apple Silicon (arm64) Release app (`ARCHS=arm64`, verified arm64-only with `lipo`), ad-hoc signs and verifies the app, stages it with an Applications symlink and volume icon, and creates and verifies:
 
 ```text
-dist/iOS-Build-Assistant-1.3.0.dmg
+dist/iOS-Build-Assistant-1.3.1.dmg
 ```
 
 For a Gatekeeper-clean release, sign with your **Developer ID Application** certificate and notarize the DMG (first store a notarytool profile once with `xcrun notarytool store-credentials AC_PASSWORD`):

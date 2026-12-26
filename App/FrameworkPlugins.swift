@@ -212,6 +212,35 @@ enum FrameworkRequirements {
         return nil
     }
 
+    /// Directories to prepend to PATH when running Node/npm/npx from the app.
+    /// The managed Node.js runtime's `npm`/`npx` are symlinks to JS files with
+    /// `#!/usr/bin/env node`; a macOS app launched from Finder has a minimal
+    /// PATH without node, so npm must be launched with its sibling node directory
+    /// (and any configured Node directory) on PATH.
+    static func toolSearchPaths() -> [String] {
+        var dirs: [String] = []
+        let fm = FileManager.default
+        var candidates: [String] = [managedNodeDirectory().appendingPathComponent("bin", isDirectory: true).path]
+        if let node = nodeExecutable() {
+            candidates.insert((node as NSString).deletingLastPathComponent, at: 0)
+        }
+        for dir in candidates where !dirs.contains(dir) && fm.fileExists(atPath: dir) {
+            dirs.append(dir)
+        }
+        return dirs
+    }
+
+    /// Process environment with the framework tool directories on PATH.
+    static func environmentWithToolchain(_ base: [String: String]? = nil) -> [String: String] {
+        var environment = base ?? ProcessInfo.processInfo.environment
+        let inherited = environment["PATH"] ?? "/usr/bin:/bin:/usr/sbin:/sbin"
+        let existing = inherited.split(separator: ":").map(String.init)
+        var parts = toolSearchPaths().filter { !existing.contains($0) }
+        parts += existing
+        environment["PATH"] = parts.joined(separator: ":")
+        return environment
+    }
+
     static func homebrewPath() -> String? {
         let candidates = ["/opt/homebrew/bin/brew", "/usr/local/bin/brew"]
         return candidates.first { FileManager.default.isExecutableFile(atPath: $0) }
@@ -225,6 +254,7 @@ enum FrameworkRequirements {
         let pipe = Pipe()
         process.standardOutput = pipe
         process.standardError = pipe
+        process.environment = environmentWithToolchain()
         do { try process.run() } catch { return nil }
         let deadline = Date().addingTimeInterval(timeout)
         while process.isRunning && Date() < deadline { Thread.sleep(forTimeInterval: 0.03) }

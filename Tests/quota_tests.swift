@@ -5457,6 +5457,31 @@ func runTests() async {
         check(cacheDigest.contains("iPhone Duo foldable support: enabled") && cacheDigest.contains("foldable.css"), "project context digest mentions iPhone Duo foldable support")
         SettingsDatabase.deleteProject(id: savedDuo.project.id)
         try? FileManager.default.removeItem(at: duoRoot)
+        // Managed Node.js npm/npx shebangs use /usr/bin/env node, so the app's
+        // minimal Finder PATH must include the managed runtime's bin directory.
+        let fakeFrameworks = FileManager.default.temporaryDirectory.appendingPathComponent("iosba-fw-env-\(UUID().uuidString)", isDirectory: true)
+        let fakeBin = fakeFrameworks.appendingPathComponent("node/bin", isDirectory: true)
+        try? FileManager.default.createDirectory(at: fakeBin, withIntermediateDirectories: true)
+        func writeExecutable(_ name: String, _ script: String) {
+            let url = fakeBin.appendingPathComponent(name)
+            try? script.write(to: url, atomically: true, encoding: .utf8)
+            try? FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: url.path)
+        }
+        writeExecutable("node", "#!/bin/sh\necho v24.24.0\n")
+        writeExecutable("npm", "#!/bin/sh\necho 11.21.3\n")
+        writeExecutable("npx", "#!/bin/sh\necho 11.21.3\n")
+        let previousFrameworkDir = ProcessInfo.processInfo.environment["IOSBA_FRAMEWORKS_DIR"]
+        setenv("IOSBA_FRAMEWORKS_DIR", fakeFrameworks.path, 1)
+        let toolPaths = FrameworkRequirements.toolSearchPaths()
+        let minimalEnv = FrameworkRequirements.environmentWithToolchain(["PATH": "/usr/bin:/bin:/usr/sbin:/sbin"])
+        let resolvedNpm = FrameworkRequirements.npmExecutable()
+        let resolvedVersion = FrameworkRequirements.npmVersion()
+        if let previousFrameworkDir { setenv("IOSBA_FRAMEWORKS_DIR", previousFrameworkDir, 1) } else { unsetenv("IOSBA_FRAMEWORKS_DIR") }
+        check(toolPaths.first == fakeBin.path, "tool search paths put the managed Node bin directory first")
+        check(minimalEnv["PATH"]?.hasPrefix(fakeBin.path + ":") == true, "framework tool environment prepends the managed Node bin to a minimal PATH")
+        check(resolvedNpm == fakeBin.appendingPathComponent("npm").path, "npm resolves from the managed Node runtime")
+        check(resolvedVersion == "11.21.3", "npm --version runs with the managed Node directory on PATH")
+        try? FileManager.default.removeItem(at: fakeFrameworks)
     }
 
     // MARK: Easy / Advanced experience policy + advanced build settings (1.1.0)

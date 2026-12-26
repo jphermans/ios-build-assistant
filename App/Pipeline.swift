@@ -108,7 +108,13 @@ struct BuildTools: @unchecked Sendable {
         var environment = ProcessInfo.processInfo.environment
         environment.removeValue(forKey: "SDKROOT")
         let inherited = environment["PATH"] ?? "/usr/bin:/bin:/usr/sbin:/sbin"
-        environment["PATH"] = "/opt/homebrew/bin:/usr/local/bin:" + inherited
+        let existing = inherited.split(separator: ":").map(String.init)
+        var pathParts: [String] = []
+        for dir in FrameworkRequirements.toolSearchPaths() + ["/opt/homebrew/bin", "/usr/local/bin"]
+            where !pathParts.contains(dir) && !existing.contains(dir) {
+            pathParts.append(dir)
+        }
+        environment["PATH"] = (pathParts + existing).joined(separator: ":")
         process.environment = environment
         try process.run()
         var result = Data()
