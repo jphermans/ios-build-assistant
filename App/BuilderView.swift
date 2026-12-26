@@ -627,8 +627,15 @@ import UniformTypeIdentifiers
                         showingProjectPicker = false
                         importProjectFromDisk()
                     },
-                    onClose: { showingProjectPicker = false }
+                    onClose: {
+                        showingProjectPicker = false
+                        refreshRecentProjects()
+                    },
+                    onProjectsChanged: { refreshRecentProjects() }
                 )
+            }
+            .onChange(of: showingProjectPicker) { _, showing in
+                if !showing { refreshRecentProjects() }
             }
     }
 

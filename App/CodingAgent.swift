@@ -551,12 +551,20 @@ enum CodingAgent {
             frameworkID: frameworkID
         )
         let iphoneDuoEnabled = frameworkID == FrameworkSupport.capacitorID && (adaptContext?.frameworkPluginID != nil ? (adaptContext?.iphoneDuo ?? false) : iphoneDuo)
+        let webFramework = frameworkID.map(FrameworkSupport.isWebFramework) ?? false
         let developerIdentityName = developerIdentityName.trimmingCharacters(in: .whitespacesAndNewlines)
         let selectedCapabilityList = AppleCapability.effective(selected: Set(selectedCapabilities), permissions: selectedPermissionList)
         let selectedPackageList = SwiftPackageDependency.merged(selectedPackages)
-        let effectivePromptWithPermissions = effectivePrompt
-            + AppPermission.promptSection(for: selectedPermissionList)
-            + AppleCapability.promptSection(for: selectedCapabilityList, appName: appName)
+        let effectivePromptWithPermissions: String
+        if webFramework, let frameworkID {
+            // SwiftUI permission/capability sections instruct AVFoundation/PhotosUI
+            // Swift code and confuse web framework apps; use a web-specific reminder.
+            effectivePromptWithPermissions = effectivePrompt + FrameworkSupport.webUserPromptReminder(frameworkID: frameworkID, devicePluginIDs: devicePluginIDs)
+        } else {
+            effectivePromptWithPermissions = effectivePrompt
+                + AppPermission.promptSection(for: selectedPermissionList)
+                + AppleCapability.promptSection(for: selectedCapabilityList, appName: appName)
+        }
         if loadProjectInstructions {
             if projectInstructions.isEmpty {
                 await onOutput?("Project instructions: no AGENTS.md, CLAUDE.md or .cursorrules found for this project.")
@@ -648,7 +656,11 @@ enum CodingAgent {
         let referenceText = (referenceAnalysisContext ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
         var referenceSection = ""
         if !referenceText.isEmpty {
-            referenceSection = "\n\n=== REFERENCE BINARY ANALYSIS — FUNCTIONAL REFERENCE ONLY ===\nUse the analyzed reference architecture, screens, data models and API structure as a functional reference to build a clean, original iOS 18 SwiftUI app using @Observable, NavigationStack and iPhone Duo adaptive layout. Do not copy protected assets, branding, credentials or literal source code from the reference; write fresh code that fits the requested app.\n\(referenceText)"
+            if let frameworkID, FrameworkSupport.isWebFramework(frameworkID) {
+                referenceSection = "\n\n=== REFERENCE BINARY ANALYSIS — FUNCTIONAL REFERENCE ONLY ===\nUse the analyzed reference architecture, screens, data models and API structure as a functional reference to build a clean, original web app in www/ for your \(FrameworkCatalog.plugin(id: frameworkID)?.name ?? frameworkID) project. Do not copy protected assets, branding, credentials or literal source code from the reference; write fresh HTML/CSS/JS code that fits the requested app.\n\(referenceText)"
+            } else {
+                referenceSection = "\n\n=== REFERENCE BINARY ANALYSIS — FUNCTIONAL REFERENCE ONLY ===\nUse the analyzed reference architecture, screens, data models and API structure as a functional reference to build a clean, original iOS 18 SwiftUI app using @Observable, NavigationStack and iPhone Duo adaptive layout. Do not copy protected assets, branding, credentials or literal source code from the reference; write fresh code that fits the requested app.\n\(referenceText)"
+            }
             await onOutput?("Reference app analysis: \(referenceText.count) characters included in the prompt as architectural reference context.")
         }
         var systemMessage: AgentMessage
@@ -663,8 +675,10 @@ enum CodingAgent {
         if let adaptContext {
             var system = adaptSystemPrompt(for: request, context: adaptContext, mcpContext: mcpContext, skills: activeSkills, memoryNotes: memoryNotes, projectMemory: projectMemory, repair: repairContext, userPrompt: effectivePrompt, selectedPermissions: selectedPermissions, selectedCapabilities: selectedCapabilities, includeTests: includeTests)
             system += projectInstructions.promptSection()
-            system += SwiftPackageDependency.promptSection(selected: selectedPackageList)
-            system += LottieAnimationUpload.promptSection(selected: lottieFiles)
+            if !webFramework {
+                system += SwiftPackageDependency.promptSection(selected: selectedPackageList)
+                system += LottieAnimationUpload.promptSection(selected: lottieFiles)
+            }
             if !referenceSection.isEmpty { system += referenceSection }
             systemMessage = AgentMessage(role: .system, content: system)
             adaptAppName = adaptContext.appName
@@ -709,8 +723,10 @@ enum CodingAgent {
             }
         } else {
             var system = systemPrompt(for: request, mcpContext: mcpContext, skills: activeSkills, memoryNotes: memoryNotes, projectMemory: projectMemory, userPrompt: effectivePrompt, selectedPermissions: selectedPermissions, selectedCapabilities: selectedCapabilities, developerIdentityName: developerIdentityName, developerIdentityHasLogo: developerIdentityHasLogo, includeTests: includeTests, frameworkPluginID: frameworkID, devicePluginIDs: devicePluginIDs, iphoneDuo: iphoneDuoEnabled)
-            system += SwiftPackageDependency.promptSection(selected: selectedPackageList)
-            system += LottieAnimationUpload.promptSection(selected: lottieFiles)
+            if !webFramework {
+                system += SwiftPackageDependency.promptSection(selected: selectedPackageList)
+                system += LottieAnimationUpload.promptSection(selected: lottieFiles)
+            }
             if !referenceSection.isEmpty { system += referenceSection }
             systemMessage = AgentMessage(role: .system, content: system)
             userMessage = AgentMessage(role: .user, content: "App idea:\n\(effectivePromptWithPermissions)")
@@ -730,6 +746,9 @@ enum CodingAgent {
         if !recalledMemory.lessons.isEmpty {
             await onOutput?(recalledMemory.logLine)
             systemMessage = AgentMessage(role: .system, content: systemMessage.content + "\n\n" + recalledMemory.promptSection)
+        }
+        if webFramework, let frameworkID {
+            systemMessage = AgentMessage(role: .system, content: systemMessage.content + FrameworkSupport.webSystemOverride(frameworkID: frameworkID, devicePluginIDs: devicePluginIDs, appName: appName))
         }
         await onOutput?("Using your selected provider and model: \(settings.provider.rawValue) · \(settings.trimmedModel) — no automatic routing or fallback.")
         if let referenceImage {
@@ -1112,7 +1131,7 @@ enum CodingAgent {
                     let failedFiles = (try? (adaptContext != nil ? parseAdaptFiles(raw, appName: appName, frameworkPluginID: frameworkID) : parseFiles(raw, appName: appName, frameworkPluginID: frameworkID))) ?? []
                     await onOutput?("Acting as developer: sending the diagnostic and affected source context back to the agent for repair (repair round \(turn + 1) of \(maxAttempts - 1)).")
                     messages.append(AgentMessage(role: .assistant, content: String(raw.prefix(60_000))))
-                    messages.append(AgentMessage(role: .user, content: correctionPrompt(failure: lastFailure, appName: appName, adapting: adaptContext != nil, failedFiles: failedFiles)))
+                    messages.append(AgentMessage(role: .user, content: correctionPrompt(failure: lastFailure, appName: appName, adapting: adaptContext != nil, failedFiles: failedFiles, frameworkPluginID: frameworkID, devicePluginIDs: devicePluginIDs)))
                     continue
                 }
                 throw error
@@ -1353,11 +1372,19 @@ enum CodingAgent {
     }
 
     static func systemPromptForTesting(_ request: NewProjectRequest, frameworkPluginID: String? = nil, devicePluginIDs: [String] = [], iphoneDuo: Bool = false) -> String {
-        systemPrompt(for: request, frameworkPluginID: frameworkPluginID, devicePluginIDs: devicePluginIDs, iphoneDuo: iphoneDuo || request.iphoneDuo)
+        var prompt = systemPrompt(for: request, frameworkPluginID: frameworkPluginID, devicePluginIDs: devicePluginIDs, iphoneDuo: iphoneDuo || request.iphoneDuo)
+        if let frameworkPluginID, FrameworkSupport.isWebFramework(frameworkPluginID) {
+            prompt += FrameworkSupport.webSystemOverride(frameworkID: frameworkPluginID, devicePluginIDs: devicePluginIDs, appName: request.name)
+        }
+        return prompt
     }
 
     static func adaptSystemPromptForTesting(_ request: NewProjectRequest, context: ProjectAdaptContext) -> String {
         adaptSystemPrompt(for: request, context: context)
+    }
+
+    static func correctionPromptForTesting(failure: String, appName: String, frameworkPluginID: String, devicePluginIDs: [String]) -> String {
+        correctionPrompt(failure: failure, appName: appName, adapting: false, frameworkPluginID: frameworkPluginID, devicePluginIDs: devicePluginIDs)
     }
 
     /// Extracts the optional `<plan>...</plan>` section the model writes before
@@ -2079,10 +2106,31 @@ enum CodingAgent {
         return preview.isEmpty ? "(empty response)" : preview + (collapsed.count > 180 ? "…" : "")
     }
 
-    private static func correctionPrompt(failure: String, appName: String, adapting: Bool = false, failedFiles: [AgentFile] = []) -> String {
+    private static func correctionPrompt(failure: String, appName: String, adapting: Bool = false, failedFiles: [AgentFile] = [], frameworkPluginID: String? = nil, devicePluginIDs: [String] = []) -> String {
         let context = diagnosticContext(for: failure, files: failedFiles)
         let contextBlock = context.isEmpty ? "" : "\nSource context for the reported diagnostic:\n\(context)\n"
         let developerRule = "Act as a self-directed senior developer debugging the build: you are autonomous, so decide the fix yourself and do not stop at reporting the error or saying there is no solution. Reason about the diagnostic, locate the exact offending line in your previous code, fix the root cause (for a multiline string literal every content line must be indented at least as far as the closing triple quote), keep the rest of the app intact, and return complete corrected files."
+        if let frameworkID = frameworkPluginID, FrameworkSupport.isWebFramework(frameworkID) {
+            let pluginName = FrameworkCatalog.plugin(id: frameworkID)?.name ?? frameworkID
+            let pluginSection = FrameworkSupport.promptSection(frameworkID: frameworkID, devicePluginIDs: devicePluginIDs, appName: appName) ?? ""
+            return """
+            That response could not be used: \(failure)
+            \(developerRule)
+            \(contextBlock)
+            This is a \(pluginName) web app. Reply again with ONLY the complete \(adapting ? "new or changed" : "") web app files for the existing web project, using this exact plain-text format (no JSON, no Markdown fences, no commentary outside blocks):
+            ===FILE: www/index.html===
+            <!doctype html>
+            ...complete HTML...
+            ===END FILE===
+            ===FILE: www/styles.css===
+            ...complete CSS...
+            ===END FILE===
+            ===FILE: www/app.js===
+            ...complete JavaScript...
+            ===END FILE===
+            Put ALL screens, navigation, state, models, styling and logic in www/ (HTML5, CSS3, JavaScript). www/index.html is required. Return 1 to 12 files under www/ using only .html, .css, .js, .ts, .json or .svg extensions. Do not return SwiftUI views, Swift models, stores, components, App/\(appName)App.swift, any @main entry point, project.yml, package.json, capacitor.config.json, Info.plist, assets or Markdown fences. At most 1-2 thin existing Swift bridge files (App/ContentView.swift plus App/WebViewBridge.swift or App/CapacitorBridgeView.swift) may be returned only if a minimal bridge change is genuinely required. Use ONLY the checked native device plugins and their JS APIs; do not write Swift permission code, Info.plist snippets or AVFoundation/PhotosUI/CoreLocation Swift code.\(pluginSection)
+            """
+        }
         if adapting {
             return """
             That response could not be used: \(failure)
@@ -2167,17 +2215,20 @@ enum CodingAgent {
         - Keep modern iOS 18 SwiftUI and adaptive iPhone/iPad/iPhone Duo layout rules: no fixed screen sizes, UIScreen.main.bounds or hard-coded geometry; use @Observable, NavigationStack, size classes/geometry, safe areas and state that survives resizing/folding/rotation. Avoid deprecated ObservableObject/NavigationView and unavailable APIs.
         """
         }
+        let webFramework = context.frameworkPluginID.map(FrameworkSupport.isWebFramework) ?? false
         var combined = base + selfDirectedDeveloperSection
-        let permissions = AppPermission.allCases.filter { selectedPermissions.contains($0) || AppPermission.detect(in: userPrompt).contains($0) }
-        if let permissionSection = AppPermission.agentSection(for: permissions, appName: context.appName) {
-            combined += permissionSection
-        }
-        let capabilityList = AppleCapability.effective(selected: Set(selectedCapabilities), permissions: permissions)
-        if let capabilitySection = AppleCapability.agentSection(for: capabilityList, appName: context.appName) {
-            combined += "\n\n" + capabilitySection
-        }
-        if includeTests, repair == nil {
-            combined += unitTestGenerationSection(appName: context.appName, existingTestPaths: context.includedFilePaths.filter { $0.hasPrefix(UnitTestSupport.testTargetName(for: context.appName) + "/") }, editing: true)
+        if !webFramework {
+            let permissions = AppPermission.allCases.filter { selectedPermissions.contains($0) || AppPermission.detect(in: userPrompt).contains($0) }
+            if let permissionSection = AppPermission.agentSection(for: permissions, appName: context.appName) {
+                combined += permissionSection
+            }
+            let capabilityList = AppleCapability.effective(selected: Set(selectedCapabilities), permissions: permissions)
+            if let capabilitySection = AppleCapability.agentSection(for: capabilityList, appName: context.appName) {
+                combined += "\n\n" + capabilitySection
+            }
+            if includeTests, repair == nil {
+                combined += unitTestGenerationSection(appName: context.appName, existingTestPaths: context.includedFilePaths.filter { $0.hasPrefix(UnitTestSupport.testTargetName(for: context.appName) + "/") }, editing: true)
+            }
         }
         if let repair {
             combined += """
@@ -2232,6 +2283,22 @@ enum CodingAgent {
         } else if editing {
             lines.append("- No unit-test files exist yet; add the test folder files and the app will add the \(testsFolder) bundle.unit-test target to project.yml.")
         }
+        return lines.joined(separator: "\n")
+    }
+
+    /// Developer credit rules for web framework apps: render the exact name in
+    /// the web UI and never refer to SwiftUI Components/DeveloperAboutView.swift.
+    private static func webDeveloperIdentitySection(name: String, hasLogo: Bool) -> String {
+        let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty || hasLogo else { return "" }
+        var lines = ["", "", "DEVELOPER IDENTITY — REQUIRED FOR THIS WEB APP:"]
+        if !trimmed.isEmpty {
+            lines.append("- Developer/studio name: \"\(trimmed)\". Use this exact spelling and capitalization in a web About/credits screen, footer or settings/about panel and in HTML accessibility labels. Do not insert spaces between words or change capitalization.")
+        }
+        if hasLogo {
+            lines.append("- The developer logo is bundled at www/DeveloperLogo.png (relative path from www/index.html). Show it in the web About/credits screen with <img src=\"DeveloperLogo.png\" alt=\"\(trimmed.isEmpty ? "Developer logo" : trimmed)\"> and do not return or overwrite DeveloperLogo.png.")
+        }
+        lines.append("- Never credit a different developer, invent another spelling, or omit the About/credits entry. Build the About/credits view in HTML/CSS/JS inside www/; do not use SwiftUI or Components/DeveloperAboutView.swift.")
         return lines.joined(separator: "\n")
     }
 
@@ -2313,18 +2380,23 @@ enum CodingAgent {
         - Make the UI polished and genuinely useful: clear hierarchy, generous spacing, system colours/materials, rounded cards, accessible labels and sensible state.
         """
         }
+        let webFramework = frameworkPluginID.map(FrameworkSupport.isWebFramework) ?? false
         var combined = base + selfDirectedDeveloperSection
-        combined += developerIdentitySection(name: developerIdentityName, hasLogo: developerIdentityHasLogo)
-        let permissions = AppPermission.allCases.filter { selectedPermissions.contains($0) || AppPermission.detect(in: userPrompt).contains($0) }
-        if let permissionSection = AppPermission.agentSection(for: permissions, appName: request.name) {
-            combined += permissionSection
-        }
-        let capabilityList = AppleCapability.effective(selected: Set(selectedCapabilities), permissions: permissions)
-        if let capabilitySection = AppleCapability.agentSection(for: capabilityList, appName: request.name) {
-            combined += "\n\n" + capabilitySection
-        }
-        if includeTests {
-            combined += unitTestGenerationSection(appName: request.name, existingTestPaths: [], editing: false)
+        if webFramework {
+            combined += webDeveloperIdentitySection(name: developerIdentityName, hasLogo: developerIdentityHasLogo)
+        } else {
+            combined += developerIdentitySection(name: developerIdentityName, hasLogo: developerIdentityHasLogo)
+            let permissions = AppPermission.allCases.filter { selectedPermissions.contains($0) || AppPermission.detect(in: userPrompt).contains($0) }
+            if let permissionSection = AppPermission.agentSection(for: permissions, appName: request.name) {
+                combined += permissionSection
+            }
+            let capabilityList = AppleCapability.effective(selected: Set(selectedCapabilities), permissions: permissions)
+            if let capabilitySection = AppleCapability.agentSection(for: capabilityList, appName: request.name) {
+                combined += "\n\n" + capabilitySection
+            }
+            if includeTests {
+                combined += unitTestGenerationSection(appName: request.name, existingTestPaths: [], editing: false)
+            }
         }
         let skillSection = SkillsStore.promptSection(for: skills)
         if !skillSection.isEmpty {

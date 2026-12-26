@@ -12,7 +12,7 @@ order: 2
 When no project is loaded, Build & Install shows a welcoming **Start Here** hub instead of an empty wizard:
 
 1. **Create a New iOS App with AI** — the highlighted action. Opens the New Project wizard with the AI builder.
-2. **Open an Existing Project** — **Open Project Library…** lists projects saved in `settings.sqlite3`; **Open File…** opens an `.iosproject`, `.xcodeproj` or `.xcworkspace`; **Import Folder…** adds a folder or project from disk. The **Recent Projects** list below shows up to three recently used apps for one-click resume.
+2. **Open an Existing Project** — **Open Project Library…** lists projects saved in `settings.sqlite3`; **Open File…** opens an `.iosproject`, `.xcodeproj` or `.xcworkspace`; **Import Folder…** adds a folder or project from disk. The **Recent Projects** list below shows up to three recently used apps for one-click resume, each with a framework badge (SwiftUI, WebView or Capacitor). Deleting, duplicating, archiving, pinning or retagging a project in the picker refreshes Recent Projects immediately (and when the picker closes), so removed projects disappear without relaunching.
 3. **Pull from GitHub** — clone a public repository or pull a private one you can access, then open it in Build & Install.
 4. **Devices & Simulators** — inspect simulators and paired devices, boot or erase a Simulator, uninstall an app or stream live logs.
 

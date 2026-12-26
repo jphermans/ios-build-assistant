@@ -214,6 +214,17 @@ struct ProjectCreator {
                 if frameworkID == FrameworkSupport.capacitorID {
                     try FrameworkScaffold.writeCapacitorProjectFiles(folder: folder, request: request, devicePluginIDs: selectedDevicePlugins, iphoneDuo: iphoneDuoEnabled, webFiles: webStarter, log: log)
                 }
+                if let developerIdentity, developerIdentity.isAvailable {
+                    let www = appFolder.appendingPathComponent("www", isDirectory: true)
+                    try fm.createDirectory(at: www, withIntermediateDirectories: true)
+                    if let logoPNG = developerIdentity.logoPNG, !logoPNG.isEmpty {
+                        try logoPNG.write(to: www.appendingPathComponent("DeveloperLogo.png"), options: .atomic)
+                        log("Developer identity: bundled www/DeveloperLogo.png for the web app.\n")
+                    }
+                    if developerIdentity.hasName {
+                        log("Developer identity: web UI credit for \"\(developerIdentity.name)\" included in the prompt.\n")
+                    }
+                }
             } else {
                 try write(starterApp(request), to: codeFolder.appendingPathComponent("\(request.name)App.swift"))
                 try write(contentView(request, developerIdentity: developerIdentity), to: codeFolder.appendingPathComponent("ContentView.swift"))
@@ -290,6 +301,19 @@ struct ProjectCreator {
                     try write(file.contents, to: target)
                 }
                 log("AI-generated files: \(generatedFiles.map(\.path).joined(separator: ", "))\n")
+            }
+            // Capacitor bundles ios/App/App/public; mirror the final www/ there so
+            // the generated web app is present even before the next `cap sync ios`.
+            if frameworkID == FrameworkSupport.capacitorID {
+                let www = appFolder.appendingPathComponent("www", isDirectory: true)
+                let publicDir = folder.appendingPathComponent("ios/App/App/public", isDirectory: true)
+                if fm.fileExists(atPath: www.path) {
+                    if fm.fileExists(atPath: publicDir.path) {
+                        try? fm.removeItem(at: publicDir)
+                    }
+                    try fm.createDirectory(at: publicDir.deletingLastPathComponent(), withIntermediateDirectories: true)
+                    try? fm.copyItem(at: www, to: publicDir)
+                }
             }
             if let developerIdentity, developerIdentity.isAvailable {
                 try writeDeveloperIdentity(developerIdentity, appFolder: appFolder, assets: assets)

@@ -9,6 +9,9 @@ struct ProjectPickerSheet: View {
     let onOpen: (StoredProject) -> Void
     let onImport: () -> Void
     let onClose: () -> Void
+    /// Called after a project is deleted, duplicated, archived, pinned or retagged
+    /// so the parent's Recent Projects list refreshes immediately.
+    var onProjectsChanged: () -> Void = {}
 
     @Environment(\.colorScheme) private var appearance
     @Environment(\.appTheme) private var appTheme
@@ -136,6 +139,7 @@ struct ProjectPickerSheet: View {
                 if let project = editingTagsProject {
                     ProjectLibraryStore.setTags(tagDraft.split(separator: ",").map(String.init), folderPath: project.folderPath)
                     reload()
+                    onProjectsChanged()
                 }
                 editingTagsProject = nil
             }
@@ -216,6 +220,7 @@ struct ProjectPickerSheet: View {
             Button {
                 ProjectLibraryStore.setPinned(!meta.pinned, folderPath: project.folderPath)
                 reload()
+                onProjectsChanged()
             } label: {
                 Image(systemName: meta.pinned ? "pin.fill" : "pin")
                     .font(.system(size: 12 * appFontScale, weight: .semibold))
@@ -270,6 +275,7 @@ struct ProjectPickerSheet: View {
             Button {
                 ProjectLibraryStore.setArchived(!meta.archived, folderPath: project.folderPath)
                 reload()
+                onProjectsChanged()
             } label: {
                 Image(systemName: meta.archived ? "archivebox" : "archivebox.fill")
             }
@@ -324,6 +330,7 @@ struct ProjectPickerSheet: View {
             let result = try ProjectLibraryStore.duplicateProject(project)
             reload()
             selectedID = result.project.id
+            onProjectsChanged()
             errorMessage = "Duplicated as \(result.project.name) (\(result.inserted) files)."
         } catch {
             errorMessage = error.localizedDescription
@@ -340,6 +347,7 @@ struct ProjectPickerSheet: View {
         if result.databaseRemoved {
             ProjectLibraryStore.removeMetadata(folderPath: project.folderPath)
             errorMessage = result.errorMessage
+            onProjectsChanged()
         } else {
             errorMessage = result.errorMessage ?? "Could not remove \(project.name) from the database."
         }

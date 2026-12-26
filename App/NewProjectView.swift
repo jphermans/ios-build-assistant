@@ -97,6 +97,8 @@ extension Notification.Name {
     @State private var frameworkInstallLog: [String] = []
     @State private var frameworkInstalling = false
     @State private var frameworkCheckRevision = 0
+    @State private var frameworkRequirementReport = FrameworkRequirementReport(frameworkID: nil, items: [])
+    @State private var frameworkRequirementLoading = false
     @State private var packagesExpanded = false
     @State private var customPackageURL = ""
     @State private var customPackageVersion = ""
@@ -158,7 +160,7 @@ extension Notification.Name {
     }
 
     private var request: NewProjectRequest {
-        NewProjectRequest(name: name, organization: organization, minimum: minimum, version: initialVersion, devices: devices, destination: destination, extraSigning: effectiveExtraSigningEnabled, teamID: effectiveExtraSigningEnabled ? extraSigningTeam : "", includeTests: includeTests, frameworkPluginID: effectiveFrameworkID, devicePluginIDs: Array(selectedDevicePluginIDs).sorted(), iphoneDuo: effectiveIPhoneDuo)
+        NewProjectRequest(name: name, organization: organization, minimum: minimum, version: initialVersion, devices: devices, destination: destination, extraSigning: effectiveExtraSigningEnabled, teamID: effectiveExtraSigningEnabled ? extraSigningTeam : "", includeTests: includeTests && !selectedFrameworkIsWeb, frameworkPluginID: effectiveFrameworkID, devicePluginIDs: Array(selectedDevicePluginIDs).sorted(), iphoneDuo: effectiveIPhoneDuo)
     }
 
     /// iPhone Duo foldable support applies to Capacitor projects only.
@@ -190,9 +192,21 @@ extension Notification.Name {
         currentFramework?.devicePlugins ?? []
     }
 
-    private var frameworkRequirementReport: FrameworkRequirementReport {
-        _ = frameworkCheckRevision
-        return FrameworkRequirements.check(frameworkID: effectiveFrameworkID, minimumIOS: previewMinimum)
+    private var frameworkRequirementCheckID: String {
+        "\(effectiveFrameworkID ?? "native")|\(previewMinimum)|\(frameworkCheckRevision)"
+    }
+
+    /// True while a framework plugin is selected (web projects hide SwiftUI-only options).
+    private var selectedFrameworkIsWeb: Bool {
+        effectiveFrameworkID.map(FrameworkSupport.isWebFramework) ?? false
+    }
+
+    private var frameworkReportIsCurrent: Bool {
+        frameworkRequirementReport.frameworkID == effectiveFrameworkID && !frameworkRequirementLoading
+    }
+
+    private var frameworkReportReady: Bool {
+        frameworkReportIsCurrent && frameworkRequirementReport.ready
     }
 
     private var frameworkNeedsSelectionFromSettings: Bool {
@@ -657,6 +671,9 @@ extension Notification.Name {
 
     var body: some View {
         pageContent
+            .task(id: frameworkRequirementCheckID) {
+                await refreshFrameworkRequirements()
+            }
             .onChange(of: iconDescription) {
                 errorMessage = nil
                 // Accepted icons are saved for later use and stay selected when
@@ -1067,14 +1084,16 @@ extension Notification.Name {
             LazyVGrid(columns: [GridItem(.flexible(), spacing: 6), GridItem(.flexible(), spacing: 6)], alignment: .leading, spacing: 6) {
                 advancedSummaryPill(icon: "book.closed", title: "Skills", value: "\(activeSkillCount) active")
                 advancedSummaryPill(icon: "network", title: "MCP Servers", value: "\(enabledMCPServerCount) enabled")
-                advancedSummaryPill(icon: "square.stack.3d.up", title: "Capabilities", value: "\(effectiveCapabilities.count) selected")
-                advancedSummaryPill(icon: "shippingbox", title: "Swift Packages", value: "\(selectedPackages.count) selected")
+                if !selectedFrameworkIsWeb {
+                    advancedSummaryPill(icon: "square.stack.3d.up", title: "Capabilities", value: "\(effectiveCapabilities.count) selected")
+                    advancedSummaryPill(icon: "shippingbox", title: "Swift Packages", value: "\(selectedPackages.count) selected")
+                }
                 if !enabledFrameworkPlugins.isEmpty || effectiveFrameworkID != nil {
                     advancedSummaryPill(icon: "square.stack.3d.up.fill", title: "Framework", value: currentFramework?.tagline ?? "SwiftUI native")
                 }
             }
-            capabilitiesPanel
-            spmPackagesPanel
+            if !selectedFrameworkIsWeb { capabilitiesPanel }
+            if !selectedFrameworkIsWeb { spmPackagesPanel }
             frameworksPanel
         }
         .padding(12)
@@ -1443,7 +1462,7 @@ extension Notification.Name {
                 }
 
                 referenceImageSection
-                if experiencePolicy.showsAITestsToggle {
+                if experiencePolicy.showsAITestsToggle && !selectedFrameworkIsWeb {
                     Toggle(adaptMode ? "Generate / update unit tests (Swift Testing)" : "Generate unit tests (Swift Testing)", isOn: $includeTests)
                         .toggleStyle(.checkbox)
                         .controlSize(.small)
@@ -1453,7 +1472,7 @@ extension Notification.Name {
                               : "Include an <AppName>Tests Swift Testing unit-test target in the generated Xcode project and scheme. With an AI prompt the agent writes 1–3 focused test files for models and @Observable stores; a plain starter gets a starter test file. Swift Testing (import Testing, @Test, #expect), never XCTest.")
                 }
                 promptProfilePickerRow
-                if experiencePolicy.isAdvanced {
+                if experiencePolicy.isAdvanced && !selectedFrameworkIsWeb {
                     PermissionPickerView(selected: $selectedPermissions, autoDetected: autoDetectedPermissions)
                 }
                 HStack(alignment: .top, spacing: 7) {
@@ -2130,6 +2149,18 @@ extension Notification.Name {
         }
     }
 
+    private func refreshFrameworkRequirements() async {
+        let frameworkID = effectiveFrameworkID
+        let minimum = previewMinimum
+        frameworkRequirementLoading = true
+        let report = await Task.detached(priority: .userInitiated) {
+            FrameworkRequirements.check(frameworkID: frameworkID, minimumIOS: minimum)
+        }.value
+        guard !Task.isCancelled, effectiveFrameworkID == frameworkID, previewMinimum == minimum else { return }
+        frameworkRequirementReport = report
+        frameworkRequirementLoading = false
+    }
+
     private func syncFrameworkPermissions() {
         let required = Set(FrameworkSupport.requiredPermissions(frameworkID: effectiveFrameworkID, devicePluginIDs: Array(selectedDevicePluginIDs)))
         let removed = frameworkAutoPermissions.subtracting(required)
@@ -2190,10 +2221,19 @@ extension Notification.Name {
                         Picker("Framework", selection: Binding(
                             get: { frameworkPluginID ?? "__native__" },
                             set: { newValue in
-                                frameworkPluginID = newValue == "__native__" ? nil : newValue
+                                let picked = newValue == "__native__" ? nil : newValue
+                                frameworkPluginID = picked
                                 selectedDevicePluginIDs = []
                                 frameworkAutoPermissions = []
                                 frameworkInstallLog = []
+                                if let picked, FrameworkSupport.isWebFramework(picked) {
+                                    // SwiftUI-only options do not apply to web framework apps.
+                                    selectedCapabilities = []
+                                    selectedPackages = []
+                                    includeTests = false
+                                    lottieFiles = []
+                                    lottieError = nil
+                                }
                                 syncFrameworkPermissions()
                             }
                         )) {
@@ -2216,12 +2256,19 @@ extension Notification.Name {
                         // Requirement check for the chosen framework
                         VStack(alignment: .leading, spacing: 6) {
                             HStack(spacing: 6) {
-                                Image(systemName: frameworkRequirementReport.ready ? "checkmark.seal.fill" : "exclamationmark.triangle.fill")
-                                    .foregroundStyle(frameworkRequirementReport.ready ? Color.green : Color.orange)
-                                    .appFont(.caption)
-                                Text(frameworkRequirementReport.ready ? "Requirements OK" : "Requirements not met")
-                                    .appFont(.caption, weight: .semibold)
-                                    .foregroundStyle(frameworkRequirementReport.ready ? Color.green : Color.orange)
+                                if frameworkRequirementLoading || frameworkRequirementReport.frameworkID != effectiveFrameworkID {
+                                    ProgressView().controlSize(.mini)
+                                    Text("Checking requirements…")
+                                        .appFont(.caption, weight: .semibold)
+                                        .foregroundStyle(.secondary)
+                                } else {
+                                    Image(systemName: frameworkReportReady ? "checkmark.seal.fill" : "exclamationmark.triangle.fill")
+                                        .foregroundStyle(frameworkReportReady ? Color.green : Color.orange)
+                                        .appFont(.caption)
+                                    Text(frameworkReportReady ? "Requirements OK" : "Requirements not met")
+                                        .appFont(.caption, weight: .semibold)
+                                        .foregroundStyle(frameworkReportReady ? Color.green : Color.orange)
+                                }
                                 Spacer(minLength: 4)
                                 Button("Recheck") { frameworkCheckRevision += 1 }
                                     .controlSize(.small)
@@ -2230,7 +2277,12 @@ extension Notification.Name {
                                     .controlSize(.small)
                                     .help("Open Settings → Tools → Doctor & diagnostics")
                             }
-                            ForEach(frameworkRequirementReport.items) { item in
+                            if frameworkRequirementLoading || frameworkRequirementReport.frameworkID != effectiveFrameworkID {
+                                Text("Running Node.js, npm and Xcode checks in the background — the window stays responsive.")
+                                    .appFont(.caption2)
+                                    .foregroundStyle(.secondary)
+                            }
+                            ForEach(frameworkRequirementReport.frameworkID == effectiveFrameworkID ? frameworkRequirementReport.items : []) { item in
                                 HStack(alignment: .top, spacing: 7) {
                                     Image(systemName: item.satisfied ? "checkmark.circle" : "exclamationmark.circle")
                                         .foregroundStyle(item.satisfied ? Color.green : Color.orange)
@@ -2276,8 +2328,8 @@ extension Notification.Name {
                         }
                         .padding(9)
                         .frame(maxWidth: .infinity, alignment: .leading)
-                        .background((frameworkRequirementReport.ready ? Color.green : Color.orange).opacity(0.06), in: RoundedRectangle(cornerRadius: 9, style: .continuous))
-                        .overlay(RoundedRectangle(cornerRadius: 9, style: .continuous).strokeBorder((frameworkRequirementReport.ready ? Color.green : Color.orange).opacity(0.20)))
+                        .background((frameworkReportReady ? Color.green : Color.orange).opacity(0.06), in: RoundedRectangle(cornerRadius: 9, style: .continuous))
+                        .overlay(RoundedRectangle(cornerRadius: 9, style: .continuous).strokeBorder((frameworkReportReady ? Color.green : Color.orange).opacity(0.20)))
 
                         if frameworkNeedsSelectionFromSettings && !adaptMode {
                             Label("This framework is not enabled in Settings → Frameworks. Enable it in Advanced settings or pick SwiftUI.", systemImage: "exclamationmark.triangle")
@@ -2372,7 +2424,6 @@ extension Notification.Name {
                     }
                 }
             }
-            .id("framework-panel-\(frameworkCheckRevision)-\(frameworkPluginID ?? "native")")
         }
     }
 
@@ -5966,7 +6017,7 @@ extension Notification.Name {
                 let generatedTests = files.contains { UnitTestSupport.isTestFilePath($0.path, appName: adapted.name) }
                 let shouldIncludeTests = includeTests || generatedTests
                 if generatedTests && !includeTests { includeTests = true }
-                let packages = SwiftPackageDependency.merged(selectedPackages + agentResult.packages)
+                let packages = FrameworkSupport.isWebFramework(runContext.frameworkPluginID) ? [] : SwiftPackageDependency.merged(selectedPackages + agentResult.packages)
                 try Task.checkCancellation()
                 activity = "Applying \(files.count) file change\(files.count == 1 ? "" : "s") to \(adapted.name)…"
                 let checkpointProfile = selectedAgent.map { "External Agent · \($0.trimmedName)" } ?? "\(settings.provider.rawValue) · \(settings.trimmedModel)"
@@ -6374,9 +6425,10 @@ extension Notification.Name {
         let baseIdea = generationBasePrompt
         let identity = developerIdentity
         let permissions = effectivePermissions
-        let capabilities = Array(selectedCapabilities)
-        let initialPackages = selectedPackages
-        let initialLottieFiles = activeLottieFiles
+        let webSelection = FrameworkSupport.isWebFramework(effectiveFrameworkID)
+        let capabilities = webSelection ? [] : Array(selectedCapabilities)
+        let initialPackages = webSelection ? [] : selectedPackages
+        let initialLottieFiles = webSelection ? [] : activeLottieFiles
         let initialAppCategories = selectedAppCategoryList
         let frameworkForCreation = effectiveFrameworkID
         let devicesForCreation = Array(selectedDevicePluginIDs).sorted()
@@ -6427,7 +6479,6 @@ extension Notification.Name {
         let settings = aiSettings
         let key = aiKey
         let selectedAgent = selectedExternalAgent
-        let lottieFilesForCreation = activeLottieFiles
         if let command = activeSlashExpansion.command {
             appendAgentOutput("Slash command /\(command.name) expanded\(activeSlashExpansion.arguments.isEmpty ? "" : " with arguments: \(activeSlashExpansion.arguments)") — prompt now \(idea.count) characters.")
         }
@@ -6462,8 +6513,8 @@ extension Notification.Name {
                     },
                     selectedPermissions: permissions,
                     selectedCapabilities: capabilities,
-                    selectedPackages: selectedPackages,
-                    includeTests: includeTests,
+                    selectedPackages: initialPackages,
+                    includeTests: includeTests && !webSelection,
                     frameworkPluginID: effectiveFrameworkID,
                     selectedDevicePluginIDs: Array(selectedDevicePluginIDs).sorted(),
                     iphoneDuo: effectiveIPhoneDuo,
@@ -6498,13 +6549,13 @@ extension Notification.Name {
                 if files.contains(where: { UnitTestSupport.isTestFilePath($0.path, appName: request.name) }), !includeTests {
                     includeTests = true
                 }
-                let packages = SwiftPackageDependency.merged(selectedPackages + agentResult.packages)
+                let packages = webSelection ? [] : SwiftPackageDependency.merged(initialPackages + agentResult.packages)
                 try Task.checkCancellation()
                 let fileKind = effectiveFrameworkID == nil ? "Swift files" : "framework files (thin Swift bridge + www/)"
                 appendAgentOutput("Writing \(files.count) \(fileKind) into the scaffold folders…")
                 activity = "Writing \(files.count) \(fileKind) and generating \(previewName).xcodeproj…"
                 let created = try await Task.detached(priority: .userInitiated) {
-                    try ProjectCreator().create(request, generatedFiles: files, appIconPNG: iconPNG, permissions: permissions, capabilities: capabilities, packages: packages, lottieFiles: lottieFilesForCreation, developerIdentity: identity, frameworkPluginID: frameworkForCreation, devicePluginIDs: devicesForCreation, iphoneDuo: iphoneDuoForCreation)
+                    try ProjectCreator().create(request, generatedFiles: files, appIconPNG: iconPNG, permissions: permissions, capabilities: capabilities, packages: packages, lottieFiles: initialLottieFiles, developerIdentity: identity, frameworkPluginID: frameworkForCreation, devicePluginIDs: devicesForCreation, iphoneDuo: iphoneDuoForCreation)
                 }.value
                 if let synced = try? ProjectFileStore.saveProject(folder: created.folder, name: request.name, bundleID: request.bundleID, version: request.version, appCategories: initialAppCategories, frameworkPluginID: frameworkForCreation, selectedDevicePluginIDs: devicesForCreation, iphoneDuo: iphoneDuoForCreation) {
                     appendAgentOutput("Saved \(synced.project.fileCount) project files to settings.sqlite3 (project \(synced.project.id), \(synced.inserted) new, \(synced.unchanged) unchanged).")
