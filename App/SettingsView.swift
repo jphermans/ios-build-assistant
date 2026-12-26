@@ -16,6 +16,7 @@ enum SettingsTab: String, CaseIterable, Identifiable {
     case build = "Build"
     case tools = "Tools"
     case publish = "Publish"
+    case sync = "Backup"
 
     var id: String { rawValue }
 }
@@ -166,6 +167,8 @@ enum SettingsTab: String, CaseIterable, Identifiable {
                         WorkspaceToolsSettingsView()
                     } else if selectedTab == .publish {
                         PublishSettingsView()
+                    } else if selectedTab == .sync {
+                        BackupSyncSettingsView()
                     }
                 }
                 .padding(18)
@@ -326,6 +329,7 @@ enum SettingsTab: String, CaseIterable, Identifiable {
         case .build: return "Build"
         case .tools: return "Tools"
         case .publish: return "App Store Publishing"
+        case .sync: return "Backup & Sync"
         }
     }
 
@@ -341,6 +345,7 @@ enum SettingsTab: String, CaseIterable, Identifiable {
         case .build: return "Advanced-only build tweaks: clean builds, quiet output, parallel jobs and .xcresult bundles."
         case .tools: return "Doctor diagnostics, preset bundles, MCP prompts, shared slash commands and safe unused Swift cleanup."
         case .publish: return "App Store Connect API key for TestFlight and App Store uploads, stored only in the protected SQLite tokens table."
+        case .sync: return "Export or import your complete setup, or sync a passphrase-encrypted backup through iCloud Drive to another Mac."
         }
     }
 
@@ -356,6 +361,7 @@ enum SettingsTab: String, CaseIterable, Identifiable {
         case .build: return "Build"
         case .tools: return "Tools"
         case .publish: return "Publish"
+        case .sync: return "Backup"
         }
     }
 
@@ -371,6 +377,7 @@ enum SettingsTab: String, CaseIterable, Identifiable {
         case .build: return "hammer.circle.fill"
         case .tools: return "wrench.and.screwdriver.fill"
         case .publish: return "paperplane.fill"
+        case .sync: return "arrow.triangle.2.circlepath.icloud.fill"
         }
     }
 
@@ -386,6 +393,7 @@ enum SettingsTab: String, CaseIterable, Identifiable {
         case .build: return "Applied as safe xcodebuild arguments on the next build; Easy mode ignores these tweaks."
         case .tools: return "Doctor, presets, MCP prompts and source cleanup — actions run only when you press a button."
         case .publish: return "App Store Connect API credentials live in the protected tokens table and power TestFlight uploads."
+        case .sync: return "One backup moves settings, projects, skills, MCP/agents and identity; tokens are optional and passphrase-encrypted."
         }
     }
 
@@ -399,12 +407,14 @@ enum SettingsTab: String, CaseIterable, Identifiable {
             .pickerStyle(.segmented)
             .tint(appTheme.accentColor)
             .labelsHidden()
-            .frame(width: experiencePolicy.isAdvanced ? 900 : 360)
+            .frame(width: experiencePolicy.isAdvanced ? 930 : 430)
             .accessibilityLabel("Settings area")
             Spacer(minLength: 8)
             Text(tabHint)
                 .appFont(.caption)
                 .foregroundStyle(.secondary)
+                .lineLimit(2)
+                .fixedSize(horizontal: false, vertical: true)
         }
         .padding(.horizontal, 22)
         .padding(.vertical, 10)
@@ -1664,7 +1674,7 @@ enum SettingsTab: String, CaseIterable, Identifiable {
                     .lineLimit(2)
                     .help(status.message)
             } else {
-                Image(systemName: selectedTab == .app || selectedTab == .terminal || selectedTab == .skills || selectedTab == .externalAgents || selectedTab == .automation || selectedTab == .build || selectedTab == .tools || selectedTab == .publish ? "checkmark.circle" : "lock.shield").foregroundStyle(.secondary)
+                Image(systemName: selectedTab == .app || selectedTab == .terminal || selectedTab == .skills || selectedTab == .externalAgents || selectedTab == .automation || selectedTab == .build || selectedTab == .tools || selectedTab == .publish || selectedTab == .sync ? "checkmark.circle" : "lock.shield").foregroundStyle(.secondary)
                 Text(footerHint).appFont(.callout).foregroundStyle(.secondary)
             }
         }
@@ -1682,6 +1692,7 @@ enum SettingsTab: String, CaseIterable, Identifiable {
         case .build: return "Advanced build options are saved locally and apply to the next build."
         case .tools: return "Presets, diagnostics and source cleanup are saved locally; deleting a preset never deletes your commands or hooks."
         case .publish: return "App Store Connect key is stored in the protected SQLite tokens table."
+        case .sync: return "Backup files and iCloud Drive snapshots are manual transfers — the live SQLite database is never synced directly."
         }
     }
 

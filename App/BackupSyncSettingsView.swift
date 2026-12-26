@@ -1,0 +1,413 @@
+import SwiftUI
+import AppKit
+import UniformTypeIdentifiers
+
+/// Settings → Backup & Sync. Moves the complete local setup (settings,
+/// projects/library, skills, MCP/agents, identity, optional tokens) between
+/// Macs with an encrypted backup file or iCloud Drive.
+@MainActor struct BackupSyncSettingsView: View {
+    @Environment(\.appFontScale) private var appFontScale
+    @Environment(\.appAccent) private var appAccent
+    @Environment(\.colorScheme) private var appearance
+    @Environment(\.appTheme) private var appTheme
+    @State private var passphrase = ""
+    @State private var confirmPassphrase = ""
+    @State private var showPassphrase = false
+    @State private var includeSecrets = false
+    @State private var busy = false
+    @State private var statusMessage: String?
+    @State private var statusIsError = false
+    @State private var iCloudStatus = SetupSync.iCloudStatusLine()
+    @State private var iCloudAvailable = SetupSync.iCloudDriveRoot() != nil
+
+    private var canvas: Color { appTheme.canvas(for: appearance) }
+
+    var body: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 14) {
+                guide
+                if let statusMessage {
+                    HStack(alignment: .top, spacing: 8) {
+                        Image(systemName: statusIsError ? "exclamationmark.triangle.fill" : "checkmark.circle.fill")
+                            .foregroundStyle(statusIsError ? Color.orange : Color.green)
+                            .appFont(.callout)
+                        Text(statusMessage)
+                            .appFont(.caption)
+                            .foregroundStyle(.primary)
+                            .fixedSize(horizontal: false, vertical: true)
+                            .textSelection(.enabled)
+                        Spacer(minLength: 0)
+                    }
+                    .padding(10)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .background((statusIsError ? Color.orange : Color.green).opacity(0.10), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                    .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).strokeBorder((statusIsError ? Color.orange : Color.green).opacity(0.28)))
+                }
+                localDatabasePanel
+                backupOptionsPanel
+                backupActionsPanel
+                iCloudPanel
+                notesPanel
+            }
+            .padding(18)
+            .frame(maxWidth: 1000, alignment: .leading)
+            .frame(maxWidth: .infinity)
+        }
+        .background(canvas)
+        .task { refreshICloudStatus() }
+    }
+
+    private var guide: some View {
+        HStack(alignment: .top, spacing: 10) {
+            Image(systemName: "arrow.triangle.2.circlepath.circle.fill")
+                .foregroundStyle(appAccent)
+                .font(.system(size: 18 * appFontScale, weight: .semibold))
+                .frame(width: 30, height: 30)
+                .background(appAccent.opacity(0.12), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+            VStack(alignment: .leading, spacing: 3) {
+                Text("Move your setup to another Mac")
+                    .appFont(.callout, weight: .semibold)
+                Text("Export one backup from this Mac and import it on your MacBook or other Apple computer. The backup contains your settings, Easy/Advanced mode, App identity, developer name/logo, AI providers and models, saved profiles, Skills, MCP servers, external agents, automation/hooks/slash commands, project library and build history. API keys and tokens are optional and always passphrase-encrypted. Generated app folders and Xcode/tool installs are not included — sync projects through Git/GitHub and install Xcode/XcodeGen on each Mac.")
+                    .appFont(.caption)
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            Spacer(minLength: 4)
+        }
+        .padding(12)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(appAccent.opacity(0.06), in: RoundedRectangle(cornerRadius: 11, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: 11, style: .continuous).strokeBorder(appAccent.opacity(0.18)))
+    }
+
+    private var localDatabasePanel: some View {
+        panel("This Mac’s setup database", icon: "internaldrive.fill") {
+            VStack(alignment: .leading, spacing: 8) {
+                HStack(alignment: .top, spacing: 8) {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(SettingsDatabase.fileURL.path)
+                            .appFont(.caption, design: .monospaced)
+                            .textSelection(.enabled)
+                            .lineLimit(2)
+                            .truncationMode(.middle)
+                        Text("\(databaseSizeText) · \(SettingsDatabase.tokenCount) saved token\(SettingsDatabase.tokenCount == 1 ? "" : "s") · stored only on this Mac")
+                            .appFont(.caption2)
+                            .foregroundStyle(.secondary)
+                    }
+                    Spacer(minLength: 6)
+                    Button("Show in Finder") {
+                        NSWorkspace.shared.activateFileViewerSelecting([SettingsDatabase.fileURL])
+                    }
+                    .controlSize(.small)
+                    .help("Reveal settings.sqlite3 in Finder (contains your tokens — keep it private)")
+                }
+            }
+        }
+    }
+
+    private var backupOptionsPanel: some View {
+        panel("Backup options", icon: "lock.shield.fill") {
+            VStack(alignment: .leading, spacing: 10) {
+                Toggle("Include API keys and tokens (requires a passphrase)", isOn: $includeSecrets)
+                    .toggleStyle(.switch)
+                    .controlSize(.small)
+                    .help("Includes AI provider keys, GitHub token, App Store Connect key, MCP tokens, External Agent tokens and Codex OAuth tokens. Requires a passphrase; the whole backup payload is encrypted with AES-GCM (PBKDF2-HMAC-SHA256).")
+                    .onChange(of: includeSecrets) { _, _ in clearStatus() }
+                Text(includeSecrets
+                     ? "The backup will include your saved tokens/API keys and is encrypted with your passphrase. You will need the same passphrase on the other Mac."
+                     : "Tokens and API keys are removed securely from the backup (secure_delete + VACUUM). Set them up again on the other Mac, or turn this on and choose a passphrase.")
+                    .appFont(.caption)
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+
+                HStack(alignment: .center, spacing: 8) {
+                    fieldLabel("Backup passphrase")
+                    if showPassphrase {
+                        TextField("Passphrase (optional unless tokens are included)", text: $passphrase)
+                            .textFieldStyle(.roundedBorder)
+                            .frame(maxWidth: 360)
+                            .accessibilityLabel("Backup passphrase")
+                            .onChange(of: passphrase) { _, _ in clearStatus() }
+                    } else {
+                        SecureField("Passphrase (optional unless tokens are included)", text: $passphrase)
+                            .textFieldStyle(.roundedBorder)
+                            .frame(maxWidth: 360)
+                            .accessibilityLabel("Backup passphrase")
+                            .onChange(of: passphrase) { _, _ in clearStatus() }
+                    }
+                    Button { showPassphrase.toggle() } label: {
+                        Image(systemName: showPassphrase ? "eye.slash" : "eye")
+                    }
+                    .buttonStyle(.borderless)
+                    .help(showPassphrase ? "Hide passphrase" : "Show passphrase")
+                }
+                if !passphrase.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                    HStack(alignment: .center, spacing: 8) {
+                        fieldLabel("Confirm passphrase")
+                        SecureField("Repeat passphrase for export", text: $confirmPassphrase)
+                            .textFieldStyle(.roundedBorder)
+                            .frame(maxWidth: 360)
+                            .accessibilityLabel("Confirm backup passphrase")
+                            .onChange(of: confirmPassphrase) { _, _ in clearStatus() }
+                    }
+                }
+                Text("Leave the passphrase empty to export an unencrypted settings backup with no tokens. Enter 6+ characters to encrypt the whole backup (required when including tokens); the same passphrase is needed to import it on the other Mac.")
+                    .appFont(.caption2)
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+        }
+    }
+
+    private var backupActionsPanel: some View {
+        panel("Export / import backup file", icon: "doc.badge.arrow.up") {
+            VStack(alignment: .leading, spacing: 9) {
+                HStack(spacing: 8) {
+                    Button { exportBackupFile() } label: {
+                        Label("Export Setup Backup…", systemImage: "square.and.arrow.up")
+                    }
+                    .disabled(busy)
+                    .help("Save a .iosbasetup backup file to move to another Mac (AirDrop, external disk, encrypted iCloud Drive copy)")
+                    Button { importBackupFile() } label: {
+                        Label("Import Setup Backup…", systemImage: "square.and.arrow.down")
+                    }
+                    .disabled(busy)
+                    .help("Choose a .iosbasetup backup from another Mac; preview what it contains, then replace this Mac’s setup after an automatic safety backup.")
+                    if busy { ProgressView().controlSize(.small) }
+                }
+                Text("Import replaces this Mac’s local settings database. A safety copy of the current database is saved under SetupBackups next to settings.sqlite3 first; the app then asks you to restart.")
+                    .appFont(.caption)
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+        }
+    }
+
+    private var iCloudPanel: some View {
+        panel("iCloud Drive sync", icon: "icloud.fill") {
+            VStack(alignment: .leading, spacing: 9) {
+                Text(iCloudAvailable
+                     ? "Saves the same backup to iCloud Drive → iOS Build Assistant → \(SetupSync.iCloudFileName). On your other Mac press “Import Setup from iCloud Drive” after iCloud finishes syncing. This is a one-click snapshot transfer (not a live database sync), so two Macs never open the same SQLite file at once."
+                     : SetupSyncError.iCloudUnavailable.localizedDescription)
+                    .appFont(.caption)
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+                Text(iCloudStatus)
+                    .appFont(.caption2)
+                    .foregroundStyle(.secondary)
+                HStack(spacing: 8) {
+                    Button { saveToICloud() } label: {
+                        Label("Save Backup to iCloud Drive", systemImage: "icloud.and.arrow.up")
+                    }
+                    .disabled(busy || !iCloudAvailable)
+                    .help("Write the encrypted/plain setup backup into iCloud Drive so another Mac signed into the same Apple ID can import it")
+                    Button { importFromICloud() } label: {
+                        Label("Import Setup from iCloud Drive", systemImage: "icloud.and.arrow.down")
+                    }
+                    .disabled(busy || !iCloudAvailable)
+                    .help("Open the latest iCloud Drive setup backup and preview/replace this Mac’s setup")
+                    Button("Open iCloud Folder") {
+                        if let folder = SetupSync.iCloudSetupFolder() {
+                            try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+                            NSWorkspace.shared.open(folder)
+                        }
+                    }
+                    .controlSize(.small)
+                    .disabled(!iCloudAvailable)
+                    .help("Open the iOS Build Assistant folder in iCloud Drive")
+                    Button("Refresh") { refreshICloudStatus() }
+                        .controlSize(.small)
+                        .help("Recheck whether iCloud Drive and a setup backup are available")
+                    if busy { ProgressView().controlSize(.small) }
+                }
+            }
+        }
+    }
+
+    private var notesPanel: some View {
+        panel("Permissions and security", icon: "lock.fill") {
+            VStack(alignment: .leading, spacing: 6) {
+                noteLine("Unsandboxed local database: settings.sqlite3 is owner-only (0600). Backups without tokens contain no credentials.")
+                noteLine("With “Include API keys and tokens” the whole SQLite payload is encrypted using AES-GCM with a PBKDF2-HMAC-SHA256 key derived from your passphrase (210,000 rounds). There is no passphrase recovery.")
+                noteLine("iCloud Drive privacy depends on your Apple ID settings (Advanced Data Protection). Even encrypted, keep the passphrase separate from the backup file.")
+                noteLine("Not included: generated app folders (sync via Git/GitHub), Xcode signing certificates/profiles (sign in to the same Apple ID in Xcode on each Mac), XcodeGen/Homebrew/Xcode installs, and the application itself (download the DMG on the other Mac).")
+            }
+        }
+    }
+
+    private func noteLine(_ text: String) -> some View {
+        HStack(alignment: .top, spacing: 6) {
+            Image(systemName: "checkmark.circle").foregroundStyle(appAccent).appFont(.caption2)
+            Text(text).appFont(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+        }
+    }
+
+    private func fieldLabel(_ title: String) -> some View {
+        Text(title).appFont(.caption, weight: .semibold).foregroundStyle(.secondary)
+    }
+
+    private var databaseSizeText: String {
+        let attrs = try? FileManager.default.attributesOfItem(atPath: SettingsDatabase.fileURL.path)
+        let bytes = (attrs?[.size] as? NSNumber)?.int64Value ?? 0
+        return ByteCountFormatter.string(fromByteCount: bytes, countStyle: .file)
+    }
+
+    private func panel<Content: View>(_ title: String, icon: String, @ViewBuilder content: () -> Content) -> some View {
+        VStack(alignment: .leading, spacing: 11) {
+            Label(title, systemImage: icon).appFont(.headline)
+            content()
+        }
+        .padding(14)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(.primary.opacity(0.042), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).strokeBorder(.primary.opacity(0.09)))
+    }
+
+    private func clearStatus() {
+        statusMessage = nil
+        statusIsError = false
+    }
+
+    private func setStatus(_ message: String, error: Bool = false) {
+        statusMessage = message
+        statusIsError = error
+    }
+
+    private func refreshICloudStatus() {
+        iCloudAvailable = SetupSync.iCloudDriveRoot() != nil
+        iCloudStatus = SetupSync.iCloudStatusLine()
+    }
+
+    private func validatedPassphrase() -> String? {
+        let trimmed = passphrase.trimmingCharacters(in: .whitespacesAndNewlines)
+        if includeSecrets && trimmed.isEmpty {
+            setStatus("Enter a backup passphrase of at least 6 characters to include API keys and tokens.", error: true)
+            return nil
+        }
+        if !trimmed.isEmpty {
+            guard trimmed.count >= 6 else {
+                setStatus("Use a backup passphrase of at least 6 characters.", error: true)
+                return nil
+            }
+            if trimmed != confirmPassphrase.trimmingCharacters(in: .whitespacesAndNewlines) {
+                setStatus("The passphrase and confirmation do not match.", error: true)
+                return nil
+            }
+        }
+        return trimmed
+    }
+
+    private func exportBackupFile() {
+        guard let pass = validatedPassphrase() else { return }
+        let panel = NSSavePanel()
+        panel.title = "Export Setup Backup"
+        panel.prompt = "Export"
+        panel.canCreateDirectories = true
+        panel.isExtensionHidden = false
+        panel.nameFieldStringValue = SetupSync.suggestedExportFileName()
+        panel.allowedContentTypes = [UTType(filenameExtension: SetupSync.backupExtension) ?? .data, .data]
+        guard panel.runModal() == .OK, let chosen = panel.url else { return }
+        let url = chosen.pathExtension.lowercased() == SetupSync.backupExtension ? chosen : chosen.appendingPathExtension(SetupSync.backupExtension)
+        busy = true
+        clearStatus()
+        DispatchQueue.main.async {
+            do {
+                let data = try SetupSync.makeBackup(includeSecrets: includeSecrets, passphrase: pass)
+                try data.write(to: url, options: .atomic)
+                try? FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: url.path)
+                let size = ByteCountFormatter.string(fromByteCount: Int64(data.count), countStyle: .file)
+                setStatus("Exported setup backup (\(size)) to \(url.path)")
+            } catch {
+                setStatus(error.localizedDescription, error: true)
+            }
+            busy = false
+        }
+    }
+
+    private func importBackupFile() {
+        let panel = NSOpenPanel()
+        panel.title = "Import Setup Backup"
+        panel.prompt = "Choose Backup"
+        panel.allowsMultipleSelection = false
+        panel.canChooseDirectories = false
+        panel.canChooseFiles = true
+        panel.allowedContentTypes = [UTType(filenameExtension: SetupSync.backupExtension) ?? .data, .data]
+        guard panel.runModal() == .OK, let url = panel.url else { return }
+        do {
+            let data = try Data(contentsOf: url)
+            importData(data, source: url.lastPathComponent)
+        } catch {
+            setStatus(error.localizedDescription, error: true)
+        }
+    }
+
+    private func saveToICloud() {
+        guard let pass = validatedPassphrase() else { return }
+        busy = true
+        clearStatus()
+        DispatchQueue.main.async {
+            do {
+                let url = try SetupSync.saveToICloudDrive(includeSecrets: includeSecrets, passphrase: pass)
+                setStatus("Saved setup backup to iCloud Drive: \(url.path). Wait for iCloud to finish syncing, then import on the other Mac.")
+                refreshICloudStatus()
+            } catch {
+                setStatus(error.localizedDescription, error: true)
+            }
+            busy = false
+        }
+    }
+
+    private func importFromICloud() {
+        busy = true
+        clearStatus()
+        DispatchQueue.main.async {
+            do {
+                let data = try SetupSync.loadBackupFromICloudDrive()
+                busy = false
+                importData(data, source: "iCloud Drive · \(SetupSync.iCloudFileName)")
+            } catch {
+                setStatus(error.localizedDescription, error: true)
+                busy = false
+            }
+        }
+    }
+
+    private func importData(_ data: Data, source: String) {
+        let pass = passphrase.trimmingCharacters(in: .whitespacesAndNewlines)
+        busy = true
+        clearStatus()
+        DispatchQueue.main.async {
+            do {
+                let contents = try SetupSync.inspectBackup(data: data, passphrase: pass)
+                let confirm = NSAlert()
+                confirm.messageText = "Import setup backup?"
+                confirm.informativeText = "Source: \(source)\n\n\(contents.summaryText)\n\nThis replaces this Mac’s settings, project library, skills, MCP servers, external agents, developer identity and (if included) tokens. A safety copy of the current database is saved under SetupBackups first."
+                confirm.addButton(withTitle: "Replace Local Setup")
+                confirm.addButton(withTitle: "Cancel")
+                if confirm.runModal() == .alertFirstButtonReturn {
+                    let safety = try SetupSync.replaceLocalDatabase(with: contents)
+                    setStatus("Setup imported. Previous database saved at \(safety.path). Restart the app to load the imported setup.")
+                    let done = NSAlert()
+                    done.messageText = "Setup imported"
+                    done.informativeText = "Restart iOS Build Assistant to load the imported settings, projects and keys."
+                    done.addButton(withTitle: "Restart Now")
+                    done.addButton(withTitle: "Later")
+                    if done.runModal() == .alertFirstButtonReturn { restartApp() }
+                }
+            } catch {
+                setStatus(error.localizedDescription, error: true)
+            }
+            busy = false
+        }
+    }
+
+    private func restartApp() {
+        let task = Process()
+        task.executableURL = URL(fileURLWithPath: "/usr/bin/open")
+        task.arguments = ["-n", Bundle.main.bundlePath]
+        try? task.run()
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.7) {
+            NSApp.terminate(nil)
+        }
+    }
+}

@@ -36,7 +36,7 @@ Until you choose for the first time, the full Advanced interface stays visible s
 
 ## What Easy mode hides
 
-- **Settings tabs:** only **App**, **AI** and **Publish** are shown. MCP, Terminal, Skills, External Agents, Automation, Build and Tools are hidden (your saved configuration is kept). App shows Appearance, Theme, Developer identity, Build behavior and a simple Text size picker.
+- **Settings tabs:** only **App**, **AI**, **Publish** and **Backup** are shown. MCP, Terminal, Skills, External Agents, Automation, Build and Tools are hidden (your saved configuration is kept). App shows Appearance, Theme, Developer identity, Build behavior and a simple Text size picker.
 - **Publish:** App Store Connect key and TestFlight upload instructions stay; the App Store listing/ASO metadata upload is hidden until Advanced.
 - **AI Settings:** provider, API key, model, Test/Save stay; compatible provider endpoints, fallback chain, Codex CLI details and multiple saved profiles are hidden.
 - **New Project:** app name, prompt, icon and target device stay. Organization/bundle identifier editing, minimum iOS/version, unit-test toggle, plan review/plan-only controls, steering, Skills/MCP menus, permission checklist, capabilities, Swift Packages and extra signing are hidden and use safe defaults (organization `com.example`, iOS 18.0, version 0.1.0, tests off, plan review on).

@@ -1122,4 +1122,77 @@ enum SettingsDatabase {
         defer { sqlite3_finalize(statement) }
         return sqlite3_step(statement) == SQLITE_ROW ? Int(sqlite3_column_int(statement, 0)) : 0
     }
+
+    // MARK: - Setup backup / sync snapshots
+
+    /// Writes a consistent copy of the live settings database to `destination`
+    /// using SQLite's online backup API. Used by Backup & Sync export so the
+    /// app can keep running while a snapshot is created.
+    static func snapshotDatabase(to destination: URL) throws {
+        lock.lock(); defer { lock.unlock() }
+        guard let source = openIfNeeded() else { throw SetupSyncError.databaseUnavailable }
+        let fm = FileManager.default
+        try fm.createDirectory(at: destination.deletingLastPathComponent(), withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
+        if fm.fileExists(atPath: destination.path) {
+            try fm.removeItem(at: destination)
+        }
+        var destDB: OpaquePointer?
+        guard sqlite3_open_v2(destination.path, &destDB, SQLITE_OPEN_READWRITE | SQLITE_OPEN_CREATE, nil) == SQLITE_OK, let destDB else {
+            if let destDB { sqlite3_close(destDB) }
+            throw SetupSyncError.io("Could not create the temporary setup snapshot.")
+        }
+        sqlite3_busy_timeout(destDB, 5000)
+        guard let backup = sqlite3_backup_init(destDB, "main", source, "main") else {
+            sqlite3_close(destDB)
+            throw SetupSyncError.io("Could not start the SQLite backup.")
+        }
+        let step = sqlite3_backup_step(backup, -1)
+        sqlite3_backup_finish(backup)
+        sqlite3_close(destDB)
+        guard step == SQLITE_DONE else {
+            throw SetupSyncError.io("Could not finish the SQLite backup (code \(step)).")
+        }
+        try? fm.setAttributes([.posixPermissions: 0o600], ofItemAtPath: destination.path)
+    }
+
+    /// Replaces the local settings database with a validated snapshot. The
+    /// current database is first copied into `SetupBackups/` next to it so an
+    /// import can always be undone. The caller normally restarts the app so
+    /// every window reloads the imported data.
+    @discardableResult
+    static func replaceWithSnapshot(from snapshot: URL) throws -> URL {
+        lock.lock(); defer { lock.unlock() }
+        let fm = FileManager.default
+        let target = fileURL
+        let directory = target.deletingLastPathComponent()
+        if let handle, openedPath == target.path { sqlite3_close(handle); self.handle = nil }
+        openedPath = nil
+        didMigrate = false
+        try fm.createDirectory(at: directory, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
+        var safetyURL: URL = target
+        if fm.fileExists(atPath: target.path) {
+            // Flush any journal state before copying the current file.
+            let backupDir = directory.appendingPathComponent("SetupBackups", isDirectory: true)
+            try fm.createDirectory(at: backupDir, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
+            let formatter = DateFormatter()
+            formatter.locale = Locale(identifier: "en_US_POSIX")
+            formatter.dateFormat = "yyyy-MM-dd-HHmmss"
+            let candidate = backupDir.appendingPathComponent("settings-before-import-\(formatter.string(from: Date())).sqlite3")
+            try? fm.removeItem(at: candidate)
+            try fm.copyItem(at: target, to: candidate)
+            try? fm.setAttributes([.posixPermissions: 0o600], ofItemAtPath: candidate.path)
+            safetyURL = candidate
+        }
+        let tempTarget = directory.appendingPathComponent(".settings-import-\(UUID().uuidString).sqlite3")
+        try? fm.removeItem(at: tempTarget)
+        try fm.copyItem(at: snapshot, to: tempTarget)
+        try? fm.removeItem(at: target)
+        try fm.moveItem(at: tempTarget, to: target)
+        for suffix in ["-wal", "-shm", "-journal"] {
+            try? fm.removeItem(atPath: target.path + suffix)
+        }
+        try? fm.setAttributes([.posixPermissions: 0o600], ofItemAtPath: target.path)
+        _ = openIfNeeded()
+        return safetyURL
+    }
 }

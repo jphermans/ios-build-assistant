@@ -246,6 +246,7 @@ import UniformTypeIdentifiers
             if experiencePolicy.showsSettingsTab(.publish) {
                 Button { AppWindows.showSettings(tab: .publish) } label: { Label("Publish Settings…", systemImage: "paperplane") }
             }
+            Button { AppWindows.showSettings(tab: .sync) } label: { Label("Backup & Sync…", systemImage: "arrow.triangle.2.circlepath.icloud") }
             if experiencePolicy.isAdvanced {
                 Button { AppWindows.showSettings(tab: .terminal) } label: { Label("Terminal Settings…", systemImage: "terminal") }
             }

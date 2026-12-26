@@ -72,6 +72,15 @@ That is macOS quarantine, not a corrupted app. After dragging **iOS Build Assist
 
 ## 🆕 What's New
 
+### 🆕 Version 1.2.0 — Backup & Sync across Macs
+
+- **Settings → Backup & Sync** (also in the Settings & Help menu; visible in Easy and Advanced): move your complete setup to a MacBook or another Apple computer with a `.iosbasetup` backup file or iCloud Drive.
+- **Included:** settings, appearance/theme, Easy/Advanced mode, App identity (organization identifier), developer name/logo + include toggle, AI providers/models/profiles, Skills, MCP servers, External Agents, automation/hooks/slash commands/rules, project library + file snapshots, saved icons and build history.
+- **Tokens optional + encrypted:** turn on “Include API keys and tokens” and enter a passphrase (6+ chars) to include AI/GitHub/App Store Connect/MCP/agent/Codex tokens. The whole SQLite snapshot is encrypted with AES-GCM using a PBKDF2-HMAC-SHA256 key (210,000 rounds). Without a passphrase, the tokens table is securely removed (secure_delete + VACUUM) and never exported.
+- **iCloud Drive transfer:** “Save Backup to iCloud Drive” writes `iCloud Drive/iOS Build Assistant/iOS Build Assistant Setup.iosbasetup`; “Import Setup from iCloud Drive” previews and imports it on the other Mac. One-click snapshot transfer — the live SQLite database is never shared between Macs.
+- **Safe import:** preview shows counts/size/encryption/date; importing saves an automatic safety copy under `SetupBackups/settings-before-import-*.sqlite3` before replacing the database, then offers Restart Now.
+- Help topic **Backup & Sync across Macs** + 18th Excalidraw-style visual guide page; README, CHANGELOG and website updated. **test** branch version 1.2.0 (154).
+
 ### 🆕 Version 1.1.1 — Mode badge, persistent App identity, and developer name/logo toggle
 
 - **Mode at a glance:** Build & Install and Settings headers now show a coloured **Easy mode** / **Advanced mode** badge that opens the mode chooser.
@@ -85,13 +94,6 @@ That is macOS quarantine, not a corrupted app. After dragging **iOS Build Assist
 - **Easy mode:** only App, AI and Publish settings tabs; simple New Project with safe defaults (organization `com.example`, iOS 18.0, version 0.1.0, tests off, plan review on); advanced drawers hidden (Skills, MCP, capabilities, Swift Packages, tests, plan/steering, permissions checklist, extra signing); Build & Install defaults to Simulator (Debug) / device (Release), auto-selects the app scheme and hides scheme/signing/version/configuration/minimum/fast-debug/history/Verify UI/Timeline/Git controls while keeping Build, Fix with AI, Save Build Log, Screenshot, Reset App, Simulate Event and Edit with AI. Publish hides ASO listing upload.
 - **Advanced mode:** keeps every existing screen/control unchanged and adds a new **Settings → Build** tab: Clean before building, Quiet xcodebuild output, Parallel jobs (0 auto or 2–32), Keep `.xcresult` bundle — stored in SQLite and passed as safe xcodebuild arguments. Agent Terminal fallback etc. untouched.
 - **Help & visual guides:** new **Easy and Advanced setup** Help topic and a 17th Excalidraw-style visual guide page in the Complete Help PDF; Start Here Help updated. README, CHANGELOG and website updated. Version 1.1.0 (152) — implemented on the **test** branch.
-
-### 🆕 Version 1.0.5 — Simulate Event boots the Simulator, reinstalls the app, and shows honest errors
-
-- **Fixed test push failing after closing the Simulator:** `simctl push` failed with `An error was encountered processing the command (domain=com.apple.CoreSimulator.SimError, code=405): Unable to lookup in current state: Shutdown` (truncated in the status bar). Simulate Event now boots the recorded Simulator automatically (`simctl bootstatus -b`), reinstalls the last built `.app` when it is missing, and brings the Simulator window to the front before sending a push.
-- **Deep links too:** Open URL uses the same boot and app-install checks.
-- **Readable errors:** shutdown, booting/busy, invalid device and missing-app failures map to short actionable messages; unknown failures show the action and first detail lines. The status bar now shows the warning icon for a failed Simulator event instead of a green checkmark, and the full message is logged.
-- **Help & visual guides:** new **Simulate a push notification or deep link reliably** Help topic and a 16th Excalidraw-style visual guide page in the Complete Help PDF; Build & Install Help updated. README, CHANGELOG and website updated. Version 1.0.5 (151).
 
 ## ✨ At a glance
 
@@ -485,7 +487,7 @@ The built app is at `.build/Build/Products/Release/iOS Build Assistant.app`. You
 The script regenerates the project, builds an Apple Silicon (arm64) Release app (`ARCHS=arm64`, verified arm64-only with `lipo`), ad-hoc signs and verifies the app, stages it with an Applications symlink and volume icon, and creates and verifies:
 
 ```text
-dist/iOS-Build-Assistant-1.1.1.dmg
+dist/iOS-Build-Assistant-1.2.0.dmg
 ```
 
 For a Gatekeeper-clean release, sign with your **Developer ID Application** certificate and notarize the DMG (first store a notarytool profile once with `xcrun notarytool store-credentials AC_PASSWORD`):

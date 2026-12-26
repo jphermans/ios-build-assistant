@@ -5265,12 +5265,39 @@ func runTests() async {
         check(bootThrew, "ensureSimulatorBooted rejects a blank simulator id")
     }
 
+    // MARK: Backup & Sync (1.2.0)
+    do {
+        do {
+            check(SetupSync.backupExtension == "iosbasetup" && SetupSync.suggestedExportFileName().hasSuffix(".iosbasetup"), "backup filename uses the iosbasetup extension")
+            let secret = "sk-sync-test-secret-\(UUID().uuidString)"
+            SettingsDatabase.set("sync-test-setting", forKey: "sync.test.setting")
+            _ = SettingsDatabase.saveToken(secret, account: "sync.test.token")
+            let plain = try SetupSync.makeBackup(includeSecrets: false, passphrase: "")
+            let plainContents = try SetupSync.inspectBackup(data: plain, passphrase: "")
+            check(!plainContents.metadata.encrypted && !plainContents.metadata.includesSecrets && plainContents.metadata.summary.tokens == 0, "plain backup excludes tokens and is not encrypted")
+            check(!plain.contains(Data(secret.utf8)), "plain backup does not contain token plaintext")
+            let encrypted = try SetupSync.makeBackup(includeSecrets: true, passphrase: "secret123")
+            let encContents = try SetupSync.inspectBackup(data: encrypted, passphrase: "secret123")
+            check(encContents.metadata.encrypted && encContents.metadata.includesSecrets && encContents.metadata.summary.tokens >= 1, "encrypted backup includes token count and requires passphrase to inspect")
+            check(!encrypted.contains(Data(secret.utf8)), "encrypted backup hides token plaintext")
+            var wrongRejected = false
+            do { _ = try SetupSync.inspectBackup(data: encrypted, passphrase: "wrong-pass") } catch { wrongRejected = true }
+            check(wrongRejected, "encrypted backup rejects the wrong passphrase")
+            SettingsDatabase.set("changed-after-backup", forKey: "sync.test.setting")
+            _ = try SetupSync.replaceLocalDatabase(with: encContents)
+            check(SettingsDatabase.string(forKey: "sync.test.setting") == "sync-test-setting", "import restores settings from the backup")
+            SettingsDatabase.deleteToken(account: "sync.test.token")
+        } catch {
+            check(false, "backup & sync test error: \(error)")
+        }
+    }
+
     // MARK: Easy / Advanced experience policy + advanced build settings (1.1.0)
     do {
         let easy = AppExperiencePolicy(.easy)
         let advanced = AppExperiencePolicy(.advanced)
         check(!easy.isAdvanced && easy.isEasy && advanced.isAdvanced, "experience policy distinguishes Easy and Advanced modes")
-        check(easy.visibleSettingsTabs == [.app, .ai, .publish], "Easy mode shows only App, AI and Publish settings tabs")
+        check(easy.visibleSettingsTabs == [.app, .ai, .publish, .sync], "Easy mode shows App, AI, Publish and Backup settings tabs")
         check(advanced.visibleSettingsTabs == SettingsTab.allCases && advanced.visibleSettingsTabs.contains(.build) && advanced.visibleSettingsTabs.contains(.mcp), "Advanced mode shows every settings tab including Build")
         check(!easy.showsNewProjectAdvancedOptions && !easy.showsOrganizationIdentifier && !easy.showsAIPlanOptions && !easy.showsAITestsToggle && !easy.showsAIFallbackAndProfiles && !easy.showsPublishListingUpload && !easy.showsSettingsMoreOptions, "Easy mode hides advanced New Project, AI, Publish and Settings controls")
         check(!easy.showsSchemePicker && !easy.showsSigningStep && !easy.showsBuilderVersionControls && !easy.showsBuilderFastDebugToggle && !easy.showsBuilderMinimumField && !easy.showsBuilderHistory && !easy.showsBuilderVerifyUI, "Easy mode hides advanced Build & Install controls and quick actions")

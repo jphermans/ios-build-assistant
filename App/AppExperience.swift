@@ -105,7 +105,7 @@ struct AppExperiencePolicy: Equatable {
     /// Advanced is selected.
     var visibleSettingsTabs: [SettingsTab] {
         switch mode {
-        case .easy: return [.app, .ai, .publish]
+        case .easy: return [.app, .ai, .publish, .sync]
         case .advanced: return SettingsTab.allCases
         }
     }

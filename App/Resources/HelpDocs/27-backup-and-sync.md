@@ -1,0 +1,61 @@
+---
+id: backup-and-sync
+title: Backup & Sync across Macs
+subtitle: Move your complete setup to a MacBook or another Apple computer with a backup file or iCloud Drive — optionally including encrypted API keys and tokens.
+icon: arrow.triangle.2.circlepath.icloud.fill
+category: Getting started
+order: 27
+---
+
+## What can be synced
+
+Everything stored in the local SQLite database (`~/Library/Application Support/iOS Build Assistant/settings.sqlite3`) is included in a setup backup:
+
+- App preferences, appearance/theme, **Easy or Advanced mode**, **App identity** (organization identifier), **Developer identity** (name and logo) and the developer-include toggle;
+- AI providers/models, saved provider/model profiles, Skills, MCP server configuration, External Agents, automation hooks, slash commands, permission rules and presets;
+- Project library, project file snapshots, saved icons and build history.
+
+**Optional:** API keys and tokens — AI provider keys, GitHub token, App Store Connect key, MCP tokens, External Agent tokens and Codex OAuth tokens. They are never included unless you turn on **Include API keys and tokens** and enter a passphrase.
+
+**Not included:** generated app folders on disk (sync those through Git/GitHub), Xcode signing certificates/profiles (sign in to the same Apple ID in Xcode on each Mac), Xcode/XcodeGen/Homebrew installations, and the application itself (download the DMG on the other Mac).
+
+## Export from the first Mac
+
+1. Open **Settings → Backup & Sync** (also available from **Settings & Help → Backup & Sync…**).
+2. Choose whether to include API keys and tokens:
+   - **Off:** tokens are removed securely from the snapshot (SQLite secure_delete + VACUUM). Set them up again on the other Mac.
+   - **On:** enter a passphrase of at least 6 characters and confirm it. The whole snapshot is encrypted with AES-GCM using a key derived from the passphrase (PBKDF2-HMAC-SHA256, 210,000 rounds). There is no passphrase recovery.
+3. Click **Export Setup Backup…** to save a `.iosbasetup` file anywhere (AirDrop it, copy it to an encrypted disk, or put it in iCloud Drive).
+
+### iCloud Drive transfer
+
+If iCloud Drive is enabled on this Mac, click **Save Backup to iCloud Drive**. The same snapshot is written to:
+
+`iCloud Drive → iOS Build Assistant → iOS Build Assistant Setup.iosbasetup`
+
+Wait for iCloud to finish syncing. On the other Mac, sign into the same Apple ID and open **Settings → Backup & Sync → Import Setup from iCloud Drive**.
+
+This is a deliberate one-click snapshot transfer, not a live database sync: two Macs never open the same SQLite file at the same time, so there is no corruption or lock conflict.
+
+## Import on the second Mac
+
+1. Open **Settings → Backup & Sync**.
+2. If the backup was encrypted, enter the same passphrase in **Backup passphrase**. Leave it empty for an unencrypted backup.
+3. Click **Import Setup Backup…** (or **Import Setup from iCloud Drive**), choose the file, and review the preview: number of settings, skills, projects, external agents, saved icons, tokens included, encryption status and creation time.
+4. Click **Replace Local Setup**. A safety copy of the current database is saved automatically in `SetupBackups/settings-before-import-<timestamp>.sqlite3` next to `settings.sqlite3`.
+5. Click **Restart Now** (or restart the app later) so every window reloads the imported data.
+
+If the passphrase is wrong or the file is damaged, the app reports it and changes nothing.
+
+## What stays local per Mac
+
+- Projects on disk in `~/Developer/...` — sync via Git/GitHub (Push to GitHub / Pull from GitHub).
+- Xcode signing teams, certificates and provisioning profiles — sign in to the same Apple ID in Xcode on each Mac.
+- Installed tools (Xcode, XcodeGen, Homebrew) and the app itself.
+
+The Complete Help PDF includes a hand-drawn visual guide page for this topic before this topic.
+
+## Related Help topics
+
+- **Easy and Advanced setup** for the mode, App identity and developer identity options.
+- **GitHub: Push & Pull** for syncing project folders.

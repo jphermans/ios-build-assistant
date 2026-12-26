@@ -73,6 +73,21 @@ enum HelpDiagramCatalog {
 
     static let all: [HelpDiagramDefinition] = [
         HelpDiagramDefinition(
+            docID: "backup-and-sync",
+            title: "Backup & Sync across Macs",
+            caption: "Export a .iosbasetup snapshot of settings.sqlite3 from this Mac and import it on another Mac, or save/load the same snapshot through iCloud Drive. Includes settings, Easy/Advanced mode, App identity, developer identity, projects, skills, MCP, external agents, automation and history. Tokens are optional and always encrypted with your passphrase.",
+            nodes: [
+                .init(id: "macA", x: 0.03, y: 0.06, width: 0.29, height: 0.18, text: "Mac A — your setup\nsettings.sqlite3 + projects + skills + MCP", color: .blue, fontSize: 8.4),
+                .init(id: "snapshot", x: 0.36, y: 0.06, width: 0.28, height: 0.18, text: "Consistent snapshot\nSQLite backup; tokens stripped or encrypted", color: .yellow, fontSize: 8.4),
+                .init(id: "transport", x: 0.69, y: 0.06, width: 0.29, height: 0.18, text: "Move the backup\n.iosbasetup file or iCloud Drive", color: .purple, fontSize: 8.4),
+                .init(id: "macB", x: 0.69, y: 0.40, width: 0.29, height: 0.18, text: "Mac B — import\npreview · automatic safety backup · replace · restart", color: .green, fontSize: 8.3),
+                .init(id: "secure", x: 0.36, y: 0.40, width: 0.28, height: 0.18, text: "Secrets optional\npassphrase → AES-GCM/PBKDF2; no passphrase → no tokens", color: .orange, fontSize: 8.2),
+                .init(id: "notShared", x: 0.03, y: 0.40, width: 0.29, height: 0.18, text: "Not included\napp folders · Xcode tools/signing · the app DMG", color: .blue, fontSize: 8.4),
+                .init(id: "note", x: 0.03, y: 0.70, width: 0.94, height: 0.18, text: "The live SQLite database is never synced directly between Macs: a snapshot prevents two computers opening the same database at once. Sync generated projects through Git/GitHub, sign into the same Apple ID in Xcode for signing, and install Xcode, XcodeGen and the app on each Mac.", color: .gray, shape: .note, fontSize: 8.4)
+            ],
+            arrows: []
+        ),
+        HelpDiagramDefinition(
             docID: "easy-and-advanced",
             title: "Easy vs Advanced setup in one app",
             caption: "One app, one shared project library and database. On first launch choose Easy (beginner) or Advanced (experienced); change it anytime in Settings → App → Setup mode. Easy hides technical controls and uses safe defaults; Advanced keeps every existing control and adds a Build tab with clean/quiet/jobs/.xcresult options. Switching never deletes settings or projects. The header always shows the current mode; Settings → App stores the organization identifier and toggles developer name/logo inclusion.",

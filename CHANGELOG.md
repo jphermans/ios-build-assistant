@@ -2,6 +2,13 @@
 
 Complete release history for **iOS Build Assistant**. The latest releases are highlighted in the [README](README.md#-whats-new); the older release notes below are preserved verbatim from the README, newest first.
 
+### 🆕 Version 1.0.5 — Simulate Event boots the Simulator, reinstalls the app, and shows honest errors
+
+- **Fixed test push failing after closing the Simulator:** `simctl push` failed with `An error was encountered processing the command (domain=com.apple.CoreSimulator.SimError, code=405): Unable to lookup in current state: Shutdown` (truncated in the status bar). Simulate Event now boots the recorded Simulator automatically (`simctl bootstatus -b`), reinstalls the last built `.app` when it is missing, and brings the Simulator window to the front before sending a push.
+- **Deep links too:** Open URL uses the same boot and app-install checks.
+- **Readable errors:** shutdown, booting/busy, invalid device and missing-app failures map to short actionable messages; unknown failures show the action and first detail lines. The status bar now shows the warning icon for a failed Simulator event instead of a green checkmark, and the full message is logged.
+- **Help & visual guides:** new **Simulate a push notification or deep link reliably** Help topic and a 16th Excalidraw-style visual guide page in the Complete Help PDF; Build & Install Help updated. README, CHANGELOG and website updated. Version 1.0.5 (151).
+
 ### 🆕 Version 1.0.4 — Correct app scheme selection for pulled repos, clearer build failures, and Save Build Log
 
 - **Fixed builds failing with “Expected one .app … found 0. Check the scheme builds one iOS app.”** Pulled repositories with a local Swift package expose package products (e.g. `A0Core`, `A0Realtime`, `A0GenerativeUI`) as Xcode schemes, and the alphabetical first scheme was chosen. Build & Install now resolves the real app scheme:
