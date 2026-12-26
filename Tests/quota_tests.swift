@@ -541,8 +541,13 @@ func runTests() async {
     SettingsDatabase.set("NotATheme", forKey: AppThemeStore.storageKey)
     check(AppThemeStore.load() == .midnight, "unknown stored theme falls back safely to Midnight")
     check(AppTheme.allCases.count >= 6 && AppTheme.ocean.darkCanvas != AppTheme.forest.darkCanvas && AppTheme.ocean.accentColor != AppTheme.sunrise.accentColor, "multiple distinct themes are available with dark/light canvases and accents")
-    check(AppTheme.allCases.map(\.rawValue).contains("Gruvbox Dark") && AppTheme.allCases.map(\.rawValue).contains("Gruvbox Light"), "Gruvbox Dark and Gruvbox Light are available themes")
-    check(AppTheme.gruvboxDark.darkCanvas != AppTheme.gruvboxLight.lightCanvas && AppTheme.gruvboxDark.accentColor != AppTheme.gruvboxLight.accentColor && AppTheme.gruvboxDark.subtitle.contains("Retro") && AppTheme.gruvboxLight.subtitle.contains("Retro"), "Gruvbox Dark and Light use retro palettes with distinct canvases and accents")
+    check(AppTheme.allCases.map(\.rawValue).contains("Gruvbox") && AppTheme.allCases.count == 7, "Gruvbox is a single combined theme (8 cases collapsed to 7)")
+    check(AppTheme.gruvbox.title == "Gruvbox" && AppTheme.gruvbox.subtitle.contains("charcoal dark") && AppTheme.gruvbox.subtitle.contains("parchment light"), "Gruvbox describes its dark charcoal and light parchment palettes")
+    SettingsDatabase.set("Gruvbox Dark", forKey: AppThemeStore.storageKey)
+    let migratedDark = AppThemeStore.load()
+    SettingsDatabase.set("Gruvbox Light", forKey: AppThemeStore.storageKey)
+    let migratedLight = AppThemeStore.load()
+    check(migratedDark == .gruvbox && migratedLight == .gruvbox, "old Gruvbox Dark/Light saved values migrate to the combined Gruvbox theme")
     let themes = AppTheme.allCases
     let pairsDistinct = themes.allSatisfy { a in
         themes.allSatisfy { b in

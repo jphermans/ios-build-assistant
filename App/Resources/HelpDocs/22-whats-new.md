@@ -11,6 +11,10 @@ order: 22
 
 The Complete Help PDF includes a hand-drawn Excalidraw-style visual guide page before this topic (and before every other diagrammed topic). It shows recent improvements on one page. Press **Save Complete Help as PDF…** in the Help sidebar or footer to get it.
 
+## One combined Gruvbox theme (1.4.2)
+
+**Gruvbox** is now a single theme with a dark and a light variant: the dark canvas is Gruvbox Dark (`#282828` warm charcoal, gruvbox amber foregrounds) and the light canvas is Gruvbox Light (`#fbf1c7` warm parchment, gruvbox dark-red foregrounds), with a shared burnt-orange accent. Appearance (Light/Dark/System) selects the matching canvas. Previously saved **Gruvbox Dark** or **Gruvbox Light** choices migrate automatically to **Gruvbox**; the theme picker now lists 7 themes.
+
 ## Theme-coloured titles (1.4.1)
 
 The main page titles now use your chosen theme colour (its readable accent foreground) instead of plain black/white: **Build & Install**, **What would you like to do?** on Start Here, wizard step titles, **New iOS Project / Edit with AI**, **Settings**, **Devices & Simulators**, **About** and **Help Center**. Pick any of the 8 themes — including Gruvbox Dark and Gruvbox Light — and the titles recolour immediately with readable contrast on both light and dark canvases.

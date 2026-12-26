@@ -15,8 +15,7 @@ enum AppTheme: String, CaseIterable, Identifiable, Codable {
     case sunrise = "Sunrise"
     case lavender = "Lavender"
     case graphite = "Graphite"
-    case gruvboxDark = "Gruvbox Dark"
-    case gruvboxLight = "Gruvbox Light"
+    case gruvbox = "Gruvbox"
 
     var id: String { rawValue }
     var title: String { rawValue }
@@ -29,8 +28,7 @@ enum AppTheme: String, CaseIterable, Identifiable, Codable {
         case .sunrise: return "Warm espresso · orange accent"
         case .lavender: return "Deep aubergine · violet accent"
         case .graphite: return "Neutral gray · crimson accent"
-        case .gruvboxDark: return "Retro warm dark · burnt-orange accent"
-        case .gruvboxLight: return "Retro warm parchment · dark-red accent"
+        case .gruvbox: return "Retro gruvbox · charcoal dark & warm parchment light"
         }
     }
 
@@ -42,8 +40,7 @@ enum AppTheme: String, CaseIterable, Identifiable, Codable {
         case .sunrise: return "sunrise.fill"
         case .lavender: return "sparkles"
         case .graphite: return "circle.hexagongrid.fill"
-        case .gruvboxDark: return "circle.lefthalf.filled"
-        case .gruvboxLight: return "sun.max.fill"
+        case .gruvbox: return "circle.lefthalf.filled"
         }
     }
 
@@ -57,8 +54,7 @@ enum AppTheme: String, CaseIterable, Identifiable, Codable {
         case .sunrise: return Color(red: 194 / 255.0, green: 65 / 255.0, blue: 12 / 255.0)
         case .lavender: return Color(red: 124 / 255.0, green: 58 / 255.0, blue: 237 / 255.0)
         case .graphite: return Color(red: 220 / 255.0, green: 38 / 255.0, blue: 38 / 255.0)
-        case .gruvboxDark: return Color(red: 175 / 255.0, green: 58 / 255.0, blue: 3 / 255.0)
-        case .gruvboxLight: return Color(red: 157 / 255.0, green: 0 / 255.0, blue: 6 / 255.0)
+        case .gruvbox: return Color(red: 175 / 255.0, green: 58 / 255.0, blue: 3 / 255.0)
         }
     }
 
@@ -81,10 +77,8 @@ enum AppTheme: String, CaseIterable, Identifiable, Codable {
         case (.lavender, false): return (109, 40, 217)
         case (.graphite, true): return (248, 113, 113)
         case (.graphite, false): return (185, 28, 28)
-        case (.gruvboxDark, true): return (250, 189, 47)
-        case (.gruvboxDark, false): return (254, 128, 25)
-        case (.gruvboxLight, true): return (215, 153, 33)
-        case (.gruvboxLight, false): return (175, 58, 3)
+        case (.gruvbox, true): return (250, 189, 47)
+        case (.gruvbox, false): return (157, 0, 6)
         }
     }
 
@@ -116,8 +110,7 @@ enum AppTheme: String, CaseIterable, Identifiable, Codable {
         case .sunrise: return Color(red: 52 / 255.0, green: 32 / 255.0, blue: 15 / 255.0)
         case .lavender: return Color(red: 33 / 255.0, green: 20 / 255.0, blue: 63 / 255.0)
         case .graphite: return Color(red: 44 / 255.0, green: 48 / 255.0, blue: 54 / 255.0)
-        case .gruvboxDark: return Color(red: 40 / 255.0, green: 40 / 255.0, blue: 40 / 255.0)
-        case .gruvboxLight: return Color(red: 29 / 255.0, green: 32 / 255.0, blue: 33 / 255.0)
+        case .gruvbox: return Color(red: 40 / 255.0, green: 40 / 255.0, blue: 40 / 255.0)
         }
     }
 
@@ -129,8 +122,7 @@ enum AppTheme: String, CaseIterable, Identifiable, Codable {
         case .sunrise: return Color(red: 250 / 255.0, green: 226 / 255.0, blue: 204 / 255.0)
         case .lavender: return Color(red: 233 / 255.0, green: 219 / 255.0, blue: 250 / 255.0)
         case .graphite: return Color(red: 225 / 255.0, green: 227 / 255.0, blue: 230 / 255.0)
-        case .gruvboxDark: return Color(red: 60 / 255.0, green: 56 / 255.0, blue: 54 / 255.0)
-        case .gruvboxLight: return Color(red: 251 / 255.0, green: 241 / 255.0, blue: 199 / 255.0)
+        case .gruvbox: return Color(red: 251 / 255.0, green: 241 / 255.0, blue: 199 / 255.0)
         }
     }
 
@@ -143,8 +135,11 @@ enum AppThemeStore {
     static let storageKey = "app.theme.v1"
 
     static func load() -> AppTheme {
-        guard let raw = SettingsDatabase.string(forKey: storageKey),
-              let theme = AppTheme(rawValue: raw) else { return .midnight }
+        guard let raw = SettingsDatabase.string(forKey: storageKey) else { return .midnight }
+        // Migrate the two earlier separate Gruvbox entries into the combined
+        // Gruvbox theme (dark canvas + light canvas).
+        if raw == "Gruvbox Dark" || raw == "Gruvbox Light" { return .gruvbox }
+        guard let theme = AppTheme(rawValue: raw) else { return .midnight }
         return theme
     }
 

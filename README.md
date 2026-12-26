@@ -72,22 +72,19 @@ That is macOS quarantine, not a corrupted app. After dragging **iOS Build Assist
 
 ## 🆕 What's New
 
+### 🆕 Version 1.4.2 — One combined Gruvbox theme (dark + light)
+
+- **Gruvbox is now a single theme** with a dark and light variant: its dark canvas comes from Gruvbox Dark (`#282828` warm charcoal with gruvbox amber foregrounds) and its light canvas comes from Gruvbox Light (`#fbf1c7` warm parchment with gruvbox dark-red foregrounds), sharing one gruvbox burnt-orange accent. Appearance (Light / Dark / System) or the window appearance chooses the matching canvas. Existing saved **Gruvbox Dark** or **Gruvbox Light** selections migrate automatically to **Gruvbox**. The app now has **7 themes** (Midnight, Ocean, Forest, Sunrise, Lavender, Graphite, Gruvbox). **1351 tests pass.** Version 1.4.2 (161).
+
 ### 🆕 Version 1.4.1 — Page titles use your chosen theme colour
 
 - **Theme-coloured titles:** the main page titles — **Build & Install**, **Start Here: What would you like to do?**, wizard step titles, **New iOS Project / Edit with AI**, **Settings**, **Devices & Simulators**, **About** and **Help Center** — now use the selected theme's accent colour instead of plain black/white, so switching between Midnight, Ocean, Forest, Sunrise, Lavender, Graphite, Gruvbox Dark or Gruvbox Light immediately recolours every title. **1350 tests pass.** Version 1.4.1 (160).
 
 ### 🆕 Version 1.4.0 — Gruvbox Dark & Light themes, delete framework when deselecting Capacitor, lean backup & sync
 
-- **Two new themes — Gruvbox Dark and Gruvbox Light:** Gruvbox Dark uses the warm retro charcoal `#282828` canvas with gruvbox amber/orange accents; Gruvbox Light uses the warm parchment `#fbf1c7` canvas with gruvbox dark-red/orange accents. Both are selectable in **Settings → App → Theme**, persist in `settings.sqlite3` (`app.theme.v1`) and keep distinct canvases, button accents and readable accent foregrounds. There are now **8 themes** (Midnight, Ocean, Forest, Sunrise, Lavender, Graphite, Gruvbox Dark, Gruvbox Light). **1350 tests pass.**
+- **Two new themes — Gruvbox Dark and Gruvbox Light:** Gruvbox Dark uses the warm retro charcoal `#282828` canvas with gruvbox amber/orange accents; Gruvbox Light uses the warm parchment `#fbf1c7` canvas with gruvbox dark-red/orange accents. Both are selectable in **Settings → App → Theme**, persist in `settings.sqlite3` (`app.theme.v1`) and keep distinct canvases, button accents and readable accent foregrounds. There are now **7 themes** (Midnight, Ocean, Forest, Sunrise, Lavender, Graphite, Gruvbox with dark + light variants). **1350 tests pass.**
 - **Ask before deleting the Capacitor framework:** switching Capacitor off in **Settings → Frameworks** now opens a confirmation — **Cancel**, **Disable — Keep Framework**, or **Disable & Delete Framework**. Deleting removes the local framework runtime from `~/Library/Application Support/iOS Build Assistant/Frameworks` (private Node.js/framework files), reports the freed size, and leaves existing project folders and their `node_modules` untouched.
 - **Backups and sync skip framework content:** `.iosbasetup` export/import and iCloud Drive sync now exclude Capacitor/WebView projects, their stored `www/` + `ios/App`/`CapApp-SPM` files, `node_modules` and framework runtimes so backups stay small and fast. The backup preview reports how many framework projects were skipped; native SwiftUI projects are still included. Transfer framework projects with Git/GitHub or recreate them on the other Mac. Version 1.4.0 (159).
-
-### 🆕 Version 1.3.3 — Capacitor agent reliability, per-project device plugins, responsive checks & Recent Projects refresh
-
-- **Capacitor / WebView coding agent now follows the web prompt:** SwiftUI-only instructions (AVFoundation/PhotosUI permission code, Swift developer identity view, Swift Packages, Lottie, Swift Testing and capability scaffolds) are no longer injected into framework projects. Web projects get a web-specific developer identity section (including `www/DeveloperLogo.png` when a logo is saved), a web reminder in the user prompt and a highest-priority **WEB FRAMEWORK RULES** block at the end of the system prompt. If the model still returns SwiftUI files, the correction prompt now asks for `www/index.html`, `www/styles.css` and `www/app.js` instead of SwiftUI files. Generated `www/` is also mirrored into `ios/App/App/public` immediately after creation so the Capacitor app shows the generated app even before the next `cap sync ios`.
-- **Per-project device plugins for Capacitor:** choose Camera, Geolocation, Haptics, Filesystem, Preferences, Share or Local Notifications (or WebView Haptics/Share/Device Info/Clipboard) per project in **New Project → Framework → Native Device Plugins**. For web framework projects the SwiftUI-only **Capabilities & Permissions**, **Swift Packages** and **Swift Testing** options are hidden; the Framework panel is the single place for native features. Checked plugins drive `package.json`, `Info.plist` keys, permissions, the generated bridge and the agent prompt (it may use only the checked plugins).
-- **No more lag choosing Capacitor:** the Node.js / npm / Xcode requirement check now runs asynchronously in the background with a **Checking requirements…** indicator instead of blocking the main thread on every view update. **Recheck** reruns it on demand.
-- **Recent Projects refresh on delete:** deleting, duplicating, archiving, pinning or retagging in **Open Project from Database** now refreshes the Recent Projects list immediately (and again when the picker closes), so deleted projects disappear without relaunching. **1345 tests pass.** Version 1.3.3 (158).
 
 ## ✨ At a glance
 
@@ -287,7 +284,7 @@ The demo app uses five SwiftUI files — `App/ContentView.swift`, `Models/Greeti
 ### 📖 Built-in Help & About
 
 <p align="center">
-  <img src="docs/screenshots/help.png" alt="Built-in Help Center showing the Start Here topic with navigation, search and the Version 1.4.1 footer" width="620">
+  <img src="docs/screenshots/help.png" alt="Built-in Help Center showing the Start Here topic with navigation, search and the Version 1.4.2 footer" width="620">
   <br>
   <sub>Help → iOS Build Assistant Help (⌘?) opens in the same window and covers new projects, the tool check, destinations, signing, export methods and troubleshooting.</sub>
 </p>
@@ -486,7 +483,7 @@ The built app is at `.build/Build/Products/Release/iOS Build Assistant.app`. You
 The script regenerates the project, builds an Apple Silicon (arm64) Release app (`ARCHS=arm64`, verified arm64-only with `lipo`), ad-hoc signs and verifies the app, stages it with an Applications symlink and volume icon, and creates and verifies:
 
 ```text
-dist/iOS-Build-Assistant-1.4.1.dmg
+dist/iOS-Build-Assistant-1.4.2.dmg
 ```
 
 For a Gatekeeper-clean release, sign with your **Developer ID Application** certificate and notarize the DMG (first store a notarytool profile once with `xcrun notarytool store-credentials AC_PASSWORD`):
