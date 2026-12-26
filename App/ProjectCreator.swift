@@ -16,8 +16,15 @@ struct NewProjectRequest {
     let teamID: String
     /// Include an optional `<AppName>Tests` Swift Testing unit-test target.
     let includeTests: Bool
+    /// Optional framework plugin (`webview`, `capacitor`) selected in Advanced settings.
+    let frameworkPluginID: String?
+    /// Native device plugins selected for the framework plugin.
+    let devicePluginIDs: [String]
+    /// Adds iPhone Duo foldable support through @erkamyaman/capacitor-foldable
+    /// (Capacitor only): npm dependency, FoldableBridgeViewController, foldable.css/js.
+    let iphoneDuo: Bool
 
-    init(name: String, organization: String, minimum: String, version: String = NewProjectRequest.defaultVersion, devices: ProjectDeviceSupport, destination: URL, extraSigning: Bool = false, teamID: String = "", includeTests: Bool = false) {
+    init(name: String, organization: String, minimum: String, version: String = NewProjectRequest.defaultVersion, devices: ProjectDeviceSupport, destination: URL, extraSigning: Bool = false, teamID: String = "", includeTests: Bool = false, frameworkPluginID: String? = nil, devicePluginIDs: [String] = [], iphoneDuo: Bool = false) {
         self.name = name.trimmingCharacters(in: .whitespacesAndNewlines)
         self.organization = organization.trimmingCharacters(in: .whitespacesAndNewlines)
         self.minimum = minimum.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -27,6 +34,9 @@ struct NewProjectRequest {
         self.extraSigning = extraSigning
         self.teamID = teamID.trimmingCharacters(in: .whitespacesAndNewlines)
         self.includeTests = includeTests
+        self.frameworkPluginID = FrameworkSupport.isWebFramework(frameworkPluginID) ? frameworkPluginID : nil
+        self.devicePluginIDs = FrameworkSupport.normalizedDevicePluginIDs(devicePluginIDs, frameworkID: self.frameworkPluginID)
+        self.iphoneDuo = self.frameworkPluginID == FrameworkSupport.capacitorID && iphoneDuo
     }
 
     var folder: URL { destination.appendingPathComponent(name, isDirectory: true) }
@@ -79,9 +89,19 @@ struct CreatedProject {
 struct ProjectCreator {
     var log: (String) -> Void = { _ in }
 
-    func create(_ request: NewProjectRequest, generatedFiles: [AgentFile]? = nil, appIconPNG: Data? = nil, allowExistingFolder: Bool = false, permissions: [AppPermission] = [], capabilities: [AppleCapability] = [], packages: [SwiftPackageDependency] = [], lottieFiles: [LottieAnimationUpload] = [], developerIdentity: DeveloperIdentity? = nil) throws -> CreatedProject {
+    func create(_ request: NewProjectRequest, generatedFiles: [AgentFile]? = nil, appIconPNG: Data? = nil, allowExistingFolder: Bool = false, permissions: [AppPermission] = [], capabilities: [AppleCapability] = [], packages: [SwiftPackageDependency] = [], lottieFiles: [LottieAnimationUpload] = [], developerIdentity: DeveloperIdentity? = nil, frameworkPluginID: String? = nil, devicePluginIDs: [String]? = nil, iphoneDuo: Bool? = nil) throws -> CreatedProject {
         let fm = FileManager.default
         if let issue = request.validationError(fileManager: fm, allowExistingFolder: allowExistingFolder) { throw BuildError(issue) }
+        let frameworkID = FrameworkSupport.isWebFramework(frameworkPluginID) ? frameworkPluginID : request.frameworkPluginID
+        let selectedDevicePlugins = FrameworkSupport.normalizedDevicePluginIDs(devicePluginIDs ?? request.devicePluginIDs, frameworkID: frameworkID)
+        let iphoneDuoEnabled = (iphoneDuo ?? request.iphoneDuo) && frameworkID == FrameworkSupport.capacitorID
+        if let frameworkID {
+            let report = FrameworkRequirements.check(frameworkID: frameworkID, minimumIOS: request.minimum)
+            if !report.ready {
+                let pluginName = FrameworkCatalog.plugin(id: frameworkID)?.name ?? frameworkID
+                throw BuildError("Missing requirements for \(pluginName): \(report.summaryText). Install the missing tools in Settings → Frameworks, or choose another framework.")
+            }
+        }
         let folderExisted = fm.fileExists(atPath: request.folder.path)
         guard SetupChecker.xcodegenVersion() != nil else {
             throw BuildError("XcodeGen is required to generate the new project. Install it from the Environment panel (or run brew install xcodegen), then try again.")
@@ -128,7 +148,8 @@ struct ProjectCreator {
             let skippedExtraCapabilities = request.extraSigning ? [] : expandedRequested.filter(\.requiresExtraSigning)
             let requestedCapabilities = expandedRequested.filter { capability in !skippedExtraCapabilities.contains(capability) }
             let capabilityPermissions = AppleCapability.requiredPermissions(for: requestedCapabilities)
-            let allPermissions = AppPermission.allCases.filter { permissions.contains($0) || sourcePermissions.contains($0) || capabilityPermissions.contains($0) }
+            let frameworkPermissions = FrameworkSupport.requiredPermissions(frameworkID: frameworkID, devicePluginIDs: selectedDevicePlugins)
+            let allPermissions = AppPermission.allCases.filter { permissions.contains($0) || sourcePermissions.contains($0) || capabilityPermissions.contains($0) || frameworkPermissions.contains($0) }
             let effectiveCapabilities = AppleCapability.effective(selected: Set(requestedCapabilities), permissions: allPermissions)
             if !skippedExtraCapabilities.isEmpty {
                 log("Extra signing: off — skipped capabilities that need extra signing: \(skippedExtraCapabilities.map(\.displayName).joined(separator: ", ")).\n")
@@ -166,16 +187,37 @@ struct ProjectCreator {
                     log("Lottie upload skipped: select the Lottie SPM package to include uploaded animations.\n")
                 }
             }
-            try write(templateSpec(request, hasIcon: usableIcon != nil, permissions: allPermissions, capabilities: effectiveCapabilities, hasEntitlements: hasEntitlements, hasWidgetExtension: hasWidgetExtension, hasWidgetEntitlements: hasWidgetEntitlements, hasLiveActivities: hasLiveActivities, packages: validPackages, includeTests: includeTests), to: folder.appendingPathComponent("project.yml"))
+            try write(templateSpec(request, hasIcon: usableIcon != nil, permissions: allPermissions, capabilities: effectiveCapabilities, hasEntitlements: hasEntitlements, hasWidgetExtension: hasWidgetExtension, hasWidgetEntitlements: hasWidgetEntitlements, hasLiveActivities: hasLiveActivities, packages: validPackages, includeTests: includeTests, frameworkID: frameworkID, devicePluginIDs: selectedDevicePlugins), to: folder.appendingPathComponent("project.yml"))
             if !allPermissions.isEmpty {
                 if !sourcePermissions.isEmpty {
                     log("Permissions detected in generated source: \(sourcePermissions.map(\.displayName).joined(separator: ", "))\n")
                 }
                 log("Permissions added to Info.plist: \(allPermissions.map(\.displayName).joined(separator: ", "))\n")
             }
-            try write(gitignore, to: folder.appendingPathComponent(".gitignore"))
-            try write(starterApp(request), to: codeFolder.appendingPathComponent("\(request.name)App.swift"))
-            try write(contentView(request, developerIdentity: developerIdentity), to: codeFolder.appendingPathComponent("ContentView.swift"))
+            let gitignoreText = frameworkID == FrameworkSupport.capacitorID
+                ? gitignore + "\n# Node / Capacitor\nnode_modules/\nios/App/CapApp-SPM/symlinks/\nios/App/CapApp-SPM/.swiftpm/\nios/App/App/public/\n"
+                : gitignore
+            try write(gitignoreText, to: folder.appendingPathComponent(".gitignore"))
+            let webStarter = frameworkID.map { FrameworkScaffold.starterWebFiles(appName: request.name, frameworkID: $0, iphoneDuo: iphoneDuoEnabled) } ?? []
+            if let frameworkID {
+                for file in FrameworkScaffold.starterSwiftFiles(request: request, frameworkID: frameworkID, devicePluginIDs: selectedDevicePlugins, iphoneDuo: iphoneDuoEnabled) {
+                    let target = appFolder.appendingPathComponent(file.path)
+                    try fm.createDirectory(at: target.deletingLastPathComponent(), withIntermediateDirectories: true)
+                    try write(file.contents, to: target)
+                }
+                for file in webStarter {
+                    let target = appFolder.appendingPathComponent(file.path)
+                    try fm.createDirectory(at: target.deletingLastPathComponent(), withIntermediateDirectories: true)
+                    try write(file.contents, to: target)
+                }
+                log("Framework plugin: \(FrameworkCatalog.plugin(id: frameworkID)?.name ?? frameworkID) — wrote thin Swift bridge and www/ starter\(selectedDevicePlugins.isEmpty ? "" : " with native device plugins: \(selectedDevicePlugins.joined(separator: ", "))")\(iphoneDuoEnabled ? " + iPhone Duo foldable support (@erkamyaman/capacitor-foldable, FoldableBridgeViewController, www/foldable.css + www/foldable.js)" : "").\n")
+                if frameworkID == FrameworkSupport.capacitorID {
+                    try FrameworkScaffold.writeCapacitorProjectFiles(folder: folder, request: request, devicePluginIDs: selectedDevicePlugins, iphoneDuo: iphoneDuoEnabled, webFiles: webStarter, log: log)
+                }
+            } else {
+                try write(starterApp(request), to: codeFolder.appendingPathComponent("\(request.name)App.swift"))
+                try write(contentView(request, developerIdentity: developerIdentity), to: codeFolder.appendingPathComponent("ContentView.swift"))
+            }
             try write(assetsContents, to: assets.appendingPathComponent("Contents.json"))
             try write(accentContents, to: accent.appendingPathComponent("Contents.json"))
             if let usableIcon {
@@ -237,7 +279,11 @@ struct ProjectCreator {
                         continue
                     }
                     let target = appFolder.appendingPathComponent(file.path).standardizedFileURL
-                    guard target.path.hasPrefix(root), file.path != "App/\(request.name)App.swift" else {
+                    var allowed = target.path.hasPrefix(root) && file.path != "App/\(request.name)App.swift"
+                    if let frameworkID {
+                        allowed = allowed && FrameworkSupport.isAllowedPlaygroundPath(file.path, appName: request.name, frameworkID: frameworkID)
+                    }
+                    guard allowed else {
                         throw BuildError("The model returned an unsafe file path: \(file.path).")
                     }
                     try fm.createDirectory(at: target.deletingLastPathComponent(), withIntermediateDirectories: true)
@@ -290,8 +336,8 @@ struct ProjectCreator {
     /// Validates incremental AI edit files for an existing project: safe
     /// relative `.swift` paths inside the app source folder, no `@main` entry
     /// points, no App entry file replacement, and valid ContentView if present.
-    static func validateEditFiles(_ files: [AgentFile], appName: String, sourceRoot: URL) throws -> [AgentFile] {
-        let validated = try CodingAgent.validateAdaptFiles(files, appName: appName)
+    static func validateEditFiles(_ files: [AgentFile], appName: String, sourceRoot: URL, frameworkPluginID: String? = nil) throws -> [AgentFile] {
+        let validated = try CodingAgent.validateAdaptFiles(files, appName: appName, frameworkPluginID: frameworkPluginID)
         let rootPath = sourceRoot.standardizedFileURL.path + "/"
         let projectRoot = sourceRoot.deletingLastPathComponent().standardizedFileURL
         let projectRootPath = projectRoot.path + "/"
@@ -1261,10 +1307,13 @@ struct ProjectCreator {
         + "\n"
     }
 
-    private func templateSpec(_ request: NewProjectRequest, hasIcon: Bool = false, permissions: [AppPermission] = [], capabilities: [AppleCapability] = [], hasEntitlements: Bool = false, hasWidgetExtension: Bool = false, hasWidgetEntitlements: Bool = false, hasLiveActivities: Bool = false, packages: [SwiftPackageDependency] = [], includeTests: Bool = false) -> String {
+    private func templateSpec(_ request: NewProjectRequest, hasIcon: Bool = false, permissions: [AppPermission] = [], capabilities: [AppleCapability] = [], hasEntitlements: Bool = false, hasWidgetExtension: Bool = false, hasWidgetEntitlements: Bool = false, hasLiveActivities: Bool = false, packages: [SwiftPackageDependency] = [], includeTests: Bool = false, frameworkID: String? = nil, devicePluginIDs: [String] = []) -> String {
         let widgetName = AppleCapability.widgetTargetName(for: request.name)
         let appEntitlementsFile = "\(request.name).entitlements"
-        let packageBlock = SwiftPackageDependency.projectYMLBlock(for: packages)
+        var packageBlock = SwiftPackageDependency.projectYMLBlock(for: packages)
+        if frameworkID == FrameworkSupport.capacitorID {
+            packageBlock = FrameworkScaffold.capacitorPackagesBlock(existing: packageBlock)
+        }
         var lines = ["name: \(request.name)", "options:"]
         if let xcodeVersion = selectedXcodeVersion() {
             lines.append("  xcodeVersion: \"\(xcodeVersion)\"")
@@ -1280,7 +1329,15 @@ struct ProjectCreator {
             "    type: application",
             "    platform: iOS",
         ]
-        if hasEntitlements {
+        if frameworkID != nil {
+            lines += [
+                "    sources:",
+                "      - path: \(request.name)",
+                "        excludes:",
+                "          - www",
+            ]
+            if hasEntitlements { lines.append("          - \(appEntitlementsFile)") }
+        } else if hasEntitlements {
             lines += [
                 "    sources:",
                 "      - path: \(request.name)",
@@ -1300,8 +1357,16 @@ struct ProjectCreator {
                 lines.append("      - Shared")
             }
         }
-        if hasWidgetExtension || !SwiftPackageDependency.merged(packages).isEmpty {
+        if frameworkID == FrameworkSupport.webviewID {
+            lines += FrameworkScaffold.webviewResourceSourceLines(appName: request.name, baseIndent: "      ")
+        } else if frameworkID == FrameworkSupport.capacitorID {
+            lines += FrameworkScaffold.capacitorResourceSourceLines(baseIndent: "      ")
+        }
+        if hasWidgetExtension || !SwiftPackageDependency.merged(packages).isEmpty || frameworkID == FrameworkSupport.capacitorID {
             lines.append("    dependencies:")
+            if frameworkID == FrameworkSupport.capacitorID {
+                lines += FrameworkScaffold.capacitorDependencyLines()
+            }
             lines += SwiftPackageDependency.targetDependencyLines(for: packages)
             if hasWidgetExtension {
                 lines += [
@@ -1319,7 +1384,7 @@ struct ProjectCreator {
             "        CURRENT_PROJECT_VERSION: 1",
             "        GENERATE_INFOPLIST_FILE: YES",
             "        INFOPLIST_KEY_CFBundleDisplayName: \(request.name)",
-            "        INFOPLIST_KEY_UILaunchScreen_Generation: YES",
+            frameworkID == FrameworkSupport.capacitorID ? "        INFOPLIST_KEY_UILaunchStoryboardName: LaunchScreen" : "        INFOPLIST_KEY_UILaunchScreen_Generation: YES",
             "        INFOPLIST_KEY_UIApplicationSceneManifest_Generation: YES",
             "        INFOPLIST_KEY_UISupportedInterfaceOrientations_iPhone: \"UIInterfaceOrientationPortrait UIInterfaceOrientationLandscapeLeft UIInterfaceOrientationLandscapeRight\"",
             "        INFOPLIST_KEY_UISupportedInterfaceOrientations_iPad: \"UIInterfaceOrientationPortrait UIInterfaceOrientationPortraitUpsideDown UIInterfaceOrientationLandscapeLeft UIInterfaceOrientationLandscapeRight\"",

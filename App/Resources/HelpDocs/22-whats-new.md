@@ -11,6 +11,10 @@ order: 22
 
 The Complete Help PDF includes a hand-drawn Excalidraw-style visual guide page before this topic (and before every other diagrammed topic). It shows recent improvements on one page. Press **Save Complete Help as PDF…** in the Help sidebar or footer to get it.
 
+## Build web apps with Framework Plugins
+
+**Settings → Frameworks** (Advanced mode only) switches on two opt-in framework plugins, both off by default: **Vanilla WebView — Zero Dependency** (`WKWebView` with a tiny native Swift bridge) and **Capacitor 9** (Swift Package Manager with per-app native device plugins such as Camera, Geolocation, Haptics, Filesystem, Preferences, Share and Local Notifications). New Project then shows a **Framework** picker and a **Native Device Plugins** checklist; checked plugins automatically add their `Info.plist` privacy keys. For Capacitor 9 projects an **iPhone Duo foldable support** checkbox adds `@erkamyaman/capacitor-foldable`, a fold-aware `FoldableBridgeViewController`, and `www/foldable.css` + `www/foldable.js` (CSS variables/classes, both creases, posture, vertical bars, reserved regions and a fold status readout). A **Doctor** checks Node.js 24+, npm, Xcode 27+ and iOS 16+ when you choose a framework and before every build. The Install button downloads Node.js into your own user Library folder (`~/Library/Application Support/iOS Build Assistant/Frameworks/node`) — no admin rights, no Homebrew or `/usr/local` files — and **Remove private Node.js** uninstalls it cleanly; Capacitor npm packages stay only inside each project's `node_modules`. The AI writes HTML/CSS/JS under `www/`, and builds run `npm install` / optional build / `npx cap sync ios` with visible output before Xcode. See the **Framework Plugins — WebView & Capacitor** topic and its visual guide page.
+
 ## Carry your whole setup to another Mac
 
 **Settings → Backup & Sync** exports a `.iosbasetup` snapshot of the complete local setup — settings, Easy/Advanced mode, App identity, developer name/logo, AI providers and profiles, Skills, MCP, external agents, automation, project library, icons and history — and imports it on another Mac. You can also save and load the same snapshot through **iCloud Drive → iOS Build Assistant**. Tokens are optional and always passphrase-encrypted (AES-GCM + PBKDF2-HMAC-SHA256); without a passphrase they are removed securely from the backup. Import shows a preview, saves an automatic safety copy under `SetupBackups/`, then offers **Restart Now**. See the **Backup & Sync across Macs** topic and its visual guide page.
@@ -41,7 +45,7 @@ On first launch choose **Easy — Beginner** or **Advanced — Experienced**; sw
 
 ## Check your setup with Doctor
 
-**Settings → Tools → Doctor & diagnostics** checks Xcode, xcodebuild, Swift, XcodeGen, Git, optional Node/uv tools, the SQLite database and permissions, saved key account names (never values), MCP servers, skills, Agent Terminal, automation and memory. Press **Save Report…** or **Copy** to share it when asking for help.
+**Settings → Tools → Doctor & diagnostics** checks Xcode, xcodebuild, Swift, XcodeGen, Git, optional Node/uv tools, framework plugin requirements (WebView, Capacitor 9), the SQLite database and permissions, saved key account names (never values), MCP servers, skills, Agent Terminal, automation and memory. Press **Save Report…** or **Copy** to share it when asking for help.
 
 ## Discover MCP prompts and project commands
 

@@ -21,6 +21,8 @@ struct SetupItem: Identifiable {
         case openXcode(String)
         case installXcodeGen(String)
         case installGitHubCLI(String)
+        case installNode(String)
+        case openNodeDownload
         case openHomebrew
 
         var buttonTitle: String {
@@ -30,6 +32,8 @@ struct SetupItem: Identifiable {
             case .openXcode: return "Open Xcode"
             case .installXcodeGen: return "Install"
             case .installGitHubCLI: return "Install"
+            case .installNode: return "Install"
+            case .openNodeDownload: return "Get Node.js"
             case .openHomebrew: return "Get Homebrew"
             }
         }
@@ -149,13 +153,43 @@ enum SetupChecker {
             ghDetail = "Not installed · optional; needed only for GitHub CLI workflows. Install Homebrew or gh from cli.github.com when you want to use gh commands."
         }
 
+        let frameworkItems = frameworkSetupItems()
         return SetupReport(items: [
             SetupItem(id: "xcode", title: "Xcode", required: true, status: xcodeReady ? .ready : .missing, detail: xcodeDetail, action: xcodeAction),
             SetupItem(id: "ios-sdk", title: "iOS SDK", required: true, status: sdkReady ? .ready : .missing, detail: sdkDetail, action: sdkAction),
             SetupItem(id: "xcodegen", title: "XcodeGen", required: false, status: xcodegenVersion != nil ? .ready : .optionalMissing, detail: xcodegenDetail, action: xcodegenAction),
             SetupItem(id: "homebrew", title: "Homebrew", required: false, status: brewReady ? .ready : .optionalMissing, detail: brewDetail, action: brewAction),
             SetupItem(id: "gh-cli", title: "GitHub CLI (gh)", required: false, status: ghVersion != nil ? .ready : .optionalMissing, detail: ghDetail, action: ghAction),
-        ])
+        ] + frameworkItems)
+    }
+
+    /// Framework plugin prerequisites (only enabled plugins appear). WebView
+    /// requires no tools; Capacitor checks Node.js 24+, npm and Xcode 27+.
+    static func frameworkSetupItems() -> [SetupItem] {
+        let brewPath = homebrewExecutable()
+        return FrameworkPluginStore.enabledPlugins().map { plugin in
+            let report = FrameworkRequirements.check(frameworkID: plugin.id)
+            let action: SetupItem.Action?
+            if report.ready {
+                action = nil
+            } else if let firstMissing = report.missing.first,
+                      case .installManagedNode = firstMissing.remedy {
+                action = .installNode(brewPath ?? "")
+            } else if let firstMissing = report.missing.first,
+                      case .openURL = firstMissing.remedy {
+                action = .openNodeDownload
+            } else {
+                action = nil
+            }
+            return SetupItem(
+                id: "framework-\(plugin.id)",
+                title: "Framework: \(plugin.name)",
+                required: false,
+                status: report.ready ? .ready : .optionalMissing,
+                detail: report.summaryText,
+                action: action
+            )
+        }
     }
 
     static func homebrewExecutable() -> String? {

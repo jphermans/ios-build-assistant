@@ -5292,6 +5292,173 @@ func runTests() async {
         }
     }
 
+    // MARK: Framework plugins (1.3.0)
+    do {
+        let originalEnabled = FrameworkPluginStore.enabledIDs()
+        FrameworkPluginStore.save([])
+        check(FrameworkPluginStore.enabledIDs().isEmpty, "framework plugins are off by default with an empty stored set")
+        check(FrameworkPluginStore.setEnabled(true, for: "webview") && FrameworkPluginStore.isEnabled("webview"), "enabling WebView persists in SQLite")
+        check(FrameworkPluginStore.setEnabled(true, for: "capacitor") && FrameworkPluginStore.enabledIDs() == Set(["webview", "capacitor"]), "enabling Capacitor persists alongside WebView")
+        check(!FrameworkPluginStore.setEnabled(true, for: "unknown-framework"), "unknown framework ids are rejected")
+        FrameworkPluginStore.save(originalEnabled)
+        check(FrameworkCatalog.all.map(\.id) == ["webview", "capacitor"], "built-in framework catalog ships WebView and Capacitor")
+        check(FrameworkCatalog.capacitor.requiresNodeMajor == 24 && FrameworkCatalog.capacitor.requiresXcodeMajor == 27 && FrameworkCatalog.capacitor.minimumIOS == "16.0", "Capacitor 9 requirements are Node 24+, Xcode 27+, iOS 16+")
+        check(FrameworkCatalog.webview.devicePlugins.map(\.id) == ["haptics", "share", "device-info", "clipboard"], "WebView built-in device plugin catalog matches the Swift bridge handlers")
+        check(FrameworkCatalog.capacitor.devicePlugins.map(\.id) == ["camera", "geolocation", "haptics", "filesystem", "preferences", "share", "local-notifications"], "Capacitor device plugin catalog lists the seven official plugins")
+        check(FrameworkCatalog.capacitor.devicePlugins.first(where: { $0.id == "camera" })?.npmPackage == "@capacitor/camera", "Capacitor camera maps to @capacitor/camera")
+        check(FrameworkCatalog.capacitor.devicePlugins.first(where: { $0.id == "local-notifications" })?.npmPackage == "@capacitor/local-notifications", "Capacitor local notifications maps to @capacitor/local-notifications")
+    }
+
+    do {
+        let cameraKeys = FrameworkSupport.requiredInfoPlistKeys(frameworkID: "capacitor", devicePluginIDs: ["camera"])
+        check(cameraKeys.contains("NSCameraUsageDescription") && cameraKeys.contains("NSPhotoLibraryUsageDescription") && cameraKeys.contains("NSPhotoLibraryAddUsageDescription"), "Capacitor camera adds camera and photo library Info.plist keys")
+        let locationKeys = FrameworkSupport.requiredInfoPlistKeys(frameworkID: "capacitor", devicePluginIDs: ["geolocation"])
+        check(locationKeys == ["NSLocationWhenInUseUsageDescription"], "Capacitor geolocation adds the When In Use location description")
+        check(FrameworkSupport.requiredInfoPlistKeys(frameworkID: "capacitor", devicePluginIDs: ["haptics", "filesystem", "preferences", "share", "local-notifications"]).isEmpty, "plugins that need no Info.plist key do not add extra privacy permissions")
+        check(FrameworkSupport.requiredInfoPlistKeys(frameworkID: "webview", devicePluginIDs: ["haptics", "share", "device-info", "clipboard"]).isEmpty, "WebView bridge plugins require no Info.plist keys")
+        check(FrameworkSupport.requiredPermissions(frameworkID: "capacitor", devicePluginIDs: ["camera"]).contains(.camera), "device plugin permissions map to AppPermission")
+        check(FrameworkRequirements.check(frameworkID: "webview").ready, "Vanilla WebView has no extra tool requirements")
+        let capacitorLowIOS = FrameworkRequirements.check(frameworkID: "capacitor", minimumIOS: "15.0")
+        check(capacitorLowIOS.items.contains(where: { $0.id == "ios-minimum" && !$0.satisfied }), "Capacitor requirement check rejects iOS 15 minimum")
+        check(capacitorLowIOS.items.contains(where: { $0.id == "node" }) && capacitorLowIOS.items.contains(where: { $0.id == "npm" }) && capacitorLowIOS.items.contains(where: { $0.id == "xcode" }), "Capacitor requirement check reports Node.js, npm and Xcode")
+        let managedPath = FrameworkRequirements.managedFrameworksRoot().path
+        check(managedPath.contains("Library/Application Support/iOS Build Assistant/Frameworks"), "private framework runtimes install under the user Library folder")
+    }
+
+    do {
+        let sample = ProjectDraft(
+            name: "FrameDraft",
+            organization: "com.example",
+            minimum: "18.0",
+            devices: .phone,
+            destinationPath: "/tmp",
+            frameworkPluginID: "capacitor",
+            selectedDevicePluginIDs: ["camera", "haptics"]
+        )
+        let decoded = try! ProjectDraft.decode(try! sample.encoded())
+        check(decoded.frameworkPluginID == "capacitor" && decoded.selectedDevicePluginIDs == ["camera", "haptics"], "ProjectDraft round-trips frameworkPluginID and selectedDevicePluginIDs")
+        let legacyData = Data(#"{"schemaVersion":1,"name":"Legacy","organization":"com.example","minimum":"18.0","version":"0.1.0","devices":"iPhone","destinationPath":"/tmp"}"#.utf8)
+        let legacy = try! ProjectDraft.decode(legacyData)
+        check(legacy.frameworkPluginID == nil && legacy.selectedDevicePluginIDs == nil, "older .iosproject drafts decode without framework fields")
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent("iosba-framework-db-\(UUID().uuidString)", isDirectory: true)
+        let appFolder = root.appendingPathComponent("FrameApp", isDirectory: true)
+        try? FileManager.default.createDirectory(at: appFolder.appendingPathComponent("App"), withIntermediateDirectories: true)
+        try? FileManager.default.createDirectory(at: appFolder.appendingPathComponent("www"), withIntermediateDirectories: true)
+        try? "import SwiftUI\nstruct ContentView: View { var body: some View { Text(\"Hi\") } }".write(to: appFolder.appendingPathComponent("App/ContentView.swift"), atomically: true, encoding: .utf8)
+        try? "import SwiftUI\nstruct WebViewBridge {}".write(to: appFolder.appendingPathComponent("App/WebViewBridge.swift"), atomically: true, encoding: .utf8)
+        try? "<!doctype html><html><body>Hi</body></html>".write(to: appFolder.appendingPathComponent("www/index.html"), atomically: true, encoding: .utf8)
+        try? "body {}".write(to: appFolder.appendingPathComponent("www/styles.css"), atomically: true, encoding: .utf8)
+        try? "console.log('hi')".write(to: appFolder.appendingPathComponent("www/app.js"), atomically: true, encoding: .utf8)
+        let saved = try! ProjectFileStore.saveProject(folder: root, name: "FrameApp", bundleID: "com.example.FrameApp", version: "0.1.0", frameworkPluginID: "webview", selectedDevicePluginIDs: ["haptics", "share"])
+        check(saved.project.frameworkPluginID == "webview" && saved.project.selectedDevicePluginIDs == ["haptics", "share"], "ProjectFileStore persists frameworkPluginID and device plugins in SQLite projects table")
+        let record = SettingsDatabase.project(folderPath: root.standardizedFileURL.path)
+        check(record?.frameworkPluginID == "webview" && record?.selectedDevicePluginIDs == ["haptics", "share"], "projects table stores framework_plugin_id and device_plugins columns")
+        check(saved.project.fileCount >= 5, "framework project files (Swift + www) are stored in project_files")
+        SettingsDatabase.deleteProject(id: saved.project.id)
+        try? FileManager.default.removeItem(at: root)
+    }
+
+    do {
+        let request = NewProjectRequest(name: "WebPromptApp", organization: "com.example", minimum: "18.0", devices: .phone, destination: URL(fileURLWithPath: "/tmp"))
+        let webPrompt = CodingAgent.systemPromptForTesting(request, frameworkPluginID: "webview", devicePluginIDs: ["haptics", "share"])
+        check(webPrompt.contains("FRAMEWORK PLUGIN") && webPrompt.contains("window.webkit.messageHandlers.nativeBridge.postMessage"), "WebView prompt injects the framework section and nativeBridge JS API")
+        check(webPrompt.contains("www/index.html") && webPrompt.contains("haptics") && webPrompt.contains("share"), "WebView prompt requires www/index.html and lists checked device plugins")
+        check(!webPrompt.contains("ContentUnavailableView") && !webPrompt.contains("You are an expert SwiftUI engineer"), "WebView prompt suppresses SwiftUI multi-screen rules")
+        let capPrompt = CodingAgent.systemPromptForTesting(request, frameworkPluginID: "capacitor", devicePluginIDs: ["camera", "geolocation"])
+        check(capPrompt.contains("Capacitor.Plugins.Camera") && capPrompt.contains("Capacitor.Plugins.Geolocation"), "Capacitor prompt injects device plugin JS examples")
+        check(capPrompt.contains("NSCameraUsageDescription") && capPrompt.contains("NSLocationWhenInUseUsageDescription"), "Capacitor prompt states the Info.plist keys already added for selected plugins")
+        check(!capPrompt.contains("ContentUnavailableView"), "Capacitor prompt suppresses SwiftUI layout rules")
+        let context = ProjectAdaptContext(appName: "WebPromptApp", bundleID: "com.example.WebPromptApp", minimum: "18.0", devices: "iPhone", files: [], frameworkPluginID: "capacitor", selectedDevicePluginIDs: ["camera"])
+        let adaptPrompt = CodingAgent.adaptSystemPromptForTesting(request, context: context)
+        check(adaptPrompt.contains("FRAMEWORK PLUGIN") && adaptPrompt.contains("Capacitor.Plugins.Camera") && adaptPrompt.contains("www/"), "adapt prompt injects the Capacitor framework rules and device plugin")
+        check(adaptPrompt.contains("www/index.html"), "adapt prompt keeps www/index.html as the web entry point")
+        let html = AgentFile(path: "www/index.html", contents: "<!doctype html><html><body>Hi</body></html>")
+        let css = AgentFile(path: "www/styles.css", contents: "body { color: red; }")
+        let js = AgentFile(path: "www/app.js", contents: "console.log('ok');")
+        let validated = try! CodingAgent.validateFilesForTesting([html, css, js], appName: "FrameApp", adapting: false, frameworkPluginID: "webview")
+        check(validated.count == 3, "CodingAgent accepts www web files for a framework project")
+        var missingIndex = false
+        do { _ = try CodingAgent.validateFilesForTesting([css, js], appName: "FrameApp", adapting: false, frameworkPluginID: "webview") } catch { missingIndex = true }
+        check(missingIndex, "CodingAgent requires www/index.html for framework creation")
+        var rejectedSwift = false
+        do { _ = try CodingAgent.validateFilesForTesting([html, AgentFile(path: "App/FrameAppApp.swift", contents: "import SwiftUI")], appName: "FrameApp", adapting: false, frameworkPluginID: "webview") } catch { rejectedSwift = true }
+        check(rejectedSwift, "CodingAgent rejects @main app entry files in framework mode")
+        var rejectedPath = false
+        do { _ = try CodingAgent.validateFilesForTesting([html, AgentFile(path: "Views/Hack.swift", contents: "import SwiftUI")], appName: "FrameApp", adapting: false, frameworkPluginID: "webview") } catch { rejectedPath = true }
+        check(rejectedPath, "CodingAgent rejects arbitrary SwiftUI hierarchy files in framework mode")
+        var rejectedExtension = false
+        do { _ = try CodingAgent.validateFilesForTesting([html, AgentFile(path: "www/run.sh", contents: "echo hi")], appName: "FrameApp", adapting: false, frameworkPluginID: "webview") } catch { rejectedExtension = true }
+        check(rejectedExtension, "CodingAgent rejects non-web extensions under www/")
+        let adaptFiles = try! CodingAgent.validateFilesForTesting([AgentFile(path: "www/styles.css", contents: "p { color: blue; }")], appName: "FrameApp", adapting: true, frameworkPluginID: "webview")
+        check(adaptFiles.count == 1, "framework adapt allows editing only CSS without resending index.html")
+        let pkgRoot = FileManager.default.temporaryDirectory.appendingPathComponent("iosba-fw-pkg-\(UUID().uuidString)", isDirectory: true)
+        try? FileManager.default.createDirectory(at: pkgRoot, withIntermediateDirectories: true)
+        try? #"{"name":"CapPkg","scripts":{"build":"vite build"},"dependencies":{"@capacitor/core":"^9.2.1","@capacitor/ios":"^9.2.1","@capacitor/camera":"^9.2.1","@capacitor/geolocation":"^9.2.1"},"devDependencies":{"@capacitor/cli":"^9.2.1"}}"#.write(to: pkgRoot.appendingPathComponent("package.json"), atomically: true, encoding: .utf8)
+        check(FrameworkSupport.updateCapacitorPackageJSON(in: pkgRoot, devicePluginIDs: ["camera", "haptics"]), "updateCapacitorPackageJSON writes package.json for changed device plugins")
+        let pkgData = try! Data(contentsOf: pkgRoot.appendingPathComponent("package.json"))
+        let pkgObj = try! JSONSerialization.jsonObject(with: pkgData) as! [String: Any]
+        let pkgDeps = pkgObj["dependencies"] as! [String: Any]
+        let pkgScripts = pkgObj["scripts"] as! [String: Any]
+        check(pkgDeps["@capacitor/camera"] != nil && pkgDeps["@capacitor/haptics"] != nil && pkgDeps["@capacitor/geolocation"] == nil, "Edit with AI package update adds selected device plugins and removes deselected ones")
+        check(pkgDeps["@capacitor/core"] != nil && pkgDeps["@capacitor/ios"] != nil && pkgScripts["build"] as? String == "vite build", "package update keeps core packages, scripts and unrelated fields")
+        try? FileManager.default.removeItem(at: pkgRoot)
+        // iPhone Duo foldable support (@erkamyaman/capacitor-foldable)
+        let duoWeb = FrameworkScaffold.starterWebFiles(appName: "DuoApp", frameworkID: "capacitor", iphoneDuo: true)
+        let duoWebPaths = Set(duoWeb.map(\.path))
+        check(duoWebPaths.contains("www/foldable.css") && duoWebPaths.contains("www/foldable.js"), "iphoneDuo starter includes foldable.css and foldable.js")
+        let duoIndex = duoWeb.first(where: { $0.path == "www/index.html" })?.contents ?? ""
+        check(duoIndex.contains("foldable.css") && duoIndex.contains("foldable.js") && duoIndex.contains("duo-layout") && duoIndex.contains("fold-status"), "iphoneDuo starter index links the foldable CSS/JS and two-pane layout")
+        let duoCSS = duoWeb.first(where: { $0.path == "www/foldable.css" })?.contents ?? ""
+        check(duoCSS.contains("--fold-left") && duoCSS.contains("max(12px, var(--fold-width, 0px))") && duoCSS.contains(".fold-vertical") && duoCSS.contains(".fold-horizontal"), "foldable.css sets both fold orientations and keeps the keep-clear band")
+        let duoJS = duoWeb.first(where: { $0.path == "www/foldable.js" })?.contents ?? ""
+        check(duoJS.contains("Capacitor.Plugins.Foldable") && duoJS.contains("getFoldState") && duoJS.contains("getBarPlacement") && duoJS.contains("foldStateChange"), "foldable.js talks to the Foldable Capacitor plugin and listens for fold events")
+        let plainWeb = FrameworkScaffold.starterWebFiles(appName: "PlainApp", frameworkID: "capacitor", iphoneDuo: false)
+        check(!plainWeb.contains(where: { $0.path.hasSuffix("foldable.css") || $0.path.hasSuffix("foldable.js") }), "standard Capacitor starter does not add foldable files")
+        let webViewDuo = FrameworkScaffold.starterWebFiles(appName: "WebDuo", frameworkID: "webview", iphoneDuo: true)
+        check(!webViewDuo.contains(where: { $0.path.hasSuffix("foldable.css") }), "Vanilla WebView starter ignores iPhone Duo (plugin is Capacitor only)")
+        check(FrameworkScaffold.capacitorBridgeViewSource(iphoneDuo: true).contains("FoldableBridgeViewController") && FrameworkScaffold.capacitorBridgeViewSource(iphoneDuo: true).contains("import FoldablePlugin"), "iphoneDuo Capacitor bridge uses FoldableBridgeViewController")
+        check(FrameworkScaffold.capacitorBridgeViewSource(iphoneDuo: false).contains("CAPBridgeViewController()") && !FrameworkScaffold.capacitorBridgeViewSource(iphoneDuo: false).contains("FoldablePlugin"), "standard Capacitor bridge stays CAPBridgeViewController")
+        let duoRequest = NewProjectRequest(name: "DuoReq", organization: "com.example", minimum: "18.0", devices: .phone, destination: URL(fileURLWithPath: "/tmp"), frameworkPluginID: "capacitor", devicePluginIDs: ["camera"], iphoneDuo: true)
+        let duoPkg = FrameworkScaffold.packageJSON(request: duoRequest, devicePluginIDs: ["camera"], iphoneDuo: true)
+        check(duoPkg.contains("@erkamyaman/capacitor-foldable") && duoPkg.contains("@capacitor/camera"), "iphoneDuo Capacitor package.json adds @erkamyaman/capacitor-foldable")
+        let plainPkg = FrameworkScaffold.packageJSON(request: duoRequest, devicePluginIDs: ["camera"], iphoneDuo: false)
+        check(!plainPkg.contains("capacitor-foldable"), "non-Duo Capacitor package.json omits capacitor-foldable")
+        let webviewDuoRequest = NewProjectRequest(name: "WebReq", organization: "com.example", minimum: "18.0", devices: .phone, destination: URL(fileURLWithPath: "/tmp"), frameworkPluginID: "webview", iphoneDuo: true)
+        check(!webviewDuoRequest.iphoneDuo, "NewProjectRequest ignores iphoneDuo for Vanilla WebView")
+        let duoPrompt = CodingAgent.systemPromptForTesting(duoRequest, frameworkPluginID: "capacitor", devicePluginIDs: ["camera"])
+        check(duoPrompt.contains("IPHONE DUO FOLDABLE (ACTIVE)") && duoPrompt.contains("--fold-left") && duoPrompt.contains("@erkamyaman/capacitor-foldable") && duoPrompt.contains("FoldableBridgeViewController"), "create prompt includes iPhone Duo foldable rules and plugin API")
+        check(duoPrompt.contains("NEVER at 50%") && duoPrompt.contains("max(12px, var(--fold-width, 0px))"), "create prompt states the crease split hard rules")
+        let plainPrompt = CodingAgent.systemPromptForTesting(NewProjectRequest(name: "PlainReq", organization: "com.example", minimum: "18.0", devices: .phone, destination: URL(fileURLWithPath: "/tmp"), frameworkPluginID: "capacitor"), frameworkPluginID: "capacitor")
+        check(!plainPrompt.contains("IPHONE DUO FOLDABLE"), "standard Capacitor prompt omits iPhone Duo rules when the option is off")
+        let duoContext = ProjectAdaptContext(appName: "DuoReq", bundleID: "com.example.DuoReq", minimum: "18.0", devices: "iPhone", files: [], frameworkPluginID: "capacitor", selectedDevicePluginIDs: ["camera"], iphoneDuo: true)
+        let duoAdapt = CodingAgent.adaptSystemPromptForTesting(duoRequest, context: duoContext)
+        check(duoAdapt.contains("IPHONE DUO FOLDABLE (ACTIVE)") && duoAdapt.contains("www/foldable.css"), "adapt prompt includes iPhone Duo foldable rules")
+        let duoDraft = ProjectDraft(name: "DuoDraft", organization: "com.example", minimum: "18.0", devices: .phone, destinationPath: "/tmp", frameworkPluginID: "capacitor", selectedDevicePluginIDs: ["camera"], iphoneDuo: true)
+        let duoDraftDecoded = try! ProjectDraft.decode(try! duoDraft.encoded())
+        check(duoDraftDecoded.iphoneDuo == true && duoDraftDecoded.frameworkPluginID == "capacitor", "ProjectDraft round-trips iphoneDuo")
+        let legacyDuoDraft = try! ProjectDraft.decode(Data(#"{"schemaVersion":1,"name":"Legacy","organization":"com.example","minimum":"18.0","version":"0.1.0","devices":"iPhone","destinationPath":"/tmp"}"#.utf8))
+        check(legacyDuoDraft.iphoneDuo == nil, "older drafts decode with iphoneDuo nil")
+        let duoRoot = FileManager.default.temporaryDirectory.appendingPathComponent("iosba-duo-db-\(UUID().uuidString)", isDirectory: true)
+        let duoAppFolder = duoRoot.appendingPathComponent("DuoDbApp", isDirectory: true)
+        try? FileManager.default.createDirectory(at: duoAppFolder.appendingPathComponent("App"), withIntermediateDirectories: true)
+        try? "import SwiftUI\nstruct ContentView: View { var body: some View { Text(\"Hi\") } }".write(to: duoAppFolder.appendingPathComponent("App/ContentView.swift"), atomically: true, encoding: .utf8)
+        try? "import SwiftUI\nimport Capacitor\nimport FoldablePlugin\nstruct CapacitorBridgeView {}".write(to: duoAppFolder.appendingPathComponent("App/CapacitorBridgeView.swift"), atomically: true, encoding: .utf8)
+        try? #"{"dependencies":{"@capacitor/core":"^9.2.1","@capacitor/ios":"^9.2.1","@erkamyaman/capacitor-foldable":"^9.2.0"}}"#.write(to: duoRoot.appendingPathComponent("package.json"), atomically: true, encoding: .utf8)
+        let savedDuo = try! ProjectFileStore.saveProject(folder: duoRoot, name: "DuoDbApp", bundleID: "com.example.DuoDbApp", frameworkPluginID: "capacitor", selectedDevicePluginIDs: ["camera"], iphoneDuo: true)
+        check(savedDuo.project.iphoneDuo && savedDuo.project.frameworkPluginID == "capacitor", "ProjectFileStore persists iphoneDuo in SQLite")
+        let duoRecord = SettingsDatabase.project(folderPath: duoRoot.standardizedFileURL.path)
+        check(duoRecord?.iphoneDuo == true, "projects table stores iphone_duo column")
+        check(SettingsDatabase.updateProjectFramework(projectID: savedDuo.project.id, frameworkPluginID: "capacitor", devicePluginIDs: ["camera"], iphoneDuo: false) && SettingsDatabase.project(id: savedDuo.project.id)?.iphoneDuo == false, "updateProjectFramework updates iphone_duo")
+        check(FrameworkSupport.detectedIPhoneDuo(in: duoRoot, frameworkID: "capacitor"), "detectedIPhoneDuo reads package.json and FoldableBridgeViewController")
+        check(FrameworkSupport.updateCapacitorPackageJSON(in: duoRoot, devicePluginIDs: ["camera"], iphoneDuo: false) && !((FrameworkSupport.packageJSONObject(in: duoRoot)?["dependencies"] as? [String: Any])?["@erkamyaman/capacitor-foldable"] != nil), "updateCapacitorPackageJSON removes capacitor-foldable when iPhone Duo is turned off")
+        check(FrameworkSupport.updateCapacitorPackageJSON(in: duoRoot, devicePluginIDs: ["camera"], iphoneDuo: true) && ((FrameworkSupport.packageJSONObject(in: duoRoot)?["dependencies"] as? [String: Any])?["@erkamyaman/capacitor-foldable"] != nil), "updateCapacitorPackageJSON adds capacitor-foldable when iPhone Duo is turned on")
+        check(FrameworkScaffold.updateCapacitorBridgeForIPhoneDuo(in: duoRoot, appName: "DuoDbApp", iphoneDuo: true) && ((try? String(contentsOf: duoAppFolder.appendingPathComponent("App/CapacitorBridgeView.swift"), encoding: .utf8)) ?? "").contains("FoldableBridgeViewController"), "updateCapacitorBridgeForIPhoneDuo rewrites the existing bridge")
+        let cacheDigest = ProjectContextCache.digestMarkdown(projectName: "DuoDbApp", bundleID: "com.example.DuoDbApp", files: [], frameworkPluginID: "capacitor", devicePluginIDs: ["camera"], iphoneDuo: true)
+        check(cacheDigest.contains("iPhone Duo foldable support: enabled") && cacheDigest.contains("foldable.css"), "project context digest mentions iPhone Duo foldable support")
+        SettingsDatabase.deleteProject(id: savedDuo.project.id)
+        try? FileManager.default.removeItem(at: duoRoot)
+    }
+
     // MARK: Easy / Advanced experience policy + advanced build settings (1.1.0)
     do {
         let easy = AppExperiencePolicy(.easy)

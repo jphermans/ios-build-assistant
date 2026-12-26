@@ -90,6 +90,13 @@ extension Notification.Name {
     @State private var capabilitiesExpanded = false
     @State private var identityDetailsExpanded = false
     @State private var selectedPackages: [SwiftPackageDependency] = []
+    @State private var frameworkPluginID: String?
+    @State private var selectedDevicePluginIDs: Set<String> = []
+    @State private var iphoneDuoEnabled = false
+    @State private var frameworkAutoPermissions: Set<AppPermission> = []
+    @State private var frameworkInstallLog: [String] = []
+    @State private var frameworkInstalling = false
+    @State private var frameworkCheckRevision = 0
     @State private var packagesExpanded = false
     @State private var customPackageURL = ""
     @State private var customPackageVersion = ""
@@ -151,7 +158,45 @@ extension Notification.Name {
     }
 
     private var request: NewProjectRequest {
-        NewProjectRequest(name: name, organization: organization, minimum: minimum, version: initialVersion, devices: devices, destination: destination, extraSigning: effectiveExtraSigningEnabled, teamID: effectiveExtraSigningEnabled ? extraSigningTeam : "", includeTests: includeTests)
+        NewProjectRequest(name: name, organization: organization, minimum: minimum, version: initialVersion, devices: devices, destination: destination, extraSigning: effectiveExtraSigningEnabled, teamID: effectiveExtraSigningEnabled ? extraSigningTeam : "", includeTests: includeTests, frameworkPluginID: effectiveFrameworkID, devicePluginIDs: Array(selectedDevicePluginIDs).sorted(), iphoneDuo: effectiveIPhoneDuo)
+    }
+
+    /// iPhone Duo foldable support applies to Capacitor projects only.
+    private var effectiveIPhoneDuo: Bool {
+        effectiveFrameworkID == FrameworkSupport.capacitorID && iphoneDuoEnabled
+    }
+
+    private var enabledFrameworkPlugins: [FrameworkPlugin] {
+        FrameworkPluginStore.enabledPlugins()
+    }
+
+    /// Framework used for this creation/adaptation. Easy mode never creates
+    /// framework projects; loaded framework projects preserve their framework.
+    private var effectiveFrameworkID: String? {
+        if adaptMode {
+            // Edit with AI keeps an existing project's framework; converting a
+            // native SwiftUI project into a web shell is done by creating a
+            // new framework project instead.
+            return adaptedProject?.frameworkPluginID
+        }
+        return experiencePolicy.isAdvanced ? frameworkPluginID : nil
+    }
+
+    private var currentFramework: FrameworkPlugin? {
+        FrameworkCatalog.plugin(id: effectiveFrameworkID)
+    }
+
+    private var currentDevicePlugins: [FrameworkDevicePlugin] {
+        currentFramework?.devicePlugins ?? []
+    }
+
+    private var frameworkRequirementReport: FrameworkRequirementReport {
+        _ = frameworkCheckRevision
+        return FrameworkRequirements.check(frameworkID: effectiveFrameworkID, minimumIOS: previewMinimum)
+    }
+
+    private var frameworkNeedsSelectionFromSettings: Bool {
+        effectiveFrameworkID != nil && !enabledFrameworkPlugins.contains(where: { $0.id == effectiveFrameworkID })
     }
 
     private var selectedAppCategoryList: [String] {
@@ -216,7 +261,11 @@ extension Notification.Name {
 
     private var trimmedPrompt: String { prompt.trimmingCharacters(in: .whitespacesAndNewlines) }
     private var autoDetectedPermissions: [AppPermission] { AppPermission.detect(in: trimmedPrompt) }
-    private var effectivePermissions: [AppPermission] { AppPermission.combined(selected: selectedPermissions, prompt: trimmedPrompt) }
+    private var effectivePermissions: [AppPermission] {
+        let base = AppPermission.combined(selected: selectedPermissions, prompt: trimmedPrompt)
+        let required = FrameworkSupport.requiredPermissions(frameworkID: effectiveFrameworkID, devicePluginIDs: Array(selectedDevicePluginIDs))
+        return AppPermission.allCases.filter { base.contains($0) || required.contains($0) }
+    }
     private var effectiveCapabilities: [AppleCapability] {
         AppleCapability.effective(selected: selectedCapabilities, permissions: effectivePermissions)
     }
@@ -763,8 +812,36 @@ extension Notification.Name {
             if newMode == .easy {
                 includeTests = false
                 errorMessage = nil
+                if !adaptMode {
+                    frameworkPluginID = nil
+                    selectedDevicePluginIDs = []
+                    iphoneDuoEnabled = false
+                    frameworkAutoPermissions = []
+                }
             } else {
                 identityDetailsExpanded = true
+            }
+        }
+        .onChange(of: frameworkPluginID) { _, newValue in
+            errorMessage = nil
+            let valid = Set(FrameworkSupport.devicePlugins(for: newValue).map(\.id))
+            selectedDevicePluginIDs = selectedDevicePluginIDs.intersection(valid)
+            syncFrameworkPermissions()
+        }
+        .onChange(of: selectedDevicePluginIDs) { _, _ in
+            errorMessage = nil
+            syncFrameworkPermissions()
+        }
+        .onChange(of: iphoneDuoEnabled) { _, _ in
+            errorMessage = nil
+            if !adaptMode && autosaveReady { scheduleAutosave(currentDraft) }
+            if adaptMode && adaptedProject != nil {
+                permissionPersistTask?.cancel()
+                permissionPersistTask = Task {
+                    try? await Task.sleep(nanoseconds: 300_000_000)
+                    guard !Task.isCancelled else { return }
+                    persistPermissionsToAdaptProject()
+                }
             }
         }
         .onChange(of: includeTests) { _, isOn in
@@ -992,9 +1069,13 @@ extension Notification.Name {
                 advancedSummaryPill(icon: "network", title: "MCP Servers", value: "\(enabledMCPServerCount) enabled")
                 advancedSummaryPill(icon: "square.stack.3d.up", title: "Capabilities", value: "\(effectiveCapabilities.count) selected")
                 advancedSummaryPill(icon: "shippingbox", title: "Swift Packages", value: "\(selectedPackages.count) selected")
+                if !enabledFrameworkPlugins.isEmpty || effectiveFrameworkID != nil {
+                    advancedSummaryPill(icon: "square.stack.3d.up.fill", title: "Framework", value: currentFramework?.tagline ?? "SwiftUI native")
+                }
             }
             capabilitiesPanel
             spmPackagesPanel
+            frameworksPanel
         }
         .padding(12)
         .frame(maxWidth: .infinity, alignment: .leading)
@@ -2046,6 +2127,272 @@ extension Notification.Name {
                 }
                 }
             }
+        }
+    }
+
+    private func syncFrameworkPermissions() {
+        let required = Set(FrameworkSupport.requiredPermissions(frameworkID: effectiveFrameworkID, devicePluginIDs: Array(selectedDevicePluginIDs)))
+        let removed = frameworkAutoPermissions.subtracting(required)
+        if !removed.isEmpty { selectedPermissions.subtract(removed) }
+        if !required.isEmpty { selectedPermissions.formUnion(required) }
+        frameworkAutoPermissions = required
+        if adaptMode, let adapted = adaptedProject, let stored = ProjectFileStore.project(folder: adapted.folder) {
+            _ = SettingsDatabase.updateProjectFramework(projectID: stored.id, frameworkPluginID: effectiveFrameworkID, devicePluginIDs: Array(selectedDevicePluginIDs).sorted(), iphoneDuo: effectiveIPhoneDuo)
+        }
+    }
+
+    private func writeFoldableWebFilesIfMissing(folder: URL, appName: String) {
+        let fm = FileManager.default
+        let wwwCandidates = [
+            folder.appendingPathComponent("\(appName)/www", isDirectory: true),
+            folder.appendingPathComponent("www", isDirectory: true)
+        ]
+        guard let www = wwwCandidates.first(where: { fm.fileExists(atPath: $0.path) }) else { return }
+        let files = FrameworkScaffold.starterWebFiles(appName: appName, frameworkID: FrameworkSupport.capacitorID, iphoneDuo: true)
+            .filter { $0.path.hasSuffix("foldable.css") || $0.path.hasSuffix("foldable.js") }
+        for file in files {
+            let target = www.appendingPathComponent((file.path as NSString).lastPathComponent)
+            if !fm.fileExists(atPath: target.path) {
+                try? file.contents.write(to: target, atomically: true, encoding: .utf8)
+            }
+        }
+    }
+
+    private func frameworkInstallRemedy(_ remedy: FrameworkRequirement.Remedy) {
+        frameworkInstalling = true
+        frameworkInstallLog = []
+        FrameworkRequirements.runInstall(remedy, onOutput: { line in
+            frameworkInstallLog.append(line)
+        }, completion: { success in
+            frameworkInstalling = false
+            if success { frameworkCheckRevision += 1 }
+        })
+    }
+
+    @ViewBuilder
+    private var frameworksPanel: some View {
+        if experiencePolicy.isAdvanced && (!enabledFrameworkPlugins.isEmpty || effectiveFrameworkID != nil) {
+            panel("Framework", icon: "square.stack.3d.up.fill") {
+                VStack(alignment: .leading, spacing: 10) {
+                    if adaptMode, adaptedProject != nil {
+                        if let plugin = currentFramework {
+                            Label("Existing project uses \(plugin.name) — the framework cannot be changed for an existing project. Device plugins can be updated below.", systemImage: plugin.iconName)
+                                .appFont(.caption)
+                                .foregroundStyle(.secondary)
+                                .fixedSize(horizontal: false, vertical: true)
+                        } else {
+                            Label("Existing project uses SwiftUI (Native). Framework plugins can be chosen for new projects only; native projects stay SwiftUI.", systemImage: "swift")
+                                .appFont(.caption)
+                                .foregroundStyle(.secondary)
+                                .fixedSize(horizontal: false, vertical: true)
+                        }
+                    } else {
+                        Picker("Framework", selection: Binding(
+                            get: { frameworkPluginID ?? "__native__" },
+                            set: { newValue in
+                                frameworkPluginID = newValue == "__native__" ? nil : newValue
+                                selectedDevicePluginIDs = []
+                                frameworkAutoPermissions = []
+                                frameworkInstallLog = []
+                                syncFrameworkPermissions()
+                            }
+                        )) {
+                            Text("SwiftUI (Native)").tag("__native__")
+                            ForEach(enabledFrameworkPlugins) { plugin in
+                                Text(plugin.name).tag(plugin.id)
+                            }
+                        }
+                        .pickerStyle(.menu)
+                        .frame(maxWidth: 360, alignment: .leading)
+                        .help("Choose SwiftUI (Native) or an enabled framework plugin from Settings → Frameworks (Advanced). Framework plugins are off by default.")
+                    }
+
+                    if let plugin = currentFramework {
+                        Text(plugin.summary)
+                            .appFont(.caption)
+                            .foregroundStyle(.secondary)
+                            .fixedSize(horizontal: false, vertical: true)
+
+                        // Requirement check for the chosen framework
+                        VStack(alignment: .leading, spacing: 6) {
+                            HStack(spacing: 6) {
+                                Image(systemName: frameworkRequirementReport.ready ? "checkmark.seal.fill" : "exclamationmark.triangle.fill")
+                                    .foregroundStyle(frameworkRequirementReport.ready ? Color.green : Color.orange)
+                                    .appFont(.caption)
+                                Text(frameworkRequirementReport.ready ? "Requirements OK" : "Requirements not met")
+                                    .appFont(.caption, weight: .semibold)
+                                    .foregroundStyle(frameworkRequirementReport.ready ? Color.green : Color.orange)
+                                Spacer(minLength: 4)
+                                Button("Recheck") { frameworkCheckRevision += 1 }
+                                    .controlSize(.small)
+                                    .help("Re-run the requirement checks for \(plugin.name).")
+                                Button("Doctor…") { AppWindows.showSettings(tab: .tools) }
+                                    .controlSize(.small)
+                                    .help("Open Settings → Tools → Doctor & diagnostics")
+                            }
+                            ForEach(frameworkRequirementReport.items) { item in
+                                HStack(alignment: .top, spacing: 7) {
+                                    Image(systemName: item.satisfied ? "checkmark.circle" : "exclamationmark.circle")
+                                        .foregroundStyle(item.satisfied ? Color.green : Color.orange)
+                                        .appFont(.caption2)
+                                    VStack(alignment: .leading, spacing: 1) {
+                                        Text("\(item.title): \(item.detail)")
+                                            .appFont(.caption2)
+                                        if let remedy = item.remedy, !item.satisfied {
+                                            Text(remedyDetailText(remedy))
+                                                .appFont(.caption2)
+                                                .foregroundStyle(.secondary)
+                                                .fixedSize(horizontal: false, vertical: true)
+                                        }
+                                    }
+                                    Spacer(minLength: 4)
+                                    if let remedy = item.remedy, !item.satisfied {
+                                        Button(remedy.buttonTitle) { frameworkInstallRemedy(remedy) }
+                                            .controlSize(.small)
+                                            .disabled(frameworkInstalling)
+                                    }
+                                }
+                            }
+                            if frameworkInstalling || !frameworkInstallLog.isEmpty {
+                                VStack(alignment: .leading, spacing: 2) {
+                                    HStack {
+                                        Text("Install output").appFont(.caption2, weight: .semibold)
+                                        Spacer()
+                                        if frameworkInstalling { ProgressView().controlSize(.mini) }
+                                        Button("Clear") { frameworkInstallLog = []; frameworkInstalling = false }
+                                            .controlSize(.mini)
+                                    }
+                                    ForEach(Array(frameworkInstallLog.suffix(10).enumerated()), id: \.offset) { _, line in
+                                        Text(line.isEmpty ? " " : line)
+                                            .appFont(.caption2, design: .monospaced)
+                                            .lineLimit(1)
+                                            .truncationMode(.tail)
+                                    }
+                                }
+                                .padding(7)
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                                .background(.primary.opacity(0.05), in: RoundedRectangle(cornerRadius: 7, style: .continuous))
+                            }
+                        }
+                        .padding(9)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .background((frameworkRequirementReport.ready ? Color.green : Color.orange).opacity(0.06), in: RoundedRectangle(cornerRadius: 9, style: .continuous))
+                        .overlay(RoundedRectangle(cornerRadius: 9, style: .continuous).strokeBorder((frameworkRequirementReport.ready ? Color.green : Color.orange).opacity(0.20)))
+
+                        if frameworkNeedsSelectionFromSettings && !adaptMode {
+                            Label("This framework is not enabled in Settings → Frameworks. Enable it in Advanced settings or pick SwiftUI.", systemImage: "exclamationmark.triangle")
+                                .appFont(.caption2)
+                                .foregroundStyle(.orange)
+                        }
+
+                        if plugin.id == FrameworkSupport.capacitorID {
+                            VStack(alignment: .leading, spacing: 6) {
+                                Toggle(isOn: Binding(get: { iphoneDuoEnabled }, set: { iphoneDuoEnabled = $0 })) {
+                                    VStack(alignment: .leading, spacing: 1) {
+                                        Text("iPhone Duo foldable support").appFont(.caption, weight: .semibold)
+                                        Text("@erkamyaman/capacitor-foldable 9 · FoldableBridgeViewController · foldable.css + foldable.js")
+                                            .appFont(.caption2)
+                                            .foregroundStyle(.secondary)
+                                    }
+                                }
+                                .toggleStyle(.checkbox)
+                                .help("Adds the @erkamyaman/capacitor-foldable npm plugin, fold-aware native bridge and www/foldable.css + www/foldable.js. Build with Xcode 27.1+ for the full iPhone Duo display.")
+                                Text("Adds the open-source @erkamyaman/capacitor-foldable plugin to package.json, replaces the thin native bridge with FoldableBridgeViewController, and ships www/foldable.css + www/foldable.js. The coding agent is told to use --fold-* variables and fold-state APIs for iPhone Duo (both orientations) while keeping a responsive flat layout for every iPhone. Requires iOS 27.1 for fold state; build with Xcode 27.1+ for the full display.")
+                                    .appFont(.caption2)
+                                    .foregroundStyle(.secondary)
+                                    .fixedSize(horizontal: false, vertical: true)
+                            }
+                            .padding(9)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .background(.primary.opacity(0.03), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+                            .overlay(RoundedRectangle(cornerRadius: 8, style: .continuous).strokeBorder(.primary.opacity(0.07)))
+                        } else if plugin.isWebFramework {
+                            Label("iPhone Duo foldable support uses @erkamyaman/capacitor-foldable — choose Capacitor 9 to enable it.", systemImage: "rectangle.split.2x1")
+                                .appFont(.caption2)
+                                .foregroundStyle(.secondary)
+                                .fixedSize(horizontal: false, vertical: true)
+                        }
+
+                        // Native Device Plugins picker (styled like PermissionPickerView)
+                        VStack(alignment: .leading, spacing: 6) {
+                            HStack(spacing: 7) {
+                                Image(systemName: "puzzlepiece.extension.fill")
+                                    .font(.system(size: 12 * appFontScale, weight: .semibold))
+                                    .foregroundStyle(.secondary)
+                                Text("Native Device Plugins").appFont(.caption, weight: .semibold)
+                                Text(devicePluginSummary).appFont(.caption2).foregroundStyle(.secondary)
+                                Spacer(minLength: 4)
+                                if !selectedDevicePluginIDs.isEmpty {
+                                    Button("Clear") {
+                                        selectedDevicePluginIDs = []
+                                        syncFrameworkPermissions()
+                                    }
+                                    .controlSize(.small)
+                                    .help("Clear the checked native device plugins")
+                                }
+                            }
+                            Text(devicePluginHelpText)
+                                .appFont(.caption2)
+                                .foregroundStyle(.secondary)
+                                .fixedSize(horizontal: false, vertical: true)
+                            LazyVGrid(columns: [GridItem(.adaptive(minimum: 190), spacing: 8)], alignment: .leading, spacing: 5) {
+                                ForEach(currentDevicePlugins) { device in
+                                    Toggle(isOn: Binding(
+                                        get: { selectedDevicePluginIDs.contains(device.id) },
+                                        set: { on in
+                                            if on { selectedDevicePluginIDs.insert(device.id) } else { selectedDevicePluginIDs.remove(device.id) }
+                                            syncFrameworkPermissions()
+                                        }
+                                    )) {
+                                        VStack(alignment: .leading, spacing: 1) {
+                                            Text(device.name).appFont(.caption2, weight: .semibold)
+                                            Text(device.npmPackage.map { "@capacitor · \($0)" } ?? "Built-in Swift handler")
+                                                .appFont(.caption2)
+                                                .foregroundStyle(.secondary)
+                                        }
+                                    }
+                                    .toggleStyle(.checkbox)
+                                    .help(device.summary + (device.requiredPermissions.isEmpty ? "" : " Adds Info.plist keys automatically: " + device.requiredPermissions.flatMap(\.infoPlistKeys).joined(separator: ", ")))
+                                }
+                            }
+                            .padding(8)
+                            .background(.primary.opacity(0.035), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+                            if !selectedDevicePluginIDs.isEmpty {
+                                let keys = FrameworkSupport.requiredInfoPlistKeys(frameworkID: effectiveFrameworkID, devicePluginIDs: Array(selectedDevicePluginIDs))
+                                Text(keys.isEmpty ? "Info.plist: no usage-description keys are required for the selected plugins (notifications ask permission at runtime)." : "Info.plist keys added automatically: \(keys.joined(separator: ", ")).")
+                                    .appFont(.caption2)
+                                    .foregroundStyle(.secondary)
+                                    .fixedSize(horizontal: false, vertical: true)
+                            }
+                            Text(plugin.isWebFramework ? "The coding agent builds all UI in www/ (index.html, styles.css, app.js) and uses only these native plugins. Checked plugins are saved per app in the project database and .iosproject draft." : "")
+                                .appFont(.caption2)
+                                .foregroundStyle(.secondary)
+                                .fixedSize(horizontal: false, vertical: true)
+                        }
+                    }
+                }
+            }
+            .id("framework-panel-\(frameworkCheckRevision)-\(frameworkPluginID ?? "native")")
+        }
+    }
+
+    private var devicePluginSummary: String {
+        selectedDevicePluginIDs.isEmpty ? "None selected" : "\(selectedDevicePluginIDs.count) selected"
+    }
+
+    private var devicePluginHelpText: String {
+        if currentFramework?.id == FrameworkSupport.webviewID {
+            return "Check the lightweight Swift bridge handlers this app needs. WebViewBridge.swift implements only the checked handlers via window.webkit.messageHandlers.nativeBridge.postMessage({...})."
+        }
+        return "Check the official @capacitor/* plugins this app needs. Their npm packages and SPM products are added to package.json/project.yml, synced by npx cap sync ios, and required Info.plist privacy keys are added automatically."
+    }
+
+    private func remedyDetailText(_ remedy: FrameworkRequirement.Remedy) -> String {
+        switch remedy {
+        case .installManagedNode:
+            return "Install a private Node.js 24+ runtime in ~/Library/Application Support/iOS Build Assistant/Frameworks/node (no admin, easy to remove)."
+        case .openURL(let url):
+            return url.hasPrefix("itmsapps") ? "Update or install Xcode from the App Store." : "Open \(url) for the official installer."
         }
     }
 
@@ -4838,7 +5185,10 @@ extension Notification.Name {
             lottieFiles: lottieFiles.isEmpty ? nil : lottieFiles,
             githubRepository: githubRepository,
             includeTests: includeTests ? true : nil,
-            projectAgentOverrides: projectAgentOverrides.isEmpty ? nil : projectAgentOverrides
+            projectAgentOverrides: projectAgentOverrides.isEmpty ? nil : projectAgentOverrides,
+            frameworkPluginID: effectiveFrameworkID,
+            selectedDevicePluginIDs: selectedDevicePluginIDs.isEmpty ? nil : selectedDevicePluginIDs.sorted(),
+            iphoneDuo: effectiveIPhoneDuo ? true : nil
         )
     }
 
@@ -4903,6 +5253,11 @@ extension Notification.Name {
         selectedAppCategories = Set(AppCategory.normalized(draft.appCategories ?? []))
         selectedPackages = SwiftPackageDependency.merged(draft.packages ?? [])
         SwiftPackageSelectionStore.save(selectedPackages)
+        frameworkPluginID = draft.frameworkPluginID
+        selectedDevicePluginIDs = Set(FrameworkSupport.normalizedDevicePluginIDs(draft.selectedDevicePluginIDs ?? [], frameworkID: draft.frameworkPluginID))
+        iphoneDuoEnabled = draft.iphoneDuo ?? false
+        frameworkAutoPermissions = []
+        syncFrameworkPermissions()
         lottieFiles = draft.lottieFiles ?? []
         lottieError = nil
         githubRepository = draft.githubRepository
@@ -5151,6 +5506,9 @@ extension Notification.Name {
         }
         draft.selectedPermissions = selectedPermissions.isEmpty ? nil : selectedPermissions.map(\.rawValue).sorted()
         draft.capabilities = selectedCapabilities.isEmpty ? nil : selectedCapabilities.map(\.rawValue).sorted()
+        draft.frameworkPluginID = effectiveFrameworkID
+        draft.selectedDevicePluginIDs = selectedDevicePluginIDs.isEmpty ? nil : selectedDevicePluginIDs.sorted()
+        draft.iphoneDuo = effectiveIPhoneDuo ? true : nil
         draft.appCategories = selectedAppCategoryList
         draft.packages = selectedPackages.isEmpty ? nil : selectedPackages
         draft.lottieFiles = lottieFiles.isEmpty ? nil : lottieFiles
@@ -5177,7 +5535,13 @@ extension Notification.Name {
 
     private func syncAdaptedProjectToDatabase(folder: URL) {
         do {
-            if let synced = try ProjectFileStore.syncProject(folder: folder) {
+            let syncedResult: ProjectSyncResult?
+            if let frameworkID = effectiveFrameworkID {
+                syncedResult = try ProjectFileStore.saveProject(folder: folder, frameworkPluginID: frameworkID, selectedDevicePluginIDs: Array(selectedDevicePluginIDs).sorted(), iphoneDuo: effectiveIPhoneDuo)
+            } else {
+                syncedResult = try ProjectFileStore.syncProject(folder: folder)
+            }
+            if let synced = syncedResult {
                 appendAgentOutput("Project database updated: \(synced.project.fileCount) files in settings.sqlite3 (\(synced.inserted) new, \(synced.updated) updated, \(synced.deleted) deleted).")
             }
         } catch {
@@ -5257,6 +5621,11 @@ extension Notification.Name {
                     )
                 }
                 adaptedProject = loaded
+                frameworkPluginID = loaded.frameworkPluginID
+                selectedDevicePluginIDs = Set(FrameworkSupport.normalizedDevicePluginIDs(loaded.selectedDevicePluginIDs, frameworkID: loaded.frameworkPluginID))
+                iphoneDuoEnabled = loaded.frameworkPluginID == FrameworkSupport.capacitorID && loaded.iphoneDuo
+                let loadedFrameworkPermissions = FrameworkSupport.requiredPermissions(frameworkID: loaded.frameworkPluginID, devicePluginIDs: Array(selectedDevicePluginIDs))
+                frameworkAutoPermissions = Set(loadedFrameworkPermissions)
                 let savedCategories = baseDraft.appCategories ?? ProjectFileStore.project(folder: loaded.folder)?.appCategories ?? []
                 selectedAppCategories = Set(AppCategory.normalized(savedCategories))
                 projectAgentOverrides = ProjectAgentOverridesStore.load(folder: loaded.folder)
@@ -5273,12 +5642,26 @@ extension Notification.Name {
                 let declaredSet = AppPermission.declaredPermissions(inProject: loaded.folder)
                 projectDeclaredPermissionKeys = AppPermission.inspectProject(folder: loaded.folder).declaredKeys
                 let savedDraftPermissions = Set((baseDraft.selectedPermissions ?? []).compactMap { AppPermission(rawValue: $0) })
-                let restoredPermissions = declaredSet.union(savedDraftPermissions)
+                let restoredPermissions = declaredSet.union(savedDraftPermissions).union(loadedFrameworkPermissions)
                 let declaredCapabilities = AppleCapability.declaredCapabilities(inProject: loaded.folder)
                 let savedDraftCapabilities = Set((baseDraft.capabilities ?? []).compactMap { AppleCapability(rawValue: $0) })
                 let restoredCapabilities = normalizedCapabilities(declaredCapabilities.union(savedDraftCapabilities))
                 var mergedBaseDraft = baseDraft
                 var draftChanged = false
+                if mergedBaseDraft.frameworkPluginID != loaded.frameworkPluginID {
+                    mergedBaseDraft.frameworkPluginID = loaded.frameworkPluginID
+                    draftChanged = true
+                }
+                let loadedDeviceList = selectedDevicePluginIDs.isEmpty ? nil : selectedDevicePluginIDs.sorted()
+                if mergedBaseDraft.selectedDevicePluginIDs != loadedDeviceList {
+                    mergedBaseDraft.selectedDevicePluginIDs = loadedDeviceList
+                    draftChanged = true
+                }
+                let loadedDuoValue = (loaded.frameworkPluginID == FrameworkSupport.capacitorID && loaded.iphoneDuo) ? true : nil
+                if mergedBaseDraft.iphoneDuo != loadedDuoValue {
+                    mergedBaseDraft.iphoneDuo = loadedDuoValue
+                    draftChanged = true
+                }
                 if restoredPermissions != savedDraftPermissions {
                     mergedBaseDraft.selectedPermissions = restoredPermissions.isEmpty ? nil : restoredPermissions.map(\.rawValue).sorted()
                     draftChanged = true
@@ -5532,6 +5915,10 @@ extension Notification.Name {
         let editSessionID = BackgroundSessionCenter.shared.begin(kind: .aiEdit, title: "Edit with AI · \(adapted.name)", projectName: adapted.name, projectFolder: adapted.folder.path)
         agentTask = Task {
             do {
+                var runContext = adapted.adaptContext.withRecentFiles(adaptations.last?.files ?? [])
+                runContext.frameworkPluginID = frameworkPluginID ?? adapted.frameworkPluginID
+                runContext.selectedDevicePluginIDs = Array(selectedDevicePluginIDs)
+                runContext.iphoneDuo = effectiveIPhoneDuo
                 let agentResult = try await CodingAgent.generate(
                     request: request,
                     prompt: idea,
@@ -5540,7 +5927,7 @@ extension Notification.Name {
                     skills: active,
                     memoryNotes: AgentMemoryStore.notes,
                     projectMemory: AgentMemoryStore().load(),
-                    adaptContext: adapted.adaptContext.withRecentFiles(adaptations.last?.files ?? []),
+                    adaptContext: runContext,
                     tierSwitchPrompt: { prompt in
                         await requestTierSwitch(prompt)
                     },
@@ -5585,6 +5972,20 @@ extension Notification.Name {
                 let checkpointProfile = selectedAgent.map { "External Agent · \($0.trimmedName)" } ?? "\(settings.provider.rawValue) · \(settings.trimmedModel)"
                 let checkpointPrompt = idea
                 let checkpointResponse = files.map(\.path).joined(separator: "\n")
+                let adaptFrameworkID = runContext.frameworkPluginID
+                let adaptDevicePlugins = runContext.selectedDevicePluginIDs
+                let adaptIPhoneDuo = runContext.iphoneDuo
+                if adaptFrameworkID == FrameworkSupport.capacitorID {
+                    if FrameworkSupport.updateCapacitorPackageJSON(in: adapted.folder, devicePluginIDs: adaptDevicePlugins, iphoneDuo: adaptIPhoneDuo) {
+                        appendAgentOutput("Capacitor package.json updated for device plugins: \(adaptDevicePlugins.isEmpty ? "core only" : adaptDevicePlugins.joined(separator: ", "))\(adaptIPhoneDuo ? " + iPhone Duo (@erkamyaman/capacitor-foldable)" : "")")
+                    }
+                    if FrameworkScaffold.updateCapacitorBridgeForIPhoneDuo(in: adapted.folder, appName: adapted.name, iphoneDuo: adaptIPhoneDuo) {
+                        appendAgentOutput(adaptIPhoneDuo ? "Capacitor bridge uses FoldableBridgeViewController for iPhone Duo." : "Capacitor bridge restored to CAPBridgeViewController.")
+                    }
+                    if adaptIPhoneDuo {
+                        writeFoldableWebFilesIfMissing(folder: adapted.folder, appName: adapted.name)
+                    }
+                }
                 let result = try await Task.detached(priority: .userInitiated) {
                     try ProjectAdapter(project: adapted, log: { line in Task { @MainActor in appendAgentOutput(line) } })
                         .apply(files: files, appIconPNG: iconPNG, versionBump: versionBump, permissions: adaptPermissions, capabilities: adaptCapabilities, packages: packages, includeTests: shouldIncludeTests, commitMessage: LocalGitHistory.editPromptSummary(idea), checkpointPrompt: checkpointPrompt, checkpointResponse: checkpointResponse, checkpointProfile: checkpointProfile)
@@ -5691,6 +6092,9 @@ extension Notification.Name {
         draft.selectedPermissions = selectedPermissions.isEmpty ? nil : selectedPermissions.map(\.rawValue).sorted()
         draft.capabilities = selectedCapabilities.isEmpty ? nil : selectedCapabilities.map(\.rawValue).sorted()
         draft.appCategories = selectedAppCategoryList
+        draft.frameworkPluginID = effectiveFrameworkID
+        draft.selectedDevicePluginIDs = selectedDevicePluginIDs.isEmpty ? nil : selectedDevicePluginIDs.sorted()
+        draft.iphoneDuo = effectiveIPhoneDuo ? true : nil
         draft.externalAgent = selectedExternalAgent.map { ProjectDraft.ExternalAgentSnapshot(agent: $0) }
         if let appliedIconPNG, AppIconGenerator.isUsableIconPNG(appliedIconPNG) {
             draft.generateIcon = true
@@ -5953,6 +6357,17 @@ extension Notification.Name {
             errorMessage = promptIssue
             return
         }
+        if let frameworkID = effectiveFrameworkID {
+            let report = FrameworkRequirements.check(frameworkID: frameworkID, minimumIOS: request.minimum)
+            if !report.ready {
+                errorMessage = "Framework requirements are not met: \(report.summaryText). Install the missing tools in the Framework section above or Settings → Frameworks, then try again."
+                return
+            }
+            if !adaptMode && frameworkNeedsSelectionFromSettings {
+                errorMessage = "This framework is not enabled in Settings → Frameworks (Advanced). Enable it or choose SwiftUI (Native)."
+                return
+            }
+        }
         let iconPNG = approvedIconPNG
         let active = activeSkills
         let idea = generationPrompt
@@ -5963,6 +6378,9 @@ extension Notification.Name {
         let initialPackages = selectedPackages
         let initialLottieFiles = activeLottieFiles
         let initialAppCategories = selectedAppCategoryList
+        let frameworkForCreation = effectiveFrameworkID
+        let devicesForCreation = Array(selectedDevicePluginIDs).sorted()
+        let iphoneDuoForCreation = effectiveIPhoneDuo
         if baseIdea.isEmpty {
             busy = true
             activity = iconPNG != nil ? "Creating project with the accepted app icon…" : "Creating project…"
@@ -5978,9 +6396,9 @@ extension Notification.Name {
                     }
                     let created = try await Task.detached(priority: .userInitiated) {
                         try ProjectCreator(log: { message in Task { @MainActor in appendAgentOutput(message) } })
-                            .create(request, appIconPNG: iconPNG, permissions: permissions, capabilities: capabilities, packages: initialPackages, lottieFiles: initialLottieFiles, developerIdentity: identity)
+                            .create(request, appIconPNG: iconPNG, permissions: permissions, capabilities: capabilities, packages: initialPackages, lottieFiles: initialLottieFiles, developerIdentity: identity, frameworkPluginID: frameworkForCreation, devicePluginIDs: devicesForCreation, iphoneDuo: iphoneDuoForCreation)
                     }.value
-                    if let synced = try? ProjectFileStore.saveProject(folder: created.folder, name: request.name, bundleID: request.bundleID, version: request.version, appCategories: initialAppCategories) {
+                    if let synced = try? ProjectFileStore.saveProject(folder: created.folder, name: request.name, bundleID: request.bundleID, version: request.version, appCategories: initialAppCategories, frameworkPluginID: frameworkForCreation, selectedDevicePluginIDs: devicesForCreation, iphoneDuo: iphoneDuoForCreation) {
                         appendAgentOutput("Saved \(synced.project.fileCount) project files to settings.sqlite3 (project \(synced.project.id), \(synced.inserted) new, \(synced.unchanged) unchanged).")
                     } else {
                         appendAgentOutput("Warning: project created on disk but could not be saved to the database.")
@@ -6046,6 +6464,9 @@ extension Notification.Name {
                     selectedCapabilities: capabilities,
                     selectedPackages: selectedPackages,
                     includeTests: includeTests,
+                    frameworkPluginID: effectiveFrameworkID,
+                    selectedDevicePluginIDs: Array(selectedDevicePluginIDs).sorted(),
+                    iphoneDuo: effectiveIPhoneDuo,
                     developerIdentityName: identity?.name ?? "",
                     developerIdentityHasLogo: identity?.hasLogo ?? false,
                     referenceImage: referenceImage,
@@ -6079,12 +6500,13 @@ extension Notification.Name {
                 }
                 let packages = SwiftPackageDependency.merged(selectedPackages + agentResult.packages)
                 try Task.checkCancellation()
-                appendAgentOutput("Writing \(files.count) Swift files into the scaffold folders…")
-                activity = "Writing \(files.count) Swift files and generating \(previewName).xcodeproj…"
+                let fileKind = effectiveFrameworkID == nil ? "Swift files" : "framework files (thin Swift bridge + www/)"
+                appendAgentOutput("Writing \(files.count) \(fileKind) into the scaffold folders…")
+                activity = "Writing \(files.count) \(fileKind) and generating \(previewName).xcodeproj…"
                 let created = try await Task.detached(priority: .userInitiated) {
-                    try ProjectCreator().create(request, generatedFiles: files, appIconPNG: iconPNG, permissions: permissions, capabilities: capabilities, packages: packages, lottieFiles: lottieFilesForCreation, developerIdentity: identity)
+                    try ProjectCreator().create(request, generatedFiles: files, appIconPNG: iconPNG, permissions: permissions, capabilities: capabilities, packages: packages, lottieFiles: lottieFilesForCreation, developerIdentity: identity, frameworkPluginID: frameworkForCreation, devicePluginIDs: devicesForCreation, iphoneDuo: iphoneDuoForCreation)
                 }.value
-                if let synced = try? ProjectFileStore.saveProject(folder: created.folder, name: request.name, bundleID: request.bundleID, version: request.version, appCategories: initialAppCategories) {
+                if let synced = try? ProjectFileStore.saveProject(folder: created.folder, name: request.name, bundleID: request.bundleID, version: request.version, appCategories: initialAppCategories, frameworkPluginID: frameworkForCreation, selectedDevicePluginIDs: devicesForCreation, iphoneDuo: iphoneDuoForCreation) {
                     appendAgentOutput("Saved \(synced.project.fileCount) project files to settings.sqlite3 (project \(synced.project.id), \(synced.inserted) new, \(synced.unchanged) unchanged).")
                 } else {
                     appendAgentOutput("Warning: project created on disk but could not be saved to the database.")

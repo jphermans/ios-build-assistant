@@ -33,6 +33,10 @@ You can switch at any time from the coloured **Easy mode / Advanced mode** badge
 
 **Included:** settings, appearance, Easy/Advanced mode, App identity, developer name/logo, AI providers/models/profiles, Skills, MCP servers, External Agents, automation/hooks/slash commands, project library, saved icons and build history. **Not included:** generated app folders on disk (sync those with Git/GitHub), Xcode signing certificates/profiles (sign in with the same Apple ID in Xcode on each Mac), Xcode/XcodeGen installs and the app itself. This is a snapshot hand-off, not a live shared database, so two Macs never open the same database at once.
 
+## Framework plugins (WebView and Capacitor)
+
+Advanced users can build a web app inside a native iOS shell. Open **Settings → Frameworks** (Advanced only), switch on **Vanilla WebView** (zero dependencies) or **Capacitor 9**, and press **Install** if the Doctor reports that Node.js 24+, npm or Xcode 27+ is missing. Node.js is installed privately in your own Library folder — no admin rights — and can be removed again with one button; Capacitor npm packages are installed only inside each project's `node_modules` folder. In **New Project**, choose the framework and tick the native device plugins the app needs; their privacy keys are added automatically. The AI writes HTML/CSS/JS under `www/`, and the build runs `npm install` and `npx cap sync ios` with visible output before Xcode builds. See **Framework Plugins — WebView & Capacitor** in Settings & Help.
+
 ## The basic flow
 
 1. **Open the app** and choose **New Project** to create a new app, or **Open Project** to work on an existing one from the project library.

@@ -14,6 +14,7 @@ enum SettingsTab: String, CaseIterable, Identifiable {
     case externalAgents = "External Agents"
     case automation = "Automation"
     case build = "Build"
+    case frameworks = "Frameworks"
     case tools = "Tools"
     case publish = "Publish"
     case sync = "Backup"
@@ -163,6 +164,8 @@ enum SettingsTab: String, CaseIterable, Identifiable {
                         AutomationSettingsView()
                     } else if selectedTab == .build {
                         BuildSettingsView()
+                    } else if selectedTab == .frameworks {
+                        FrameworksSettingsView()
                     } else if selectedTab == .tools {
                         WorkspaceToolsSettingsView()
                     } else if selectedTab == .publish {
@@ -327,6 +330,7 @@ enum SettingsTab: String, CaseIterable, Identifiable {
         case .externalAgents: return "External Agents"
         case .automation: return "Automation"
         case .build: return "Build"
+        case .frameworks: return "Frameworks"
         case .tools: return "Tools"
         case .publish: return "App Store Publishing"
         case .sync: return "Backup & Sync"
@@ -343,6 +347,7 @@ enum SettingsTab: String, CaseIterable, Identifiable {
         case .externalAgents: return "Local CLI/ACP agents and HTTP endpoints you can select per prompt alongside provider/model profiles."
         case .automation: return "Plan approval, project instructions, hooks, custom slash commands and token/usage tracking."
         case .build: return "Advanced-only build tweaks: clean builds, quiet output, parallel jobs and .xcresult bundles."
+        case .frameworks: return "Advanced-only built-in framework plugins (Vanilla WebView and Capacitor) with per-app native device plugins and requirement checks."
         case .tools: return "Doctor diagnostics, preset bundles, MCP prompts, shared slash commands and safe unused Swift cleanup."
         case .publish: return "App Store Connect API key for TestFlight and App Store uploads, stored only in the protected SQLite tokens table."
         case .sync: return "Export or import your complete setup, or sync a passphrase-encrypted backup through iCloud Drive to another Mac."
@@ -359,6 +364,7 @@ enum SettingsTab: String, CaseIterable, Identifiable {
         case .externalAgents: return "Agents"
         case .automation: return "Auto"
         case .build: return "Build"
+        case .frameworks: return "Frameworks"
         case .tools: return "Tools"
         case .publish: return "Publish"
         case .sync: return "Backup"
@@ -375,6 +381,7 @@ enum SettingsTab: String, CaseIterable, Identifiable {
         case .externalAgents: return "terminal.fill"
         case .automation: return "gearshape.2.fill"
         case .build: return "hammer.circle.fill"
+        case .frameworks: return "square.stack.3d.up.fill"
         case .tools: return "wrench.and.screwdriver.fill"
         case .publish: return "paperplane.fill"
         case .sync: return "arrow.triangle.2.circlepath.icloud.fill"
@@ -391,6 +398,7 @@ enum SettingsTab: String, CaseIterable, Identifiable {
         case .externalAgents: return "Profiles live in the external_agents table; tokens stay masked under agent.<id>."
         case .automation: return "Saved in settings.sqlite3: plan approval, instruction files, hooks, slash commands and usage."
         case .build: return "Applied as safe xcodebuild arguments on the next build; Easy mode ignores these tweaks."
+        case .frameworks: return "Advanced only · both plugins off by default · requirements are checked when chosen, opened, built and in Doctor."
         case .tools: return "Doctor, presets, MCP prompts and source cleanup — actions run only when you press a button."
         case .publish: return "App Store Connect API credentials live in the protected tokens table and power TestFlight uploads."
         case .sync: return "One backup moves settings, projects, skills, MCP/agents and identity; tokens are optional and passphrase-encrypted."
@@ -407,7 +415,7 @@ enum SettingsTab: String, CaseIterable, Identifiable {
             .pickerStyle(.segmented)
             .tint(appTheme.accentColor)
             .labelsHidden()
-            .frame(width: experiencePolicy.isAdvanced ? 930 : 430)
+            .frame(width: experiencePolicy.isAdvanced ? 1010 : 430)
             .accessibilityLabel("Settings area")
             Spacer(minLength: 8)
             Text(tabHint)
@@ -1674,7 +1682,7 @@ enum SettingsTab: String, CaseIterable, Identifiable {
                     .lineLimit(2)
                     .help(status.message)
             } else {
-                Image(systemName: selectedTab == .app || selectedTab == .terminal || selectedTab == .skills || selectedTab == .externalAgents || selectedTab == .automation || selectedTab == .build || selectedTab == .tools || selectedTab == .publish || selectedTab == .sync ? "checkmark.circle" : "lock.shield").foregroundStyle(.secondary)
+                Image(systemName: selectedTab == .app || selectedTab == .terminal || selectedTab == .skills || selectedTab == .externalAgents || selectedTab == .automation || selectedTab == .build || selectedTab == .frameworks || selectedTab == .tools || selectedTab == .publish || selectedTab == .sync ? "checkmark.circle" : "lock.shield").foregroundStyle(.secondary)
                 Text(footerHint).appFont(.callout).foregroundStyle(.secondary)
             }
         }
@@ -1690,6 +1698,7 @@ enum SettingsTab: String, CaseIterable, Identifiable {
         case .externalAgents: return "Profiles are saved in settings.sqlite3; tokens are protected and masked."
         case .automation: return "Plan approval, hooks and slash commands apply to the next AI run."
         case .build: return "Advanced build options are saved locally and apply to the next build."
+        case .frameworks: return "Framework plugins are Advanced-only. Enable WebView or Capacitor here, then choose one in New Project."
         case .tools: return "Presets, diagnostics and source cleanup are saved locally; deleting a preset never deletes your commands or hooks."
         case .publish: return "App Store Connect key is stored in the protected SQLite tokens table."
         case .sync: return "Backup files and iCloud Drive snapshots are manual transfers — the live SQLite database is never synced directly."

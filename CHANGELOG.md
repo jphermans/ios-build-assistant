@@ -2,6 +2,13 @@
 
 Complete release history for **iOS Build Assistant**. The latest releases are highlighted in the [README](README.md#-whats-new); the older release notes below are preserved verbatim from the README, newest first.
 
+### 🆕 Version 1.1.0 — Easy & Advanced setup mode in one app
+
+- **First-run Setup mode chooser:** pick **Easy — Beginner** (recommended) or **Advanced — Experienced**; switch anytime in **Settings → App → Setup mode** or **Settings & Help → Setup Mode…**. One binary, one project library and one SQLite database; switching never deletes settings.
+- **Easy mode:** only App, AI and Publish settings tabs; simple New Project with safe defaults (organization `com.example`, iOS 18.0, version 0.1.0, tests off, plan review on); advanced drawers hidden (Skills, MCP, capabilities, Swift Packages, tests, plan/steering, permissions checklist, extra signing); Build & Install defaults to Simulator (Debug) / device (Release), auto-selects the app scheme and hides scheme/signing/version/configuration/minimum/fast-debug/history/Verify UI/Timeline/Git controls while keeping Build, Fix with AI, Save Build Log, Screenshot, Reset App, Simulate Event and Edit with AI. Publish hides ASO listing upload.
+- **Advanced mode:** keeps every existing screen/control unchanged and adds a new **Settings → Build** tab: Clean before building, Quiet xcodebuild output, Parallel jobs (0 auto or 2–32), Keep `.xcresult` bundle — stored in SQLite and passed as safe xcodebuild arguments. Agent Terminal fallback etc. untouched.
+- **Help & visual guides:** new **Easy and Advanced setup** Help topic and a 17th Excalidraw-style visual guide page in the Complete Help PDF; Start Here Help updated. README, CHANGELOG and website updated. Version 1.1.0 (152).
+
 ### 🆕 Version 1.0.5 — Simulate Event boots the Simulator, reinstalls the app, and shows honest errors
 
 - **Fixed test push failing after closing the Simulator:** `simctl push` failed with `An error was encountered processing the command (domain=com.apple.CoreSimulator.SimError, code=405): Unable to lookup in current state: Shutdown` (truncated in the status bar). Simulate Event now boots the recorded Simulator automatically (`simctl bootstatus -b`), reinstalls the last built `.app` when it is missing, and brings the Simulator window to the front before sending a push.

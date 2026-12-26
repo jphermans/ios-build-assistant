@@ -51,6 +51,12 @@ struct ProjectAdaptContext {
     var projectFolder: URL? = nil
     /// Files changed by earlier adaptations (prioritized for full contents).
     var recentFiles: [String] = []
+    /// Framework plugin for web-framework projects (nil = native SwiftUI).
+    var frameworkPluginID: String? = nil
+    /// Native device plugins selected for this framework project.
+    var selectedDevicePluginIDs: [String] = []
+    /// iPhone Duo foldable support through @erkamyaman/capacitor-foldable.
+    var iphoneDuo: Bool = false
 
     func withProjectFolder(_ folder: URL) -> ProjectAdaptContext {
         var copy = self
@@ -489,6 +495,9 @@ enum CodingAgent {
         selectedPackages: [SwiftPackageDependency] = [],
         lottieFiles: [LottieAnimationUpload] = [],
         includeTests: Bool = false,
+        frameworkPluginID: String? = nil,
+        selectedDevicePluginIDs: [String] = [],
+        iphoneDuo: Bool = false,
         developerIdentityName: String = "",
         developerIdentityHasLogo: Bool = false,
         referenceImage: ReferenceImageAttachment? = nil,
@@ -536,6 +545,12 @@ enum CodingAgent {
                 : "Describe the change you want in a few words (or add a description after any /skill-name or @mcp:server-id).")
         }
         let appName = adaptContext?.appName ?? request.name
+        let frameworkID = adaptContext?.frameworkPluginID ?? frameworkPluginID
+        let devicePluginIDs = FrameworkSupport.normalizedDevicePluginIDs(
+            adaptContext?.frameworkPluginID != nil ? (adaptContext?.selectedDevicePluginIDs ?? []) : selectedDevicePluginIDs,
+            frameworkID: frameworkID
+        )
+        let iphoneDuoEnabled = frameworkID == FrameworkSupport.capacitorID && (adaptContext?.frameworkPluginID != nil ? (adaptContext?.iphoneDuo ?? false) : iphoneDuo)
         let developerIdentityName = developerIdentityName.trimmingCharacters(in: .whitespacesAndNewlines)
         let selectedCapabilityList = AppleCapability.effective(selected: Set(selectedCapabilities), permissions: selectedPermissionList)
         let selectedPackageList = SwiftPackageDependency.merged(selectedPackages)
@@ -575,7 +590,12 @@ enum CodingAgent {
                 await onOutput?("Unit tests: Swift Testing generation enabled — the agent will generate/update 1–3 focused files in \(UnitTestSupport.testTargetName(for: appName))/ and validate them with swiftc -parse.")
             }
         } else {
-            await onOutput?("Prompt: \(effectivePrompt.count) characters — requesting a multi-file SwiftUI app…")
+            if let frameworkID, let plugin = FrameworkCatalog.plugin(id: frameworkID) {
+                await onOutput?("Prompt: \(effectivePrompt.count) characters — requesting a \(plugin.name) app (thin Swift bridge + HTML/CSS/JS in www/)…")
+                await onOutput?("Framework plugin: \(plugin.name) · device plugins: \(devicePluginIDs.isEmpty ? "none" : devicePluginIDs.joined(separator: ", "))")
+            } else {
+                await onOutput?("Prompt: \(effectivePrompt.count) characters — requesting a multi-file SwiftUI app…")
+            }
             if includeTests {
                 await onOutput?("Unit tests: Swift Testing generation enabled — the agent will also return 1–3 focused files in \(UnitTestSupport.testTargetName(for: appName))/ and validate them with swiftc -parse.")
             }
@@ -658,7 +678,7 @@ enum CodingAgent {
                 await onOutput?("Existing sources sent to the agent: \(adaptContext.includedFilePaths.count) Swift files (\(adaptSourceText.count) characters).")
             } else if useCompact {
                 adaptCompact = true
-                adaptDigest = ProjectContextCache.context(folder: adaptContext.projectFolder, projectName: adaptContext.appName, bundleID: adaptContext.bundleID, files: adaptContextFiles)
+                adaptDigest = ProjectContextCache.context(folder: adaptContext.projectFolder, projectName: adaptContext.appName, bundleID: adaptContext.bundleID, files: adaptContextFiles, frameworkPluginID: frameworkID, devicePluginIDs: devicePluginIDs, iphoneDuo: iphoneDuoEnabled)
                 let selection = ProjectContextCache.selectSources(prompt: effectivePrompt, files: adaptContextFiles, recentPaths: adaptContext.recentFiles)
                 adaptSelected = selection.selected
                 adaptOmitted = selection.omitted
@@ -669,7 +689,7 @@ enum CodingAgent {
                 await onOutput?("Existing sources sent to the agent: \(selection.selected.count) of \(adaptContextFiles.count) Swift files (\(adaptSourceText.count) chars vs \(totalChars) total) — compact context from \(savedPath); \(selection.omitted.count) omitted (NEED_FILES enabled).")
             } else {
                 adaptSourceText = adaptContext.existingSourcesText()
-                _ = ProjectContextCache.writeContext(folder: adaptContext.projectFolder, projectName: adaptContext.appName, bundleID: adaptContext.bundleID, files: adaptContextFiles)
+                _ = ProjectContextCache.writeContext(folder: adaptContext.projectFolder, projectName: adaptContext.appName, bundleID: adaptContext.bundleID, files: adaptContextFiles, frameworkPluginID: frameworkID, devicePluginIDs: devicePluginIDs, iphoneDuo: iphoneDuoEnabled)
                 await onOutput?("Existing sources sent to the agent: \(adaptContext.includedFilePaths.count) Swift files (\(adaptSourceText.count) characters).")
                 if let folder = adaptContext.projectFolder {
                     let saved = ProjectContextCache.contextURL(folder: folder).path
@@ -688,7 +708,7 @@ enum CodingAgent {
                 userMessage = AgentMessage(role: .user, content: "Existing app source files (relative to the app source root):\n\(adaptSourceText)\n\nChange request for the existing \(adaptContext.appName) app:\n\(effectivePromptWithPermissions)")
             }
         } else {
-            var system = systemPrompt(for: request, mcpContext: mcpContext, skills: activeSkills, memoryNotes: memoryNotes, projectMemory: projectMemory, userPrompt: effectivePrompt, selectedPermissions: selectedPermissions, selectedCapabilities: selectedCapabilities, developerIdentityName: developerIdentityName, developerIdentityHasLogo: developerIdentityHasLogo, includeTests: includeTests)
+            var system = systemPrompt(for: request, mcpContext: mcpContext, skills: activeSkills, memoryNotes: memoryNotes, projectMemory: projectMemory, userPrompt: effectivePrompt, selectedPermissions: selectedPermissions, selectedCapabilities: selectedCapabilities, developerIdentityName: developerIdentityName, developerIdentityHasLogo: developerIdentityHasLogo, includeTests: includeTests, frameworkPluginID: frameworkID, devicePluginIDs: devicePluginIDs, iphoneDuo: iphoneDuoEnabled)
             system += SwiftPackageDependency.promptSection(selected: selectedPackageList)
             system += LottieAnimationUpload.promptSection(selected: lottieFiles)
             if !referenceSection.isEmpty { system += referenceSection }
@@ -1039,9 +1059,9 @@ enum CodingAgent {
             do {
                 var files: [AgentFile]
                 if adaptContext != nil {
-                    files = try parseAdaptFiles(raw, appName: appName)
+                    files = try parseAdaptFiles(raw, appName: appName, frameworkPluginID: frameworkID)
                 } else {
-                    files = try parseFiles(raw, appName: appName)
+                    files = try parseFiles(raw, appName: appName, frameworkPluginID: frameworkID)
                 }
                 let autoRepair = autoRepairSwiftFiles(files)
                 files = autoRepair.files
@@ -1052,8 +1072,13 @@ enum CodingAgent {
                     await onOutput?("Swift syntax check failed: \(syntaxIssue)")
                     throw AgentError.invalidResponse("Swift syntax check failed: \(syntaxIssue)")
                 }
-                await onOutput?("Swift syntax check passed for \(files.count) files.")
-                await onOutput?(adaptContext == nil ? "Validated \(files.count) Swift files using the scaffold folders:" : "Validated \(files.count) Swift file change\(files.count == 1 ? "" : "s"):")
+                let swiftFileCount = files.filter { $0.path.lowercased().hasSuffix(".swift") }.count
+                if FrameworkSupport.isWebFramework(frameworkID) {
+                    await onOutput?("Validation passed for \(files.count) framework files (\(swiftFileCount) Swift bridge file\(swiftFileCount == 1 ? "" : "s"), \(files.count - swiftFileCount) web file\(files.count - swiftFileCount == 1 ? "" : "s")).")
+                } else {
+                    await onOutput?("Swift syntax check passed for \(files.count) files.")
+                }
+                await onOutput?(adaptContext == nil ? (FrameworkSupport.isWebFramework(frameworkID) ? "Validated \(files.count) framework files:" : "Validated \(files.count) Swift files using the scaffold folders:") : "Validated \(files.count) file change\(files.count == 1 ? "" : "s"):")
                 for file in files {
                     let lines = file.contents.split(separator: "\n", omittingEmptySubsequences: false).count
                     await onOutput?("  • \(file.path) — \(lines) lines")
@@ -1084,7 +1109,7 @@ enum CodingAgent {
                 await onOutput?("Response rejected: \(lastFailure)")
                 await onOutput?("Response preview: \(responsePreview(raw))")
                 if turn < maxAttempts - 1 {
-                    let failedFiles = (try? (adaptContext != nil ? parseAdaptFiles(raw, appName: appName) : parseFiles(raw, appName: appName))) ?? []
+                    let failedFiles = (try? (adaptContext != nil ? parseAdaptFiles(raw, appName: appName, frameworkPluginID: frameworkID) : parseFiles(raw, appName: appName, frameworkPluginID: frameworkID))) ?? []
                     await onOutput?("Acting as developer: sending the diagnostic and affected source context back to the agent for repair (repair round \(turn + 1) of \(maxAttempts - 1)).")
                     messages.append(AgentMessage(role: .assistant, content: String(raw.prefix(60_000))))
                     messages.append(AgentMessage(role: .user, content: correctionPrompt(failure: lastFailure, appName: appName, adapting: adaptContext != nil, failedFiles: failedFiles)))
@@ -1294,32 +1319,45 @@ enum CodingAgent {
         return result.files
     }
 
-    static func parseFiles(_ raw: String, appName: String) throws -> [AgentFile] {
+    static func parseFiles(_ raw: String, appName: String, frameworkPluginID: String? = nil) throws -> [AgentFile] {
         if let files = parseFileBlocks(raw), !files.isEmpty {
-            return try validate(files, appName: appName)
+            return try validate(files, appName: appName, frameworkPluginID: frameworkPluginID)
         }
-        if let files = parseMarkdownFiles(raw), !files.isEmpty {
-            return try validate(files, appName: appName)
+        if let files = parseMarkdownFiles(raw, frameworkPluginID: frameworkPluginID), !files.isEmpty {
+            return try validate(files, appName: appName, frameworkPluginID: frameworkPluginID)
         }
         let files = try parseJSONFiles(raw)
-        return try validate(files, appName: appName)
+        return try validate(files, appName: appName, frameworkPluginID: frameworkPluginID)
     }
 
     /// Parses incremental responses for Adapt mode: only new/changed files are
     /// required, but every path and Swift file is validated the same way.
-    static func parseAdaptFiles(_ raw: String, appName: String) throws -> [AgentFile] {
+    static func parseAdaptFiles(_ raw: String, appName: String, frameworkPluginID: String? = nil) throws -> [AgentFile] {
         if let files = parseFileBlocks(raw), !files.isEmpty {
-            return try validate(files, appName: appName, adapting: true)
+            return try validate(files, appName: appName, adapting: true, frameworkPluginID: frameworkPluginID)
         }
-        if let files = parseMarkdownFiles(raw), !files.isEmpty {
-            return try validate(files, appName: appName, adapting: true)
+        if let files = parseMarkdownFiles(raw, frameworkPluginID: frameworkPluginID), !files.isEmpty {
+            return try validate(files, appName: appName, adapting: true, frameworkPluginID: frameworkPluginID)
         }
         let files = try parseJSONFiles(raw)
-        return try validate(files, appName: appName, adapting: true)
+        return try validate(files, appName: appName, adapting: true, frameworkPluginID: frameworkPluginID)
     }
 
-    static func validateAdaptFiles(_ rawFiles: [AgentFile], appName: String) throws -> [AgentFile] {
-        try validate(rawFiles, appName: appName, adapting: true)
+    static func validateAdaptFiles(_ rawFiles: [AgentFile], appName: String, frameworkPluginID: String? = nil) throws -> [AgentFile] {
+        try validate(rawFiles, appName: appName, adapting: true, frameworkPluginID: frameworkPluginID)
+    }
+
+    /// Test seams for framework validation/prompt tests.
+    static func validateFilesForTesting(_ rawFiles: [AgentFile], appName: String, adapting: Bool = false, frameworkPluginID: String? = nil) throws -> [AgentFile] {
+        try validate(rawFiles, appName: appName, adapting: adapting, frameworkPluginID: frameworkPluginID)
+    }
+
+    static func systemPromptForTesting(_ request: NewProjectRequest, frameworkPluginID: String? = nil, devicePluginIDs: [String] = [], iphoneDuo: Bool = false) -> String {
+        systemPrompt(for: request, frameworkPluginID: frameworkPluginID, devicePluginIDs: devicePluginIDs, iphoneDuo: iphoneDuo || request.iphoneDuo)
+    }
+
+    static func adaptSystemPromptForTesting(_ request: NewProjectRequest, context: ProjectAdaptContext) -> String {
+        adaptSystemPrompt(for: request, context: context)
     }
 
     /// Extracts the optional `<plan>...</plan>` section the model writes before
@@ -1491,9 +1529,11 @@ enum CodingAgent {
         } catch {
             return nil
         }
+        let swiftFiles = files.filter { $0.path.lowercased().hasSuffix(".swift") }
+        guard !swiftFiles.isEmpty else { return nil }
         let process = Process()
         process.executableURL = URL(fileURLWithPath: "/usr/bin/swiftc")
-        process.arguments = ["-parse"] + files.map(\.path)
+        process.arguments = ["-parse"] + swiftFiles.map(\.path)
         process.currentDirectoryURL = folder
         let stderr = Pipe()
         process.standardError = stderr
@@ -1594,7 +1634,7 @@ enum CodingAgent {
 
     // MARK: - Markdown code fences fallback
 
-    private static func parseMarkdownFiles(_ raw: String) -> [AgentFile]? {
+    private static func parseMarkdownFiles(_ raw: String, frameworkPluginID: String? = nil) -> [AgentFile]? {
         let lines = raw.components(separatedBy: .newlines)
         var files: [AgentFile] = []
         var currentPath: String?
@@ -1605,7 +1645,7 @@ enum CodingAgent {
             var body = buffer
             if currentPath == nil {
                 if let firstIndex = body.firstIndex(where: { !$0.trimmingCharacters(in: .whitespaces).isEmpty }),
-                   let path = swiftCommentPath(body[firstIndex]) {
+                   let path = swiftCommentPath(body[firstIndex], frameworkPluginID: frameworkPluginID) {
                     currentPath = path
                     body.remove(at: firstIndex)
                 }
@@ -1630,7 +1670,7 @@ enum CodingAgent {
                     inFence = true
                     buffer = []
                     let info = String(trimmed.dropFirst(3)).trimmingCharacters(in: .whitespaces)
-                    if let path = pathFromFenceInfo(info) { currentPath = path }
+                    if let path = pathFromFenceInfo(info, frameworkPluginID: frameworkPluginID) { currentPath = path }
                 }
                 continue
             }
@@ -1638,7 +1678,7 @@ enum CodingAgent {
                 buffer.append(line)
                 continue
             }
-            if let path = markdownPathHeader(trimmed) {
+            if let path = markdownPathHeader(trimmed, frameworkPluginID: frameworkPluginID) {
                 currentPath = path
             }
         }
@@ -1646,30 +1686,44 @@ enum CodingAgent {
         return files.isEmpty ? nil : files
     }
 
-    private static func pathFromFenceInfo(_ info: String) -> String? {
+    private static func isMarkdownSourcePath(_ candidate: String, frameworkPluginID: String?) -> Bool {
+        guard candidate.contains("/") else { return false }
+        if candidate.lowercased().hasSuffix(".swift") { return true }
+        return FrameworkSupport.isWebFramework(frameworkPluginID) && FrameworkSupport.isWebFilePath(candidate)
+    }
+
+    private static func pathFromFenceInfo(_ info: String, frameworkPluginID: String? = nil) -> String? {
         for token in info.split(whereSeparator: { $0.isWhitespace || $0 == "\"" || $0 == "'" || $0 == "`" || $0 == "," }) {
             let candidate = String(token).trimmingCharacters(in: CharacterSet(charactersIn: "`\"'"))
-            if candidate.hasSuffix(".swift"), candidate.contains("/") {
+            if isMarkdownSourcePath(candidate, frameworkPluginID: frameworkPluginID) {
                 return normalizedPath(candidate)
             }
         }
         return nil
     }
 
-    private static func swiftCommentPath(_ line: String) -> String? {
+    private static func swiftCommentPath(_ line: String, frameworkPluginID: String? = nil) -> String? {
         let trimmed = line.trimmingCharacters(in: .whitespaces)
         guard trimmed.hasPrefix("//") || trimmed.hasPrefix("/*") else { return nil }
         let body = trimmed.drop(while: { $0 == "/" || $0 == "*" || $0 == " " })
         let candidate = body.trimmingCharacters(in: CharacterSet(charactersIn: " */\t"))
-        return candidate.hasSuffix(".swift") && candidate.contains("/") ? normalizedPath(candidate) : nil
+        return isMarkdownSourcePath(candidate, frameworkPluginID: frameworkPluginID) ? normalizedPath(candidate) : nil
     }
 
-    private static func markdownPathHeader(_ line: String) -> String? {
-        guard !line.isEmpty, line.contains(".swift") else { return nil }
-        let patterns = [
+    private static func markdownPathHeader(_ line: String, frameworkPluginID: String? = nil) -> String? {
+        guard !line.isEmpty else { return nil }
+        let hasSwift = line.contains(".swift")
+        let hasWeb = FrameworkSupport.isWebFramework(frameworkPluginID) && line.contains("www/")
+        guard hasSwift || hasWeb else { return nil }
+        let swiftPatterns = [
             #"^\s*(?:#{1,6}\s*)?(?:[-*]\s+)?(?:file(?:name)?|path)\s*:\s*[`"'*_]*((?:[A-Za-z0-9_.+\-]+/)+[A-Za-z0-9_.+\-]+\.swift)[`"'*_]*"#,
             #"^\s*(?:#{1,6}\s*)?(?:[-*]\s+)?[`"'*_]*((?:[A-Za-z0-9_.+\-]+/)+[A-Za-z0-9_.+\-]+\.swift)[`"'*_]*(?:\s*(?:—|–|-|:).*)?$"#,
         ]
+        let webPatterns = [
+            #"^\s*(?:#{1,6}\s*)?(?:[-*]\s+)?(?:file(?:name)?|path)\s*:\s*[`"'*_]*((?:www/)[A-Za-z0-9_./+\-]+\.(?:html|css|js|ts|json|svg))[`"'*_]*"#,
+            #"^\s*(?:#{1,6}\s*)?(?:[-*]\s+)?[`"'*_]*((?:www/)[A-Za-z0-9_./+\-]+\.(?:html|css|js|ts|json|svg))[`"'*_]*(?:\s*(?:—|–|-|:).*)?$"#,
+        ]
+        let patterns = swiftPatterns + (FrameworkSupport.isWebFramework(frameworkPluginID) ? webPatterns : [])
         for pattern in patterns {
             guard let regex = try? NSRegularExpression(pattern: pattern, options: [.caseInsensitive]) else { continue }
             let range = NSRange(line.startIndex..<line.endIndex, in: line)
@@ -1865,12 +1919,15 @@ enum CodingAgent {
 
     // MARK: - Validation
 
-    private static func validate(_ rawFiles: [AgentFile], appName: String, adapting: Bool = false) throws -> [AgentFile] {
+    static func validate(_ rawFiles: [AgentFile], appName: String, adapting: Bool = false, frameworkPluginID: String? = nil) throws -> [AgentFile] {
         guard !rawFiles.isEmpty else {
             throw AgentError.invalidResponse("The model returned no files.")
         }
         guard rawFiles.count <= maxFiles else {
             throw AgentError.invalidResponse("The model returned more than \(maxFiles) files.")
+        }
+        if let frameworkPluginID, FrameworkSupport.isWebFramework(frameworkPluginID) {
+            return try validateFrameworkFiles(rawFiles, appName: appName, adapting: adapting, frameworkPluginID: frameworkPluginID)
         }
         let minimumFiles = adapting ? 1 : 4
         guard rawFiles.count >= minimumFiles else {
@@ -1937,6 +1994,63 @@ enum CodingAgent {
         if !adapting {
             guard files.contains(where: { file in folderPrefixes.contains(where: { file.path.hasPrefix($0) }) }) else {
                 throw AgentError.invalidResponse("The model did not use the scaffold folders (Models/, Views/, Components/, Store/).")
+            }
+        }
+        return files
+    }
+
+    private static func validateFrameworkFiles(_ rawFiles: [AgentFile], appName: String, adapting: Bool, frameworkPluginID: String) throws -> [AgentFile] {
+        var seen = Set<String>()
+        var files: [AgentFile] = []
+        var totalBytes = 0
+        var swiftCount = 0
+        var hasIndexHTML = false
+        for file in rawFiles {
+            let path = normalizedPath(file.path)
+            guard !path.isEmpty else { throw AgentError.invalidResponse("The model returned a file with an empty path.") }
+            guard !path.hasPrefix("/"), !path.hasPrefix("~"), !path.contains("\\") else {
+                throw AgentError.invalidResponse("The model returned an unsafe file path: \(path).")
+            }
+            let components = path.split(separator: "/", omittingEmptySubsequences: false).map(String.init)
+            guard components.count >= 2, components.count <= 8, components.allSatisfy({ !$0.isEmpty && $0 != "." && $0 != ".." }) else {
+                throw AgentError.invalidResponse("The model returned an unsafe file path: \(path).")
+            }
+            let allowedWeb = FrameworkSupport.isWebFilePath(path)
+            let allowedSwift = path.hasSuffix(".swift") && FrameworkSupport.isAllowedPlaygroundPath(path, appName: appName, frameworkID: frameworkPluginID)
+            guard allowedWeb || allowedSwift else {
+                throw AgentError.invalidResponse("The model returned a file that is not allowed for the \(frameworkPluginID) framework: \(path). Use www/ (html, css, js, ts, json, svg) or the thin Swift bridge files.")
+            }
+            guard path != "App/\(appName)App.swift" else {
+                throw AgentError.invalidResponse("The model must not replace App/\(appName)App.swift.")
+            }
+            guard seen.insert(path).inserted else {
+                throw AgentError.invalidResponse("The model returned a duplicate file: \(path).")
+            }
+            let contents = file.contents
+            guard !contents.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+                throw AgentError.invalidResponse("The model returned an empty file: \(path).")
+            }
+            if path.hasSuffix(".swift") {
+                guard contents.range(of: #"@main\b"#, options: .regularExpression) == nil else {
+                    throw AgentError.invalidResponse("The model included a @main entry point in \(path). The app supplies the entry point.")
+                }
+                swiftCount += 1
+            }
+            if path == "www/index.html" { hasIndexHTML = true }
+            totalBytes += contents.utf8.count
+            guard totalBytes <= maxTotalBytes else { throw AgentError.invalidResponse("The generated source is too large.") }
+            files.append(AgentFile(path: path, contents: contents))
+        }
+        guard !files.isEmpty else { throw AgentError.invalidResponse("The model returned no files.") }
+        guard swiftCount <= 2 else {
+            throw AgentError.invalidResponse("The framework response returned \(swiftCount) Swift files; only 1-2 thin bridge Swift files are allowed. Put the app UI and logic in www/.")
+        }
+        if !adapting {
+            guard hasIndexHTML else {
+                throw AgentError.invalidResponse("The framework response must include www/index.html as the web app entry point.")
+            }
+            guard files.contains(where: { FrameworkSupport.isWebFilePath($0.path) }) else {
+                throw AgentError.invalidResponse("The framework response must include web files under www/ (index.html, styles.css, app.js).")
             }
         }
         return files
@@ -2012,8 +2126,12 @@ enum CodingAgent {
     - When something fails (Swift syntax check, compiler error, build failure, verification), take ownership like a developer debugging a real app: read the exact diagnostic and source line, identify the root cause, decide the smallest correct fix, apply it to every affected file, and check the result mentally before replying. Never stop with "no solution" on a formatting, syntax or compiler error — iterate until the code is valid and complete.
     - Reason first, then produce only the concise <plan> and required file blocks; keep internal deliberation private and never dump chain-of-thought, apologies or progress chatter into the reply.
     """
-    private static func adaptSystemPrompt(for request: NewProjectRequest, context: ProjectAdaptContext, mcpContext: String = "", skills: [AgentSkill] = [], memoryNotes: String = "", projectMemory: [AgentMemoryEntry] = [], repair: ProjectRepairContext? = nil, userPrompt: String = "", selectedPermissions: [AppPermission] = [], selectedCapabilities: [AppleCapability] = [], includeTests: Bool = false) -> String {
-        let base = """
+    private static func adaptSystemPrompt(for request: NewProjectRequest, context: ProjectAdaptContext, mcpContext: String = "", skills: [AgentSkill] = [], memoryNotes: String = "", projectMemory: [AgentMemoryEntry] = [], repair: ProjectRepairContext? = nil, userPrompt: String = "", selectedPermissions: [AppPermission] = [], selectedCapabilities: [AppleCapability] = [], includeTests: Bool = false, iphoneDuo: Bool = false) -> String {
+        let base: String
+        if let frameworkID = context.frameworkPluginID, FrameworkSupport.isWebFramework(frameworkID) {
+            base = FrameworkSupport.adaptPromptBase(frameworkID: frameworkID, devicePluginIDs: context.selectedDevicePluginIDs, appName: context.appName, bundleID: context.bundleID, minimum: context.minimum, devices: context.devices, filePaths: context.includedFilePaths, iphoneDuo: iphoneDuo || context.iphoneDuo)
+        } else {
+        base = """
         You are an expert SwiftUI engineer adapting an EXISTING iOS 18 app in place. The app already works and the user wants to add or change something without starting over. Preserve the original concept, visual identity, screens, data and behaviour; make the smallest coherent set of changes that satisfies the request.
 
         Project:
@@ -2048,6 +2166,7 @@ enum CodingAgent {
         - Prefer SwiftUI, Foundation and Observation; no arbitrary network requests, external assets, images or database files. If a third-party Swift package genuinely helps, request it only with the ===PACKAGE:=== declaration described in the Swift Package Manager section; use SF Symbols for icons.
         - Keep modern iOS 18 SwiftUI and adaptive iPhone/iPad/iPhone Duo layout rules: no fixed screen sizes, UIScreen.main.bounds or hard-coded geometry; use @Observable, NavigationStack, size classes/geometry, safe areas and state that survives resizing/folding/rotation. Avoid deprecated ObservableObject/NavigationView and unavailable APIs.
         """
+        }
         var combined = base + selfDirectedDeveloperSection
         let permissions = AppPermission.allCases.filter { selectedPermissions.contains($0) || AppPermission.detect(in: userPrompt).contains($0) }
         if let permissionSection = AppPermission.agentSection(for: permissions, appName: context.appName) {
@@ -2134,8 +2253,12 @@ enum CodingAgent {
         return lines.joined(separator: "\n")
     }
 
-    private static func systemPrompt(for request: NewProjectRequest, mcpContext: String = "", skills: [AgentSkill] = [], memoryNotes: String = "", projectMemory: [AgentMemoryEntry] = [], userPrompt: String = "", selectedPermissions: [AppPermission] = [], selectedCapabilities: [AppleCapability] = [], developerIdentityName: String = "", developerIdentityHasLogo: Bool = false, includeTests: Bool = false) -> String {
-        let base = """
+    private static func systemPrompt(for request: NewProjectRequest, mcpContext: String = "", skills: [AgentSkill] = [], memoryNotes: String = "", projectMemory: [AgentMemoryEntry] = [], userPrompt: String = "", selectedPermissions: [AppPermission] = [], selectedCapabilities: [AppleCapability] = [], developerIdentityName: String = "", developerIdentityHasLogo: Bool = false, includeTests: Bool = false, frameworkPluginID: String? = nil, devicePluginIDs: [String] = [], iphoneDuo: Bool = false) -> String {
+        let base: String
+        if let frameworkID = frameworkPluginID, FrameworkSupport.isWebFramework(frameworkID) {
+            base = FrameworkSupport.createPromptBase(frameworkID: frameworkID, devicePluginIDs: devicePluginIDs, appName: request.name, bundleID: request.bundleID, minimum: request.minimum, devices: request.devices.rawValue, iphoneDuo: iphoneDuo || request.iphoneDuo)
+        } else {
+        base = """
         You are an expert SwiftUI engineer building a complete, modern iOS 18 app. Return only source files for the app; the app shell and Xcode project are supplied separately.
 
         Project:
@@ -2189,6 +2312,7 @@ enum CodingAgent {
         - Avoid unavailable APIs, placeholder TODOs, force unwraps and runtime crashes. Handle empty states and user input carefully.
         - Make the UI polished and genuinely useful: clear hierarchy, generous spacing, system colours/materials, rounded cards, accessible labels and sensible state.
         """
+        }
         var combined = base + selfDirectedDeveloperSection
         combined += developerIdentitySection(name: developerIdentityName, hasLogo: developerIdentityHasLogo)
         let permissions = AppPermission.allCases.filter { selectedPermissions.contains($0) || AppPermission.detect(in: userPrompt).contains($0) }

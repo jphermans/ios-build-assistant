@@ -178,6 +178,12 @@ struct ProjectDraft: Codable, Equatable {
     /// Per-project MCP and Agent Skills activation overrides. Global settings
     /// remain the defaults; omitted when the project follows them.
     var projectAgentOverrides: ProjectAgentOverrides?
+    /// Framework plugin selected for this app (`webview`, `capacitor` or nil for native SwiftUI).
+    var frameworkPluginID: String?
+    /// Selected native device plugin IDs for the framework plugin.
+    var selectedDevicePluginIDs: [String]?
+    /// iPhone Duo foldable support through @erkamyaman/capacitor-foldable (Capacitor only).
+    var iphoneDuo: Bool?
 
     init(
         name: String,
@@ -219,7 +225,10 @@ struct ProjectDraft: Codable, Equatable {
         lottieFiles: [LottieAnimationUpload]? = nil,
         githubRepository: String? = nil,
         includeTests: Bool? = nil,
-        projectAgentOverrides: ProjectAgentOverrides? = nil
+        projectAgentOverrides: ProjectAgentOverrides? = nil,
+        frameworkPluginID: String? = nil,
+        selectedDevicePluginIDs: [String]? = nil,
+        iphoneDuo: Bool? = nil
     ) {
         self.schemaVersion = Self.currentSchemaVersion
         self.name = name
@@ -262,6 +271,9 @@ struct ProjectDraft: Codable, Equatable {
         self.githubRepository = githubRepository
         self.includeTests = includeTests
         self.projectAgentOverrides = projectAgentOverrides
+        self.frameworkPluginID = frameworkPluginID
+        self.selectedDevicePluginIDs = selectedDevicePluginIDs
+        self.iphoneDuo = iphoneDuo
     }
 
     private enum CodingKeys: String, CodingKey {
@@ -306,6 +318,9 @@ struct ProjectDraft: Codable, Equatable {
         case githubRepository
         case includeTests
         case projectAgentOverrides
+        case frameworkPluginID
+        case selectedDevicePluginIDs
+        case iphoneDuo
     }
 
     func encode(to encoder: Encoder) throws {
@@ -351,6 +366,9 @@ struct ProjectDraft: Codable, Equatable {
         try container.encodeIfPresent(githubRepository, forKey: .githubRepository)
         try container.encodeIfPresent(includeTests, forKey: .includeTests)
         try container.encodeIfPresent(projectAgentOverrides, forKey: .projectAgentOverrides)
+        try container.encodeIfPresent(frameworkPluginID, forKey: .frameworkPluginID)
+        try container.encodeIfPresent(selectedDevicePluginIDs, forKey: .selectedDevicePluginIDs)
+        try container.encodeIfPresent(iphoneDuo, forKey: .iphoneDuo)
     }
 
     func encoded() throws -> Data {
@@ -549,5 +567,8 @@ extension ProjectDraft {
         githubRepository = try container.decodeIfPresent(String.self, forKey: .githubRepository)
         includeTests = try container.decodeIfPresent(Bool.self, forKey: .includeTests)
         projectAgentOverrides = try container.decodeIfPresent(ProjectAgentOverrides.self, forKey: .projectAgentOverrides)
+        frameworkPluginID = try container.decodeIfPresent(String.self, forKey: .frameworkPluginID)
+        selectedDevicePluginIDs = try container.decodeIfPresent([String].self, forKey: .selectedDevicePluginIDs)
+        iphoneDuo = try container.decodeIfPresent(Bool.self, forKey: .iphoneDuo)
     }
 }

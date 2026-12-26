@@ -384,6 +384,26 @@ enum HelpDiagramCatalog {
             arrows: []
         ),
         HelpDiagramDefinition(
+            docID: "frameworks",
+            title: "Framework Plugins — WebView & Capacitor",
+            caption: "Enable a framework plugin in Advanced Settings, pick it in New Project together with its native device plugins (and the iPhone Duo foldable option for Capacitor 9 using @erkamyaman/capacitor-foldable), let the Doctor check Node.js, npm and Xcode, then build. The AI writes web files under www/ while the pipeline runs npm install and npx cap sync ios. Private Node.js lives in your user Library folder and uninstalls with one button; npm packages live only in each project's node_modules.",
+            nodes: [
+                .init(id: "settings", x: 0.03, y: 0.07, width: 0.29, height: 0.17, text: "Settings → Frameworks\nAdvanced only\nplugins off by default", color: .blue),
+                .init(id: "doctor", x: 0.35, y: 0.07, width: 0.29, height: 0.17, text: "Doctor check\nNode.js 24+, npm, Xcode 27+\niOS 16+ for Capacitor", color: .yellow, shape: .diamond),
+                .init(id: "newproj", x: 0.67, y: 0.07, width: 0.29, height: 0.17, text: "New Project\nFramework picker +\nDevice Plugins + iPhone Duo", color: .purple),
+                .init(id: "ai", x: 0.67, y: 0.37, width: 0.29, height: 0.17, text: "AI writes web app\nwww/index.html, styles.css,\napp.js + thin Swift shell", color: .orange),
+                .init(id: "pipeline", x: 0.35, y: 0.37, width: 0.29, height: 0.17, text: "Build pipeline\nnpm install\nnpx cap sync ios", color: .red, shape: .diamond),
+                .init(id: "build", x: 0.03, y: 0.37, width: 0.29, height: 0.17, text: "XcodeGen + Xcode\nCapApp-SPM + www/\nSimulator or iPhone", color: .green),
+                .init(id: "library", x: 0.03, y: 0.68, width: 0.46, height: 0.16, text: "Private Node.js runtime (no admin):\n~/Library/Application Support/iOS Build Assistant/Frameworks/node\nRemove in Settings → Frameworks", color: .gray, shape: .note, fontSize: 8.6),
+                .init(id: "npm", x: 0.51, y: 0.68, width: 0.46, height: 0.16, text: "Capacitor npm packages stay per project:\n<project>/node_modules + package-lock.json\nDelete the project folder to remove them completely", color: .gray, shape: .note, fontSize: 8.6)
+            ],
+            arrows: [
+                .init(from: "settings", to: "doctor"), .init(from: "doctor", to: "newproj"),
+                .init(from: "newproj", to: "ai"), .init(from: "ai", to: "pipeline"),
+                .init(from: "pipeline", to: "build"), .init(from: "doctor", to: "pipeline")
+            ]
+        ),
+        HelpDiagramDefinition(
             docID: "publish-app-store",
             title: "Publishing to the App Store",
             caption: "An App Store Connect API key lets the app upload builds. Listing metadata and screenshots can be prepared locally and uploaded, then you submit in App Store Connect.",

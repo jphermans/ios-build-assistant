@@ -94,6 +94,9 @@ import UniformTypeIdentifiers
     @State private var setupBusy: String?
     @State private var setupError: String?
     @State private var setupExpanded = false
+    @State private var frameworkReport: FrameworkRequirementReport?
+    @State private var frameworkReportID: String?
+    @State private var frameworkInstallLog: [String] = []
     @State private var busy = false
     @StateObject private var terminalTranscript = AgentTerminalTranscript()
     @State private var loadingSchemes = false
@@ -340,6 +343,7 @@ import UniformTypeIdentifiers
             }
             .task {
                 checkSetup()
+                refreshFrameworkPreflight()
                 loadXcodeSigning()
                 checkForUpdates()
                 refreshBackupState()
@@ -500,6 +504,10 @@ import UniformTypeIdentifiers
                 refreshLocalGitState()
                 refreshRecentProjects()
                 refreshFixAgentChoices(preferProjectPrompt: true)
+                refreshFrameworkPreflight()
+            }
+            .onChange(of: minimum) { _, _ in
+                refreshFrameworkPreflight()
             }
             .onReceive(NotificationCenter.default.publisher(for: .appStoreConnectChanged)) { _ in
                 ascConfigured = AppStoreConnectTokenStore.isConfigured()
@@ -683,6 +691,7 @@ import UniformTypeIdentifiers
             ScrollView {
                 VStack(spacing: 14) {
                     if project != nil { setupPanel }
+                    if project != nil { frameworkPreflightPanel }
                     if project == nil {
                         startHub
                     } else {
@@ -3064,6 +3073,119 @@ import UniformTypeIdentifiers
         return lines.joined(separator: "\n")
     }
 
+    private var projectFolderForFramework: URL? {
+        project?.deletingLastPathComponent()
+    }
+
+    private func refreshFrameworkPreflight() {
+        guard let folder = projectFolderForFramework else {
+            frameworkReport = nil
+            frameworkReportID = nil
+            return
+        }
+        let yml = (try? String(contentsOf: folder.appendingPathComponent("project.yml"), encoding: .utf8)) ?? ""
+        let appName = UnitTestSupport.projectName(inProjectYML: yml) ?? folder.lastPathComponent
+        let stored = ProjectFileStore.project(folder: folder)
+        let detected = stored?.frameworkPluginID ?? FrameworkSupport.detectFramework(in: folder, appName: appName)
+        guard let detected else {
+            frameworkReport = nil
+            frameworkReportID = nil
+            return
+        }
+        frameworkReportID = detected
+        frameworkReport = FrameworkRequirements.check(frameworkID: detected, minimumIOS: minimum)
+    }
+
+    private func installFrameworkRemedy(_ remedy: FrameworkRequirement.Remedy) {
+        switch remedy {
+        case .installManagedNode:
+            frameworkInstallLog = []
+            FrameworkRequirements.runInstall(remedy, onOutput: { line in
+                frameworkInstallLog.append(line)
+                if frameworkInstallLog.count > 12 { frameworkInstallLog.removeFirst(frameworkInstallLog.count - 12) }
+            }, completion: { success in
+                if success { frameworkInstallLog.append("Node.js private runtime ready.") }
+                refreshFrameworkPreflight()
+                checkSetup()
+            })
+        case .openURL(let string):
+            if let url = URL(string: string) { NSWorkspace.shared.open(url) }
+        }
+    }
+
+    @ViewBuilder private var frameworkPreflightPanel: some View {
+        if let report = frameworkReport, let frameworkID = frameworkReportID {
+            let plugin = FrameworkCatalog.plugin(id: frameworkID)
+            VStack(alignment: .leading, spacing: 7) {
+                HStack(spacing: 8) {
+                    Image(systemName: plugin?.iconName ?? "square.stack.3d.up.fill")
+                        .foregroundStyle(appAccent)
+                        .font(.system(size: 12 * appFontScale, weight: .semibold))
+                    Text("Framework: \(plugin?.name ?? frameworkID)")
+                        .appFont(.callout, weight: .semibold)
+                    if report.ready {
+                        Label("Requirements OK", systemImage: "checkmark.circle.fill")
+                            .appFont(.caption, weight: .semibold)
+                            .foregroundStyle(.green)
+                    } else {
+                        Label("Build pre-flight: missing requirements", systemImage: "exclamationmark.triangle.fill")
+                            .appFont(.caption, weight: .semibold)
+                            .foregroundStyle(.orange)
+                    }
+                    Spacer(minLength: 4)
+                    Button { refreshFrameworkPreflight(); checkSetup() } label: { Image(systemName: "arrow.clockwise") }
+                        .buttonStyle(.borderless)
+                        .disabled(busy || setupBusy != nil)
+                        .help("Recheck framework requirements")
+                }
+                if !report.ready {
+                    ForEach(report.missing) { item in
+                        HStack(alignment: .top, spacing: 7) {
+                            Image(systemName: "exclamationmark.circle.fill").foregroundStyle(.orange).appFont(.caption)
+                            VStack(alignment: .leading, spacing: 1) {
+                                Text("\(item.title): \(item.detail)").appFont(.caption)
+                                if let remedy = item.remedy {
+                                    Text(remedyHelpText(remedy)).appFont(.caption2).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                                }
+                            }
+                            Spacer(minLength: 4)
+                            if let remedy = item.remedy {
+                                Button(remedy.buttonTitle) { installFrameworkRemedy(remedy) }
+                                    .controlSize(.small)
+                                    .disabled(busy || setupBusy != nil)
+                            }
+                        }
+                    }
+                    Text("Install the missing tools here, then press Recheck. Capacitor builds also run npm install and npx cap sync ios with live output in the Build Log.")
+                        .appFont(.caption2).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                } else {
+                    Text(report.summaryText).appFont(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                }
+                if !frameworkInstallLog.isEmpty {
+                    VStack(alignment: .leading, spacing: 1) {
+                        ForEach(Array(frameworkInstallLog.enumerated()), id: \.offset) { _, line in
+                            Text(line).appFont(.caption2, design: .monospaced).lineLimit(1).truncationMode(.tail)
+                        }
+                    }
+                    .padding(6)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .background(.primary.opacity(0.05), in: RoundedRectangle(cornerRadius: 6, style: .continuous))
+                }
+            }
+            .padding(12)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background((report.ready ? Color.green : Color.orange).opacity(0.05), in: RoundedRectangle(cornerRadius: 11, style: .continuous))
+            .overlay(RoundedRectangle(cornerRadius: 11, style: .continuous).strokeBorder((report.ready ? Color.green : Color.orange).opacity(0.18)))
+        }
+    }
+
+    private func remedyHelpText(_ remedy: FrameworkRequirement.Remedy) -> String {
+        switch remedy {
+        case .installManagedNode: return "Downloads Node.js 24+ into ~/Library/Application Support/iOS Build Assistant/Frameworks/node with live output and SHA-256 verification. No admin rights; easy to remove."
+        case .openURL(let url): return "Opens \(url)."
+        }
+    }
+
     private var setupPanel: some View {
         VStack(alignment: .leading, spacing: 8) {
             HStack(spacing: 8) {
@@ -3207,6 +3329,16 @@ import UniformTypeIdentifiers
             installXcodeGen(brewPath)
         case .installGitHubCLI(let brewPath):
             installGitHubCLI(brewPath)
+        case .installNode:
+            setupBusy = "Installing private Node.js 24+ runtime in your Library folder…"
+            FrameworkRequirements.runInstall(.installManagedNode, onOutput: { line in
+                log += line + "\n"
+            }, completion: { success in
+                setupBusy = nil
+                if success { checkSetup() } else { setupError = "Node.js runtime install failed. See the Build Log output." }
+            })
+        case .openNodeDownload:
+            openExternal("https://nodejs.org/en/download")
         }
     }
 
@@ -3998,6 +4130,23 @@ import UniformTypeIdentifiers
             buildRequest.fastSimulatorBuild = target == .simulator && effectiveConfiguration.lowercased() == "debug" && fastSimulatorDebugBuild
         } else {
             buildRequest.fastSimulatorBuild = false
+        }
+        if let folder = projectFolderForFramework {
+            let yml = (try? String(contentsOf: folder.appendingPathComponent("project.yml"), encoding: .utf8)) ?? ""
+            let appName = UnitTestSupport.projectName(inProjectYML: yml) ?? folder.lastPathComponent
+            let stored = ProjectFileStore.project(folder: folder)
+            let frameworkID = stored?.frameworkPluginID ?? FrameworkSupport.detectFramework(in: folder, appName: appName)
+            if let frameworkID {
+                buildRequest.frameworkPluginID = frameworkID
+                let report = FrameworkRequirements.check(frameworkID: frameworkID, minimumIOS: minimum.trimmingCharacters(in: .whitespacesAndNewlines))
+                frameworkReportID = frameworkID
+                frameworkReport = report
+                if !report.ready {
+                    status = "Build blocked — framework requirements are missing"
+                    log += "\n=== Framework pre-flight ===\n\(report.summaryText)\nInstall the missing tools from the Framework panel above or Settings → Frameworks, then build again.\n"
+                    return
+                }
+            }
         }
         let request = buildRequest
         let buildStartedAt = Date()

@@ -99,6 +99,9 @@ enum SettingsDatabase {
         exec(db, "CREATE TABLE IF NOT EXISTS skills (id TEXT PRIMARY KEY NOT NULL, name TEXT NOT NULL, description TEXT NOT NULL DEFAULT '', instructions TEXT NOT NULL, enabled INTEGER NOT NULL DEFAULT 1, built_in INTEGER NOT NULL DEFAULT 0, updated_at REAL NOT NULL);")
         exec(db, "CREATE TABLE IF NOT EXISTS projects (id TEXT PRIMARY KEY NOT NULL, name TEXT NOT NULL, bundle_id TEXT NOT NULL DEFAULT '', version TEXT NOT NULL DEFAULT '', folder_path TEXT NOT NULL DEFAULT '', created_at REAL NOT NULL, updated_at REAL NOT NULL);")
         ensureProjectColumn(db, name: "app_categories", definition: "TEXT NOT NULL DEFAULT ''")
+        ensureProjectColumn(db, name: "framework_plugin_id", definition: "TEXT NOT NULL DEFAULT ''")
+        ensureProjectColumn(db, name: "device_plugins", definition: "TEXT NOT NULL DEFAULT ''")
+        ensureProjectColumn(db, name: "iphone_duo", definition: "INTEGER NOT NULL DEFAULT 0")
         exec(db, "CREATE TABLE IF NOT EXISTS project_files (project_id TEXT NOT NULL, path TEXT NOT NULL, data BLOB NOT NULL, is_binary INTEGER NOT NULL DEFAULT 0, byte_count INTEGER NOT NULL DEFAULT 0, sha256 TEXT NOT NULL DEFAULT '', updated_at REAL NOT NULL, PRIMARY KEY (project_id, path));")
         exec(db, "CREATE TABLE IF NOT EXISTS saved_icons (id TEXT PRIMARY KEY NOT NULL, app_name TEXT NOT NULL DEFAULT '', description TEXT NOT NULL DEFAULT '', variation INTEGER NOT NULL DEFAULT 0, png BLOB NOT NULL, saved_at REAL NOT NULL, updated_at REAL NOT NULL);")
         exec(db, "CREATE TABLE IF NOT EXISTS project_usage (project TEXT PRIMARY KEY NOT NULL, requests INTEGER NOT NULL DEFAULT 0, input_tokens INTEGER NOT NULL DEFAULT 0, output_tokens INTEGER NOT NULL DEFAULT 0, cost_usd REAL NOT NULL DEFAULT 0, updated_at REAL NOT NULL);")
@@ -148,6 +151,18 @@ enum SettingsDatabase {
         guard let data = raw.data(using: .utf8),
               let decoded = try? JSONDecoder().decode([String].self, from: data) else { return [] }
         return AppCategory.normalized(decoded)
+    }
+
+    private static func encodeDevicePlugins(_ ids: [String]) -> String {
+        let sorted = Array(Set(ids)).sorted()
+        let data = (try? JSONEncoder().encode(sorted)) ?? Data("[]".utf8)
+        return String(data: data, encoding: .utf8) ?? "[]"
+    }
+
+    private static func decodeDevicePlugins(_ raw: String) -> [String] {
+        guard let data = raw.data(using: .utf8),
+              let decoded = try? JSONDecoder().decode([String].self, from: data) else { return [] }
+        return Array(Set(decoded)).sorted()
     }
 
     // MARK: - Settings API
@@ -531,6 +546,9 @@ enum SettingsDatabase {
         var createdAt: Double
         var updatedAt: Double
         var appCategories: [String]
+        var frameworkPluginID: String = ""
+        var selectedDevicePluginIDs: [String] = []
+        var iphoneDuo: Bool = false
     }
 
     struct ProjectFileRecord: Equatable {
@@ -551,7 +569,7 @@ enum SettingsDatabase {
     static func allProjects() -> [ProjectRecord] {
         lock.lock(); defer { lock.unlock() }
         guard let db = openIfNeeded() else { return [] }
-        let sql = "SELECT id, name, bundle_id, version, folder_path, created_at, updated_at, app_categories FROM projects ORDER BY updated_at DESC, name COLLATE NOCASE;"
+        let sql = "SELECT id, name, bundle_id, version, folder_path, created_at, updated_at, app_categories, framework_plugin_id, device_plugins, iphone_duo FROM projects ORDER BY updated_at DESC, name COLLATE NOCASE;"
         var statement: OpaquePointer?
         guard sqlite3_prepare_v2(db, sql, -1, &statement, nil) == SQLITE_OK, let statement else { return [] }
         defer { sqlite3_finalize(statement) }
@@ -565,7 +583,10 @@ enum SettingsDatabase {
                 folderPath: columnText(statement, 4),
                 createdAt: sqlite3_column_double(statement, 5),
                 updatedAt: sqlite3_column_double(statement, 6),
-                appCategories: decodeAppCategories(columnText(statement, 7))
+                appCategories: decodeAppCategories(columnText(statement, 7)),
+                frameworkPluginID: columnText(statement, 8),
+                selectedDevicePluginIDs: decodeDevicePlugins(columnText(statement, 9)),
+                iphoneDuo: sqlite3_column_int(statement, 10) != 0
             ))
         }
         return rows
@@ -574,7 +595,7 @@ enum SettingsDatabase {
     static func project(id: String) -> ProjectRecord? {
         lock.lock(); defer { lock.unlock() }
         guard let db = openIfNeeded() else { return nil }
-        let sql = "SELECT id, name, bundle_id, version, folder_path, created_at, updated_at, app_categories FROM projects WHERE id = ? LIMIT 1;"
+        let sql = "SELECT id, name, bundle_id, version, folder_path, created_at, updated_at, app_categories, framework_plugin_id, device_plugins, iphone_duo FROM projects WHERE id = ? LIMIT 1;"
         var statement: OpaquePointer?
         guard sqlite3_prepare_v2(db, sql, -1, &statement, nil) == SQLITE_OK, let statement else { return nil }
         defer { sqlite3_finalize(statement) }
@@ -584,14 +605,17 @@ enum SettingsDatabase {
             id: columnText(statement, 0), name: columnText(statement, 1), bundleID: columnText(statement, 2),
             version: columnText(statement, 3), folderPath: columnText(statement, 4),
             createdAt: sqlite3_column_double(statement, 5), updatedAt: sqlite3_column_double(statement, 6),
-            appCategories: decodeAppCategories(columnText(statement, 7))
+            appCategories: decodeAppCategories(columnText(statement, 7)),
+            frameworkPluginID: columnText(statement, 8),
+            selectedDevicePluginIDs: decodeDevicePlugins(columnText(statement, 9)),
+            iphoneDuo: sqlite3_column_int(statement, 10) != 0
         )
     }
 
     static func project(folderPath: String) -> ProjectRecord? {
         lock.lock(); defer { lock.unlock() }
         guard let db = openIfNeeded() else { return nil }
-        let sql = "SELECT id, name, bundle_id, version, folder_path, created_at, updated_at, app_categories FROM projects WHERE folder_path = ? LIMIT 1;"
+        let sql = "SELECT id, name, bundle_id, version, folder_path, created_at, updated_at, app_categories, framework_plugin_id, device_plugins, iphone_duo FROM projects WHERE folder_path = ? LIMIT 1;"
         var statement: OpaquePointer?
         guard sqlite3_prepare_v2(db, sql, -1, &statement, nil) == SQLITE_OK, let statement else { return nil }
         defer { sqlite3_finalize(statement) }
@@ -601,31 +625,62 @@ enum SettingsDatabase {
             id: columnText(statement, 0), name: columnText(statement, 1), bundleID: columnText(statement, 2),
             version: columnText(statement, 3), folderPath: columnText(statement, 4),
             createdAt: sqlite3_column_double(statement, 5), updatedAt: sqlite3_column_double(statement, 6),
-            appCategories: decodeAppCategories(columnText(statement, 7))
+            appCategories: decodeAppCategories(columnText(statement, 7)),
+            frameworkPluginID: columnText(statement, 8),
+            selectedDevicePluginIDs: decodeDevicePlugins(columnText(statement, 9)),
+            iphoneDuo: sqlite3_column_int(statement, 10) != 0
         )
     }
 
     @discardableResult
-    static func upsertProject(id: String, name: String, bundleID: String, version: String, folderPath: String, appCategories: [String]? = nil) -> Bool {
+    static func upsertProject(id: String, name: String, bundleID: String, version: String, folderPath: String, appCategories: [String]? = nil, frameworkPluginID: String? = nil, selectedDevicePluginIDs: [String]? = nil, iphoneDuo: Bool? = nil) -> Bool {
         lock.lock(); defer { lock.unlock() }
         guard let db = openIfNeeded() else { return false }
-        let sql: String
+        var columns = ["id", "name", "bundle_id", "version", "folder_path", "created_at", "updated_at"]
+        var placeholders = ["?", "?", "?", "?", "?", "strftime('%s','now')", "strftime('%s','now')"]
+        var setParts = ["name = excluded.name", "bundle_id = excluded.bundle_id", "version = excluded.version", "folder_path = excluded.folder_path", "updated_at = excluded.updated_at"]
         if appCategories != nil {
-            sql = "INSERT INTO projects (id, name, bundle_id, version, folder_path, created_at, updated_at, app_categories) VALUES (?, ?, ?, ?, ?, strftime('%s','now'), strftime('%s','now'), ?) ON CONFLICT(id) DO UPDATE SET name = excluded.name, bundle_id = excluded.bundle_id, version = excluded.version, folder_path = excluded.folder_path, app_categories = excluded.app_categories, updated_at = excluded.updated_at;"
-        } else {
-            sql = "INSERT INTO projects (id, name, bundle_id, version, folder_path, created_at, updated_at) VALUES (?, ?, ?, ?, ?, strftime('%s','now'), strftime('%s','now')) ON CONFLICT(id) DO UPDATE SET name = excluded.name, bundle_id = excluded.bundle_id, version = excluded.version, folder_path = excluded.folder_path, updated_at = excluded.updated_at;"
+            columns.append("app_categories"); placeholders.append("?"); setParts.append("app_categories = excluded.app_categories")
         }
+        if frameworkPluginID != nil {
+            columns.append("framework_plugin_id"); placeholders.append("?"); setParts.append("framework_plugin_id = excluded.framework_plugin_id")
+        }
+        if selectedDevicePluginIDs != nil {
+            columns.append("device_plugins"); placeholders.append("?"); setParts.append("device_plugins = excluded.device_plugins")
+        }
+        if iphoneDuo != nil {
+            columns.append("iphone_duo"); placeholders.append("?"); setParts.append("iphone_duo = excluded.iphone_duo")
+        }
+        let sql = "INSERT INTO projects (\(columns.joined(separator: ", "))) VALUES (\(placeholders.joined(separator: ", "))) ON CONFLICT(id) DO UPDATE SET \(setParts.joined(separator: ", "));"
         var statement: OpaquePointer?
         guard sqlite3_prepare_v2(db, sql, -1, &statement, nil) == SQLITE_OK, let statement else { return false }
         defer { sqlite3_finalize(statement) }
-        sqlite3_bind_text(statement, 1, id, -1, settingsSQLiteTransient)
-        sqlite3_bind_text(statement, 2, name, -1, settingsSQLiteTransient)
-        sqlite3_bind_text(statement, 3, bundleID, -1, settingsSQLiteTransient)
-        sqlite3_bind_text(statement, 4, version, -1, settingsSQLiteTransient)
-        sqlite3_bind_text(statement, 5, folderPath, -1, settingsSQLiteTransient)
-        if let appCategories {
-            sqlite3_bind_text(statement, 6, encodeAppCategories(appCategories), -1, settingsSQLiteTransient)
+        var bindIndex: Int32 = 1
+        func bind(_ value: String) {
+            sqlite3_bind_text(statement, bindIndex, value, -1, settingsSQLiteTransient)
+            bindIndex += 1
         }
+        bind(id); bind(name); bind(bundleID); bind(version); bind(folderPath)
+        if let appCategories { bind(encodeAppCategories(appCategories)) }
+        if let frameworkPluginID { bind(frameworkPluginID) }
+        if let selectedDevicePluginIDs { bind(encodeDevicePlugins(selectedDevicePluginIDs)) }
+        if let iphoneDuo { sqlite3_bind_int(statement, bindIndex, iphoneDuo ? 1 : 0); bindIndex += 1 }
+        return sqlite3_step(statement) == SQLITE_DONE
+    }
+
+    /// Persists the framework plugin and selected native device plugins for a project.
+    @discardableResult
+    static func updateProjectFramework(projectID: String, frameworkPluginID: String?, devicePluginIDs: [String], iphoneDuo: Bool? = nil) -> Bool {
+        lock.lock(); defer { lock.unlock() }
+        guard let db = openIfNeeded() else { return false }
+        let sql = "UPDATE projects SET framework_plugin_id = ?, device_plugins = ?, iphone_duo = COALESCE(?, iphone_duo), updated_at = strftime('%s','now') WHERE id = ?;"
+        var statement: OpaquePointer?
+        guard sqlite3_prepare_v2(db, sql, -1, &statement, nil) == SQLITE_OK, let statement else { return false }
+        defer { sqlite3_finalize(statement) }
+        sqlite3_bind_text(statement, 1, frameworkPluginID ?? "", -1, settingsSQLiteTransient)
+        sqlite3_bind_text(statement, 2, encodeDevicePlugins(devicePluginIDs), -1, settingsSQLiteTransient)
+        if let iphoneDuo { sqlite3_bind_int(statement, 3, iphoneDuo ? 1 : 0) } else { sqlite3_bind_null(statement, 3) }
+        sqlite3_bind_text(statement, 4, projectID, -1, settingsSQLiteTransient)
         return sqlite3_step(statement) == SQLITE_DONE
     }
 

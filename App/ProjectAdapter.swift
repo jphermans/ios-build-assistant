@@ -19,6 +19,9 @@ struct AdaptableProject {
     /// The project's `.iosproject` file. Existing files are overwritten after a
     /// successful adaptation; when none exists one is created beside the app.
     let projectFileURL: URL
+    var frameworkPluginID: String? = nil
+    var selectedDevicePluginIDs: [String] = []
+    var iphoneDuo: Bool = false
 
     var projectRootDisplayPath: String { folder.path }
     var sourceRootDisplayPath: String { sourceRoot.path }
@@ -30,7 +33,10 @@ struct AdaptableProject {
             minimum: minimum,
             devices: devices.rawValue,
             files: swiftFiles,
-            projectFolder: folder
+            projectFolder: folder,
+            frameworkPluginID: frameworkPluginID,
+            selectedDevicePluginIDs: selectedDevicePluginIDs,
+            iphoneDuo: iphoneDuo
         )
     }
 
@@ -115,9 +121,18 @@ struct ProjectAdapter {
         default: devices = .universal
         }
 
-        let appFiles = readSwiftFiles(in: sourceRoot, log: log)
+        let storedProject = ProjectFileStore.project(folder: folder)
+        let detectedFramework = FrameworkSupport.detectFramework(in: folder, appName: name)
+        let frameworkID = storedProject?.frameworkPluginID ?? detectedFramework
+        let storedDevices = storedProject?.selectedDevicePluginIDs ?? []
+        let deviceIDs = FrameworkSupport.normalizedDevicePluginIDs(
+            storedDevices.isEmpty ? FrameworkSupport.detectedDevicePlugins(in: folder, frameworkID: frameworkID) : storedDevices,
+            frameworkID: frameworkID
+        )
+        let iphoneDuo = storedProject?.iphoneDuo ?? FrameworkSupport.detectedIPhoneDuo(in: folder, frameworkID: frameworkID)
+        let appFiles = readSwiftFiles(in: sourceRoot, frameworkPluginID: frameworkID, log: log)
         guard !appFiles.isEmpty else {
-            throw BuildError("No Swift source files were found in \(sourceRoot.path) to adapt.")
+            throw BuildError("No source files were found in \(sourceRoot.path) to adapt.")
         }
         let testsFolderName = UnitTestSupport.testTargetName(for: name)
         let testFiles = readTestSwiftFiles(in: folder, testsFolderName: testsFolderName, log: log)
@@ -143,7 +158,10 @@ struct ProjectAdapter {
             swiftFiles: files,
             hasTestTarget: hasTests,
             iconURL: iconURL,
-            projectFileURL: projectFileURL
+            projectFileURL: projectFileURL,
+            frameworkPluginID: frameworkID,
+            selectedDevicePluginIDs: deviceIDs,
+            iphoneDuo: iphoneDuo
         )
     }
 
@@ -207,7 +225,7 @@ struct ProjectAdapter {
     /// whole edit can be reverted with one click.
     func apply(files: [AgentFile], appIconPNG: Data? = nil, versionBump: ProjectVersionBump? = nil, permissions: [AppPermission] = [], capabilities: [AppleCapability] = [], packages: [SwiftPackageDependency] = [], includeTests: Bool = false, commitMessage: String = "Edit with AI", checkpointPrompt: String? = nil, checkpointResponse: String? = nil, checkpointProfile: String = "", checkpointTranscript: String = "") throws -> AdaptApplyResult {
         let fm = FileManager.default
-        let validated = files.isEmpty ? [] : try ProjectCreator.validateEditFiles(files, appName: project.name, sourceRoot: project.sourceRoot)
+        let validated = files.isEmpty ? [] : try ProjectCreator.validateEditFiles(files, appName: project.name, sourceRoot: project.sourceRoot, frameworkPluginID: project.frameworkPluginID)
         let usableIcon = appIconPNG.flatMap { AppIconGenerator.isUsableIconPNG($0) ? $0 : nil }
         if appIconPNG != nil && usableIcon == nil {
             throw BuildError("The replacement icon is not a usable 1024×1024 opaque PNG; no changes were applied.")
@@ -1006,14 +1024,21 @@ struct ProjectAdapter {
         return files
     }
 
-    private static func readSwiftFiles(in root: URL, log: (String) -> Void) -> [AgentFile] {
+    private static func readSwiftFiles(in root: URL, frameworkPluginID: String? = nil, log: (String) -> Void) -> [AgentFile] {
         let fm = FileManager.default
         let rootPrefix = root.standardizedFileURL.path + "/"
+        let includeWeb = FrameworkSupport.isWebFramework(frameworkPluginID)
         guard let enumerator = fm.enumerator(at: root, includingPropertiesForKeys: [.isRegularFileKey], options: [.skipsHiddenFiles]) else { return [] }
         var urls: [URL] = []
         for case let url as URL in enumerator {
             if skippedDirectories.contains(url.lastPathComponent) { enumerator.skipDescendants(); continue }
-            if url.pathExtension.lowercased() == "swift" { urls.append(url) }
+            if url.pathExtension.lowercased() == "swift" {
+                urls.append(url)
+            } else if includeWeb {
+                let standardized = url.standardizedFileURL
+                let relative = standardized.path.hasPrefix(rootPrefix) ? String(standardized.path.dropFirst(rootPrefix.count)) : ""
+                if FrameworkSupport.isWebFilePath(relative) { urls.append(url) }
+            }
         }
         urls.sort { $0.path.localizedStandardCompare($1.path) == .orderedAscending }
         var files: [AgentFile] = []
@@ -1021,7 +1046,7 @@ struct ProjectAdapter {
         let limit = 30
         for url in urls {
             guard files.count < limit else {
-                log("Adapt: more than \(limit) Swift files found — only the first \(limit) are sent to the agent.")
+                log("Adapt: more than \(limit) source files found — only the first \(limit) are sent to the agent.")
                 break
             }
             let standardized = url.standardizedFileURL

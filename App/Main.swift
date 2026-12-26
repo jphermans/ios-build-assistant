@@ -305,6 +305,46 @@ import SwiftUI
                 exit(1)
             }
         }
+        if args.count >= 3 && args[1] == "--prepare-framework" {
+            let folder = URL(fileURLWithPath: args[2], isDirectory: true).standardizedFileURL
+            let yml = (try? String(contentsOf: folder.appendingPathComponent("project.yml"), encoding: .utf8)) ?? ""
+            let appName = UnitTestSupport.projectName(inProjectYML: yml) ?? folder.lastPathComponent
+            let stored = ProjectFileStore.project(folder: folder)?.frameworkPluginID
+            let frameworkID = stored ?? FrameworkSupport.detectFramework(in: folder, appName: appName)
+            guard let frameworkID, FrameworkSupport.isWebFramework(frameworkID) else {
+                print("No framework project detected in \(folder.path).")
+                exit(1)
+            }
+            let minimum = (yml.range(of: #"iOS:\s*\"?([0-9]+(?:\.[0-9]+){1,2})"#, options: .regularExpression).map { String(yml[$0]) }?.components(separatedBy: CharacterSet(charactersIn: "0123456789.").inverted).filter { !$0.isEmpty }.last) ?? "18.0"
+            do {
+                var tools = BuildTools()
+                tools.log = { print($0, terminator: "") }
+                tools.stage = { print("== \($0)") }
+                try tools.prepareFrameworkIfNeeded(folder: folder, frameworkID: frameworkID, minimum: minimum)
+                print("Framework prepare finished for \(frameworkID).")
+                exit(0)
+            } catch {
+                print(error.localizedDescription)
+                exit(1)
+            }
+        }
+        if args.count >= 2 && args[1] == "--framework-check" {
+            let raw = args.count >= 3 ? args[2] : ""
+            guard let plugin = FrameworkCatalog.plugin(id: raw) else {
+                print("Usage: --framework-check <webview|capacitor>")
+                exit(64)
+            }
+            let report = FrameworkRequirements.check(frameworkID: plugin.id)
+            print("Framework: \(plugin.name) (\(plugin.id))")
+            print(report.doctorText)
+            print("Result: \(report.ready ? "READY" : "NOT READY")")
+            exit(report.ready ? 0 : 1)
+        }
+        if args.count >= 2 && (args[1] == "--doctor" || args[1] == "--framework-doctor") {
+            let report = AgentDoctor.run()
+            print(report.text)
+            exit(0)
+        }
         if args.count >= 6 && args[1] == "--create-project" {
             var rest = args.count > 6 ? Array(args[6...]) : []
             var devices: ProjectDeviceSupport = .universal
@@ -317,7 +357,7 @@ import SwiftUI
                 rest.removeFirst()
             }
             guard let options = parseCreateOptions(rest, allowSkills: false) else { exit(64) }
-            let request = NewProjectRequest(name: args[2], organization: args[3], minimum: args[4], version: options.version, devices: devices, destination: URL(fileURLWithPath: args[5], isDirectory: true), extraSigning: options.capabilities.contains(where: \.requiresExtraSigning), includeTests: options.includeTests)
+            let request = NewProjectRequest(name: args[2], organization: args[3], minimum: args[4], version: options.version, devices: devices, destination: URL(fileURLWithPath: args[5], isDirectory: true), extraSigning: options.capabilities.contains(where: \.requiresExtraSigning), includeTests: options.includeTests, frameworkPluginID: options.frameworkPluginID, devicePluginIDs: options.devicePluginIDs, iphoneDuo: options.iphoneDuo)
             do {
                 let identity = try options.developerIdentity()
                 let created = try ProjectCreator(log: { print($0, terminator: "") }).create(request, capabilities: options.capabilities, packages: options.packages, developerIdentity: identity)
@@ -499,6 +539,9 @@ import SwiftUI
         let developerName: String?
         let developerLogoPath: String?
         let includeTests: Bool
+        let frameworkPluginID: String?
+        let devicePluginIDs: [String]
+        let iphoneDuo: Bool
 
         func developerIdentity() throws -> DeveloperIdentity? {
             if let path = developerLogoPath {
@@ -528,6 +571,9 @@ import SwiftUI
         var developerName: String?
         var developerLogoPath: String?
         var includeTests = false
+        var frameworkPluginID: String?
+        var devicePluginIDs: [String] = []
+        var iphoneDuo = false
         var index = 0
         while index < tokens.count {
             let token = tokens[index]
@@ -632,12 +678,64 @@ import SwiftUI
             } else if token == "--include-tests" {
                 includeTests = true
                 index += 1
+            } else if token == "--iphone-duo" {
+                iphoneDuo = true
+                index += 1
+            } else if token == "--framework" || token.hasPrefix("--framework=") {
+                let raw: String
+                if token == "--framework" {
+                    guard index + 1 < tokens.count, !tokens[index + 1].isEmpty else {
+                        print("--framework needs a framework id (webview or capacitor).")
+                        return nil
+                    }
+                    raw = tokens[index + 1]
+                    index += 2
+                } else {
+                    raw = String(token.dropFirst("--framework=".count))
+                    index += 1
+                }
+                guard FrameworkCatalog.plugin(id: raw) != nil else {
+                    let ids = FrameworkCatalog.all.map(\.id).joined(separator: ", ")
+                    print("Unknown framework plugin: \(raw). Available: \(ids).")
+                    return nil
+                }
+                frameworkPluginID = raw
+            } else if token == "--device-plugin" || token.hasPrefix("--device-plugin=") {
+                let raw: String
+                if token == "--device-plugin" {
+                    guard index + 1 < tokens.count, !tokens[index + 1].isEmpty else {
+                        print("--device-plugin needs a plugin id (for example haptics or camera).")
+                        return nil
+                    }
+                    raw = tokens[index + 1]
+                    index += 2
+                } else {
+                    raw = String(token.dropFirst("--device-plugin=".count))
+                    index += 1
+                }
+                if !devicePluginIDs.contains(raw) { devicePluginIDs.append(raw) }
             } else {
-                print("Unknown option: \(token). Supported options: --version <version>, --capability <id>, --package <url|version|product>, --include-tests\(allowSkills ? ", --skill <id>, --reference-image <path>" : "").")
+                print("Unknown option: \(token). Supported options: --version <version>, --capability <id>, --package <url|version|product>, --include-tests, --framework <webview|capacitor>, --device-plugin <id>, --iphone-duo\(allowSkills ? ", --skill <id>, --reference-image <path>" : "").")
                 return nil
             }
         }
-        return CreateOptions(version: version, skillIDs: skillIDs, capabilities: capabilities, packages: packages, referenceImagePath: referenceImagePath, developerName: developerName, developerLogoPath: developerLogoPath, includeTests: includeTests)
+        if let frameworkPluginID {
+            let valid = Set(FrameworkSupport.devicePlugins(for: frameworkPluginID).map(\.id))
+            let invalid = devicePluginIDs.filter { !valid.contains($0) }
+            if !invalid.isEmpty {
+                let allowed = FrameworkSupport.devicePlugins(for: frameworkPluginID).map(\.id).joined(separator: ", ")
+                print("Unknown device plugin(s) for \(frameworkPluginID): \(invalid.joined(separator: ", ")). Available: \(allowed.isEmpty ? "none" : allowed).")
+                return nil
+            }
+        } else if !devicePluginIDs.isEmpty {
+            print("--device-plugin requires --framework <webview|capacitor>.")
+            return nil
+        }
+        if iphoneDuo && frameworkPluginID != FrameworkSupport.capacitorID {
+            print("--iphone-duo requires --framework capacitor.")
+            return nil
+        }
+        return CreateOptions(version: version, skillIDs: skillIDs, capabilities: capabilities, packages: packages, referenceImagePath: referenceImagePath, developerName: developerName, developerLogoPath: developerLogoPath, includeTests: includeTests, frameworkPluginID: frameworkPluginID, devicePluginIDs: devicePluginIDs, iphoneDuo: iphoneDuo)
     }
 }
 
@@ -702,6 +800,11 @@ struct IOSBuildAssistant: App {
             Task { @MainActor in
                 try? await Task.sleep(nanoseconds: 1_200_000_000)
                 AppWindows.showSettings(tab: .automation)
+            }
+        } else if args.contains("--show-frameworks-settings") {
+            Task { @MainActor in
+                try? await Task.sleep(nanoseconds: 1_200_000_000)
+                AppWindows.showSettings(tab: .frameworks)
             }
         } else if args.contains("--show-sync-settings") {
             Task { @MainActor in

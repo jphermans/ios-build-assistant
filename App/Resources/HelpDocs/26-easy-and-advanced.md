@@ -36,15 +36,15 @@ Until you choose for the first time, the full Advanced interface stays visible s
 
 ## What Easy mode hides
 
-- **Settings tabs:** only **App**, **AI**, **Publish** and **Backup** are shown. MCP, Terminal, Skills, External Agents, Automation, Build and Tools are hidden (your saved configuration is kept). App shows Appearance, Theme, Developer identity, Build behavior and a simple Text size picker.
+- **Settings tabs:** only **App**, **AI**, **Publish** and **Backup** are shown. MCP, Terminal, Skills, External Agents, Automation, Build, Frameworks and Tools are hidden (your saved configuration is kept). App shows Appearance, Theme, Developer identity, Build behavior and a simple Text size picker.
 - **Publish:** App Store Connect key and TestFlight upload instructions stay; the App Store listing/ASO metadata upload is hidden until Advanced.
 - **AI Settings:** provider, API key, model, Test/Save stay; compatible provider endpoints, fallback chain, Codex CLI details and multiple saved profiles are hidden.
-- **New Project:** app name, prompt, icon and target device stay. Organization/bundle identifier editing, minimum iOS/version, unit-test toggle, plan review/plan-only controls, steering, Skills/MCP menus, permission checklist, capabilities, Swift Packages and extra signing are hidden and use safe defaults (organization `com.example`, iOS 18.0, version 0.1.0, tests off, plan review on).
+- **New Project:** app name, prompt, icon and target device stay. The framework picker, Organization/bundle identifier editing, minimum iOS/version, unit-test toggle, plan review/plan-only controls, steering, Skills/MCP menus, permission checklist, capabilities, Swift Packages and extra signing are hidden and use safe defaults (organization `com.example`, iOS 18.0, version 0.1.0, tests off, plan review on).
 - **Build & Install:** Easy starts on **Simulator** with Debug and switches to Release automatically for a real device. Scheme selection is automatic (the app scheme is chosen for you), and the manual scheme picker, signing step, version bump controls, configuration field, minimum iOS row, fast-debug toggle, History, Verify UI, Timeline, Git initialization, App Data and output folder customization are hidden. Primary actions — Build, Fix with AI, Save Build Log, Screenshot, Reset App, Simulate Event, Edit with AI — remain.
 
 ## What Advanced mode adds
 
-Every previous screen and control is still there, with the same accessibility labels and behavior. Advanced also adds **Settings → Build** with:
+Every previous screen and control is still there, with the same accessibility labels and behavior. Advanced also adds **Settings → Frameworks** for the opt-in Vanilla WebView and Capacitor plugins (off by default; Doctor for Node.js, npm and Xcode 27+, private Node.js runtime in your user Library folder with a Remove button), and **Settings → Build** with:
 
 - **Clean before building:** runs `xcodebuild clean` before build/archive to avoid stale objects.
 - **Quiet xcodebuild output:** adds `-quiet` for a shorter Build Log while keeping errors and warnings.

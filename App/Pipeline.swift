@@ -86,6 +86,8 @@ struct BuildRequest {
     var quietXcodebuild = false
     var jobs = 0
     var keepResultBundle = false
+    /// Framework plugin for web-framework projects (nil = native SwiftUI).
+    var frameworkPluginID: String? = nil
 }
 
 struct BuildTools: @unchecked Sendable {
@@ -132,6 +134,39 @@ struct BuildTools: @unchecked Sendable {
         return result
     }
 
+    /// Runs Capacitor's JavaScript dependency installation, optional web build
+    /// script and `npx cap sync ios` with visible streaming output before
+    /// xcodebuild. Never called silently — the user started the build.
+    func prepareFrameworkIfNeeded(folder: URL, frameworkID: String?, minimum: String) throws {
+        guard let frameworkID else { return }
+        let report = FrameworkRequirements.check(frameworkID: frameworkID, minimumIOS: minimum)
+        guard report.ready else {
+            let pluginName = FrameworkCatalog.plugin(id: frameworkID)?.name ?? frameworkID
+            throw BuildError("Framework requirements are not met for \(pluginName): \(report.summaryText). Open Settings → Frameworks (Advanced) or Doctor to check and install the missing tools, then build again.")
+        }
+        guard frameworkID == FrameworkSupport.capacitorID else { return }
+        let deviceIDs = FrameworkSupport.detectedDevicePlugins(in: folder, frameworkID: frameworkID)
+        let npm = FrameworkRequirements.npmExecutable() ?? FrameworkRequirements.resolveExecutable("npm")
+        let npx = FrameworkRequirements.resolveExecutable("npx")
+        guard let npm, let npx else {
+            throw BuildError("Capacitor requires npm and npx (Node.js 24+). Install Node.js from Settings → Frameworks or with Homebrew, then build again.")
+        }
+        if FrameworkSupport.needsNpmInstall(in: folder, devicePluginIDs: deviceIDs) {
+            stage("Installing Capacitor JavaScript dependencies (npm install)…")
+            log("\n$ \(npm) install\n")
+            try run(npm, ["install", "--no-audit", "--no-fund"], stage: "npm install", at: folder)
+        }
+        if FrameworkSupport.hasNpmBuildScript(in: folder) {
+            stage("Building web assets (npm run build)…")
+            log("\n$ \(npm) run build\n")
+            try run(npm, ["run", "build"], stage: "npm run build", at: folder)
+        }
+        stage("Syncing Capacitor iOS project (npx cap sync ios)…")
+        log("\n$ \(npx) cap sync ios\n")
+        try run(npx, ["cap", "sync", "ios"], stage: "cap sync ios", at: folder)
+        log("Framework prepare finished: npm install / web build / cap sync ios complete.\n")
+    }
+
     private func projectArgs(_ project: URL) throws -> [String] {
         let ext = project.pathExtension
         var directory: ObjCBool = false
@@ -150,10 +185,44 @@ struct BuildTools: @unchecked Sendable {
     }
 
     func schemes(_ project: URL) throws -> [String] {
-        let data = try run("/usr/bin/xcodebuild", projectArgs(project) + ["-list", "-json"], stage: "Scheme listing", at: project.deletingLastPathComponent(), capture: true)
-        let parsed = try json(data)
-        guard let details = (parsed["workspace"] ?? parsed["project"]) as? [String: Any] else { throw BuildError("No project details returned by xcodebuild.") }
-        return (details["schemes"] as? [String] ?? []).sorted()
+        do {
+            let data = try run("/usr/bin/xcodebuild", projectArgs(project) + ["-list", "-json"], stage: "Scheme listing", at: project.deletingLastPathComponent(), capture: true)
+            let parsed = try json(data)
+            guard let details = (parsed["workspace"] ?? parsed["project"]) as? [String: Any] else { throw BuildError("No project details returned by xcodebuild.") }
+            return (details["schemes"] as? [String] ?? []).sorted()
+        } catch {
+            // A Capacitor project's CapApp-SPM local package cannot be resolved
+            // until npm install + npx cap sync ios run. XcodeGen writes shared
+            // .xcscheme files, so list those directly instead of failing before
+            // the framework prepare step.
+            let fm = FileManager.default
+            let folder = project.deletingLastPathComponent()
+            var roots: [URL] = []
+            if project.pathExtension.lowercased() == "xcodeproj" {
+                roots.append(project)
+            } else if project.pathExtension.lowercased() == "xcworkspace" {
+                let siblings = (try? fm.contentsOfDirectory(at: folder, includingPropertiesForKeys: nil, options: [.skipsHiddenFiles])) ?? []
+                roots.append(contentsOf: siblings.filter { $0.pathExtension.lowercased() == "xcodeproj" })
+            }
+            var names = Set<String>()
+            for root in roots {
+                var dirs = [root.appendingPathComponent("xcshareddata/xcschemes", isDirectory: true)]
+                let userData = root.appendingPathComponent("xcuserdata", isDirectory: true)
+                if let users = try? fm.contentsOfDirectory(at: userData, includingPropertiesForKeys: nil, options: [.skipsHiddenFiles]) {
+                    dirs.append(contentsOf: users.map { $0.appendingPathComponent("xcuserdatad/xcschemes", isDirectory: true) })
+                }
+                for dir in dirs {
+                    let files = (try? fm.contentsOfDirectory(at: dir, includingPropertiesForKeys: nil, options: [.skipsHiddenFiles])) ?? []
+                    for file in files where file.pathExtension.lowercased() == "xcscheme" {
+                        names.insert(file.deletingPathExtension().lastPathComponent)
+                    }
+                }
+            }
+            if !names.isEmpty { return names.sorted() }
+            let appSchemes = SchemeResolver.appSchemeNames(for: project)
+            if !appSchemes.isEmpty { return appSchemes }
+            throw error
+        }
     }
 
     func discoverProjects(in directory: URL) throws -> [URL] {
@@ -271,6 +340,9 @@ struct BuildTools: @unchecked Sendable {
         if request.target != .simulator, request.export == .appStore, request.installID != nil { throw BuildError("App Store Connect exports cannot be installed directly.") }
         let project = try projectArgs(request.project)
         let cwd = request.project.deletingLastPathComponent()
+        let ymlName = (try? String(contentsOf: cwd.appendingPathComponent("project.yml"), encoding: .utf8)).flatMap { UnitTestSupport.projectName(inProjectYML: $0) }
+        let detectedFramework = request.frameworkPluginID ?? FrameworkSupport.detectFramework(in: cwd, appName: ymlName)
+        try prepareFrameworkIfNeeded(folder: cwd, frameworkID: detectedFramework, minimum: request.minimum)
         if SchemeResolver.isKnownAppScheme(request.scheme, project: request.project) == false {
             let appSchemes = SchemeResolver.appSchemeNames(for: request.project)
             let choices = appSchemes.isEmpty ? "the iOS app scheme" : appSchemes.joined(separator: ", ")

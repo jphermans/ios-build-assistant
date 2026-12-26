@@ -38,12 +38,18 @@ enum ProjectContextCache {
 
     /// Human-readable Markdown summary of every file with imports, declared
     /// types and functions. Small enough to send on every run.
-    static func digestMarkdown(projectName: String, bundleID: String, files: [ProjectContextFile]) -> String {
+    static func digestMarkdown(projectName: String, bundleID: String, files: [ProjectContextFile], frameworkPluginID: String? = nil, devicePluginIDs: [String] = [], iphoneDuo: Bool = false) -> String {
         let totalChars = files.reduce(0) { $0 + $1.contents.count }
+        let frameworkLabel = FrameworkCatalog.plugin(id: frameworkPluginID)?.name
         var lines: [String] = [
             "# Project context — \(projectName), \(bundleID)",
             "",
-            "Generated automatically by iOS Build Assistant. \(files.count) Swift files, \(totalChars) characters total.",
+            "Generated automatically by iOS Build Assistant. \(files.count) \(frameworkLabel == nil ? "Swift " : "")files, \(totalChars) characters total.",
+        ]
+        if let frameworkLabel {
+            lines.append("Framework plugin: \(frameworkLabel) (id: \(frameworkPluginID ?? "")); native device plugins: \(devicePluginIDs.isEmpty ? "none" : devicePluginIDs.joined(separator: ", ")); iPhone Duo foldable support: \(iphoneDuo ? "enabled (@erkamyaman/capacitor-foldable, www/foldable.css + www/foldable.js)" : "off"). Web UI lives in www/; keep Swift to the thin bridge.")
+        }
+        lines += [
             "This file is a compact structural digest; full file contents are only provided for files relevant to the current request.",
             "",
             "## File digest",
@@ -56,10 +62,15 @@ enum ProjectContextCache {
             let props = uniqueMatches(in: file.contents, pattern: #"(?m)^\s*(?:@\w+(?:\([^)]*\))?\s+)*(?:public |private |fileprivate |internal |static )*(?:let|var)\s+([A-Za-z0-9_]+)\s*(?::|=)"#)
             lines.append("")
             lines.append("### \(file.path) (\(contentLines.count) lines, \(file.contents.count) chars)")
-            if !imports.isEmpty { lines.append("- imports: \(imports.prefix(12).joined(separator: ", "))") }
-            if !types.isEmpty { lines.append("- types: \(types.prefix(20).joined(separator: ", "))") }
-            if !functions.isEmpty { lines.append("- funcs: \(functions.prefix(30).joined(separator: ", "))") }
-            if !props.isEmpty { lines.append("- properties: \(props.prefix(25).joined(separator: ", "))") }
+            if file.path.lowercased().hasSuffix(".swift") {
+                if !imports.isEmpty { lines.append("- imports: \(imports.prefix(12).joined(separator: ", "))") }
+                if !types.isEmpty { lines.append("- types: \(types.prefix(20).joined(separator: ", "))") }
+                if !functions.isEmpty { lines.append("- funcs: \(functions.prefix(30).joined(separator: ", "))") }
+                if !props.isEmpty { lines.append("- properties: \(props.prefix(25).joined(separator: ", "))") }
+            } else if FrameworkSupport.isWebFilePath(file.path) {
+                let preview = file.contents.split(separator: "\n").prefix(3).joined(separator: " ").prefix(160)
+                lines.append("- web source (www/); first lines: \(preview)")
+            }
         }
         lines += [
             "",
@@ -89,8 +100,8 @@ enum ProjectContextCache {
     /// Writes/updates `.iosbuildassistant/project-context.md` and returns the
     /// digest text. Returns nil when no project folder is available or writing fails.
     @discardableResult
-    static func writeContext(folder: URL?, projectName: String, bundleID: String, files: [ProjectContextFile], extraNotes: [String] = []) -> String? {
-        let digest = digestMarkdown(projectName: projectName, bundleID: bundleID, files: files)
+    static func writeContext(folder: URL?, projectName: String, bundleID: String, files: [ProjectContextFile], extraNotes: [String] = [], frameworkPluginID: String? = nil, devicePluginIDs: [String] = [], iphoneDuo: Bool = false) -> String? {
+        let digest = digestMarkdown(projectName: projectName, bundleID: bundleID, files: files, frameworkPluginID: frameworkPluginID, devicePluginIDs: devicePluginIDs, iphoneDuo: iphoneDuo)
         guard let folder else { return digest }
         let fp = fingerprint(files)
         var markdown = "<!-- \(fingerprintMarker): \(fp) -->\n" + digest + "\n"
@@ -109,15 +120,15 @@ enum ProjectContextCache {
 
     /// Reads the saved context Markdown when its fingerprint matches the current
     /// files; otherwise regenerates and rewrites the file.
-    static func context(folder: URL?, projectName: String, bundleID: String, files: [ProjectContextFile], extraNotes: [String] = []) -> String {
+    static func context(folder: URL?, projectName: String, bundleID: String, files: [ProjectContextFile], extraNotes: [String] = [], frameworkPluginID: String? = nil, devicePluginIDs: [String] = [], iphoneDuo: Bool = false) -> String {
         let fp = fingerprint(files)
         if let folder,
            let existing = try? String(contentsOf: contextURL(folder: folder), encoding: .utf8),
            existing.contains("<!-- \(fingerprintMarker): \(fp) -->") {
             return existing
         }
-        return writeContext(folder: folder, projectName: projectName, bundleID: bundleID, files: files, extraNotes: extraNotes)
-            ?? digestMarkdown(projectName: projectName, bundleID: bundleID, files: files)
+        return writeContext(folder: folder, projectName: projectName, bundleID: bundleID, files: files, extraNotes: extraNotes, frameworkPluginID: frameworkPluginID, devicePluginIDs: devicePluginIDs, iphoneDuo: iphoneDuo)
+            ?? digestMarkdown(projectName: projectName, bundleID: bundleID, files: files, frameworkPluginID: frameworkPluginID, devicePluginIDs: devicePluginIDs, iphoneDuo: iphoneDuo)
     }
 
     struct SourceSelection {

@@ -87,6 +87,22 @@ enum AgentDoctor {
         checks.append(Check(id: "automation", title: "Automation", status: "OK", detail: "\(commands.count) commands · \(hooks.count) hooks · \(rules.count) permission rules · auto mode \(AgentPermissionRules.autoMode ? "on" : "off") · workspace rounds \(AgentWorkspaceToolSettings.maxRounds)"))
         let memory = AgentLessonStore.load()
         checks.append(Check(id: "memory", title: "Session memory", status: "OK", detail: "\(memory.count) stored memories · learning \(AgentLessonStore.isEnabled ? "on" : "off") · distillation \(AgentLessonStore.distillerEnabled ? "on" : "off")"))
+        let frameworkLines = FrameworkPluginStore.doctorLines()
+        checks.append(Check(id: "frameworks", title: "Framework plugins", status: "OK", detail: frameworkLines.joined(separator: " · ")))
+        let nodeVersion = FrameworkRequirements.nodeVersion()
+        let npmVersion = FrameworkRequirements.npmVersion()
+        let xcodeForCap = FrameworkRequirements.xcodeVersion()
+        checks.append(Check(
+            id: "framework-toolchain",
+            title: "Framework toolchain (Capacitor 9)",
+            status: (nodeVersion.flatMap { FrameworkRequirements.majorVersion($0) } ?? 0) >= 24 && npmVersion != nil && (xcodeForCap.flatMap { FrameworkRequirements.majorVersion($0) } ?? 0) >= 27 ? "OK" : "Missing",
+            detail: "Node \(nodeVersion ?? "not found") (requires 24+) · npm \(npmVersion ?? "not found") · Xcode \(xcodeForCap ?? "not found") (requires 27+)"
+        ))
+        for plugin in FrameworkPluginStore.enabledPlugins() {
+            let report = FrameworkRequirements.check(frameworkID: plugin.id)
+            checks.append(Check(id: "framework-\(plugin.id)", title: "Framework: \(plugin.name)", status: report.ready ? "OK" : "Missing", detail: report.summaryText))
+            if !report.ready { warnings.append("\(plugin.name) is enabled but missing requirements: \(report.summaryText)") }
+        }
         if warnings.isEmpty { warnings.append("No blocking environment issues detected.") }
         var text = ""
         text += "iOS Build Assistant — Doctor & Diagnostics\n"

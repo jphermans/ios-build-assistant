@@ -36,6 +36,9 @@ struct StoredProject: Identifiable, Equatable {
     let fileCount: Int
     let totalBytes: Int
     let appCategories: [String]
+    let frameworkPluginID: String?
+    let selectedDevicePluginIDs: [String]
+    let iphoneDuo: Bool
 
     var folderURL: URL { URL(fileURLWithPath: folderPath, isDirectory: true) }
     var updatedLabel: String {
@@ -89,7 +92,7 @@ enum ProjectFileStore {
         "swift", "yml", "yaml", "json", "plist", "strings", "stringsdict", "md", "txt", "gitignore",
         "entitlements", "xcconfig", "pbxproj", "xcscheme", "xcworkspacedata", "storyboard", "xib",
         "xml", "csv", "html", "css", "js", "ts", "sh", "py", "m", "h", "c", "cpp", "metal",
-        "iosproject", "resolved", "lock", "modulemap", "swiftinterface"
+        "iosproject", "resolved", "lock", "modulemap", "swiftinterface", "svg"
     ]
 
     // MARK: - Listing
@@ -103,7 +106,10 @@ enum ProjectFileStore {
                 updatedAt: Date(timeIntervalSince1970: record.updatedAt),
                 fileCount: SettingsDatabase.projectFileCount(projectID: record.id),
                 totalBytes: SettingsDatabase.projectFileTotalBytes(projectID: record.id),
-                appCategories: record.appCategories
+                appCategories: record.appCategories,
+                frameworkPluginID: record.frameworkPluginID.isEmpty ? nil : record.frameworkPluginID,
+                selectedDevicePluginIDs: record.selectedDevicePluginIDs,
+                iphoneDuo: record.iphoneDuo
             )
         }
     }
@@ -117,7 +123,10 @@ enum ProjectFileStore {
             updatedAt: Date(timeIntervalSince1970: record.updatedAt),
             fileCount: SettingsDatabase.projectFileCount(projectID: record.id),
             totalBytes: SettingsDatabase.projectFileTotalBytes(projectID: record.id),
-            appCategories: record.appCategories
+            appCategories: record.appCategories,
+            frameworkPluginID: record.frameworkPluginID.isEmpty ? nil : record.frameworkPluginID,
+            selectedDevicePluginIDs: record.selectedDevicePluginIDs,
+            iphoneDuo: record.iphoneDuo
         )
     }
 
@@ -136,7 +145,7 @@ enum ProjectFileStore {
     /// files (by SHA-256), and deletes rows for files no longer on disk. Creates
     /// the project row when needed.
     @discardableResult
-    static func saveProject(folder: URL, name: String? = nil, bundleID: String? = nil, version: String? = nil, appCategories: [String]? = nil) throws -> ProjectSyncResult {
+    static func saveProject(folder: URL, name: String? = nil, bundleID: String? = nil, version: String? = nil, appCategories: [String]? = nil, frameworkPluginID: String? = nil, selectedDevicePluginIDs: [String]? = nil, iphoneDuo: Bool? = nil) throws -> ProjectSyncResult {
         let fm = FileManager.default
         let folderURL = folder.standardizedFileURL
         var isDirectory: ObjCBool = false
@@ -150,8 +159,16 @@ enum ProjectFileStore {
         let projectID = existing?.id ?? UUID().uuidString.lowercased()
         let meta = projectMetadata(folder: folderURL, explicitName: name, explicitBundleID: bundleID, explicitVersion: version)
         let categories = appCategories ?? existing?.appCategories ?? []
-
-        guard SettingsDatabase.upsertProject(id: projectID, name: meta.name, bundleID: meta.bundleID, version: meta.version, folderPath: folderURL.path, appCategories: categories) else {
+        let detectedFramework = FrameworkSupport.detectFramework(in: folderURL, appName: meta.name)
+        let existingFramework = existing?.frameworkPluginID.isEmpty == false ? existing?.frameworkPluginID : nil
+        let frameworkID = frameworkPluginID ?? existingFramework ?? detectedFramework
+        let existingDevices = existing?.selectedDevicePluginIDs.isEmpty == false ? existing?.selectedDevicePluginIDs : nil
+        let deviceIDs = FrameworkSupport.normalizedDevicePluginIDs(
+            selectedDevicePluginIDs ?? existingDevices ?? FrameworkSupport.detectedDevicePlugins(in: folderURL, frameworkID: frameworkID),
+            frameworkID: frameworkID
+        )
+        let duoFlag = iphoneDuo ?? existing?.iphoneDuo ?? FrameworkSupport.detectedIPhoneDuo(in: folderURL, frameworkID: frameworkID)
+        guard SettingsDatabase.upsertProject(id: projectID, name: meta.name, bundleID: meta.bundleID, version: meta.version, folderPath: folderURL.path, appCategories: categories, frameworkPluginID: frameworkID ?? "", selectedDevicePluginIDs: deviceIDs, iphoneDuo: duoFlag) else {
             throw ProjectFileStoreError.writeFailed("could not upsert project row")
         }
 
@@ -177,7 +194,7 @@ enum ProjectFileStore {
             if SettingsDatabase.deleteProjectFile(projectID: projectID, path: old.path) { deleted += 1 }
         }
         // Touch updated_at even when only metadata changed.
-        _ = SettingsDatabase.upsertProject(id: projectID, name: meta.name, bundleID: meta.bundleID, version: meta.version, folderPath: folderURL.path, appCategories: categories)
+        _ = SettingsDatabase.upsertProject(id: projectID, name: meta.name, bundleID: meta.bundleID, version: meta.version, folderPath: folderURL.path, appCategories: categories, frameworkPluginID: frameworkID ?? "", selectedDevicePluginIDs: deviceIDs, iphoneDuo: duoFlag)
         guard let saved = project(id: projectID) else { throw ProjectFileStoreError.writeFailed("project row missing after save") }
         return ProjectSyncResult(project: saved, inserted: inserted, updated: updated, deleted: deleted, unchanged: unchanged)
     }

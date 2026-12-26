@@ -1,0 +1,310 @@
+import SwiftUI
+
+/// Settings → Frameworks (Advanced only). Built-in framework plugins are off
+/// by default; enabling one adds it to the New Project framework picker and to
+/// Environment / Doctor requirement checks.
+@MainActor struct FrameworksSettingsView: View {
+    @Environment(\.colorScheme) private var appearance
+    @Environment(\.appFontScale) private var appFontScale
+    @Environment(\.appAccent) private var appAccent
+    @Environment(\.appTheme) private var appTheme
+    @State private var enabledIDs = FrameworkPluginStore.enabledIDs()
+    @State private var installLog: [String] = []
+    @State private var installing = false
+    @State private var refreshToken = 0
+
+    private var canvas: Color { appTheme.canvas(for: appearance) }
+
+    var body: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 14) {
+                guide
+                ForEach(FrameworkFrameworkRow.all) { plugin in
+                    frameworkCard(plugin)
+                }
+                if !installLog.isEmpty { installLogPanel }
+                doctorNote
+            }
+            .padding(18)
+            .frame(maxWidth: 1000, alignment: .leading)
+            .frame(maxWidth: .infinity)
+        }
+        .background(canvas)
+    }
+
+    private var guide: some View {
+        HStack(alignment: .top, spacing: 10) {
+            Image(systemName: "square.stack.3d.up.fill")
+                .foregroundStyle(appAccent)
+                .font(.system(size: 18 * appFontScale, weight: .semibold))
+                .frame(width: 30, height: 30)
+                .background(appAccent.opacity(0.12), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+            VStack(alignment: .leading, spacing: 3) {
+                Text("Other frameworks — plugins for web apps in a native shell")
+                    .appFont(.callout, weight: .semibold)
+                Text("Framework plugins let Advanced users create HTML/CSS/JavaScript apps with a thin native Swift bridge. Both built-in plugins are off by default. When one is enabled, New Project shows a Framework selector (SwiftUI native is the default) and a per-app Native Device Plugins checklist. Requirements are checked when a framework is chosen, when a project is opened or built, and in Doctor diagnostics. These settings are only available in Advanced mode.")
+                    .appFont(.caption)
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            Spacer(minLength: 4)
+        }
+        .padding(12)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(appAccent.opacity(0.06), in: RoundedRectangle(cornerRadius: 11, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: 11, style: .continuous).strokeBorder(appAccent.opacity(0.18)))
+    }
+
+    private func frameworkCard(_ plugin: FrameworkPlugin) -> some View {
+        let isOn = enabledIDs.contains(plugin.id)
+        let report = FrameworkRequirements.check(frameworkID: plugin.id)
+        return VStack(alignment: .leading, spacing: 11) {
+            HStack(alignment: .top, spacing: 10) {
+                Image(systemName: plugin.iconName)
+                    .foregroundStyle(appAccent)
+                    .font(.system(size: 17 * appFontScale, weight: .semibold))
+                    .frame(width: 30, height: 30)
+                    .background(appAccent.opacity(0.10), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(plugin.name).appFont(.headline)
+                    Text(plugin.tagline).appFont(.caption, weight: .semibold).foregroundStyle(appAccent)
+                    Text(plugin.summary)
+                        .appFont(.caption)
+                        .foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                Spacer(minLength: 6)
+                Toggle("Enable \(plugin.name)", isOn: Binding(
+                    get: { enabledIDs.contains(plugin.id) },
+                    set: { newValue in
+                        _ = FrameworkPluginStore.setEnabled(newValue, for: plugin.id)
+                        enabledIDs = FrameworkPluginStore.enabledIDs()
+                        if !newValue {
+                            installLog = []
+                        }
+                        refreshToken += 1
+                    }
+                ))
+                .toggleStyle(.switch)
+                .controlSize(.small)
+                .labelsHidden()
+                .accessibilityLabel("Enable \(plugin.name)")
+                .help("Show \(plugin.name) in New Project when using Advanced mode. Off by default.")
+            }
+
+            HStack(alignment: .top, spacing: 8) {
+                Text("Requirements")
+                    .appFont(.caption, weight: .semibold)
+                    .foregroundStyle(.secondary)
+                Spacer(minLength: 4)
+                Button {
+                    refreshToken += 1
+                } label: {
+                    Label("Recheck", systemImage: "arrow.clockwise")
+                }
+                .controlSize(.small)
+                .help("Re-run the framework requirement checks (Node, npm, Xcode, minimum iOS).")
+            }
+            VStack(alignment: .leading, spacing: 6) {
+                ForEach(report.items) { item in
+                    HStack(alignment: .top, spacing: 8) {
+                        Image(systemName: item.satisfied ? "checkmark.circle.fill" : "exclamationmark.triangle.fill")
+                            .foregroundStyle(item.satisfied ? Color.green : Color.orange)
+                            .appFont(.caption)
+                        VStack(alignment: .leading, spacing: 1) {
+                            Text("\(item.title): \(item.detail)")
+                                .appFont(.caption, weight: .medium)
+                            if let remedy = item.remedy, !item.satisfied {
+                                Text(remedyDescription(remedy, title: item.title))
+                                    .appFont(.caption2)
+                                    .foregroundStyle(.secondary)
+                            }
+                        }
+                        Spacer(minLength: 4)
+                        if let remedy = item.remedy, !item.satisfied {
+                            Button(remedy.buttonTitle) {
+                                runRemedy(remedy)
+                            }
+                            .controlSize(.small)
+                            .disabled(installing)
+                            .help(remedyHelp(remedy))
+                        }
+                    }
+                }
+            }
+            .padding(10)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(.primary.opacity(0.035), in: RoundedRectangle(cornerRadius: 9, style: .continuous))
+            .overlay(RoundedRectangle(cornerRadius: 9, style: .continuous).strokeBorder(.primary.opacity(0.08)))
+
+            if plugin.id == FrameworkSupport.capacitorID {
+                HStack(alignment: .top, spacing: 8) {
+                    Image(systemName: "folder.fill").foregroundStyle(appAccent).appFont(.caption)
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("Private runtime folder (no admin installs)").appFont(.caption, weight: .semibold)
+                        Text(FrameworkRequirements.managedFrameworksRoot().path)
+                            .appFont(.caption2, design: .monospaced)
+                            .foregroundStyle(.secondary)
+                            .textSelection(.enabled)
+                            .lineLimit(2)
+                            .truncationMode(.middle)
+                        Text(FrameworkRequirements.isUsingManagedNode()
+                             ? "Using the private Node.js runtime in your user Library folder. Remove it to uninstall Node cleanly."
+                             : "Install downloads Node.js 24+ here (not into Homebrew or /usr/local). Capacitor npm packages live only inside each project's own node_modules folder, so deleting a project or its node_modules removes them cleanly.")
+                            .appFont(.caption2)
+                            .foregroundStyle(.secondary)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                    Spacer(minLength: 4)
+                    if FrameworkRequirements.isUsingManagedNode() {
+                        Button("Remove private Node.js") { removeManagedNode() }
+                            .controlSize(.small)
+                            .disabled(installing)
+                            .help("Delete ~/Library/Application Support/iOS Build Assistant/Frameworks/node. Existing projects fall back to another Node.js installation or can reinstall it later.")
+                    }
+                }
+                .padding(9)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .background(.primary.opacity(0.03), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+                .overlay(RoundedRectangle(cornerRadius: 8, style: .continuous).strokeBorder(.primary.opacity(0.07)))
+            }
+
+            if !plugin.devicePlugins.isEmpty {
+                VStack(alignment: .leading, spacing: 5) {
+                    Text("Selectable native device plugins (per app)")
+                        .appFont(.caption, weight: .semibold)
+                        .foregroundStyle(.secondary)
+                    ForEach(plugin.devicePlugins) { device in
+                        HStack(alignment: .top, spacing: 7) {
+                            Image(systemName: "checkmark.circle")
+                                .foregroundStyle(appAccent)
+                                .appFont(.caption2)
+                            VStack(alignment: .leading, spacing: 1) {
+                                Text(device.name + (device.npmPackage.map { "  ·  \($0)" } ?? "  ·  built-in Swift handler"))
+                                    .appFont(.caption2, weight: .semibold)
+                                Text(device.summary)
+                                    .appFont(.caption2)
+                                    .foregroundStyle(.secondary)
+                                    .fixedSize(horizontal: false, vertical: true)
+                                if !device.requiredPermissions.isEmpty {
+                                    Text("Info.plist keys added automatically: " + device.requiredPermissions.flatMap(\.infoPlistKeys).joined(separator: ", "))
+                                        .appFont(.caption2)
+                                        .foregroundStyle(.secondary)
+                                        .fixedSize(horizontal: false, vertical: true)
+                                }
+                            }
+                        }
+                    }
+                }
+                .padding(10)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .background(.primary.opacity(0.025), in: RoundedRectangle(cornerRadius: 9, style: .continuous))
+            }
+
+            if !isOn {
+                Text("Off — enable the switch to use \(plugin.name) for new projects. Existing native SwiftUI projects are never changed.")
+                    .appFont(.caption2)
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            } else if report.ready {
+                Label("Ready — \(plugin.name) can be selected in New Project (Advanced).", systemImage: "checkmark.seal.fill")
+                    .appFont(.caption2, weight: .semibold)
+                    .foregroundStyle(.green)
+            } else {
+                Label("Not ready — \(report.summaryText)", systemImage: "exclamationmark.triangle.fill")
+                    .appFont(.caption2, weight: .semibold)
+                    .foregroundStyle(.orange)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+        }
+        .padding(14)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(.primary.opacity(0.042), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).strokeBorder(isOn ? appAccent.opacity(0.28) : .primary.opacity(0.09)))
+        .id("\(plugin.id)-\(refreshToken)-\(isOn)")
+    }
+
+    private var installLogPanel: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            HStack {
+                Label("Install output", systemImage: "terminal.fill").appFont(.caption, weight: .semibold)
+                Spacer()
+                Button("Clear") { installLog = [] }.controlSize(.small)
+            }
+            ScrollView {
+                VStack(alignment: .leading, spacing: 2) {
+                    ForEach(Array(installLog.enumerated()), id: \.offset) { _, line in
+                        Text(line.isEmpty ? " " : line)
+                            .appFont(.caption2, design: .monospaced)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                    }
+                }
+            }
+            .frame(maxHeight: 140)
+            .padding(8)
+            .background(.primary.opacity(0.05), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+        }
+        .padding(12)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(.primary.opacity(0.042), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).strokeBorder(.primary.opacity(0.09)))
+    }
+
+    private var doctorNote: some View {
+        HStack(alignment: .top, spacing: 8) {
+            Image(systemName: "stethoscope").foregroundStyle(appAccent).appFont(.caption)
+            VStack(alignment: .leading, spacing: 2) {
+                Text("Doctor diagnostics").appFont(.caption, weight: .semibold)
+                Text("Settings → Tools → Doctor & diagnostics now reports Node.js, npm, Xcode and enabled framework plugins. The command line equivalent is `iOS Build Assistant --doctor` (or `--framework-check capacitor`).")
+                    .appFont(.caption2)
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            Spacer(minLength: 4)
+            Button("Open Doctor") { AppWindows.showSettings(tab: .tools) }
+                .controlSize(.small)
+        }
+        .padding(12)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(appAccent.opacity(0.05), in: RoundedRectangle(cornerRadius: 11, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: 11, style: .continuous).strokeBorder(appAccent.opacity(0.16)))
+    }
+
+    private func remedyDescription(_ remedy: FrameworkRequirement.Remedy, title: String) -> String {
+        switch remedy {
+        case .installManagedNode:
+            return "Downloads a private Node.js 24+ runtime into ~/Library/Application Support/iOS Build Assistant/Frameworks/node — no admin rights and no system-wide files; remove it again with the button below."
+        case .openURL(let url):
+            return url.hasPrefix("itmsapps") ? "Update or install Xcode from the App Store." : "Open \(url) for the official installer."
+        }
+    }
+
+    private func remedyHelp(_ remedy: FrameworkRequirement.Remedy) -> String {
+        switch remedy {
+        case .installManagedNode: return "Downloads and extracts Node.js 24+ into your user Library folder with live output and SHA-256 verification. Easy to uninstall."
+        case .openURL(let url): return "Opens \(url) in your browser."
+        }
+    }
+
+    private func runRemedy(_ remedy: FrameworkRequirement.Remedy) {
+        installing = true
+        installLog = []
+        FrameworkRequirements.runInstall(remedy, onOutput: { line in
+            installLog.append(line)
+        }, completion: { success in
+            installing = false
+            if success { refreshToken += 1 }
+        })
+    }
+
+    private func removeManagedNode() {
+        let removed = FrameworkRequirements.removeManagedNode()
+        installLog = [removed ? "Removed private Node.js runtime from ~/Library/Application Support/iOS Build Assistant/Frameworks/node." : "No private Node.js runtime folder was found to remove."]
+        enabledIDs = FrameworkPluginStore.enabledIDs()
+        refreshToken += 1
+    }
+}
+
+private enum FrameworkFrameworkRow {
+    static var all: [FrameworkPlugin] { FrameworkCatalog.all }
+}

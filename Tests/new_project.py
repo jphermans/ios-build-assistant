@@ -141,6 +141,84 @@ with tempfile.TemporaryDirectory(prefix='ios-builder-newproject-') as tmp:
         assert pathlib.Path(installed).is_dir(), installed
         print('Simulator installation and launch of generated app verified.')
 
+    # Framework plugins: zero-dependency Vanilla WebView end-to-end build and
+    # Capacitor scaffold/project.yml generation (Capacitor 9 SPM).
+    web_root = tmp / 'framework-webview'
+    web_root.mkdir()
+    web_create = subprocess.run(
+        [str(exe), '--create-project', 'WebApp', 'com.example', '18.0', str(web_root), 'iPhone',
+         '--framework', 'webview', '--device-plugin', 'haptics', '--device-plugin', 'share'],
+        check=True, capture_output=True, text=True,
+    )
+    web_folder = web_root / 'WebApp'
+    web_yml = (web_folder / 'project.yml').read_text()
+    assert 'path: WebApp/www' in web_yml and 'type: folder' in web_yml and 'buildPhase: resources' in web_yml, web_yml
+    assert '          - www' in web_yml, web_yml
+    assert 'CapApp-SPM' not in web_yml, web_yml
+    for relative in ['WebApp/App/WebAppApp.swift', 'WebApp/App/ContentView.swift', 'WebApp/App/WebViewBridge.swift',
+                     'WebApp/www/index.html', 'WebApp/www/styles.css', 'WebApp/www/app.js']:
+        assert (web_folder / relative).is_file(), relative
+    bridge = (web_folder / 'WebApp/App/WebViewBridge.swift').read_text()
+    assert 'case "haptics"' in bridge and 'case "share"' in bridge, bridge
+    assert 'case "deviceInfo"' not in bridge and 'case "clipboard"' not in bridge, 'unselected WebView handlers must not be compiled in'
+    assert 'nativeBridge' in bridge and 'WKScriptMessageHandler' in bridge, bridge
+    assert 'Framework plugin: Vanilla WebView' in web_create.stdout, web_create.stdout
+    web_build = subprocess.run(
+        [str(exe), '--verify-simulator-fast', str(web_folder / 'WebApp.xcodeproj'), 'WebApp', str(tmp / 'web-out'),
+         str(a.simulator)] if a.simulator else
+        [str(exe), '--verify-simulator-fast', str(web_folder / 'WebApp.xcodeproj'), 'WebApp', str(tmp / 'web-out')],
+        check=True, text=True, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+    )
+    assert 'BUILD SUCCEEDED' in web_build.stdout or 'ARCHIVE SUCCEEDED' in web_build.stdout, web_build.stdout
+    web_apps = list((tmp / 'web-out').glob('*/DerivedData/Build/Products/Debug-iphonesimulator/WebApp.app'))
+    assert len(web_apps) == 1, web_apps
+    assert (web_apps[0] / 'www/index.html').is_file() and (web_apps[0] / 'www/styles.css').is_file(), 'www folder reference must be bundled into the app'
+    web_info = plistlib.load((web_apps[0] / 'Info.plist').open('rb'))
+    assert web_info['CFBundleIdentifier'] == 'com.example.WebApp', web_info
+    print('Vanilla WebView framework project created, bundled www/ and built on the iOS Simulator.')
+
+    cap_root = tmp / 'framework-capacitor'
+    cap_root.mkdir()
+    cap_create = subprocess.run(
+        [str(exe), '--create-project', 'CapApp', 'com.example', '18.0', str(cap_root), 'iPhone',
+         '--framework', 'capacitor', '--device-plugin', 'camera', '--device-plugin', 'geolocation', '--iphone-duo'],
+        check=True, capture_output=True, text=True,
+    )
+    cap_folder = cap_root / 'CapApp'
+    cap_yml = (cap_folder / 'project.yml').read_text()
+    assert 'packages:' in cap_yml and 'CapApp-SPM:' in cap_yml and 'path: ios/App/CapApp-SPM' in cap_yml, cap_yml
+    assert '- package: CapApp-SPM' in cap_yml and 'product: CapApp-SPM' in cap_yml, cap_yml
+    assert 'path: ios/App/App/public' in cap_yml and 'path: ios/App/App/capacitor.config.json' in cap_yml, cap_yml
+    assert 'INFOPLIST_KEY_NSCameraUsageDescription' in cap_yml and 'INFOPLIST_KEY_NSLocationWhenInUseUsageDescription' in cap_yml, cap_yml
+    assert 'NSHapticsUsageDescription' not in cap_yml, cap_yml
+    cap_pkg = json.loads((cap_folder / 'package.json').read_text())
+    for dependency in ['@capacitor/core', '@capacitor/ios', '@capacitor/camera', '@capacitor/geolocation']:
+        assert dependency in cap_pkg['dependencies'], cap_pkg
+    assert '@capacitor/cli' in cap_pkg['devDependencies'], cap_pkg
+    assert '@capacitor/haptics' not in cap_pkg['dependencies'], cap_pkg
+    assert '@erkamyaman/capacitor-foldable' in cap_pkg['dependencies'], cap_pkg
+    cap_config = json.loads((cap_folder / 'capacitor.config.json').read_text())
+    assert cap_config['appId'] == 'com.example.CapApp' and cap_config['appName'] == 'CapApp' and cap_config['webDir'] == 'CapApp/www', cap_config
+    for relative in ['CapApp/App/CapAppApp.swift', 'CapApp/App/ContentView.swift', 'CapApp/App/CapacitorBridgeView.swift',
+                     'CapApp/www/index.html', 'CapApp/www/foldable.css', 'CapApp/www/foldable.js',
+                     'ios/App/CapApp-SPM/Package.swift', 'ios/App/App/public/index.html',
+                     'ios/App/App/public/foldable.css', 'ios/App/App/public/foldable.js',
+                     'ios/App/App/capacitor.config.json', 'ios/App/App.xcodeproj/project.pbxproj']:
+        assert (cap_folder / relative).is_file(), relative
+    cap_bridge = (cap_folder / 'CapApp/App/CapacitorBridgeView.swift').read_text()
+    assert 'FoldableBridgeViewController' in cap_bridge and 'import FoldablePlugin' in cap_bridge and 'UIViewControllerRepresentable' in cap_bridge, cap_bridge
+    cap_index = (cap_folder / 'CapApp/www/index.html').read_text()
+    assert 'foldable.css' in cap_index and 'foldable.js' in cap_index and 'duo-layout' in cap_index and 'fold-status' in cap_index, cap_index
+    cap_fold_css = (cap_folder / 'CapApp/www/foldable.css').read_text()
+    assert '--fold-left' in cap_fold_css and '.fold-horizontal' in cap_fold_css, cap_fold_css
+    cap_fold_js = (cap_folder / 'CapApp/www/foldable.js').read_text()
+    assert 'Capacitor.Plugins.Foldable' in cap_fold_js and 'getFoldState' in cap_fold_js and 'foldStateChange' in cap_fold_js, cap_fold_js
+    assert 'Framework plugin: Capacitor' in cap_create.stdout, cap_create.stdout
+    assert (cap_folder / 'CapApp.xcodeproj').is_dir(), 'XcodeGen must generate the root Capacitor project'
+    cap_check = subprocess.run([str(exe), '--framework-check', 'capacitor'], capture_output=True, text=True)
+    assert 'Framework: Capacitor' in cap_check.stdout and 'Node.js' in cap_check.stdout and 'Xcode' in cap_check.stdout, cap_check.stdout
+    print('Capacitor framework project.yml, package.json, bridge scaffold, iPhone Duo foldable files and requirement check verified.')
+
     # App icon generator path: a supplied 1024 opaque PNG becomes AppIcon.appiconset
     # with the build setting enabled, and the asset catalog must compile.
     icon_png = tmp / 'generated-icon.png'
