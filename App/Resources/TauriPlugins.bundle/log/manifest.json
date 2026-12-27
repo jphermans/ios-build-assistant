@@ -1,0 +1,16 @@
+{
+  "id": "log",
+  "name": "Logging",
+  "order": 130,
+  "summary": "tauri-plugin-log — Rust logging to stdout and a rotating log file, callable from JavaScript.",
+  "iosSupport": "supported",
+  "crate": "tauri-plugin-log",
+  "crateVersion": "2",
+  "jsPackage": "@tauri-apps/plugin-log",
+  "tauriPermissions": [
+    "log:default"
+  ],
+  "infoPlistKeys": [],
+  "entitlements": [],
+  "jsUsage": "await window.__TAURI__.log.info('Hello from JavaScript');"
+}

@@ -1,0 +1,16 @@
+{
+  "id": "http",
+  "name": "HTTP client",
+  "order": 120,
+  "summary": "tauri-plugin-http — Rust HTTP client that bypasses browser CORS; http:default still needs an allowed URL scope in capabilities/default.json.",
+  "iosSupport": "supported",
+  "crate": "tauri-plugin-http",
+  "crateVersion": "2",
+  "jsPackage": "@tauri-apps/plugin-http",
+  "tauriPermissions": [
+    "http:default"
+  ],
+  "infoPlistKeys": [],
+  "entitlements": [],
+  "jsUsage": "const res = await window.__TAURI__.http.fetch('https://example.com');"
+}

@@ -1,0 +1,17 @@
+{
+  "id": "share",
+  "name": "Share",
+  "order": 60,
+  "summary": "tauri-plugin-share — native share sheet for text, links and files.",
+  "iosSupport": "supported",
+  "crate": "tauri-plugin-share",
+  "crateVersion": "2",
+  "jsPackage": "@tauri-apps/plugin-share",
+  "tauriPermissions": [
+    "share:default",
+    "share:allow-share-file"
+  ],
+  "infoPlistKeys": [],
+  "entitlements": [],
+  "jsUsage": "await invoke('plugin:share|share_text', { text: 'Hello from my app' });"
+}

@@ -1,0 +1,18 @@
+{
+  "id": "haptics",
+  "name": "Haptics",
+  "order": 30,
+  "summary": "tauri-plugin-haptics — impact and notification haptic feedback.",
+  "iosSupport": "supported",
+  "crate": "tauri-plugin-haptics",
+  "crateVersion": "2",
+  "jsPackage": "@tauri-apps/plugin-haptics",
+  "tauriPermissions": [
+    "haptics:default",
+    "haptics:allow-impact-feedback",
+    "haptics:allow-notification-feedback"
+  ],
+  "infoPlistKeys": [],
+  "entitlements": [],
+  "jsUsage": "await invoke('plugin:haptics|impact', { style: 'Medium' });"
+}

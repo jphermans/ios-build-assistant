@@ -1,0 +1,23 @@
+{
+  "id": "camera",
+  "name": "Camera",
+  "order": 10,
+  "summary": "tauri-plugin-nativecamera — live camera preview and photo capture on iOS and Android. Adds Camera, Photo Library and Save-to-Photos Info.plist keys.",
+  "iosSupport": "supported",
+  "crate": "tauri-plugin-nativecamera",
+  "crateVersion": "0.1",
+  "jsPackage": "@tauri-apps/plugin-camera",
+  "tauriPermissions": [
+    "nativecamera:default",
+    "nativecamera:allow-start-preview",
+    "nativecamera:allow-stop-preview",
+    "nativecamera:allow-take-picture"
+  ],
+  "infoPlistKeys": [
+    "NSCameraUsageDescription",
+    "NSPhotoLibraryUsageDescription",
+    "NSPhotoLibraryAddUsageDescription"
+  ],
+  "entitlements": [],
+  "jsUsage": "const photo = await invoke('plugin:nativecamera|take_picture');"
+}

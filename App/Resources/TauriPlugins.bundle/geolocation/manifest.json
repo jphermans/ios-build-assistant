@@ -1,0 +1,21 @@
+{
+  "id": "geolocation",
+  "name": "Geolocation",
+  "order": 20,
+  "summary": "tauri-plugin-geolocation — current position and watch location. Adds Location When In Use Info.plist key.",
+  "iosSupport": "supported",
+  "crate": "tauri-plugin-geolocation",
+  "crateVersion": "2",
+  "jsPackage": "@tauri-apps/plugin-geolocation",
+  "tauriPermissions": [
+    "geolocation:default",
+    "geolocation:allow-get-current-position",
+    "geolocation:allow-request-permissions",
+    "geolocation:allow-watch-position"
+  ],
+  "infoPlistKeys": [
+    "NSLocationWhenInUseUsageDescription"
+  ],
+  "entitlements": [],
+  "jsUsage": "const position = await invoke('plugin:geolocation|get_current_position');"
+}

@@ -1,0 +1,17 @@
+{
+  "id": "clipboard",
+  "name": "Clipboard",
+  "order": 80,
+  "summary": "tauri-plugin-clipboard-manager — read and write plain-text clipboard content on iOS (no Info.plist key).",
+  "iosSupport": "supported",
+  "crate": "tauri-plugin-clipboard-manager",
+  "crateVersion": "2",
+  "jsPackage": "@tauri-apps/plugin-clipboard-manager",
+  "tauriPermissions": [
+    "clipboard-manager:allow-read-text",
+    "clipboard-manager:allow-write-text"
+  ],
+  "infoPlistKeys": [],
+  "entitlements": [],
+  "jsUsage": "await window.__TAURI__.clipboardManager.writeText('Hello'); const text = await window.__TAURI__.clipboardManager.readText();"
+}

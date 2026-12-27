@@ -1,0 +1,19 @@
+{
+  "id": "dialog",
+  "name": "Dialog",
+  "order": 90,
+  "summary": "tauri-plugin-dialog — native open/save file dialogs and message dialogs (the folder picker is not supported on iOS).",
+  "iosSupport": "supported",
+  "crate": "tauri-plugin-dialog",
+  "crateVersion": "2",
+  "jsPackage": "@tauri-apps/plugin-dialog",
+  "tauriPermissions": [
+    "dialog:default",
+    "dialog:allow-open",
+    "dialog:allow-save",
+    "dialog:allow-message"
+  ],
+  "infoPlistKeys": [],
+  "entitlements": [],
+  "jsUsage": "const path = await window.__TAURI__.dialog.open({ multiple: false });"
+}

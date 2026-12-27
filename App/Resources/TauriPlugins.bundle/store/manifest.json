@@ -1,0 +1,16 @@
+{
+  "id": "store",
+  "name": "Persistent store",
+  "order": 100,
+  "summary": "tauri-plugin-store — persistent JSON key-value store saved to an app file.",
+  "iosSupport": "supported",
+  "crate": "tauri-plugin-store",
+  "crateVersion": "2",
+  "jsPackage": "@tauri-apps/plugin-store",
+  "tauriPermissions": [
+    "store:default"
+  ],
+  "infoPlistKeys": [],
+  "entitlements": [],
+  "jsUsage": "const store = await window.__TAURI__.store.load('store.json'); await store.set('key', { value: 5 }); await store.save();"
+}

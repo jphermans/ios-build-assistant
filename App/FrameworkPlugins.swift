@@ -22,6 +22,12 @@ struct FrameworkDevicePlugin: Identifiable, Codable, Hashable {
     let rustCrateVersion: String?
     /// Tauri permission identifiers written into the capability file.
     let tauriPermissions: [String]
+    /// Extra Cargo features for the crate (e.g. `sqlite` for tauri-plugin-sql).
+    var cargoFeatures: [String]? = nil
+    /// `mobile` puts the Cargo dependency under a mobile-only target section.
+    var cargoTarget: String? = nil
+    /// Optional caveat (for example “untested on iOS”).
+    var platformNote: String? = nil
 }
 
 // MARK: - Framework plugin definition
@@ -96,7 +102,23 @@ enum FrameworkCatalog {
         tagline: "Tauri v2 with a Rust core and per-app native plugins",
         summary: "Build a lightweight native iOS app with Tauri v2: the UI lives in dist/ as plain HTML/CSS/JS inside a WKWebView, and the native logic lives in src-tauri/ as a Rust core compiled by Cargo. Select official Tauri v2 device plugins per app; each plugin adds its Rust crate, JS bindings, capability permissions and required Info.plist privacy keys automatically.",
         iconName: "gearshape.2.fill",
-        devicePlugins: [
+        devicePlugins: tauriDevicePlugins(),
+        requiresNodeMajor: nil,
+        requiresXcodeMajor: 27,
+        minimumIOS: "16.0"
+    )
+
+    /// Bundled plugin manifests (`App/Resources/TauriPlugins.bundle/<id>/`)
+    /// when the app bundle ships them; the built-in seven-plugin list stays as
+    /// the fallback for contexts without the bundle (unit-test binaries).
+    private static func tauriDevicePlugins() -> [FrameworkDevicePlugin] {
+        let bundled = TauriPluginCatalog.frameworkDevicePlugins()
+        return bundled.isEmpty ? tauriFallbackDevicePlugins : bundled
+    }
+
+    /// The original built-in Tauri plugin list, used when the bundle is absent.
+    private static var tauriFallbackDevicePlugins: [FrameworkDevicePlugin] {
+        [
             FrameworkDevicePlugin(id: "camera", name: "Camera", summary: "tauri-plugin-nativecamera — live camera preview and photo capture on iOS and Android. Adds Camera, Photo Library and Save-to-Photos Info.plist keys.", npmPackage: "@tauri-apps/plugin-camera", requiredPermissions: [.camera, .photoLibrary, .photoLibraryAdd], jsExample: "const photo = await invoke('plugin:nativecamera|take_picture');", rustCrate: "tauri-plugin-nativecamera", rustCrateVersion: "0.1", tauriPermissions: ["nativecamera:default", "nativecamera:allow-start-preview", "nativecamera:allow-stop-preview", "nativecamera:allow-take-picture"]),
             FrameworkDevicePlugin(id: "geolocation", name: "Geolocation", summary: "tauri-plugin-geolocation — current position and watch location. Adds Location When In Use Info.plist key.", npmPackage: "@tauri-apps/plugin-geolocation", requiredPermissions: [.locationWhenInUse], jsExample: "const position = await invoke('plugin:geolocation|get_current_position');", rustCrate: "tauri-plugin-geolocation", rustCrateVersion: "2", tauriPermissions: ["geolocation:default", "geolocation:allow-get-current-position", "geolocation:allow-request-permissions", "geolocation:allow-watch-position"]),
             FrameworkDevicePlugin(id: "haptics", name: "Haptics", summary: "tauri-plugin-haptics — impact and notification haptic feedback.", npmPackage: "@tauri-apps/plugin-haptics", requiredPermissions: [], jsExample: "await invoke('plugin:haptics|impact', { style: 'Medium' });", rustCrate: "tauri-plugin-haptics", rustCrateVersion: "2", tauriPermissions: ["haptics:default", "haptics:allow-impact-feedback", "haptics:allow-notification-feedback"]),
@@ -104,11 +126,8 @@ enum FrameworkCatalog {
             FrameworkDevicePlugin(id: "notifications", name: "Notifications", summary: "tauri-plugin-notification — send native notifications; asks permission at runtime (no Info.plist key).", npmPackage: "@tauri-apps/plugin-notification", requiredPermissions: [], jsExample: "await invoke('plugin:notification|is_permission_granted');", rustCrate: "tauri-plugin-notification", rustCrateVersion: "2", tauriPermissions: ["notification:default", "notification:allow-is-permission-granted", "notification:allow-request-permission", "notification:allow-notify"]),
             FrameworkDevicePlugin(id: "share", name: "Share", summary: "tauri-plugin-share — native share sheet for text, links and files.", npmPackage: "@tauri-apps/plugin-share", requiredPermissions: [], jsExample: "await invoke('plugin:share|share_text', { text: 'Hello from my app' });", rustCrate: "tauri-plugin-share", rustCrateVersion: "2", tauriPermissions: ["share:default", "share:allow-share-file"]),
             FrameworkDevicePlugin(id: "biometrics", name: "Biometrics", summary: "tauri-plugin-biometric — Face ID / Touch ID authentication. Adds Face ID Info.plist key.", npmPackage: "@tauri-apps/plugin-biometric", requiredPermissions: [.faceID], jsExample: "const result = await invoke('plugin:biometric|authenticate');", rustCrate: "tauri-plugin-biometric", rustCrateVersion: "2", tauriPermissions: ["biometric:default", "biometric:allow-authenticate"])
-        ],
-        requiresNodeMajor: nil,
-        requiresXcodeMajor: 27,
-        minimumIOS: "16.0"
-    )
+        ]
+    }
 
     static let all: [FrameworkPlugin] = [webview, capacitor, tauri]
 
@@ -1190,6 +1209,34 @@ enum FrameworkSupport {
             if existing != wanted {
                 try? wanted.write(to: libURL, atomically: true, encoding: .utf8)
                 changed = true
+            }
+        }
+
+        // Per-plugin Rust modules: the project carries a module only for the
+        // plugins that are selected right now, so unticking a plugin removes
+        // its file and the mod.rs declaration with it.
+        let pluginsDir = tauriDir.appendingPathComponent("src/plugins", isDirectory: true)
+        let wantedFiles = TauriProjectFiles.pluginFiles(devicePluginIDs: selected)
+        if wantedFiles.isEmpty {
+            if fm.fileExists(atPath: pluginsDir.path) {
+                try? fm.removeItem(at: pluginsDir)
+                changed = true
+            }
+        } else {
+            if !fm.fileExists(atPath: pluginsDir.path) {
+                try? fm.createDirectory(at: pluginsDir, withIntermediateDirectories: true)
+            }
+            let existingNames = (try? fm.contentsOfDirectory(atPath: pluginsDir.path)) ?? []
+            for name in existingNames where wantedFiles["src/plugins/\(name)"] == nil {
+                try? fm.removeItem(at: pluginsDir.appendingPathComponent(name))
+                changed = true
+            }
+            for (path, contents) in wantedFiles {
+                let url = tauriDir.appendingPathComponent(path)
+                if (try? String(contentsOf: url, encoding: .utf8)) != contents {
+                    try? contents.write(to: url, atomically: true, encoding: .utf8)
+                    changed = true
+                }
             }
         }
         return changed

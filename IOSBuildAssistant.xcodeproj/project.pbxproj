@@ -7,6 +7,7 @@
 	objects = {
 
 /* Begin PBXBuildFile section */
+		0006E5FBBE3882B23D54C3D8 /* TauriPluginCatalog.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9FA4529B22752A949F03DF7E /* TauriPluginCatalog.swift */; };
 		03913D4555AC50867BD99511 /* DeviceManager.swift in Sources */ = {isa = PBXBuildFile; fileRef = 36692E8382C81C130166EF73 /* DeviceManager.swift */; };
 		03EDDE3470FEB7043F6D94AD /* AgentSlashCommands.swift in Sources */ = {isa = PBXBuildFile; fileRef = F3A668A34A6D33E6719F29DB /* AgentSlashCommands.swift */; };
 		06AE65D75569EF313FECB06D /* HelpWindowController.swift in Sources */ = {isa = PBXBuildFile; fileRef = B636ECF8DDB31688E172B87A /* HelpWindowController.swift */; };
@@ -166,6 +167,7 @@
 		C78B926A086C57E2E6E19CF0 /* AgentTerminalSettingsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = CAD2F776A83559540290C4EF /* AgentTerminalSettingsView.swift */; };
 		C95679AA4497524D94CA1778 /* FrameworksSettingsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 55C1F130C1D886DF23C6F001 /* FrameworksSettingsView.swift */; };
 		CB0BBD7EC78BB563C0A96D5A /* CodeDiff.swift in Sources */ = {isa = PBXBuildFile; fileRef = 17D98E8B73AC95D8AB9D527B /* CodeDiff.swift */; };
+		CCAB6248CB119FB0E079CD7B /* TauriPlugins.bundle in Resources */ = {isa = PBXBuildFile; fileRef = E574714C9A76725D219C080C /* TauriPlugins.bundle */; };
 		CD78BE6C6B1C5CCF870D1815 /* TierSwitchSheet.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4563B8E4EB54D9143B076DA3 /* TierSwitchSheet.swift */; };
 		CDB44ABD54C5E3DD1B538D25 /* 23-pulled-repo-edits.md in Resources */ = {isa = PBXBuildFile; fileRef = 3332D24756A8F88BF0856CAF /* 23-pulled-repo-edits.md */; };
 		CE3F180FD9168E32D467A198 /* SimulatorUIBaselineStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0D7F55A186198C62C04CDCAC /* SimulatorUIBaselineStore.swift */; };
@@ -339,6 +341,7 @@
 		9C0D7542B0E9878FD9C4AD86 /* AppWorkState.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppWorkState.swift; sourceTree = "<group>"; };
 		9ED5E6C78E6E09F4B42FA1D1 /* ProjectBackupStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ProjectBackupStore.swift; sourceTree = "<group>"; };
 		9F6B07897F581D7126966CE9 /* help-project-mcp-skills.png */ = {isa = PBXFileReference; lastKnownFileType = image.png; path = "help-project-mcp-skills.png"; sourceTree = "<group>"; };
+		9FA4529B22752A949F03DF7E /* TauriPluginCatalog.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TauriPluginCatalog.swift; sourceTree = "<group>"; };
 		A1ADF3E9789F77BFFBACC0B4 /* AppPermissions.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppPermissions.swift; sourceTree = "<group>"; };
 		A1E4AD51DDB96A2D587761D4 /* HelpDiagrams.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HelpDiagrams.swift; sourceTree = "<group>"; };
 		A2958F2163EAE0CE0240EAAD /* SecretRedactor.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SecretRedactor.swift; sourceTree = "<group>"; };
@@ -394,6 +397,7 @@
 		DDF43522C50B21EF9A81663C /* BuilderView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BuilderView.swift; sourceTree = "<group>"; };
 		DE4C52B6DF48F5BEF6DA82FD /* help-load-prompt.png */ = {isa = PBXFileReference; lastKnownFileType = image.png; path = "help-load-prompt.png"; sourceTree = "<group>"; };
 		E3CC12D3A4D05A4C90EAA531 /* AgentWorkspaceTools.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AgentWorkspaceTools.swift; sourceTree = "<group>"; };
+		E574714C9A76725D219C080C /* TauriPlugins.bundle */ = {isa = PBXFileReference; lastKnownFileType = folder; name = TauriPlugins.bundle; path = App/Resources/TauriPlugins.bundle; sourceTree = SOURCE_ROOT; };
 		E62F67B68186788E0129F4FF /* AgentLiveConsoleView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AgentLiveConsoleView.swift; sourceTree = "<group>"; };
 		E7A3F887A4937636E9216F77 /* BackupSyncSettingsView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BackupSyncSettingsView.swift; sourceTree = "<group>"; };
 		E97D447D13AA8DC7E5F75DEE /* AboutHero.png */ = {isa = PBXFileReference; lastKnownFileType = image.png; path = AboutHero.png; sourceTree = "<group>"; };
@@ -573,6 +577,7 @@
 				83AA3D5DC9FDA4CE9BDD9C0F /* SwiftPackages.swift */,
 				01BE04528A46F10F124F28A1 /* SwiftSourcePruner.swift */,
 				F4ADBAC3C0FB63168B65D1E8 /* TauriPlugin.swift */,
+				9FA4529B22752A949F03DF7E /* TauriPluginCatalog.swift */,
 				41B79CB3581881DE60C3964B /* TierSwitch.swift */,
 				4563B8E4EB54D9143B076DA3 /* TierSwitchSheet.swift */,
 				1C63B0C3C131D9274F9BBFF9 /* UnitTestSupport.swift */,
@@ -587,6 +592,7 @@
 		4813476C8DE2D7E833741BA4 = {
 			isa = PBXGroup;
 			children = (
+				E574714C9A76725D219C080C /* TauriPlugins.bundle */,
 				29B78AEFDDE084D3EC7385BC /* App */,
 				A610D84F878E06896FDE405C /* Products */,
 			);
@@ -761,6 +767,7 @@
 				C2110C76C9DAB3DE74F731D1 /* AboutHero.png in Resources */,
 				74B8CEB053880EB3C786471D /* Assets.xcassets in Resources */,
 				2475AEA5BB40BBE87099F7A0 /* DefaultAppIcon.png in Resources */,
+				CCAB6248CB119FB0E079CD7B /* TauriPlugins.bundle in Resources */,
 				EFD76EC4FE3CE1FBE0DED3B4 /* help-agent-terminal.png in Resources */,
 				890748ED432DC1CD720B571C /* help-ai-saved.png in Resources */,
 				E4B58DFD640E19D71C5C8213 /* help-ai-settings.png in Resources */,
@@ -937,6 +944,7 @@
 				78ACC095BD337C47B7CF09BB /* SwiftPackages.swift in Sources */,
 				866FC7ED07DAC06D69EB264B /* SwiftSourcePruner.swift in Sources */,
 				E61AB8E7FF118D531E419718 /* TauriPlugin.swift in Sources */,
+				0006E5FBBE3882B23D54C3D8 /* TauriPluginCatalog.swift in Sources */,
 				EB16DF938593A506FA1903E2 /* TierSwitch.swift in Sources */,
 				CD78BE6C6B1C5CCF870D1815 /* TierSwitchSheet.swift in Sources */,
 				F6A3CDA29BC2B7E9B9D43A4F /* UnitTestSupport.swift in Sources */,

@@ -8,7 +8,12 @@ targets:
     type: application
     platform: macOS
     sources:
-      - App
+      - path: App
+        excludes:
+          - "Resources/TauriPlugins.bundle"
+      - path: App/Resources/TauriPlugins.bundle
+        type: folder
+        buildPhase: resources
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: io.jphsystems.IOSBuildAssistant

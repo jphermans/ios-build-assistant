@@ -1,0 +1,19 @@
+{
+  "id": "notifications",
+  "name": "Notifications",
+  "order": 50,
+  "summary": "tauri-plugin-notification — send native notifications; asks permission at runtime (no Info.plist key).",
+  "iosSupport": "supported",
+  "crate": "tauri-plugin-notification",
+  "crateVersion": "2",
+  "jsPackage": "@tauri-apps/plugin-notification",
+  "tauriPermissions": [
+    "notification:default",
+    "notification:allow-is-permission-granted",
+    "notification:allow-request-permission",
+    "notification:allow-notify"
+  ],
+  "infoPlistKeys": [],
+  "entitlements": [],
+  "jsUsage": "await invoke('plugin:notification|is_permission_granted');"
+}

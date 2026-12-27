@@ -1,0 +1,23 @@
+{
+  "id": "filesystem",
+  "name": "Filesystem",
+  "order": 40,
+  "summary": "tauri-plugin-fs — read and write files in the app's storage.",
+  "iosSupport": "untested",
+  "crate": "tauri-plugin-fs",
+  "crateVersion": "2",
+  "jsPackage": "@tauri-apps/plugin-fs",
+  "tauriPermissions": [
+    "fs:default",
+    "fs:allow-read-file",
+    "fs:allow-write-text-file",
+    "fs:allow-exists",
+    "fs:allow-mkdir",
+    "fs:allow-remove",
+    "fs:allow-read-dir"
+  ],
+  "infoPlistKeys": [],
+  "entitlements": [],
+  "jsUsage": "await invoke('plugin:fs|write_text_file', { path: 'notes/a.txt', contents: 'Hello' });",
+  "platformNote": "The official support table lists iOS as unknown/untested for tauri-plugin-fs."
+}

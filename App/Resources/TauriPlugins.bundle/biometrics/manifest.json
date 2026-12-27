@@ -1,0 +1,19 @@
+{
+  "id": "biometrics",
+  "name": "Biometrics",
+  "order": 70,
+  "summary": "tauri-plugin-biometric — Face ID / Touch ID authentication. Adds Face ID Info.plist key.",
+  "iosSupport": "supported",
+  "crate": "tauri-plugin-biometric",
+  "crateVersion": "2",
+  "jsPackage": "@tauri-apps/plugin-biometric",
+  "tauriPermissions": [
+    "biometric:default",
+    "biometric:allow-authenticate"
+  ],
+  "infoPlistKeys": [
+    "NSFaceIDUsageDescription"
+  ],
+  "entitlements": [],
+  "jsUsage": "const result = await invoke('plugin:biometric|authenticate');"
+}

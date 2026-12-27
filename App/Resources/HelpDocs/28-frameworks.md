@@ -91,17 +91,42 @@ Cargo crates for a project live only in that project's own `src-tauri/target` fo
 
 **Capacitor** maps to the official npm packages (`@capacitor/camera`, `@capacitor/geolocation`, `@capacitor/haptics`, `@capacitor/filesystem`, `@capacitor/preferences`, `@capacitor/share`, `@capacitor/local-notifications`). Camera adds `NSCameraUsageDescription`, `NSPhotoLibraryUsageDescription` and `NSPhotoLibraryAddUsageDescription`; Geolocation adds `NSLocationWhenInUseUsageDescription`; the other plugins add no privacy key. If you enable Capacitor in Advanced **Edit with AI**, adding or removing a device plugin updates the project's `package.json` dependencies before applying the changes.
 
-**Tauri v2** maps to the official Tauri v2 plugin crates. The following native device plugins are available per project:
+**Tauri v2** maps to the official Tauri v2 plugin crates. Only plugins that work on **iOS** are offered — each one ships as its own folder inside the app (`App/Resources/TauriPlugins.bundle/<id>/manifest.json` + `register.rs`), so the catalog is data, not code, and the plugin files are **imported into a project only when you tick them**:
 
-- **Camera** — `tauri-plugin-nativecamera` — live camera preview and photo capture on iOS and Android. Adds `NSCameraUsageDescription`, `NSPhotoLibraryUsageDescription` and `NSPhotoLibraryAddUsageDescription`.
+- **Camera** — `tauri-plugin-nativecamera` — live camera preview and photo capture. Adds `NSCameraUsageDescription`, `NSPhotoLibraryUsageDescription` and `NSPhotoLibraryAddUsageDescription`.
 - **Geolocation** — `tauri-plugin-geolocation` — current position and watch location. Adds `NSLocationWhenInUseUsageDescription`.
-- **Haptics** — `tauri-plugin-haptics` — impact and notification haptic feedback. Adds no privacy key.
-- **Filesystem** — `tauri-plugin-fs` — read and write files in the app's storage. Adds no privacy key.
-- **Notifications** — `tauri-plugin-notification` — send native notifications; permission is asked at runtime, so no privacy key is needed.
-- **Share** — `tauri-plugin-share` — native share sheet for text, links and files. Adds no privacy key.
+- **Haptics** — `tauri-plugin-haptics` — impact and notification haptic feedback. No privacy key.
+- **Filesystem** — `tauri-plugin-fs` — read and write files in the app's storage. No privacy key. The official Tauri support table lists iOS as *untested* for this crate.
+- **Notifications** — `tauri-plugin-notification` — native notifications; permission is asked at runtime. No privacy key.
+- **Share** — `tauri-plugin-share` — native share sheet for text, links and files. No privacy key.
 - **Biometrics** — `tauri-plugin-biometric` — Face ID / Touch ID authentication. Adds `NSFaceIDUsageDescription`.
+- **Clipboard** — `tauri-plugin-clipboard-manager` — read and write plain-text clipboard content. No privacy key.
+- **Dialog** — `tauri-plugin-dialog` — native open/save and message dialogs (the folder picker is not supported on iOS). No privacy key.
+- **Persistent store** — `tauri-plugin-store` — persistent JSON key-value store saved to an app file. No privacy key.
+- **SQL database** — `tauri-plugin-sql` — SQLite from the web layer; the crate's `sqlite` feature is enabled automatically. No privacy key.
+- **HTTP client** — `tauri-plugin-http` — Rust HTTP client that bypasses browser CORS. `http:default` still needs an allowed URL scope in `capabilities/default.json`. No privacy key.
+- **Logging** — `tauri-plugin-log` — Rust logging to stdout and a rotating log file, callable from JavaScript. No privacy key.
+- **Opener** — `tauri-plugin-opener` — open `https`/`http`/`mailto`/`tel` links in the system browser or app. No privacy key.
+- **Upload & download** — `tauri-plugin-upload` — upload files over HTTP and download files with progress callbacks. No privacy key.
+- **Barcode scanner** — `tauri-plugin-barcode-scanner` — scan QR codes and barcodes with the camera. Adds `NSCameraUsageDescription`. This crate is mobile-only, so it is added under an iOS/Android Cargo target section.
 
-For Tauri the required **`Info.plist` privacy keys and capabilities are synced automatically**: each checked plugin adds its Rust crate to `src-tauri/Cargo.toml`, its permissions to `src-tauri/capabilities/default.json` (for example `nativecamera:default`, `geolocation:default`, `biometric:default`) and its `Info.plist` usage strings to the project. The frontend calls them through the Tauri v2 API (`invoke('plugin:<name>|<command>', payload)`).
+Plugins that do **not** work on iOS (autostart, CLI, positioner, single-instance, updater, window-state) and the ones the official support table lists as unknown (shell, process, stronghold, websocket, localhost, global-shortcut, persisted-scope) are never offered.
+
+### Bundled plugin modules — loaded only when a plugin is selected
+
+Each bundled plugin folder holds two files: a `manifest.json` (crate name and version, Cargo features or mobile target, Tauri capability permissions, `Info.plist` keys, JS example, iOS support level) and a `register.rs` with the tiny Rust glue that registers the plugin. When you create or edit a Tauri project, the app copies **only the selected plugins** into it:
+
+- `src-tauri/src/plugins/<plugin>.rs` — one file per selected plugin, copied from its `register.rs` (for example `tauri_plugin_clipboard_manager::init()`); plugins with hyphens use an underscore module name (`barcode_scanner.rs`).
+- `src-tauri/src/plugins/mod.rs` — a generated list with just the selected modules.
+- `src-tauri/src/lib.rs` — builds the Tauri app and calls `plugins::<plugin>::register(builder)` for each selected module (no `mod plugins;` when nothing is ticked).
+- `src-tauri/Cargo.toml` — one dependency per selected plugin, plus the crate's Cargo features (`tauri-plugin-sql = { version = "2", features = ["sqlite"] }`) and the mobile-only target section when needed.
+- `src-tauri/capabilities/default.json` — the selected plugins' permissions.
+
+Unticking a plugin in **Edit with AI** removes its module and its `mod.rs` entry again, so a project never carries plugins it does not use. The crate sources themselves are still downloaded by Cargo from crates.io on the first build through the private Rust toolchain — only the manifests and Rust glue live in the app package, which keeps the download small.
+
+**Tauri v2** maps to the official Tauri v2 plugin crates. The plugin catalog is also readable from a terminal with `--tauri-plugins`.
+
+For Tauri the required **`Info.plist` privacy keys and capabilities are synced automatically**: each checked plugin adds its Rust crate to `src-tauri/Cargo.toml`, its permissions to `src-tauri/capabilities/default.json` (for example `nativecamera:default`, `geolocation:default`, `biometric:default`, `clipboard-manager:allow-read-text`) and its `Info.plist` usage strings to the project. The frontend calls them through the Tauri v2 API (`invoke('plugin:<name>|<command>', payload)`).
 
 ## iPhone Duo foldable support (Capacitor)
 

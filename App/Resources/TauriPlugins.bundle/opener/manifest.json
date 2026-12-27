@@ -1,0 +1,16 @@
+{
+  "id": "opener",
+  "name": "Opener",
+  "order": 140,
+  "summary": "tauri-plugin-opener — open https/http/mailto/tel URLs in the system browser or app.",
+  "iosSupport": "supported",
+  "crate": "tauri-plugin-opener",
+  "crateVersion": "2",
+  "jsPackage": "@tauri-apps/plugin-opener",
+  "tauriPermissions": [
+    "opener:default"
+  ],
+  "infoPlistKeys": [],
+  "entitlements": [],
+  "jsUsage": "await window.__TAURI__.opener.openUrl('https://tauri.app');"
+}

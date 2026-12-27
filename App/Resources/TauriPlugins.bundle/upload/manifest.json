@@ -1,0 +1,16 @@
+{
+  "id": "upload",
+  "name": "Upload & download",
+  "order": 150,
+  "summary": "tauri-plugin-upload — upload files from disk over HTTP and download files with progress callbacks.",
+  "iosSupport": "supported",
+  "crate": "tauri-plugin-upload",
+  "crateVersion": "2",
+  "jsPackage": "@tauri-apps/plugin-upload",
+  "tauriPermissions": [
+    "upload:default"
+  ],
+  "infoPlistKeys": [],
+  "entitlements": [],
+  "jsUsage": "await window.__TAURI__.upload.upload('https://example.com/upload', '/path/to/file.txt');"
+}

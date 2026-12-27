@@ -340,6 +340,17 @@ import SwiftUI
             print("Result: \(report.ready ? "READY" : "NOT READY")")
             exit(report.ready ? 0 : 1)
         }
+        if args.count >= 2 && args[1] == "--tauri-plugins" {
+            let modules = TauriPluginCatalog.modules()
+            let directory = TauriPluginCatalog.directory()
+            print("Tauri plugin bundle: \(directory?.path ?? "not found")")
+            print("iOS-capable plugins: \(modules.count)")
+            for module in modules {
+                let register = TauriPluginCatalog.registerSource(id: module.id) != nil
+                print("- \(module.id) · \(module.crate) \(module.crateVersion ?? "") · ios=\(module.iosSupport)\(module.cargoTarget == "mobile" ? " · mobile-only" : "") · permissions=\(module.tauriPermissions.count) · register.rs=\(register ? "yes" : "synthesised")")
+            }
+            exit(modules.isEmpty ? 1 : 0)
+        }
         if args.count >= 2 && (args[1] == "--doctor" || args[1] == "--framework-doctor") {
             var target: AgentDoctor.Target?
             if args.count >= 3, args[1] == "--doctor" {

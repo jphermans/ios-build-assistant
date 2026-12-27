@@ -575,6 +575,10 @@ enum FrameworkScaffold {
         try write(TauriProjectFiles.tauriConfJSON(appName: request.name, bundleID: request.bundleID), to: tauriDir.appendingPathComponent("tauri.conf.json"))
         try write(TauriProjectFiles.capabilityJSON(devicePluginIDs: devicePluginIDs), to: tauriDir.appendingPathComponent("capabilities/default.json"))
         try write(TauriProjectFiles.libRS(appName: request.name, devicePluginIDs: devicePluginIDs), to: tauriDir.appendingPathComponent("src/lib.rs"))
+        // Only the selected plugins get a Rust module in src/plugins/.
+        for (path, contents) in TauriProjectFiles.pluginFiles(devicePluginIDs: devicePluginIDs) {
+            try write(contents, to: tauriDir.appendingPathComponent(path))
+        }
         try write("/target\n", to: tauriDir.appendingPathComponent(".gitignore"))
         // Tauri's build embeds an app icon; reuse the app's own 1024×1024 icon
         // converted to RGBA, which is what Tauri's bundler requires.

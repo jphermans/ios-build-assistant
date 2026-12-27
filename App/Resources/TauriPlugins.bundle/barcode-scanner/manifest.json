@@ -1,0 +1,19 @@
+{
+  "id": "barcode-scanner",
+  "name": "Barcode scanner",
+  "order": 160,
+  "summary": "tauri-plugin-barcode-scanner — scan QR codes and other barcodes with the camera. Adds the Camera Info.plist key.",
+  "iosSupport": "supported",
+  "crate": "tauri-plugin-barcode-scanner",
+  "crateVersion": "2",
+  "jsPackage": "@tauri-apps/plugin-barcode-scanner",
+  "tauriPermissions": [
+    "barcode-scanner:default"
+  ],
+  "infoPlistKeys": [
+    "NSCameraUsageDescription"
+  ],
+  "entitlements": [],
+  "jsUsage": "const result = await window.__TAURI__.barcodeScanner.scan({ windowed: true, formats: [window.__TAURI__.barcodeScanner.Format.QRCode] });",
+  "cargoTarget": "mobile"
+}

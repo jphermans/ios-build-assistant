@@ -459,41 +459,70 @@ enum TauriProjectFiles {
         return trimmed.isEmpty ? "app_core" : trimmed
     }
 
+    /// Registry module name for a plugin id: `barcode-scanner` →
+    /// `barcode_scanner` (a Rust module name cannot contain a hyphen).
+    static func pluginModuleName(_ id: String) -> String {
+        id.replacingOccurrences(of: "-", with: "_")
+    }
+
     /// `Cargo.toml` for the Rust core, with one dependency per selected
     /// Tauri v2 device plugin. The package is named after the app and the
     /// library is always `app_core`, so the static library the Xcode target
     /// links is `libapp_core.a`.
-    static func cargoTOML(appName: String, devicePluginIDs: [String]) -> String {
-        let selected = FrameworkSupport.normalizedDevicePluginIDs(devicePluginIDs, frameworkID: FrameworkSupport.tauriID)
+    ///
+    /// Plugins shipped only for mobile (for example tauri-plugin-barcode-scanner)
+    /// go into a `cfg(any(target_os = "ios", target_os = "android"))` target
+    /// section, exactly as the Tauri docs add them.
+    static func cargoTOML(appName: String, devicePluginIDs: [String], catalog: [FrameworkDevicePlugin]? = nil) -> String {
+        let plugins = catalog ?? FrameworkCatalog.tauri.devicePlugins
+        var seen = Set<String>()
+        let selected = devicePluginIDs.filter { id in
+            plugins.contains { $0.id == id } && seen.insert(id).inserted
+        }
         var dependencies = [
             "tauri = { version = \"2\", features = [] }",
             "tauri-plugin-os = \"2\""
         ]
+        var mobileDependencies: [String] = []
         for id in selected {
-            guard let plugin = FrameworkCatalog.devicePlugin(frameworkID: FrameworkSupport.tauriID, devicePluginID: id),
+            guard let plugin = plugins.first(where: { $0.id == id }),
                   let crateName = plugin.rustCrate else { continue }
             let version = plugin.rustCrateVersion ?? "2"
-            dependencies.append("\(crateName) = \"\(version)\"")
+            var line = "\(crateName) = \"\(version)\""
+            if let features = plugin.cargoFeatures, !features.isEmpty {
+                let featureList = features.map { "\"\($0)\"" }.joined(separator: ", ")
+                line = "\(crateName) = { version = \"\(version)\", features = [\(featureList)] }"
+            }
+            if plugin.cargoTarget == "mobile" {
+                mobileDependencies.append(line)
+            } else {
+                dependencies.append(line)
+            }
         }
         dependencies.sort()
-        let lines = dependencies.map { "    \($0)" }.joined(separator: "\n")
-        return """
-        [package]
-        name = "\(packageName(appName: appName))"
-        version = "0.1.0"
-        edition = "2021"
-
-        [lib]
-        name = "\(libraryName)"
-        crate-type = ["staticlib", "cdylib"]
-
-        [dependencies]
-        \(lines)
-
-        [build-dependencies]
-        tauri-build = { version = \"2\", features = [] }
-        """
-        + "\n"
+        mobileDependencies.sort()
+        var lines: [String] = [
+            "[package]",
+            "name = \"\(packageName(appName: appName))\"",
+            "version = \"0.1.0\"",
+            "edition = \"2021\"",
+            "",
+            "[lib]",
+            "name = \"\(libraryName)\"",
+            "crate-type = [\"staticlib\", \"cdylib\"]",
+            "",
+            "[dependencies]"
+        ]
+        lines += dependencies.map { "    \($0)" }
+        if !mobileDependencies.isEmpty {
+            lines.append("")
+            lines.append("[target.'cfg(any(target_os = \"ios\", target_os = \"android\"))'.dependencies]")
+            lines += mobileDependencies.map { "    \($0)" }
+        }
+        lines.append("")
+        lines.append("[build-dependencies]")
+        lines.append("tauri-build = { version = \"2\", features = [] }")
+        return lines.joined(separator: "\n") + "\n"
     }
 
     /// `build.rs` for the Rust core.
@@ -539,11 +568,15 @@ enum TauriProjectFiles {
 
     /// The capability file listing the permissions of every selected
     /// Tauri v2 device plugin.
-    static func capabilityJSON(devicePluginIDs: [String]) -> String {
-        let selected = FrameworkSupport.normalizedDevicePluginIDs(devicePluginIDs, frameworkID: FrameworkSupport.tauriID)
+    static func capabilityJSON(devicePluginIDs: [String], catalog: [FrameworkDevicePlugin]? = nil) -> String {
+        let plugins = catalog ?? FrameworkCatalog.tauri.devicePlugins
+        var seen = Set<String>()
+        let selected = devicePluginIDs.filter { id in
+            plugins.contains { $0.id == id } && seen.insert(id).inserted
+        }
         var permissions = ["core:default", "core:webview:default", "core:window:default", "os:default"]
         for id in selected {
-            guard let plugin = FrameworkCatalog.devicePlugin(frameworkID: FrameworkSupport.tauriID, devicePluginID: id) else { continue }
+            guard let plugin = plugins.first(where: { $0.id == id }) else { continue }
             permissions.append(contentsOf: plugin.tauriPermissions)
         }
         let unique = Array(Set(permissions)).sorted()
@@ -568,30 +601,98 @@ enum TauriProjectFiles {
         crateName.replacingOccurrences(of: "-", with: "_")
     }
 
-    /// `src/lib.rs` — the Rust core entry point. Every selected device
-    /// plugin is registered on the Tauri builder.
-    static func libRS(appName: String, devicePluginIDs: [String]) -> String {
-        let selected = FrameworkSupport.normalizedDevicePluginIDs(devicePluginIDs, frameworkID: FrameworkSupport.tauriID)
-        var registrations = ["tauri_plugin_os::init()"]
-        for id in selected {
-            guard let plugin = FrameworkCatalog.devicePlugin(frameworkID: FrameworkSupport.tauriID, devicePluginID: id),
-                  let crateName = plugin.rustCrate else { continue }
-            registrations.append("\(rustModuleName(for: crateName))::init()")
+    /// `src/lib.rs` — the Rust core entry point. Every selected device plugin
+    /// is registered through its own generated module in `src/plugins/`, so the
+    /// project only carries the plugins that were ticked for it.
+    static func libRS(appName: String, devicePluginIDs: [String], catalog: [FrameworkDevicePlugin]? = nil) -> String {
+        let plugins = catalog ?? FrameworkCatalog.tauri.devicePlugins
+        var seen = Set<String>()
+        let selected = devicePluginIDs.filter { id in
+            plugins.contains { $0.id == id } && seen.insert(id).inserted
         }
-        let lines = registrations.map { "        .plugin(\($0))" }.joined(separator: "\n")
-        return """
-        // Rust core for \(appName), generated by iOS Build Assistant.
-        // The Tauri v2 device plugins selected for this app are registered below.
+        let moduleNames = selected.compactMap { id -> String? in
+            guard let plugin = plugins.first(where: { $0.id == id }), plugin.rustCrate != nil else { return nil }
+            return pluginModuleName(id)
+        }
+        var lines: [String] = [
+            "// Rust core for \(appName), generated by iOS Build Assistant.",
+            "// The Tauri v2 device plugins selected for this app are registered below.",
+            ""
+        ]
+        if !moduleNames.isEmpty {
+            lines.append("mod plugins;")
+            lines.append("")
+        }
+        lines.append("#[cfg_attr(mobile, tauri::mobile_entry_point)]")
+        lines.append("pub fn run() {")
+        lines.append("    let builder = tauri::Builder::default().plugin(tauri_plugin_os::init());")
+        for name in moduleNames {
+            lines.append("    let builder = plugins::\(name)::register(builder);")
+        }
+        lines.append("    builder")
+        lines.append("        .run(tauri::generate_context!())")
+        lines.append("        .expect(\"error while running tauri application\");")
+        lines.append("}")
+        return lines.joined(separator: "\n") + "\n"
+    }
 
-        #[cfg_attr(mobile, tauri::mobile_entry_point)]
-        pub fn run() {
-            tauri::Builder::default()
-        \(lines)
-                .run(tauri::generate_context!())
-                .expect("error while running tauri application");
+    /// The Rust files that carry only the selected plugins:
+    /// `src/plugins/<module>.rs` per plugin plus a generated `src/plugins/mod.rs`
+    /// listing exactly those modules. Empty when no plugin is selected.
+    static func pluginFiles(
+        devicePluginIDs: [String],
+        catalog: [FrameworkDevicePlugin]? = nil,
+        pluginsDirectory: URL? = TauriPluginCatalog.directory()
+    ) -> [String: String] {
+        let plugins = catalog ?? FrameworkCatalog.tauri.devicePlugins
+        var seen = Set<String>()
+        let selected = devicePluginIDs.filter { id in
+            plugins.contains { $0.id == id } && seen.insert(id).inserted
         }
+        var files: [String: String] = [:]
+        var modules: [String] = []
+        for id in selected {
+            guard let plugin = plugins.first(where: { $0.id == id }),
+                  let crateName = plugin.rustCrate else { continue }
+            let moduleName = pluginModuleName(id)
+            let snippet: String
+            if let pluginsDirectory, let bundled = TauriPluginCatalog.registerSource(id: id, fromDirectory: pluginsDirectory) {
+                snippet = bundled
+            } else {
+                snippet = defaultRegisterSource(crateName: crateName, mobileOnly: plugin.cargoTarget == "mobile")
+            }
+            files["src/plugins/\(moduleName).rs"] = snippet
+            modules.append(moduleName)
+        }
+        guard !modules.isEmpty else { return [:] }
+        let declarations = modules.map { "pub mod \($0);" }.joined(separator: "\n")
+        files["src/plugins/mod.rs"] = "// Generated by iOS Build Assistant — only the plugins selected for this app.\n\(declarations)\n"
+        return files
+    }
+
+    /// Fallback `register.rs` when the bundled snippet is unavailable.
+    static func defaultRegisterSource(crateName: String, mobileOnly: Bool) -> String {
+        let module = rustModuleName(for: crateName)
+        if mobileOnly {
+            return """
+            // Tauri plugin: \(crateName) — mobile-only crate; copied into the project only when selected.
+            // Generated by iOS Build Assistant.
+            pub fn register(builder: tauri::Builder<tauri::Wry>) -> tauri::Builder<tauri::Wry> {
+                #[cfg(mobile)]
+                let builder = builder.plugin(\(module)::init());
+                builder
+            }
+
+            """
+        }
+        return """
+        // Tauri plugin: \(crateName) — copied into the project only when selected.
+        // Generated by iOS Build Assistant.
+        pub fn register(builder: tauri::Builder<tauri::Wry>) -> tauri::Builder<tauri::Wry> {
+            builder.plugin(\(module)::init())
+        }
+
         """
-        + "\n"
     }
 
     private static func jsonEscaped(_ text: String) -> String {

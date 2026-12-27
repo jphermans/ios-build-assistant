@@ -1,0 +1,19 @@
+{
+  "id": "sql",
+  "name": "SQL database",
+  "order": 110,
+  "summary": "tauri-plugin-sql — SQLite database from the web layer (enables the crate's sqlite feature).",
+  "iosSupport": "supported",
+  "crate": "tauri-plugin-sql",
+  "crateVersion": "2",
+  "jsPackage": "@tauri-apps/plugin-sql",
+  "tauriPermissions": [
+    "sql:default"
+  ],
+  "infoPlistKeys": [],
+  "entitlements": [],
+  "jsUsage": "const db = await window.__TAURI__.sql.load('sqlite:app.db'); const rows = await db.select('SELECT * FROM notes');",
+  "cargoFeatures": [
+    "sqlite"
+  ]
+}
