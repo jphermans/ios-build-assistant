@@ -13,13 +13,25 @@ Open **Settings → Tools**. This tab collects support and power features that d
 
 ## Doctor & diagnostics
 
-Press **Run Doctor** to check this Mac and the app's own state:
+Press **Run Doctor** and a small sheet first asks **what to check**:
+
+- **SwiftUI app** — a native SwiftUI project: Xcode, `xcodebuild`, `swift`, XcodeGen and Git, with no framework plugin or Node.js/Rust runtime
+- **Vanilla WebView** — HTML/CSS/JS inside `WKWebView` (no Node.js, no Rust)
+- **Capacitor 9** — adds the Capacitor framework toolchain: Node.js 24+, npm and Xcode 27+
+- **Tauri v2** — adds the Tauri framework toolchain: Rust, Cargo, the iOS targets and `tauri-cli`
+
+Choose **Check Everything** in the sheet to run the full report (every enabled framework plugin). A focused run only reports the toolchain and plugin check for the app type you picked, and the report header names the target (for example `Target: Tauri v2`).
+
+Every run checks this Mac and the app's own state:
 
 - Xcode developer directory, `xcodebuild` and `swift` versions
 - optional tools such as XcodeGen, Git, Node/`npx` and `uv`/`uvx`
 - the settings database path and its permissions
 - how many API keys are stored (account names only, never values)
 - MCP servers, skills, Agent Terminal status, automation settings, workspace tool rounds and session memory counts
+- the framework plugin and toolchain for the chosen target (or every enabled plugin in a full run)
+
+From a terminal the same targeted check is available as `--doctor swiftui`, `--doctor webview`, `--doctor capacitor`, `--doctor tauri` or `--doctor all`.
 
 Press **Save Report…** to save a plain text file or **Copy** to put it on the clipboard. The report never contains passwords, API keys or full prompts, and secret-looking text is automatically redacted. Share the saved report when reporting a problem or asking for support.
 

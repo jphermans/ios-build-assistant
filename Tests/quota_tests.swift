@@ -4897,6 +4897,19 @@ func runTests() async {
         let mergedCommands = ProjectSlashCommandStore.merged(sqliteCommands: [AgentSlashCommand(name: "disk-check", description: "Old", template: "old"), AgentSlashCommand(name: "other", description: "Other", template: "other")], projectFolder: commandRoot)
         check(mergedCommands.first(where: { $0.name == "disk-check" })?.description == "From disk" && mergedCommands.contains(where: { $0.name == "other" }), "project folder commands override same-name SQLite commands and merge the rest")
 
+        let doctorTargets = AgentDoctor.Target.allCases
+        check(doctorTargets.map(\.title) == ["SwiftUI app", "Vanilla WebView", "Capacitor 9", "Tauri v2"], "the Doctor asks SwiftUI or one of the framework plugins")
+        check(doctorTargets.map(\.frameworkID) == [nil, FrameworkSupport.webviewID, FrameworkSupport.capacitorID, FrameworkSupport.tauriID], "every Doctor target maps to its framework plugin id (nil for SwiftUI)")
+        let doctorSwiftUI = AgentDoctor.run(target: .swiftUI)
+        check(doctorSwiftUI.text.contains("Target: SwiftUI app") && doctorSwiftUI.checks.contains(where: { $0.id == "doctor-target" }), "the Doctor report names the SwiftUI target")
+        check(!doctorSwiftUI.checks.contains(where: { $0.id.hasPrefix("framework-toolchain") }) && !doctorSwiftUI.checks.contains(where: { $0.id == "framework-capacitor" || $0.id == "framework-tauri" || $0.id == "framework-webview" }), "the SwiftUI Doctor run skips framework toolchain and plugin checks")
+        let doctorCapacitor = AgentDoctor.run(target: .capacitor)
+        check(doctorCapacitor.text.contains("Target: Capacitor 9") && doctorCapacitor.checks.contains(where: { $0.id == "framework-toolchain" }) && !doctorCapacitor.checks.contains(where: { $0.id == "framework-toolchain-tauri" }), "the Capacitor Doctor run reports only the Capacitor toolchain")
+        check(doctorCapacitor.checks.contains(where: { $0.id == "framework-capacitor" }) && !doctorCapacitor.checks.contains(where: { $0.id == "framework-tauri" }), "the Capacitor Doctor run checks only the Capacitor plugin")
+        let doctorTauri = AgentDoctor.run(target: .tauri)
+        check(doctorTauri.text.contains("Target: Tauri v2") && doctorTauri.checks.contains(where: { $0.id == "framework-toolchain-tauri" }) && !doctorTauri.checks.contains(where: { $0.id == "framework-toolchain" }), "the Tauri Doctor run reports only the Tauri toolchain")
+        check(doctorTauri.checks.contains(where: { $0.id == "framework-tauri" }) && !doctorTauri.checks.contains(where: { $0.id == "framework-capacitor" }), "the Tauri Doctor run checks only the Tauri plugin")
+
         let doctorReport = AgentDoctor.run()
         check(doctorReport.text.contains("iOS Build Assistant — Doctor & Diagnostics") && doctorReport.checks.contains(where: { $0.id == "settings-db" }) && doctorReport.checks.contains(where: { $0.id == "memory" }) && doctorReport.text.contains("never token values"), "doctor diagnostics report includes environment, database and memory checks")
         let doctorURL = fm.temporaryDirectory.appendingPathComponent("iosba-doctor-\(UUID().uuidString).txt")

@@ -341,7 +341,20 @@ import SwiftUI
             exit(report.ready ? 0 : 1)
         }
         if args.count >= 2 && (args[1] == "--doctor" || args[1] == "--framework-doctor") {
-            let report = AgentDoctor.run()
+            var target: AgentDoctor.Target?
+            if args.count >= 3, args[1] == "--doctor" {
+                switch args[2].lowercased() {
+                case "swiftui", "swift-ui": target = .swiftUI
+                case "webview", "vanilla", "vanilla-webview": target = .webView
+                case "capacitor": target = .capacitor
+                case "tauri": target = .tauri
+                case "all": target = nil
+                default:
+                    print("Unknown doctor target: \(args[2]). Use swiftui, webview, capacitor, tauri or all.")
+                    exit(64)
+                }
+            }
+            let report = target.map { AgentDoctor.run(target: $0) } ?? AgentDoctor.run()
             print(report.text)
             exit(0)
         }

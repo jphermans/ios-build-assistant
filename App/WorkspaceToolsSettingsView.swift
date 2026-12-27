@@ -14,6 +14,8 @@ struct WorkspaceToolsSettingsView: View {
 
     @State private var doctorReport = ""
     @State private var doctorNotice: String?
+    @State private var doctorTargetQuestion = false
+    @State private var lastDoctorReport: AgentDoctor.Report?
     @State private var presets = AgentPresetBundleStore.load()
     @State private var newPresetName = ""
     @State private var presetNotice: String?
@@ -44,9 +46,13 @@ struct WorkspaceToolsSettingsView: View {
         .onAppear {
             refreshServers()
             presets = AgentPresetBundleStore.load()
-            if doctorReport.isEmpty { doctorReport = AgentDoctor.run().text }
+            if doctorReport.isEmpty { runDoctor(target: nil) }
             if selectedMCPServerID.isEmpty { selectedMCPServerID = mcpServers.first?.id ?? "" }
+            // Verification hook: open the Doctor target chooser straight away
+            // so its layout can be screenshotted (`--show-doctor-picker`).
+            if CommandLine.arguments.contains("--show-doctor-picker") { doctorTargetQuestion = true }
         }
+        .sheet(isPresented: $doctorTargetQuestion) { doctorTargetSheet }
     }
 
     private func card<Content: View>(_ title: String, icon: String, tint: Color, @ViewBuilder content: () -> Content) -> some View {
@@ -67,11 +73,11 @@ struct WorkspaceToolsSettingsView: View {
 
     private var doctorCard: some View {
         card("Doctor & diagnostics", icon: "stethoscope", tint: .green) {
-            Text("Checks Xcode, xcodebuild, Swift, XcodeGen, Git, optional Node/uv tools, the SQLite database, saved key account names (never values), MCP servers, skills, Agent Terminal, automation and session memory. Save the report to share when something is not working.")
+            Text("Checks Xcode, xcodebuild, Swift, XcodeGen, Git, optional Node/uv tools, the SQLite database, saved key account names (never values), MCP servers, skills, Agent Terminal, automation and session memory. Press Run Doctor and pick what to check: a SwiftUI app or one of the framework plugins (Vanilla WebView, Capacitor 9, Tauri v2) — framework toolchains are only reported for the one you choose. Save the report to share when something is not working.")
                 .font(.system(size: 13 * appFontScale)).foregroundStyle(.secondary)
                 .fixedSize(horizontal: false, vertical: true)
             HStack(spacing: 8) {
-                Button { doctorReport = AgentDoctor.run().text; doctorNotice = "Doctor check completed." } label: { Label("Run Doctor", systemImage: "play.fill") }.controlSize(.small)
+                Button { doctorTargetQuestion = true } label: { Label("Run Doctor", systemImage: "play.fill") }.controlSize(.small)
                 Button { saveDoctorReport() } label: { Label("Save Report…", systemImage: "square.and.arrow.up") }.controlSize(.small)
                 Button { NSPasteboard.general.clearContents(); NSPasteboard.general.setString(doctorReport, forType: .string); doctorNotice = "Diagnostics report copied to the clipboard." } label: { Label("Copy", systemImage: "doc.on.doc") }.controlSize(.small)
                 Spacer()
@@ -89,13 +95,76 @@ struct WorkspaceToolsSettingsView: View {
         }
     }
 
+    /// Asks which kind of app the Doctor should check (SwiftUI or one of the
+    /// framework plugins) before running the focused report.
+    private var doctorTargetSheet: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            HStack(spacing: 8) {
+                Image(systemName: "stethoscope")
+                    .foregroundStyle(.green)
+                    .font(.system(size: 17 * appFontScale, weight: .semibold))
+                Text("What should the Doctor check?")
+                    .font(.system(size: 17 * appFontScale, weight: .bold))
+            }
+            Text("Pick the kind of app you are building. Framework toolchains (Node.js/npm for Capacitor, Rust/Cargo/tauri-cli for Tauri) are only reported for the framework you choose.")
+                .font(.system(size: 13 * appFontScale))
+                .foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+            VStack(spacing: 8) {
+                ForEach(AgentDoctor.Target.allCases) { target in
+                    Button { doctorTargetQuestion = false; runDoctor(target: target) } label: {
+                        HStack(alignment: .top, spacing: 10) {
+                            Image(systemName: target == .swiftUI ? "swift" : "globe")
+                                .foregroundStyle(appAccent)
+                                .frame(width: 20)
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text(target.title)
+                                    .font(.system(size: 14 * appFontScale, weight: .semibold))
+                                Text(target.subtitle)
+                                    .font(.system(size: 12 * appFontScale))
+                                    .foregroundStyle(.secondary)
+                                    .fixedSize(horizontal: false, vertical: true)
+                                    .multilineTextAlignment(.leading)
+                            }
+                            Spacer(minLength: 0)
+                        }
+                        .padding(12)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .background(Color.primary.opacity(0.06), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                        .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).strokeBorder(appAccent.opacity(0.28)))
+                        .contentShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+                    }
+                    .buttonStyle(.plain)
+                }
+            }
+            HStack {
+                Button("Cancel") { doctorTargetQuestion = false }
+                    .controlSize(.small)
+                    .keyboardShortcut(.cancelAction)
+                Spacer()
+                Button("Check Everything") { doctorTargetQuestion = false; runDoctor(target: nil) }
+                    .controlSize(.small)
+            }
+        }
+        .padding(20)
+        .frame(width: 540)
+        .background(appTheme.canvas(for: appearance))
+    }
+
+    private func runDoctor(target: AgentDoctor.Target?) {
+        let report = target.map { AgentDoctor.run(target: $0) } ?? AgentDoctor.run()
+        lastDoctorReport = report
+        doctorReport = report.text
+        doctorNotice = target.map { "Doctor check completed (\($0.title))." } ?? "Doctor check completed (all app types)."
+    }
+
     private func saveDoctorReport() {
         let panel = NSSavePanel()
         panel.nameFieldStringValue = "iOS-Build-Assistant-Diagnostics.txt"
         panel.message = "Save the diagnostics report (contains no token values or API keys)"
         guard panel.runModal() == .OK, let url = panel.url else { return }
         do {
-            try AgentDoctor.export(to: url, report: AgentDoctor.run())
+            try AgentDoctor.export(to: url, report: lastDoctorReport ?? AgentDoctor.run())
             doctorNotice = "Saved diagnostics to \(url.lastPathComponent)."
         } catch {
             doctorNotice = "Could not save diagnostics: \(error.localizedDescription)"

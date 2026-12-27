@@ -18,6 +18,45 @@ enum AgentDoctor {
         let warnings: [String]
     }
 
+    /// What the Doctor inspects. In Advanced mode the Doctor first asks which
+    /// kind of app to check: a native SwiftUI app or one of the web framework
+    /// plugins (so framework toolchains are only reported for the chosen one).
+    enum Target: String, CaseIterable, Identifiable, Equatable {
+        case swiftUI
+        case webView
+        case capacitor
+        case tauri
+
+        var id: String { rawValue }
+
+        var title: String {
+            switch self {
+            case .swiftUI: return "SwiftUI app"
+            case .webView: return "Vanilla WebView"
+            case .capacitor: return "Capacitor 9"
+            case .tauri: return "Tauri v2"
+            }
+        }
+
+        var subtitle: String {
+            switch self {
+            case .swiftUI: return "Native SwiftUI app — no framework plugin or extra runtime"
+            case .webView: return "HTML/CSS/JS inside WKWebView — no Node.js or Rust runtime"
+            case .capacitor: return "Needs Node.js 24+, npm and Xcode 27+ (private Node.js runtime)"
+            case .tauri: return "Needs Rust, Cargo, the iOS targets and tauri-cli (private Rust toolchain)"
+            }
+        }
+
+        var frameworkID: String? {
+            switch self {
+            case .swiftUI: return nil
+            case .webView: return FrameworkSupport.webviewID
+            case .capacitor: return FrameworkSupport.capacitorID
+            case .tauri: return FrameworkSupport.tauriID
+            }
+        }
+    }
+
     private static func toolOutput(_ executable: String, _ arguments: [String], timeout: TimeInterval = 8) -> String? {
         guard let path = ExternalAgentRunner.resolveExecutable(executable) else { return nil }
         let process = Process()
@@ -46,10 +85,20 @@ enum AgentDoctor {
         return line
     }
 
-    static func run() -> Report {
+    /// Full report: every check, including every enabled framework plugin.
+    static func run() -> Report { build(target: nil) }
+
+    /// Focused report for one app type — Advanced mode asks first whether to
+    /// check a SwiftUI app or one of the framework plugins.
+    static func run(target: Target) -> Report { build(target: target) }
+
+    private static func build(target: Target?) -> Report {
         let now = Date()
         var checks: [Check] = []
         var warnings: [String] = []
+        if let target {
+            checks.append(Check(id: "doctor-target", title: "Doctor target", status: "OK", detail: "\(target.title) — \(target.subtitle)"))
+        }
         let xcodePath = toolOutput("xcode-select", ["-p"]) ?? "not found"
         checks.append(Check(id: "xcode", title: "Xcode developer directory", status: xcodePath == "not found" ? "Missing" : "OK", detail: xcodePath))
         if xcodePath == "not found" { warnings.append("Full Xcode is required for builds and Simulator verification.") }
@@ -89,34 +138,61 @@ enum AgentDoctor {
         checks.append(Check(id: "memory", title: "Session memory", status: "OK", detail: "\(memory.count) stored memories · learning \(AgentLessonStore.isEnabled ? "on" : "off") · distillation \(AgentLessonStore.distillerEnabled ? "on" : "off")"))
         let frameworkLines = FrameworkPluginStore.doctorLines()
         checks.append(Check(id: "frameworks", title: "Framework plugins", status: "OK", detail: frameworkLines.joined(separator: " · ")))
-        let nodeVersion = FrameworkRequirements.nodeVersion()
-        let npmVersion = FrameworkRequirements.npmVersion()
-        let xcodeForCap = FrameworkRequirements.xcodeVersion()
-        checks.append(Check(
-            id: "framework-toolchain",
-            title: "Framework toolchain (Capacitor 9)",
-            status: (nodeVersion.flatMap { FrameworkRequirements.majorVersion($0) } ?? 0) >= 24 && npmVersion != nil && (xcodeForCap.flatMap { FrameworkRequirements.majorVersion($0) } ?? 0) >= 27 ? "OK" : "Missing",
-            detail: "Node \(nodeVersion ?? "not found") (requires 24+) · npm \(npmVersion ?? "not found") · Xcode \(xcodeForCap ?? "not found") (requires 27+)"
-        ))
-        let rustcVersion = TauriToolchain.rustcVersion()
-        let cargoVersion = TauriToolchain.cargoVersion()
-        let tauriCLIVersion = TauriToolchain.tauriCLIVersion()
-        let missingTargets = TauriToolchain.missingTargets()
-        checks.append(Check(
-            id: "framework-toolchain-tauri",
-            title: "Framework toolchain (Tauri v2)",
-            status: rustcVersion != nil && cargoVersion != nil && tauriCLIVersion != nil && missingTargets.isEmpty ? "OK" : "Missing",
-            detail: "Rust \(rustcVersion ?? "not found") · Cargo \(cargoVersion ?? "not found") · tauri-cli \(tauriCLIVersion ?? "not found") · iOS targets \(missingTargets.isEmpty ? TauriToolchain.requiredTargets.joined(separator: ", ") : "missing " + missingTargets.joined(separator: ", ")) · private toolchain: \(TauriToolchain.managedRoot().path)"
-        ))
-        for plugin in FrameworkPluginStore.enabledPlugins() {
-            let report = FrameworkRequirements.check(frameworkID: plugin.id)
-            checks.append(Check(id: "framework-\(plugin.id)", title: "Framework: \(plugin.name)", status: report.ready ? "OK" : "Missing", detail: report.summaryText))
-            if !report.ready { warnings.append("\(plugin.name) is enabled but missing requirements: \(report.summaryText)") }
+        let wantsCapacitorToolchain = target == nil || target == .capacitor
+        let wantsTauriToolchain = target == nil || target == .tauri
+        if wantsCapacitorToolchain {
+            let nodeVersion = FrameworkRequirements.nodeVersion()
+            let npmVersion = FrameworkRequirements.npmVersion()
+            let xcodeForCap = FrameworkRequirements.xcodeVersion()
+            checks.append(Check(
+                id: "framework-toolchain",
+                title: "Framework toolchain (Capacitor 9)",
+                status: (nodeVersion.flatMap { FrameworkRequirements.majorVersion($0) } ?? 0) >= 24 && npmVersion != nil && (xcodeForCap.flatMap { FrameworkRequirements.majorVersion($0) } ?? 0) >= 27 ? "OK" : "Missing",
+                detail: "Node \(nodeVersion ?? "not found") (requires 24+) · npm \(npmVersion ?? "not found") · Xcode \(xcodeForCap ?? "not found") (requires 27+)"
+            ))
+        }
+        if wantsTauriToolchain {
+            let rustcVersion = TauriToolchain.rustcVersion()
+            let cargoVersion = TauriToolchain.cargoVersion()
+            let tauriCLIVersion = TauriToolchain.tauriCLIVersion()
+            let missingTargets = TauriToolchain.missingTargets()
+            checks.append(Check(
+                id: "framework-toolchain-tauri",
+                title: "Framework toolchain (Tauri v2)",
+                status: rustcVersion != nil && cargoVersion != nil && tauriCLIVersion != nil && missingTargets.isEmpty ? "OK" : "Missing",
+                detail: "Rust \(rustcVersion ?? "not found") · Cargo \(cargoVersion ?? "not found") · tauri-cli \(tauriCLIVersion ?? "not found") · iOS targets \(missingTargets.isEmpty ? TauriToolchain.requiredTargets.joined(separator: ", ") : "missing " + missingTargets.joined(separator: ", ")) · private toolchain: \(TauriToolchain.managedRoot().path)"
+            ))
+        }
+        if let target {
+            if let frameworkID = target.frameworkID, let plugin = FrameworkCatalog.plugin(id: frameworkID) {
+                let enabled = FrameworkPluginStore.isEnabled(frameworkID)
+                checks.append(Check(
+                    id: "framework-enabled",
+                    title: "Framework plugin",
+                    status: enabled ? "OK" : "Off",
+                    detail: enabled ? "\(plugin.name) is enabled in Settings → Frameworks" : "\(plugin.name) is not enabled in Settings → Frameworks"
+                ))
+                if !enabled {
+                    warnings.append("\(plugin.name) is not enabled — turn it on in Settings → Frameworks before creating a \(plugin.name) project.")
+                }
+                let report = FrameworkRequirements.check(frameworkID: frameworkID)
+                checks.append(Check(id: "framework-\(frameworkID)", title: "Framework: \(plugin.name)", status: report.ready ? "OK" : "Missing", detail: report.summaryText))
+                if !report.ready { warnings.append("\(plugin.name) is missing requirements: \(report.summaryText)") }
+            } else {
+                checks.append(Check(id: "framework-enabled", title: "Framework plugin", status: "OK", detail: "SwiftUI app — no framework plugin or Node.js/Rust runtime required"))
+            }
+        } else {
+            for plugin in FrameworkPluginStore.enabledPlugins() {
+                let report = FrameworkRequirements.check(frameworkID: plugin.id)
+                checks.append(Check(id: "framework-\(plugin.id)", title: "Framework: \(plugin.name)", status: report.ready ? "OK" : "Missing", detail: report.summaryText))
+                if !report.ready { warnings.append("\(plugin.name) is enabled but missing requirements: \(report.summaryText)") }
+            }
         }
         if warnings.isEmpty { warnings.append("No blocking environment issues detected.") }
         var text = ""
         text += "iOS Build Assistant — Doctor & Diagnostics\n"
         text += "Generated: \(ISO8601DateFormatter().string(from: now))\n"
+        text += "Target: \(target?.title ?? "All app types")\n"
         text += "App: \(AppWindows.marketingVersion) (build \(AppWindows.buildNumber))\n"
         text += "macOS: \(ProcessInfo.processInfo.operatingSystemVersionString)\n"
         text += "Architecture: \(ProcessInfo.processInfo.machineHardwareName)\n\n"
