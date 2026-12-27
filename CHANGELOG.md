@@ -2,6 +2,16 @@
 
 Complete release history for **iOS Build Assistant**. The latest releases are highlighted in the [README](README.md#-whats-new); the older release notes below are preserved verbatim from the README, newest first.
 
+### 🆕 Version 1.7.0 — Stop a running build, responsive Build pre-flight, WAL database, release-note guard and split view files
+
+- **Stop a running build:** While a build runs the bottom bar shows **Stop Build** (⌘.). It terminates xcodebuild, cargo, npm/npx and the other build tools — including the shell-script build phases xcodebuild spawns — with SIGTERM, then SIGKILL one second later for anything still alive. The build ends with **Build stopped**, a cancelled background session and a Build History entry, and the Build Log shows a **Build stopped** card with a **Back to Setup** button (⌘B) that returns to the build settings to try again. **Quit** cancels every tracked build so no orphaned xcodebuild keeps running.
+- **Choosing Build never freezes the window:** The framework requirements check (Node, npm, Rust, tauri-cli probes) and the Swift source check now run in the background instead of on the main thread. When the framework pre-flight blocks the build, that attempt is recorded in Build History and the background session too.
+- **SQLite in WAL mode with write retries:** `settings.sqlite3` now uses the WAL journal so the UI, the agent transcript writer and Build History read and write at the same time. Every write retries briefly on `SQLITE_BUSY`/`SQLITE_LOCKED` instead of silently dropping the row.
+- **Release-note guard:** `scripts/check_readme_versions.swift` now also fails when `App/Resources/HelpDocs/22-whats-new.md` has no `## … (version)` heading or when README / CHANGELOG are missing the current `Version X` entry.
+- **Split view files:** `BuilderView.swift` (4,401 lines) and `NewProjectView.swift` (6,721 lines) are split into focused extension files: `BuilderView+Build/Agent/Setup/Project/Sections.swift` and `NewProjectView+AI/Framework/Panels/Lifecycle.swift`. No behaviour or layout changes.
+- **Compact & Verify Database:** **Settings → Backup & Sync → Database maintenance** has a new **Compact & Verify Database** button that flushes the WAL, runs `PRAGMA integrity_check`, `ANALYZE` and `VACUUM` in the background and reports the space reclaimed, page counts and row counts per table (`settings.sqlite3` size in the panel now includes the WAL file).
+- **Build reliability batch:** **1489 tests pass.** Version 1.7.0 (166).
+
 ### 🆕 Version 1.6.1 — Doctor runs in the background and shows the chosen app type's checks first
 
 - **Doctor feedback while it runs:** **Settings → Tools → Run Doctor** now runs the checks off the main thread instead of blocking the window. A spinner appears next to the buttons with **Checking Tauri v2…** (or SwiftUI app, Vanilla WebView, Capacitor 9), **Run Doctor**, **Save Report…** and **Copy** are disabled until the run finishes, and the notice changes to **Doctor check completed (…)**.

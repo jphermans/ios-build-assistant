@@ -1,4 +1,5 @@
 import SwiftUI
+import AppKit
 
 @main enum EntryPoint {
     @MainActor
@@ -766,6 +767,11 @@ import SwiftUI
 struct IOSBuildAssistant: App {
     init() {
         AppearanceStore.applyCurrent()
+        // Quitting the app must not leave a running xcodebuild / cargo / npm
+        // behind: terminate every tracked build child process first.
+        NotificationCenter.default.addObserver(forName: NSApplication.willTerminateNotification, object: nil, queue: .main) { _ in
+            BuildProcessRegistry.shared.cancelAll()
+        }
         Task { @MainActor in
             LegacySettingsMigration.run()
         }

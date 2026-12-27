@@ -92,7 +92,9 @@ enum SettingsDatabase {
             return nil
         }
         sqlite3_busy_timeout(db, 3000)
-        exec(db, "PRAGMA journal_mode=DELETE;")
+        // WAL lets the UI, the agent transcript writer and the build history
+        // read and write concurrently without blocking each other.
+        exec(db, "PRAGMA journal_mode=WAL;")
         exec(db, "PRAGMA synchronous=NORMAL;")
         exec(db, "CREATE TABLE IF NOT EXISTS settings (key TEXT PRIMARY KEY NOT NULL, value BLOB NOT NULL, updated_at REAL NOT NULL);")
         exec(db, "CREATE TABLE IF NOT EXISTS tokens (account TEXT PRIMARY KEY NOT NULL, value TEXT NOT NULL, updated_at REAL NOT NULL);")
@@ -122,6 +124,45 @@ enum SettingsDatabase {
 
     private static func exec(_ db: OpaquePointer, _ sql: String) {
         sqlite3_exec(db, sql, nil, nil, nil)
+    }
+
+    /// Runs a write statement, retrying briefly while another connection holds
+    /// the write lock (SQLITE_BUSY / SQLITE_LOCKED) instead of silently
+    /// dropping the write.
+    @discardableResult
+    private static func stepWrite(_ statement: OpaquePointer) -> Bool {
+        stepWriteResult(statement) == SQLITE_DONE
+    }
+
+    /// Same retry loop as `stepWrite`, returning the final SQLite result code.
+    private static func stepWriteResult(_ statement: OpaquePointer) -> Int32 {
+        var attempts = 0
+        while true {
+            let result = sqlite3_step(statement)
+            if result == SQLITE_DONE || result == SQLITE_ROW { return result }
+            if result == SQLITE_BUSY || result == SQLITE_LOCKED, attempts < 20 {
+                attempts += 1
+                usleep(50_000)
+                continue
+            }
+            return result
+        }
+    }
+
+    /// `sqlite3_exec` with the same busy retry, used for BEGIN IMMEDIATE.
+    @discardableResult
+    private static func execRetrying(_ db: OpaquePointer, _ sql: String) -> Bool {
+        var attempts = 0
+        while true {
+            let result = sqlite3_exec(db, sql, nil, nil, nil)
+            if result == SQLITE_OK { return true }
+            if (result == SQLITE_BUSY || result == SQLITE_LOCKED), attempts < 20 {
+                attempts += 1
+                usleep(50_000)
+                continue
+            }
+            return false
+        }
     }
 
     private static func ensureProjectColumn(_ db: OpaquePointer, name: String, definition: String) {
@@ -214,7 +255,7 @@ enum SettingsDatabase {
         guard sqlite3_prepare_v2(db, sql, -1, &statement, nil) == SQLITE_OK, let statement else { return }
         defer { sqlite3_finalize(statement) }
         sqlite3_bind_text(statement, 1, key, -1, settingsSQLiteTransient)
-        sqlite3_step(statement)
+        stepWrite(statement)
     }
 
     static func keys() -> [String] {
@@ -320,7 +361,7 @@ enum SettingsDatabase {
         defer { sqlite3_finalize(statement) }
         sqlite3_bind_text(statement, 1, account, -1, settingsSQLiteTransient)
         sqlite3_bind_text(statement, 2, value, -1, settingsSQLiteTransient)
-        return sqlite3_step(statement) == SQLITE_DONE
+        return stepWrite(statement)
     }
 
     static func deleteToken(account: String) {
@@ -335,7 +376,7 @@ enum SettingsDatabase {
         guard sqlite3_prepare_v2(db, sql, -1, &statement, nil) == SQLITE_OK, let statement else { return }
         defer { sqlite3_finalize(statement) }
         sqlite3_bind_text(statement, 1, account, -1, settingsSQLiteTransient)
-        sqlite3_step(statement)
+        stepWrite(statement)
     }
 
     /// Replaces the whole tokens table inside one transaction (used when
@@ -344,7 +385,7 @@ enum SettingsDatabase {
     static func replaceTokens(_ tokens: [String: String]) -> Bool {
         lock.lock(); defer { lock.unlock() }
         guard let db = openIfNeeded() else { return false }
-        guard sqlite3_exec(db, "BEGIN IMMEDIATE;", nil, nil, nil) == SQLITE_OK else { return false }
+        guard execRetrying(db, "BEGIN IMMEDIATE;") else { return false }
         guard sqlite3_exec(db, "DELETE FROM tokens;", nil, nil, nil) == SQLITE_OK else {
             sqlite3_exec(db, "ROLLBACK;", nil, nil, nil)
             return false
@@ -358,7 +399,7 @@ enum SettingsDatabase {
             }
             sqlite3_bind_text(statement, 1, account, -1, settingsSQLiteTransient)
             sqlite3_bind_text(statement, 2, value, -1, settingsSQLiteTransient)
-            let step = sqlite3_step(statement)
+            let step = stepWriteResult(statement)
             sqlite3_finalize(statement)
             if step != SQLITE_DONE { ok = false; break }
         }
@@ -431,7 +472,7 @@ enum SettingsDatabase {
         sqlite3_bind_text(statement, 4, instructions, -1, settingsSQLiteTransient)
         sqlite3_bind_int(statement, 5, enabled ? 1 : 0)
         sqlite3_bind_int(statement, 6, builtIn ? 1 : 0)
-        return sqlite3_step(statement) == SQLITE_DONE
+        return stepWrite(statement)
     }
 
     static func deleteSkill(id: String) {
@@ -442,7 +483,7 @@ enum SettingsDatabase {
         guard sqlite3_prepare_v2(db, sql, -1, &statement, nil) == SQLITE_OK, let statement else { return }
         defer { sqlite3_finalize(statement) }
         sqlite3_bind_text(statement, 1, id, -1, settingsSQLiteTransient)
-        sqlite3_step(statement)
+        stepWrite(statement)
     }
 
     static var skillCount: Int {
@@ -484,7 +525,7 @@ enum SettingsDatabase {
         sqlite3_bind_int64(statement, 2, Int64(max(0, inputTokens)))
         sqlite3_bind_int64(statement, 3, Int64(max(0, outputTokens)))
         sqlite3_bind_double(statement, 4, max(0, costUSD))
-        return sqlite3_step(statement) == SQLITE_DONE
+        return stepWrite(statement)
     }
 
     static func projectUsage(project: String) -> ProjectUsageRecord? {
@@ -665,7 +706,7 @@ enum SettingsDatabase {
         if let frameworkPluginID { bind(frameworkPluginID) }
         if let selectedDevicePluginIDs { bind(encodeDevicePlugins(selectedDevicePluginIDs)) }
         if let iphoneDuo { sqlite3_bind_int(statement, bindIndex, iphoneDuo ? 1 : 0); bindIndex += 1 }
-        return sqlite3_step(statement) == SQLITE_DONE
+        return stepWrite(statement)
     }
 
     /// Persists the framework plugin and selected native device plugins for a project.
@@ -681,7 +722,7 @@ enum SettingsDatabase {
         sqlite3_bind_text(statement, 2, encodeDevicePlugins(devicePluginIDs), -1, settingsSQLiteTransient)
         if let iphoneDuo { sqlite3_bind_int(statement, 3, iphoneDuo ? 1 : 0) } else { sqlite3_bind_null(statement, 3) }
         sqlite3_bind_text(statement, 4, projectID, -1, settingsSQLiteTransient)
-        return sqlite3_step(statement) == SQLITE_DONE
+        return stepWrite(statement)
     }
 
     /// Persists the selected App Store categories for a stored project. An
@@ -696,7 +737,7 @@ enum SettingsDatabase {
         defer { sqlite3_finalize(statement) }
         sqlite3_bind_text(statement, 1, encodeAppCategories(categories), -1, settingsSQLiteTransient)
         sqlite3_bind_text(statement, 2, projectID, -1, settingsSQLiteTransient)
-        return sqlite3_step(statement) == SQLITE_DONE
+        return stepWrite(statement)
     }
 
     static func projectCategories(projectID: String) -> [String] {
@@ -707,20 +748,20 @@ enum SettingsDatabase {
     static func deleteProject(id: String) -> Bool {
         lock.lock(); defer { lock.unlock() }
         guard let db = openIfNeeded() else { return false }
-        exec(db, "BEGIN IMMEDIATE;")
+        execRetrying(db, "BEGIN IMMEDIATE;")
         let ok1 = { () -> Bool in
             var statement: OpaquePointer?
             guard sqlite3_prepare_v2(db, "DELETE FROM project_files WHERE project_id = ?;", -1, &statement, nil) == SQLITE_OK, let statement else { return false }
             defer { sqlite3_finalize(statement) }
             sqlite3_bind_text(statement, 1, id, -1, settingsSQLiteTransient)
-            return sqlite3_step(statement) == SQLITE_DONE
+            return stepWrite(statement)
         }()
         let ok2 = { () -> Bool in
             var statement: OpaquePointer?
             guard sqlite3_prepare_v2(db, "DELETE FROM projects WHERE id = ?;", -1, &statement, nil) == SQLITE_OK, let statement else { return false }
             defer { sqlite3_finalize(statement) }
             sqlite3_bind_text(statement, 1, id, -1, settingsSQLiteTransient)
-            return sqlite3_step(statement) == SQLITE_DONE
+            return stepWrite(statement)
         }()
         if ok1 && ok2 { exec(db, "COMMIT;"); return true }
         exec(db, "ROLLBACK;")
@@ -787,7 +828,7 @@ enum SettingsDatabase {
         sqlite3_bind_int(statement, 4, isBinary ? 1 : 0)
         sqlite3_bind_int(statement, 5, Int32(data.count))
         sqlite3_bind_text(statement, 6, sha256, -1, settingsSQLiteTransient)
-        return sqlite3_step(statement) == SQLITE_DONE
+        return stepWrite(statement)
     }
 
     @discardableResult
@@ -800,7 +841,7 @@ enum SettingsDatabase {
         defer { sqlite3_finalize(statement) }
         sqlite3_bind_text(statement, 1, projectID, -1, settingsSQLiteTransient)
         sqlite3_bind_text(statement, 2, path, -1, settingsSQLiteTransient)
-        return sqlite3_step(statement) == SQLITE_DONE
+        return stepWrite(statement)
     }
 
     static func projectFileCount(projectID: String) -> Int {
@@ -893,7 +934,7 @@ enum SettingsDatabase {
             _ = sqlite3_bind_blob(statement, 5, raw.baseAddress, Int32(png.count), settingsSQLiteTransient)
         }
         sqlite3_bind_double(statement, 6, savedAt)
-        return sqlite3_step(statement) == SQLITE_DONE
+        return stepWrite(statement)
     }
 
     @discardableResult
@@ -911,7 +952,7 @@ enum SettingsDatabase {
             _ = sqlite3_bind_blob(statement, 4, raw.baseAddress, Int32(png.count), settingsSQLiteTransient)
         }
         sqlite3_bind_text(statement, 5, id, -1, settingsSQLiteTransient)
-        guard sqlite3_step(statement) == SQLITE_DONE else { return false }
+        guard stepWrite(statement) else { return false }
         return sqlite3_changes(db) > 0
     }
 
@@ -924,7 +965,7 @@ enum SettingsDatabase {
         guard sqlite3_prepare_v2(db, sql, -1, &statement, nil) == SQLITE_OK, let statement else { return false }
         defer { sqlite3_finalize(statement) }
         sqlite3_bind_text(statement, 1, id, -1, settingsSQLiteTransient)
-        return sqlite3_step(statement) == SQLITE_DONE
+        return stepWrite(statement)
     }
 
     static func savedIconCount() -> Int {
@@ -1035,7 +1076,7 @@ enum SettingsDatabase {
         sqlite3_bind_int(statement, 8, enabled ? 1 : 0)
         sqlite3_bind_int(statement, 9, builtIn ? 1 : 0)
         sqlite3_bind_double(statement, 10, updatedAt)
-        return sqlite3_step(statement) == SQLITE_DONE
+        return stepWrite(statement)
     }
 
     @discardableResult
@@ -1047,7 +1088,7 @@ enum SettingsDatabase {
         guard sqlite3_prepare_v2(db, sql, -1, &statement, nil) == SQLITE_OK, let statement else { return false }
         defer { sqlite3_finalize(statement) }
         sqlite3_bind_text(statement, 1, id, -1, settingsSQLiteTransient)
-        return sqlite3_step(statement) == SQLITE_DONE
+        return stepWrite(statement)
     }
 
     static func externalAgentCount() -> Int {
@@ -1098,7 +1139,7 @@ enum SettingsDatabase {
                 _ = sqlite3_bind_blob(statement, 2, raw.baseAddress, Int32(data.count), settingsSQLiteTransient)
             }
         }
-        return sqlite3_step(statement) == SQLITE_DONE
+        return stepWrite(statement)
     }
 
     // MARK: - Legacy migration
@@ -1166,6 +1207,10 @@ enum SettingsDatabase {
         openedPath = nil
         didMigrate = false
         try? FileManager.default.removeItem(at: fileURL)
+        // WAL keeps recent writes in sidecar files; remove them with the database.
+        for suffix in ["-wal", "-shm", "-journal"] {
+            try? FileManager.default.removeItem(atPath: fileURL.path + suffix)
+        }
     }
 
     static var tokenCount: Int {
@@ -1178,7 +1223,120 @@ enum SettingsDatabase {
         return sqlite3_step(statement) == SQLITE_ROW ? Int(sqlite3_column_int(statement, 0)) : 0
     }
 
+    // MARK: - Database maintenance
+
+    struct TableCount: Sendable {
+        let name: String
+        let rows: Int
+    }
+
+    struct MaintenanceReport: Sendable {
+        let integrityOK: Bool
+        let integrityDetail: String
+        let sizeBefore: Int64
+        let sizeAfter: Int64
+        let pagesBefore: Int
+        let pagesAfter: Int
+        let freePagesBefore: Int
+        let freePagesAfter: Int
+        let pageSize: Int
+        let tables: [TableCount]
+        let duration: TimeInterval
+
+        var reclaimedBytes: Int64 { max(0, sizeBefore - sizeAfter) }
+
+        var summaryText: String {
+            let before = ByteCountFormatter.string(fromByteCount: sizeBefore, countStyle: .file)
+            let after = ByteCountFormatter.string(fromByteCount: sizeAfter, countStyle: .file)
+            let reclaimed = ByteCountFormatter.string(fromByteCount: reclaimedBytes, countStyle: .file)
+            let rows = tables.map { "\($0.name) \($0.rows)" }.joined(separator: " · ")
+            let seconds = String(format: "%.1f", duration)
+            return "Integrity check \(integrityOK ? "passed" : "FAILED: " + integrityDetail) · compacted \(before) → \(after) (reclaimed \(reclaimed)) · \(pagesBefore) → \(pagesAfter) pages, \(freePagesBefore) → \(freePagesAfter) free · \(rows) · \(seconds)s"
+        }
+    }
+
+    private static func pragmaText(_ db: OpaquePointer, _ sql: String) -> String? {
+        var statement: OpaquePointer?
+        guard sqlite3_prepare_v2(db, sql, -1, &statement, nil) == SQLITE_OK, let statement else { return nil }
+        defer { sqlite3_finalize(statement) }
+        guard sqlite3_step(statement) == SQLITE_ROW, let cString = sqlite3_column_text(statement, 0) else { return nil }
+        return String(cString: cString)
+    }
+
+    private static func pragmaInt(_ db: OpaquePointer, _ sql: String) -> Int {
+        Int(pragmaText(db, sql) ?? "") ?? 0
+    }
+
+    private static func fileBytes(_ path: String) -> Int64 {
+        let size = (try? FileManager.default.attributesOfItem(atPath: path)[.size] as? NSNumber)?.int64Value ?? 0
+        return size
+    }
+
+    /// Size of settings.sqlite3 including its WAL sidecar, in bytes.
+    static var totalFileBytes: Int64 {
+        let path = fileURL.path
+        return fileBytes(path) + fileBytes(path + "-wal")
+    }
+
+    /// Compacts and verifies the settings database: flushes the WAL, runs
+    /// PRAGMA integrity_check, ANALYZE and VACUUM, then reports sizes, page
+    /// counts and row counts per table. Safe to run at any time — it only
+    /// removes free pages and refreshes the query planner statistics.
+    static func runMaintenance() -> MaintenanceReport? {
+        lock.lock(); defer { lock.unlock() }
+        guard let db = openIfNeeded() else { return nil }
+        let started = Date()
+        let pageSize = pragmaInt(db, "PRAGMA page_size;")
+        let pagesBefore = pragmaInt(db, "PRAGMA page_count;")
+        let freeBefore = pragmaInt(db, "PRAGMA freelist_count;")
+        let sizeBefore = fileBytes(fileURL.path) + fileBytes(fileURL.path + "-wal")
+        if let handle { sqlite3_exec(handle, "PRAGMA wal_checkpoint(TRUNCATE);", nil, nil, nil) }
+        let integrity = pragmaText(db, "PRAGMA integrity_check;") ?? "no result"
+        let integrityOK = integrity.lowercased() == "ok"
+        if integrityOK {
+            exec(db, "ANALYZE;")
+            exec(db, "VACUUM;")
+            if let handle { sqlite3_exec(handle, "PRAGMA wal_checkpoint(TRUNCATE);", nil, nil, nil) }
+        }
+        let pagesAfter = pragmaInt(db, "PRAGMA page_count;")
+        let freeAfter = pragmaInt(db, "PRAGMA freelist_count;")
+        let sizeAfter = fileBytes(fileURL.path) + fileBytes(fileURL.path + "-wal")
+        let tableNames = ["settings", "tokens", "skills", "projects", "project_files", "saved_icons", "external_agents", "project_usage"]
+        var tables: [TableCount] = []
+        for name in tableNames {
+            let rows = pragmaInt(db, "SELECT COUNT(*) FROM \(name);")
+            tables.append(TableCount(name: name, rows: rows))
+        }
+        let report = MaintenanceReport(
+            integrityOK: integrityOK,
+            integrityDetail: integrity,
+            sizeBefore: sizeBefore,
+            sizeAfter: sizeAfter,
+            pagesBefore: pagesBefore,
+            pagesAfter: pagesAfter,
+            freePagesBefore: freeBefore,
+            freePagesAfter: freeAfter,
+            pageSize: pageSize,
+            tables: tables,
+            duration: Date().timeIntervalSince(started)
+        )
+        _ = writeData(db, key: "db.lastMaintenance.v1", data: Data(ISO8601DateFormatter().string(from: Date()).utf8))
+        return report
+    }
+
     // MARK: - Setup backup / sync snapshots
+
+    /// Current SQLite journal mode ("wal" after opening), used by tests and
+    /// diagnostics to confirm WAL is active.
+    static func journalMode() -> String? {
+        lock.lock(); defer { lock.unlock() }
+        guard let db = openIfNeeded() else { return nil }
+        var statement: OpaquePointer?
+        guard sqlite3_prepare_v2(db, "PRAGMA journal_mode;", -1, &statement, nil) == SQLITE_OK, let statement else { return nil }
+        defer { sqlite3_finalize(statement) }
+        guard sqlite3_step(statement) == SQLITE_ROW, let cString = sqlite3_column_text(statement, 0) else { return nil }
+        return String(cString: cString)
+    }
 
     /// Writes a consistent copy of the live settings database to `destination`
     /// using SQLite's online backup API. Used by Backup & Sync export so the
@@ -1203,6 +1361,13 @@ enum SettingsDatabase {
         }
         let step = sqlite3_backup_step(backup, -1)
         sqlite3_backup_finish(backup)
+        // The live database runs in WAL mode, so the copy inherits the WAL
+        // header flag. Switch the snapshot back to a single-file rollback
+        // journal: backup payloads are read as one file (Data(contentsOf:)),
+        // and a WAL sidecar next to the snapshot would otherwise be lost.
+        if step == SQLITE_DONE {
+            sqlite3_exec(destDB, "PRAGMA journal_mode=DELETE;", nil, nil, nil)
+        }
         sqlite3_close(destDB)
         guard step == SQLITE_DONE else {
             throw SetupSyncError.io("Could not finish the SQLite backup (code \(step)).")
@@ -1220,7 +1385,12 @@ enum SettingsDatabase {
         let fm = FileManager.default
         let target = fileURL
         let directory = target.deletingLastPathComponent()
-        if let handle, openedPath == target.path { sqlite3_close(handle); self.handle = nil }
+        if let handle, openedPath == target.path {
+            // Fold the WAL back into the main file before it is copied as the
+            // undo safety backup, otherwise recent writes would sit in -wal.
+            sqlite3_exec(handle, "PRAGMA wal_checkpoint(TRUNCATE);", nil, nil, nil)
+            sqlite3_close(handle); self.handle = nil
+        }
         openedPath = nil
         didMigrate = false
         try fm.createDirectory(at: directory, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])

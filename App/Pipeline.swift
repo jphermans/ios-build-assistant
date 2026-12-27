@@ -93,6 +93,9 @@ struct BuildRequest {
 struct BuildTools: @unchecked Sendable {
     var log: (String) -> Void = { _ in }
     var stage: (String) -> Void = { _ in }
+    /// Set by the caller so Stop (and app quit) can terminate the child
+    /// processes this build starts.
+    var cancellation: BuildCancellation? = nil
     private let fm = FileManager.default
 
     @discardableResult private func run(_ tool: String, _ args: [String], stage name: String, at cwd: URL? = nil, capture: Bool = false, logCommand: Bool = true) throws -> Data {
@@ -116,7 +119,10 @@ struct BuildTools: @unchecked Sendable {
         }
         environment["PATH"] = (pathParts + existing).joined(separator: ":")
         process.environment = environment
+        try cancellation?.check()
         try process.run()
+        cancellation?.register(process)
+        defer { cancellation?.unregister(process) }
         var result = Data()
         var pending = Data()
         while true {
@@ -133,6 +139,7 @@ struct BuildTools: @unchecked Sendable {
         }
         if !pending.isEmpty { log(String(decoding: pending, as: UTF8.self)) }
         process.waitUntilExit()
+        try cancellation?.check()
         if process.terminationStatus != 0 {
             if capture && logCommand { log(String(decoding: result, as: UTF8.self)) }
             throw BuildError("\(name) failed (exit \(process.terminationStatus)). See the log for details.")
@@ -212,9 +219,12 @@ struct BuildTools: @unchecked Sendable {
         process.standardOutput = pipe
         process.standardError = pipe
         process.environment = environment
+        try cancellation?.check()
         do { try process.run() } catch {
             throw BuildError("Could not start Cargo: \(error.localizedDescription)")
         }
+        cancellation?.register(process)
+        defer { cancellation?.unregister(process) }
         var buffer = Data()
         while true {
             let chunk = pipe.fileHandleForReading.availableData
@@ -231,6 +241,7 @@ struct BuildTools: @unchecked Sendable {
             if !line.isEmpty { log(line + "\n") }
         }
         process.waitUntilExit()
+        try cancellation?.check()
         guard process.terminationStatus == 0 else {
             throw BuildError("Building the Tauri Rust core failed (cargo exit \(process.terminationStatus)). See the log for the compiler output.")
         }
@@ -417,6 +428,7 @@ struct BuildTools: @unchecked Sendable {
     }
 
     func build(_ request: BuildRequest) throws -> URL {
+        try cancellation?.check()
         guard request.minimum.range(of: #"^[0-9]+\.[0-9]+(\.[0-9]+)?$"#, options: .regularExpression) != nil else { throw BuildError("Enter an iOS version such as 18.0.") }
         guard request.team.isEmpty || request.team.range(of: #"^[A-Z0-9]{10}$"#, options: .regularExpression) != nil else { throw BuildError("Team ID must be exactly 10 uppercase letters or digits.") }
         if request.target != .simulator, request.export == .appStore, request.installID != nil { throw BuildError("App Store Connect exports cannot be installed directly.") }
@@ -618,11 +630,14 @@ struct BuildTools: @unchecked Sendable {
         environment["PATH"] = "/opt/homebrew/bin:/usr/local/bin:" + inherited
         process.environment = environment
         stage("Running unit tests…")
+        try cancellation?.check()
         do {
             try process.run()
         } catch {
             throw BuildError("Could not start xcodebuild test: \(error.localizedDescription)")
         }
+        cancellation?.register(process)
+        defer { cancellation?.unregister(process) }
         var transcript = ""
         var pending = Data()
         while true {
@@ -637,6 +652,7 @@ struct BuildTools: @unchecked Sendable {
         }
         if !pending.isEmpty { log(String(decoding: pending, as: UTF8.self)) }
         process.waitUntilExit()
+        try cancellation?.check()
         if process.terminationStatus != 0 {
             log("\nxcodebuild test exited with status \(process.terminationStatus).\n")
         }

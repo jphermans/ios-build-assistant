@@ -19,6 +19,9 @@ import UniformTypeIdentifiers
     @State private var statusIsError = false
     @State private var iCloudStatus = SetupSync.iCloudStatusLine()
     @State private var iCloudAvailable = SetupSync.iCloudDriveRoot() != nil
+    @State private var maintenanceBusy = false
+    @State private var maintenanceMessage: String?
+    @State private var maintenanceIsError = false
 
     private var canvas: Color { appTheme.canvas(for: appearance) }
 
@@ -44,6 +47,7 @@ import UniformTypeIdentifiers
                     .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).strokeBorder((statusIsError ? Color.orange : Color.green).opacity(0.28)))
                 }
                 localDatabasePanel
+                databaseMaintenancePanel
                 backupOptionsPanel
                 backupActionsPanel
                 iCloudPanel
@@ -100,6 +104,58 @@ import UniformTypeIdentifiers
                     }
                     .controlSize(.small)
                     .help("Reveal settings.sqlite3 in Finder (contains your tokens — keep it private)")
+                }
+            }
+        }
+    }
+
+    private var databaseMaintenancePanel: some View {
+        panel("Database maintenance", icon: "wrench.and.screwdriver.fill") {
+            VStack(alignment: .leading, spacing: 9) {
+                Text("Compacts settings.sqlite3, verifies it with SQLite’s integrity check, refreshes the query planner statistics and flushes the WAL journal. Only free pages are removed — settings, tokens, projects, skills and history stay untouched.")
+                    .appFont(.caption)
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+                HStack(spacing: 8) {
+                    Button { runDatabaseMaintenance() } label: {
+                        Label("Compact & Verify Database", systemImage: "internaldrive")
+                    }
+                    .disabled(maintenanceBusy || busy)
+                    .help("Run VACUUM, PRAGMA integrity_check, ANALYZE and a WAL checkpoint on settings.sqlite3 and show the space reclaimed, page counts and row counts per table")
+                    if maintenanceBusy { ProgressView().controlSize(.small) }
+                }
+                if let maintenanceMessage {
+                    HStack(alignment: .top, spacing: 6) {
+                        Image(systemName: maintenanceIsError ? "exclamationmark.triangle.fill" : "checkmark.circle.fill")
+                            .foregroundStyle(maintenanceIsError ? Color.orange : Color.green)
+                            .appFont(.caption)
+                        Text(maintenanceMessage)
+                            .appFont(.caption2)
+                            .foregroundStyle(.secondary)
+                            .fixedSize(horizontal: false, vertical: true)
+                            .textSelection(.enabled)
+                    }
+                }
+            }
+        }
+    }
+
+    private func runDatabaseMaintenance() {
+        guard !maintenanceBusy else { return }
+        maintenanceBusy = true
+        maintenanceMessage = nil
+        maintenanceIsError = false
+        clearStatus()
+        Task.detached(priority: .userInitiated) {
+            let report = SettingsDatabase.runMaintenance()
+            await MainActor.run {
+                maintenanceBusy = false
+                if let report {
+                    maintenanceMessage = report.summaryText
+                    maintenanceIsError = !report.integrityOK
+                } else {
+                    maintenanceMessage = "Could not open settings.sqlite3 for maintenance."
+                    maintenanceIsError = true
                 }
             }
         }
@@ -247,9 +303,7 @@ import UniformTypeIdentifiers
     }
 
     private var databaseSizeText: String {
-        let attrs = try? FileManager.default.attributesOfItem(atPath: SettingsDatabase.fileURL.path)
-        let bytes = (attrs?[.size] as? NSNumber)?.int64Value ?? 0
-        return ByteCountFormatter.string(fromByteCount: bytes, countStyle: .file)
+        ByteCountFormatter.string(fromByteCount: SettingsDatabase.totalFileBytes, countStyle: .file)
     }
 
     private func panel<Content: View>(_ title: String, icon: String, @ViewBuilder content: () -> Content) -> some View {

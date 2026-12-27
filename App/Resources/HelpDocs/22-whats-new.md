@@ -11,6 +11,15 @@ order: 22
 
 The Complete Help PDF includes a hand-drawn Excalidraw-style visual guide page before this topic (and before every other diagrammed topic). It shows recent improvements on one page. Press **Save Complete Help as PDF…** in the Help sidebar or footer to get it.
 
+## Stop a build and keep the window responsive (1.7.0)
+
+- **Stop Build:** while a build runs, the bottom bar shows **Stop Build** (⌘.). It terminates xcodebuild, cargo, npm/npx and the other build tools — plus the shell-script build phases xcodebuild starts — with SIGTERM, then SIGKILL one second later for anything still alive. The run ends with **Build stopped**, a cancelled background session and a Build History entry, and the Build Log shows a **Build stopped** card with a **Back to Setup** button (⌘B) that returns to the build settings. Quitting the app cancels every tracked build so no orphaned xcodebuild keeps running.
+- **Pre-flight in the background:** the framework requirements check (Node, npm, Rust, tauri-cli) and the Swift source check now run off the main thread, so choosing Build never freezes the window. A framework pre-flight that blocks the build is also recorded in Build History and the background session.
+- **Safer database writes:** `settings.sqlite3` now runs in WAL mode and every write retries briefly when the database is busy, so UI settings, agent transcripts and Build History no longer drop rows when they write at the same time.
+- **Release-note guard:** the version check script now also fails when this What's New topic has no heading for the current version, or when README / CHANGELOG lack the release notes for it.
+- **Compact & Verify Database:** **Settings → Backup & Sync → Database maintenance** has a new **Compact & Verify Database** button that flushes the WAL, runs SQLite's integrity check, ANALYZE and VACUUM in the background and reports the space reclaimed, page counts and row counts per table.
+
+
 ## Doctor updates for every app type (1.6.1)
 
 - **Running in the background:** pressing **Run Doctor** and picking a target now shows a spinner and **Checking Tauri v2…** (or SwiftUI app, Vanilla WebView, Capacitor 9) next to the buttons, disables the buttons while it works and then reports **Doctor check completed (…)** — the window never freezes.

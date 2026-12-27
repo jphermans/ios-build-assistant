@@ -123,4 +123,26 @@ guard FileManager.default.fileExists(atPath: assistantImage.path) else {
 }
 print("✓ docs/assistant.jpg assistant artwork is present")
 
+// Release notes must mention the current version everywhere they are shown:
+// README "What's New", CHANGELOG and the in-app Help topic 22-whats-new.
+let whatsNew = read("App/Resources/HelpDocs/22-whats-new.md")
+let whatsNewHasVersion = whatsNew.split(separator: "\n").contains { line in
+    line.hasPrefix("## ") && line.hasSuffix("(\(version))")
+}
+guard whatsNewHasVersion else {
+    fail("App/Resources/HelpDocs/22-whats-new.md has no \"## … (\(version))\" heading — add the \(version) section to the in-app What's New help topic")
+}
+print("✓ App/Resources/HelpDocs/22-whats-new.md has a \(version) heading")
+
+let changelog = read("CHANGELOG.md")
+guard changelog.contains("Version \(version)") else {
+    fail("CHANGELOG.md has no \"Version \(version)\" entry — write the release notes for \(version)")
+}
+print("✓ CHANGELOG.md mentions Version \(version)")
+
+guard readme.contains("Version \(version)") else {
+    fail("README.md What's New has no \"Version \(version)\" entry — write the release notes for \(version)")
+}
+print("✓ README.md What's New mentions Version \(version)")
+
 print("All README version checks passed.")

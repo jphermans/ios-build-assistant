@@ -47,6 +47,17 @@ This is a deliberate one-click snapshot transfer, not a live database sync: two 
 
 If the passphrase is wrong or the file is damaged, the app reports it and changes nothing.
 
+## Compact and verify the database
+
+**Settings → Backup & Sync → Database maintenance → Compact & Verify Database** compacts `settings.sqlite3` and checks it:
+
+1. Flushes the WAL journal (`PRAGMA wal_checkpoint(TRUNCATE)`).
+2. Runs SQLite's `PRAGMA integrity_check` — the report shows **Integrity check passed** or the failure details.
+3. Runs `ANALYZE` and `VACUUM`, which rebuild the file and remove free pages, then flushes the WAL again.
+4. Prints the result under the button: size before → after, reclaimed space, page counts and free pages, row counts for settings, tokens, skills, projects, project_files, saved_icons, external_agents and project_usage, and how long it took.
+
+It only removes free pages and refreshes the query planner statistics — settings, tokens, projects, skills and history stay untouched. The last run time is stored as `db.lastMaintenance.v1`. The maintenance check runs off the main thread, so the window stays responsive on large databases.
+
 ## What stays local per Mac
 
 - Projects on disk in `~/Developer/...` — sync via Git/GitHub (Push to GitHub / Pull from GitHub).

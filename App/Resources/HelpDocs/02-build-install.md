@@ -138,6 +138,10 @@ When everything succeeds, the Build Log shows a green **Build complete — your 
 
 ![Build & Install with a loaded project: the Start house button sits in the header next to New Project and Pull from GitHub.](help-start-button)
 
+## Stop a running build
+
+While a build (Simulator, device, archive, IPA export, TestFlight upload, npm/cap sync or cargo build) is running, the bar at the bottom of the window shows **Stop Build** with a spinner and the current stage text. Press it (or ⌘.) to stop: the app terminates xcodebuild, cargo, npm, npx and the other build tools it started — plus the child processes of shell-script build phases — with SIGTERM first, then SIGKILL one second later for anything still alive. The run ends with **Build stopped**, a cancelled entry in Background Sessions and a Build History entry marked as stopped. The Build Log then shows a **Build stopped** card with a **Back to Setup** button (⌘B) that goes back to the build settings so you can change choices and build again. The framework pre-flight and the Swift source check run before the build and cannot be stopped; quitting the app also cancels every tracked build so no orphaned xcodebuild keeps running in the background.
+
 ## Help or About while a build is running
 
 **Help opens in its own separate window.** You can read Help side by side while Build & Install is building, fixing or verifying: the running task keeps going and its log stays live in the main window. Move or resize the Help window (minimum 760×520), keep it on another display/Space or close it at any time — closing Help does not touch the Builder state. The Help window remembers its size and position between launches.

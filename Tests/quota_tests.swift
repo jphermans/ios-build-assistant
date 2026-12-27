@@ -5873,6 +5873,96 @@ func runTests() async {
         check(BuildAdvancedSettingsStore.load() == originalBuild, "advanced build settings restore after test")
     }
 
+    // Build cancellation: Stop Build and app quit terminate the child processes.
+    do {
+        let token = BuildCancellation()
+        check(!token.isCancelled, "a fresh BuildCancellation starts uncancelled")
+        var threwBeforeCancel = false
+        do { try token.check() } catch { threwBeforeCancel = true }
+        check(!threwBeforeCancel, "BuildCancellation.check() does not throw before cancel()")
+        let process = Process()
+        process.executableURL = URL(fileURLWithPath: "/bin/sleep")
+        process.arguments = ["30"]
+        try? process.run()
+        token.register(process)
+        let started = process.isRunning
+        token.cancel()
+        let deadline = Date().addingTimeInterval(5)
+        while process.isRunning && Date() < deadline { Thread.sleep(forTimeInterval: 0.05) }
+        check(started && token.isCancelled && !process.isRunning, "cancelling a build terminates the registered child process")
+        var cancelledError: Error?
+        do { try token.check() } catch { cancelledError = error }
+        check(cancelledError.map { BuildCancellation.isCancellation($0) } == true, "a stopped build throws the cancellable BuildError")
+        check(!BuildCancellation.isCancellation(BuildError("xcodebuild failed (exit 65).")), "ordinary build errors are not treated as a user stop")
+        let late = Process()
+        late.executableURL = URL(fileURLWithPath: "/bin/sleep")
+        late.arguments = ["30"]
+        try? late.run()
+        token.register(late)
+        let lateDeadline = Date().addingTimeInterval(5)
+        while late.isRunning && Date() < lateDeadline { Thread.sleep(forTimeInterval: 0.05) }
+        check(!late.isRunning, "a process registered after cancel() is terminated immediately")
+        // A stopped BuildTools refuses to start a build and reports the user stop.
+        let sandbox = FileManager.default.temporaryDirectory.appendingPathComponent("iosba-cancel-\(UUID().uuidString)", isDirectory: true)
+        try? FileManager.default.createDirectory(at: sandbox.appendingPathComponent("Demo.xcodeproj"), withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: sandbox) }
+        let cancelledTools = BuildTools(cancellation: token)
+        var toolsError: Error?
+        do {
+            _ = try cancelledTools.build(BuildRequest(project: sandbox.appendingPathComponent("Demo.xcodeproj"), scheme: "Demo", configuration: "Debug", minimum: "18.0", target: .simulator, signing: .automatic, team: "", profile: nil, exportProfile: nil, export: .development, installID: nil, output: sandbox))
+        } catch { toolsError = error }
+        check(toolsError.map { BuildCancellation.isCancellation($0) } == true, "BuildTools.build throws the cancelled error before starting xcodebuild")
+        // Shell-script build phases are children of xcodebuild: Stop kills them too.
+        let parent = Process()
+        parent.executableURL = URL(fileURLWithPath: "/bin/sh")
+        parent.arguments = ["-c", "sleep 40 & wait"]
+        try? parent.run()
+        Thread.sleep(forTimeInterval: 0.4)
+        let childPIDs = BuildCancellation.descendantPIDs(of: parent.processIdentifier)
+        let cancelParent = BuildCancellation()
+        cancelParent.register(parent)
+        cancelParent.cancel()
+        let childDeadline = Date().addingTimeInterval(5)
+        while childDeadline > Date() {
+            let alive = childPIDs.filter { $0 > 0 && kill($0, 0) == 0 }
+            let parentAlive = parent.isRunning
+            if !parentAlive && alive.isEmpty { break }
+            Thread.sleep(forTimeInterval: 0.1)
+        }
+        let survivingChildren = childPIDs.filter { $0 > 0 && kill($0, 0) == 0 }
+        check(!childPIDs.isEmpty && !parent.isRunning && survivingChildren.isEmpty, "cancelling a build also terminates shell-script build phase children")
+        withExtendedLifetime(cancelParent) {}
+        let registryToken = BuildCancellation()
+        check(BuildProcessRegistry.shared.activeCount >= 1, "live build cancellations are tracked for quit cleanup")
+        BuildProcessRegistry.shared.cancelAll()
+        check(registryToken.isCancelled, "quitting the app cancels every registered build")
+        withExtendedLifetime((token, registryToken)) {}
+    }
+
+    // SQLite WAL journal mode keeps UI, agent transcripts and build history from blocking each other.
+    do {
+        _ = SettingsDatabase.set("wal-probe", forKey: "build.wal.probe")
+        let mode = SettingsDatabase.journalMode()
+        check(mode?.lowercased() == "wal", "settings database runs in WAL journal mode (got \(mode ?? "nil"))")
+        check(SettingsDatabase.string(forKey: "build.wal.probe") == "wal-probe", "WAL mode still stores and reads settings")
+        SettingsDatabase.remove(forKey: "build.wal.probe")
+        check(SettingsDatabase.string(forKey: "build.wal.probe") == nil && SettingsDatabase.journalMode()?.lowercased() == "wal", "WAL mode persists across writes and deletes")
+    }
+
+    // Database maintenance: compact, verify, report (Settings → Backup & Sync → Database maintenance).
+    do {
+        let before = SettingsDatabase.totalFileBytes
+        if let report = SettingsDatabase.runMaintenance() {
+            check(report.integrityOK, "database maintenance integrity check passes")
+            check(report.sizeAfter <= before && report.sizeAfter <= report.sizeBefore, "database maintenance does not grow settings.sqlite3 (before \(before), after \(report.sizeAfter))")
+            check(report.tables.contains { $0.name == "settings" } && report.tables.contains { $0.name == "projects" } && report.tables.contains { $0.name == "tokens" }, "database maintenance reports row counts per table")
+            check(report.summaryText.contains("Integrity check passed") && report.summaryText.contains("compacted"), "database maintenance report summarises the result")
+            check(SettingsDatabase.string(forKey: "db.lastMaintenance.v1") != nil, "database maintenance records its last run")
+        } else {
+            check(false, "database maintenance returns a report")
+        }
+    }
+
     print("\nAll profile, model cache and settings tests passed.")
 }
 
