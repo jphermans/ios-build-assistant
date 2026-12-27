@@ -25,7 +25,7 @@ It is available for built-in API providers (OpenAI-compatible, Anthropic, Gemini
    - **Allow Once** — trust the folder for this run only (not saved; a new project or later run asks again);
    - **Trust This Folder** — save the project approval to `.iosbuildassistant/terminal-approvals.json` inside the project folder (and mark it trusted in SQLite); the agent will not ask again for this project;
    - **Deny** — no command runs.
-5. For **Create with AI**, the project folder does not exist yet, so the terminal uses the first trusted folder listed in Settings → Terminal. If no folder is trusted, the terminal tool is skipped for that run and the Agent output explains why.
+5. For **Create with AI**, the terminal runs inside the new project's own folder. The app creates that (still empty) folder before the agent starts and binds the Agent Terminal panel to it, so the terminal and its transcript always belong to the project being created — it never falls back to a different trusted project. If the create is cancelled or fails, the empty folder is removed again. When no folder is trusted yet, the first `terminal` call asks to trust the new project folder just like Edit/Fix with AI.
 
 ## See it work: Test Terminal
 

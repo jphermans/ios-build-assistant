@@ -69,7 +69,7 @@ Things you can attach to a run:
 - **Reference app** — inspect an `.ipa`, `.app`, `.framework` or Mach-O binary to produce a compact feature summary that guides the prompt. FairPlay-encrypted App Store binaries are rejected; use an unencrypted simulator, ad-hoc or local build.
 - **App icon** — preview and accept a generated icon or upload your own. Nothing is written into the project until you choose **Use icon** or upload an image.
 
-Each run uses exactly the provider and model selected in **Provider & model for this prompt**. There is no automatic routing or silent fallback.
+Each run uses exactly the provider and model selected in **Provider & model for this prompt**. There is no automatic routing or silent fallback. The choice is remembered for the project: when you later continue the same project in **Edit with AI** or **Fix with AI**, that provider/model (or External Agent) is preselected again instead of the global AI Settings default.
 
 The AI step has a **MCP & skills for this project** card: configure global MCP servers and Agent Skills for this new app only, without changing Settings → MCP or Skills. The choices are saved in the draft and applied to the created project.
 
