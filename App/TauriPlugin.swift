@@ -97,14 +97,26 @@ enum TauriToolchain {
     /// Environment for every Rust/Cargo invocation: the private homes are
     /// scoped to the app's folder, and the private `bin` directory is put
     /// in front of PATH so the shims win over any system Rust.
-    static func environment(base: [String: String]? = nil) -> [String: String] {
+    ///
+    /// `rustupHome` / `cargoHome` let the transactional installer point the
+    /// homes at its staging folders instead of the final location, so a
+    /// failed install never writes into `Frameworks/rust`. Both still live
+    /// inside the app's own folder.
+    static func environment(
+        base: [String: String]? = nil,
+        rustupHome: URL? = nil,
+        cargoHome: URL? = nil
+    ) -> [String: String] {
+        let rustup = rustupHome ?? Self.rustupHome()
+        let cargo = cargoHome ?? Self.cargoHome()
         var environment = base ?? ProcessInfo.processInfo.environment
-        environment["RUSTUP_HOME"] = rustupHome().path
-        environment["CARGO_HOME"] = cargoHome().path
+        environment["RUSTUP_HOME"] = rustup.path
+        environment["CARGO_HOME"] = cargo.path
+        let cargoBin = cargo.appendingPathComponent("bin", isDirectory: true).path
         let inherited = environment["PATH"] ?? "/usr/bin:/bin:/usr/sbin:/sbin"
         let existing = inherited.split(separator: ":").map(String.init)
         var parts: [String] = []
-        for dir in [binDirectory().path, tauriCLIDirectory().path] where !existing.contains(dir) {
+        for dir in [cargoBin, tauriCLIDirectory().path] where !existing.contains(dir) {
             parts.append(dir)
         }
         parts += existing
@@ -221,7 +233,13 @@ enum TauriToolchain {
     /// user cancels — the staging folder is deleted and the destination is
     /// left exactly as it was, so a failed install never leaves partial
     /// files behind.
-    static func install(onOutput: @escaping @MainActor (String) -> Void) async -> InstallOutcome {
+    static func install(
+        onOutput: @escaping @MainActor (String) -> Void,
+        onProgress: @escaping @MainActor (FrameworkInstallProgress) -> Void = { _ in }
+    ) async -> InstallOutcome {
+        func report(_ fraction: Double, _ phase: String) async {
+            await onProgress(FrameworkInstallProgress(fraction: fraction, phase: phase, frameworkID: FrameworkSupport.tauriID))
+        }
         let fm = FileManager.default
         let root = managedRoot()
         let staging = fm.temporaryDirectory.appendingPathComponent("iosba-tauri-install-\(UUID().uuidString)", isDirectory: true)
@@ -251,16 +269,18 @@ enum TauriToolchain {
             return InstallOutcome(success: false, message: "Staging folder could not be created.", rolledBackBytes: bytes)
         }
 
-        let environment = self.environment(base: [
-            "RUSTUP_HOME": stagingRustup.path,
-            "CARGO_HOME": stagingCargo.path,
-            "PATH": "\(stagingCargo.appendingPathComponent("bin").path):/usr/bin:/bin:/usr/sbin:/sbin"
-        ])
+        let environment = self.environment(
+            base: ["PATH": "\(stagingCargo.appendingPathComponent("bin").path):/usr/bin:/bin:/usr/sbin:/sbin"],
+            rustupHome: stagingRustup,
+            cargoHome: stagingCargo
+        )
 
         await onOutput("Installing a private Rust toolchain in ~/Library/Application Support/iOS Build Assistant/Frameworks/rust …")
         await onOutput("Everything is staged first and only moved into place when the install finishes — a failed or cancelled install leaves nothing behind.")
+        await report(0.03, "Preparing the staging folder…")
 
         // 1. rustup-init for Apple Silicon.
+        await report(0.05, "Downloading the rustup installer…")
         let initURL = URL(string: "https://static.rust-lang.org/rustup/dist/aarch64-apple-darwin/rustup-init")!
         let initURLLocal = staging.appendingPathComponent("rustup-init")
         guard let (initData, initResponse) = try? await URLSession.shared.data(from: initURL),
@@ -277,21 +297,36 @@ enum TauriToolchain {
             await onOutput("Could not save the rustup installer: \(error.localizedDescription)")
             return InstallOutcome(success: false, message: "The rustup installer could not be saved.", rolledBackBytes: bytes)
         }
+        await report(0.08, "Downloaded the rustup installer")
 
         // 2. The stable toolchain plus the two iOS targets, all inside the
-        //    staged RUSTUP_HOME.
+        //    staged RUSTUP_HOME. rustup-init prints one line per component
+        //    and target, so the bar advances with its own output.
         await onOutput("Installing the stable Rust toolchain and the iOS targets \(requiredTargets.joined(separator: ", ")) …")
         let initArgs = [
             "-y", "--no-modify-path", "--profile", "minimal",
             "--default-toolchain", "stable",
             "--component", "llvm-tools"
         ] + requiredTargets.flatMap { ["--target", $0] }
-        let initExit = await run(executable: initURLLocal.path, arguments: initArgs, environment: environment, onOutput: onOutput)
+        final class LineCounter: @unchecked Sendable { var value = 0 }
+        let rustupLines = LineCounter()
+        let rustupOutput: @MainActor (String) -> Void = { line in
+            onOutput(line)
+            rustupLines.value += 1
+            let fraction = 0.08 + 0.47 * (1 - exp(-Double(rustupLines.value) / 40))
+            onProgress(FrameworkInstallProgress(
+                fraction: fraction,
+                phase: "Installing the Rust toolchain and the iOS targets…",
+                frameworkID: FrameworkSupport.tauriID
+            ))
+        }
+        let initExit = await run(executable: initURLLocal.path, arguments: initArgs, environment: environment, onOutput: rustupOutput)
         guard initExit == 0 else {
             let bytes = rollback()
             await onOutput("The Rust toolchain installation failed (exit \(initExit)) — the staged files were removed, nothing was installed.")
             return InstallOutcome(success: false, message: "The Rust toolchain installation failed.", rolledBackBytes: bytes)
         }
+        await report(0.56, "Rust toolchain and iOS targets installed")
 
         // 3. tauri-cli, installed with Cargo into the staged CARGO_HOME.
         let stagedCargoBin = stagingCargo.appendingPathComponent("bin", isDirectory: true)
@@ -302,19 +337,35 @@ enum TauriToolchain {
             return InstallOutcome(success: false, message: "Cargo was not available after the toolchain install.", rolledBackBytes: bytes)
         }
         await onOutput("Installing the private tauri-cli (this compiles from source and takes a few minutes) …")
+        let cliLines = LineCounter()
+        let cliOutput: @MainActor (String) -> Void = { line in
+            onOutput(line)
+            if line.hasPrefix("Compiling ") { cliLines.value += 1 }
+            let fraction = 0.56 + 0.38 * (1 - exp(-Double(cliLines.value) / 220))
+            let phase = cliLines.value > 0
+                ? "Building tauri-cli from source (\(cliLines.value) crates)…"
+                : "Resolving tauri-cli dependencies…"
+            onProgress(FrameworkInstallProgress(
+                fraction: fraction,
+                phase: phase,
+                frameworkID: FrameworkSupport.tauriID
+            ))
+        }
         let cliExit = await run(
             executable: cargoPath,
             arguments: ["install", "tauri-cli", "--version", "^2", "--locked", "--root", stagingCLI.path],
             environment: environment,
-            onOutput: onOutput
+            onOutput: cliOutput
         )
         guard cliExit == 0 else {
             let bytes = rollback()
             await onOutput("Installing tauri-cli failed (exit \(cliExit)) — the staged files were removed, nothing was installed.")
             return InstallOutcome(success: false, message: "Installing tauri-cli failed.", rolledBackBytes: bytes)
         }
+        await report(0.95, "tauri-cli built")
 
         // 4. Commit: move the staged folders into place in one go.
+        await report(0.96, "Moving the staged toolchain into place…")
         await onOutput("Moving the staged toolchain into place …")
         do {
             if fm.fileExists(atPath: root.path) {
@@ -332,6 +383,15 @@ enum TauriToolchain {
                 try fm.moveItem(at: stagingCLI, to: root.appendingPathComponent("tauri-cli"))
             }
         } catch {
+            // If the commit failed after the previous toolchain was moved
+            // aside, put it back — a failed commit must not lose a working
+            // install either.
+            let previousRoot = staging.appendingPathComponent("previous", isDirectory: true)
+                .appendingPathComponent("rust", isDirectory: true)
+            if fm.fileExists(atPath: previousRoot.path) {
+                try? fm.removeItem(at: root)
+                try? fm.moveItem(at: previousRoot, to: root)
+            }
             let bytes = rollback()
             await onOutput("Could not move the toolchain into place: \(error.localizedDescription) — the staged files were removed.")
             return InstallOutcome(success: false, message: "The toolchain could not be moved into place.", rolledBackBytes: bytes)
@@ -340,6 +400,7 @@ enum TauriToolchain {
 
         await onOutput("Private Rust toolchain \(rustcVersion() ?? "installed") and tauri-cli \(tauriCLIVersion() ?? "installed") are ready at \(root.path).")
         await onOutput("Remove them any time with Settings → Frameworks → Remove private Rust & Tauri. Nothing was written to ~/.rustup, ~/.cargo, Homebrew or any system folder.")
+        await report(1.0, "Rust \(rustcVersion() ?? "") and tauri-cli \(tauriCLIVersion() ?? "") installed")
         return InstallOutcome(success: true, message: "Private Rust toolchain installed.", rolledBackBytes: 0)
     }
 

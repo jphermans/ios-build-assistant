@@ -219,6 +219,26 @@ struct FrameworkRequirementReport: Equatable {
     }
 }
 
+/// Live progress of a framework install action — the private Node.js runtime
+/// for Capacitor or the private Rust toolchain for Tauri. The install
+/// buttons show it as a determinate progress bar with the current step, so
+/// the user always sees what the app is doing while a download, a toolchain
+/// install or a `cargo install` is running.
+struct FrameworkInstallProgress: Equatable, Sendable {
+    /// Overall completion, 0…1.
+    var fraction: Double
+    /// Short description of the step that is running right now.
+    var phase: String
+    /// Framework the install belongs to (`capacitor` or `tauri`).
+    var frameworkID: String
+
+    /// Clamped fraction, so a bar never overshoots.
+    var clampedFraction: Double { min(max(fraction, 0), 1) }
+    var percent: Int { Int((clampedFraction * 100).rounded()) }
+    var percentText: String { "\(percent) %" }
+    var isFinished: Bool { clampedFraction >= 1 }
+}
+
 enum FrameworkRequirements {
     static let nodeMinimumMajor = 24
     static let nodeDownloadURL = "https://nodejs.org/en/download"
@@ -601,9 +621,15 @@ enum FrameworkRequirements {
         return bytes
     }
 
-    /// Runs an explicit install/download action while streaming output. The UI
-    /// always calls this from a user-pressed button; nothing installs silently.
-    static func runInstall(_ remedy: FrameworkRequirement.Remedy?, onOutput: @escaping @MainActor (String) -> Void, completion: @escaping @MainActor (Bool) -> Void = { _ in }) {
+    /// Runs an explicit install/download action while streaming output and
+    /// live progress. The UI always calls this from a user-pressed button;
+    /// nothing installs silently.
+    static func runInstall(
+        _ remedy: FrameworkRequirement.Remedy?,
+        onOutput: @escaping @MainActor (String) -> Void,
+        onProgress: @escaping @MainActor (FrameworkInstallProgress) -> Void = { _ in },
+        completion: @escaping @MainActor (Bool) -> Void = { _ in }
+    ) {
         guard let remedy else { Task { @MainActor in completion(false) }; return }
         switch remedy {
         case .openURL(let string):
@@ -615,12 +641,12 @@ enum FrameworkRequirements {
             }
         case .installManagedNode:
             Task.detached(priority: .userInitiated) {
-                let ok = await installManagedNode(onOutput: onOutput)
+                let ok = await installManagedNode(onOutput: onOutput, onProgress: onProgress)
                 await MainActor.run { completion(ok) }
             }
         case .installManagedRust:
             Task.detached(priority: .userInitiated) {
-                let outcome = await TauriToolchain.install(onOutput: onOutput)
+                let outcome = await TauriToolchain.install(onOutput: onOutput, onProgress: onProgress)
                 await MainActor.run { completion(outcome.success) }
             }
         }
@@ -660,14 +686,104 @@ enum FrameworkRequirements {
         return process.terminationStatus
     }
 
+    /// Downloads `url` to `destination` while reporting 0…1 byte progress.
+    /// Used for the Node.js runtime so the Capacitor install shows a real
+    /// progress bar instead of a frozen label.
+    static func downloadFile(
+        from url: URL,
+        to destination: URL,
+        onFraction: @escaping @MainActor (Double) -> Void
+    ) async throws -> HTTPURLResponse {
+        // The delegate is called on a background queue; this box lets the
+        // main-actor progress callback be handed over safely.
+        final class ProgressBox: @unchecked Sendable {
+            let report: @MainActor (Double) -> Void
+            init(_ report: @escaping @MainActor (Double) -> Void) { self.report = report }
+        }
+        final class Delegate: NSObject, URLSessionDownloadDelegate, @unchecked Sendable {
+            private let destination: URL
+            private let progress: ProgressBox
+            private let lock = NSLock()
+            private var continuation: CheckedContinuation<Void, Error>?
+            private var finished = false
+            private var moveError: Error?
+            private var lastReported = -1.0
+            private(set) var httpResponse: HTTPURLResponse?
+
+            init(destination: URL, progress: ProgressBox) {
+                self.destination = destination
+                self.progress = progress
+            }
+
+            func setContinuation(_ continuation: CheckedContinuation<Void, Error>) {
+                lock.lock(); self.continuation = continuation; lock.unlock()
+            }
+
+            private func finish(_ result: Result<Void, Error>) {
+                lock.lock()
+                guard !finished, let continuation else { lock.unlock(); return }
+                finished = true
+                self.continuation = nil
+                lock.unlock()
+                continuation.resume(with: result)
+            }
+
+            func urlSession(_ session: URLSession, downloadTask: URLSessionDownloadTask, didWriteData bytesWritten: Int64, totalBytesWritten: Int64, totalBytesExpectedToWrite: Int64) {
+                guard totalBytesExpectedToWrite > 0 else { return }
+                let fraction = min(1, max(0, Double(totalBytesWritten) / Double(totalBytesExpectedToWrite)))
+                lock.lock()
+                let shouldReport = fraction - lastReported >= 0.005
+                if shouldReport { lastReported = fraction }
+                lock.unlock()
+                guard shouldReport else { return }
+                let report = progress.report
+                Task { @MainActor in report(fraction) }
+            }
+
+            func urlSession(_ session: URLSession, downloadTask: URLSessionDownloadTask, didFinishDownloadingTo location: URL) {
+                httpResponse = downloadTask.response as? HTTPURLResponse
+                do {
+                    let fm = FileManager.default
+                    try? fm.removeItem(at: destination)
+                    try fm.moveItem(at: location, to: destination)
+                } catch {
+                    moveError = error
+                }
+            }
+
+            func urlSession(_ session: URLSession, task: URLSessionTask, didCompleteWithError error: Error?) {
+                if let error { finish(.failure(error)); return }
+                if let moveError { finish(.failure(moveError)); return }
+                finish(.success(()))
+            }
+        }
+        let delegate = Delegate(destination: destination, progress: ProgressBox(onFraction))
+        let session = URLSession(configuration: .ephemeral, delegate: delegate, delegateQueue: nil)
+        defer { session.finishTasksAndInvalidate() }
+        let task = session.downloadTask(with: url)
+        try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, Error>) in
+            delegate.setContinuation(continuation)
+            task.resume()
+        }
+        if let response = delegate.httpResponse { return response }
+        throw URLError(.badServerResponse)
+    }
+
     /// Downloads the latest Node.js 24.x macOS arm64 tarball from nodejs.org,
     /// verifies its SHA-256 and extracts it into the user's Library folder.
-    static func installManagedNode(onOutput: @escaping @MainActor (String) -> Void) async -> Bool {
+    static func installManagedNode(
+        onOutput: @escaping @MainActor (String) -> Void,
+        onProgress: @escaping @MainActor (FrameworkInstallProgress) -> Void = { _ in }
+    ) async -> Bool {
+        func report(_ fraction: Double, _ phase: String) async {
+            await onProgress(FrameworkInstallProgress(fraction: fraction, phase: phase, frameworkID: FrameworkSupport.capacitorID))
+        }
         let fm = FileManager.default
         let root = managedFrameworksRoot()
         let nodeDir = managedNodeDirectory()
         let tempDir = fm.temporaryDirectory.appendingPathComponent("iosba-node-install-\(UUID().uuidString)", isDirectory: true)
         defer { try? fm.removeItem(at: tempDir) }
+        await report(0.02, "Preparing the install folder…")
         do {
             try fm.createDirectory(at: tempDir, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
         } catch {
@@ -675,6 +791,7 @@ enum FrameworkRequirements {
             return false
         }
         await onOutput("Installing a private Node.js 24+ runtime in ~/Library/Application Support/iOS Build Assistant/Frameworks/node …")
+        await report(0.05, "Fetching the Node.js checksums…")
         let base = "https://nodejs.org/dist/latest-v24.x"
         guard let shasumsURL = URL(string: "\(base)/SHASUMS256.txt"),
               let (shasumsData, _) = try? await URLSession.shared.data(from: shasumsURL),
@@ -694,22 +811,24 @@ enum FrameworkRequirements {
         }
         await onOutput("Downloading \(fileName) …")
         let archive = tempDir.appendingPathComponent(fileName)
-        guard let (downloadURL, response) = try? await URLSession.shared.download(from: archiveURL) else {
-            await onOutput("Download failed. Check your internet connection and try again.")
+        await report(0.08, "Downloading \(fileName)…")
+        let response: HTTPURLResponse
+        do {
+            response = try await downloadFile(from: archiveURL, to: archive, onFraction: { fraction in
+                Task { @MainActor in
+                    await report(0.08 + fraction * 0.52, "Downloading Node.js… \(Int((fraction * 100).rounded())) %")
+                }
+            })
+        } catch {
+            await onOutput("Download failed: \(error.localizedDescription). Check your internet connection and try again.")
             return false
         }
-        let statusCode = (response as? HTTPURLResponse)?.statusCode ?? 0
+        let statusCode = response.statusCode
         guard statusCode == 200 else {
             await onOutput("Download failed with HTTP status \(statusCode).")
             return false
         }
-        do {
-            try? fm.removeItem(at: archive)
-            try fm.moveItem(at: downloadURL, to: archive)
-        } catch {
-            await onOutput("Could not save the downloaded archive: \(error.localizedDescription)")
-            return false
-        }
+        await report(0.61, "Verifying the SHA-256 checksum…")
         guard let data = try? Data(contentsOf: archive) else {
             await onOutput("Could not read the downloaded archive.")
             return false
@@ -720,6 +839,7 @@ enum FrameworkRequirements {
             return false
         }
         await onOutput("Checksum verified (SHA-256). Extracting …")
+        await report(0.65, "Extracting Node.js…")
         let extractDir = tempDir.appendingPathComponent("extracted", isDirectory: true)
         do { try fm.createDirectory(at: extractDir, withIntermediateDirectories: true) } catch {
             await onOutput("Could not create extract folder: \(error.localizedDescription)")
@@ -735,6 +855,7 @@ enum FrameworkRequirements {
             await onOutput("The Node.js archive did not contain an extracted folder.")
             return false
         }
+        await report(0.90, "Installing Node.js into your Library folder…")
         do {
             try fm.createDirectory(at: root, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
             if fm.fileExists(atPath: nodeDir.path) { try fm.removeItem(at: nodeDir) }
@@ -748,6 +869,7 @@ enum FrameworkRequirements {
         let installedVersion = nodeVersion() ?? "24+"
         await onOutput("Private Node.js \(installedVersion) installed at \(nodeDir.path).")
         await onOutput("Remove it any time from Settings → Frameworks → Remove private Node.js (or delete that folder). No admin rights or system-wide install were used.")
+        await report(1.0, "Node.js \(installedVersion) installed")
         return true
     }
 }

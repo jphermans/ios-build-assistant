@@ -18,6 +18,7 @@ The Complete Help PDF includes a hand-drawn Excalidraw-style visual guide page b
 - **Transactional rollback:** the install is staged in a temporary folder and only moved into place once every step succeeded, so a failed or cancelled install leaves zero partial files.
 - **Per-app native device plugins:** Camera, Geolocation, Haptics, Filesystem, Notifications, Share and Biometrics. Each checked plugin syncs its Rust crate, its capability permissions and its required `Info.plist` privacy keys automatically.
 - **No lag:** the requirement checks for Capacitor and Tauri now run in the background, so activating a framework never freezes the window.
+- **Progress bar while installing:** installing the private Node.js runtime (Capacitor) or the private Rust toolchain (Tauri) shows a progress bar with a percentage and the current step — downloading Node.js, verifying the checksum, extracting, installing the Rust toolchain and the iOS targets, building `tauri-cli` from source. You always know what the installer is doing and how far along it is.
 
 ## Delete project backups and cap backup history (1.4.3)
 

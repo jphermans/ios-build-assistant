@@ -92,11 +92,13 @@ import UniformTypeIdentifiers
     @State private var setup: SetupReport?
     @State private var checkingSetup = true
     @State private var setupBusy: String?
+    @State private var setupInstallProgress: FrameworkInstallProgress?
     @State private var setupError: String?
     @State private var setupExpanded = false
     @State private var frameworkReport: FrameworkRequirementReport?
     @State private var frameworkReportID: String?
     @State private var frameworkInstallLog: [String] = []
+    @State private var frameworkInstallProgress: FrameworkInstallProgress?
     @State private var busy = false
     @StateObject private var terminalTranscript = AgentTerminalTranscript()
     @State private var loadingSchemes = false
@@ -3124,13 +3126,21 @@ import UniformTypeIdentifiers
         switch remedy {
         case .installManagedNode, .installManagedRust:
             frameworkInstallLog = []
+            frameworkInstallProgress = FrameworkInstallProgress(
+                fraction: 0,
+                phase: "Starting the install…",
+                frameworkID: remedy == .installManagedRust ? FrameworkSupport.tauriID : FrameworkSupport.capacitorID
+            )
             FrameworkRequirements.runInstall(remedy, onOutput: { line in
                 frameworkInstallLog.append(line)
                 if frameworkInstallLog.count > 12 { frameworkInstallLog.removeFirst(frameworkInstallLog.count - 12) }
+            }, onProgress: { progress in
+                frameworkInstallProgress = progress
             }, completion: { success in
                 if success {
                     frameworkInstallLog.append(remedy == .installManagedRust ? "Private Rust toolchain ready." : "Node.js private runtime ready.")
                 }
+                frameworkInstallProgress = nil
                 FrameworkRequirements.invalidateRequirementCache()
                 refreshFrameworkPreflight()
                 checkSetup()
@@ -3187,6 +3197,32 @@ import UniformTypeIdentifiers
                         .appFont(.caption2).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
                 } else {
                     Text(report.summaryText).appFont(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                }
+                if let progress = frameworkInstallProgress {
+                    VStack(alignment: .leading, spacing: 4) {
+                        HStack(spacing: 6) {
+                            Text(progress.frameworkID == FrameworkSupport.tauriID
+                                 ? "Installing the private Rust toolchain (Tauri v2)"
+                                 : "Installing the private Node.js runtime (Capacitor 9)")
+                                .appFont(.caption2, weight: .semibold)
+                            Spacer(minLength: 4)
+                            Text(progress.percentText)
+                                .appFont(.caption2, weight: .semibold)
+                                .monospacedDigit()
+                                .foregroundStyle(.secondary)
+                        }
+                        ProgressView(value: progress.clampedFraction, total: 1)
+                            .progressViewStyle(.linear)
+                        Text(progress.phase)
+                            .appFont(.caption2)
+                            .foregroundStyle(.secondary)
+                            .lineLimit(2)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                    .padding(8)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .background(appAccent.opacity(0.05), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+                    .overlay(RoundedRectangle(cornerRadius: 8, style: .continuous).strokeBorder(appAccent.opacity(0.16)))
                 }
                 if !frameworkInstallLog.isEmpty {
                     VStack(alignment: .leading, spacing: 1) {
@@ -3268,9 +3304,27 @@ import UniformTypeIdentifiers
                 ForEach(setup.optional) { setupRow($0) }
             }
             if let setupBusy {
-                HStack(spacing: 6) {
-                    ProgressView().controlSize(.small)
-                    Text(setupBusy).appFont(.caption).foregroundStyle(.secondary)
+                VStack(alignment: .leading, spacing: 5) {
+                    HStack(spacing: 6) {
+                        ProgressView().controlSize(.small)
+                        Text(setupBusy).appFont(.caption).foregroundStyle(.secondary)
+                        Spacer(minLength: 4)
+                        if let progress = setupInstallProgress {
+                            Text(progress.percentText)
+                                .appFont(.caption, weight: .semibold)
+                                .monospacedDigit()
+                                .foregroundStyle(.secondary)
+                        }
+                    }
+                    if let progress = setupInstallProgress {
+                        ProgressView(value: progress.clampedFraction, total: 1)
+                            .progressViewStyle(.linear)
+                        Text(progress.phase)
+                            .appFont(.caption2)
+                            .foregroundStyle(.secondary)
+                            .lineLimit(2)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
                 }
             }
             if let setupError {
@@ -3359,10 +3413,16 @@ import UniformTypeIdentifiers
             installGitHubCLI(brewPath)
         case .installNode:
             setupBusy = "Installing private Node.js 24+ runtime in your Library folder…"
+            setupInstallProgress = FrameworkInstallProgress(
+                fraction: 0, phase: "Starting the install…", frameworkID: FrameworkSupport.capacitorID
+            )
             FrameworkRequirements.runInstall(.installManagedNode, onOutput: { line in
                 log += line + "\n"
+            }, onProgress: { progress in
+                setupInstallProgress = progress
             }, completion: { success in
                 setupBusy = nil
+                setupInstallProgress = nil
                 if success { checkSetup() } else { setupError = "Node.js runtime install failed. See the Build Log output." }
             })
         case .openNodeDownload:

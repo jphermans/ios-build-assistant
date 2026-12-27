@@ -96,6 +96,7 @@ extension Notification.Name {
     @State private var frameworkAutoPermissions: Set<AppPermission> = []
     @State private var frameworkInstallLog: [String] = []
     @State private var frameworkInstalling = false
+    @State private var frameworkInstallProgress: FrameworkInstallProgress?
     @State private var frameworkCheckRevision = 0
     @State private var frameworkRequirementReport = FrameworkRequirementReport(frameworkID: nil, items: [])
     @State private var frameworkRequirementLoading = false
@@ -2192,10 +2193,18 @@ extension Notification.Name {
     private func frameworkInstallRemedy(_ remedy: FrameworkRequirement.Remedy) {
         frameworkInstalling = true
         frameworkInstallLog = []
+        frameworkInstallProgress = FrameworkInstallProgress(
+            fraction: 0,
+            phase: "Starting the install…",
+            frameworkID: remedy == .installManagedRust ? FrameworkSupport.tauriID : FrameworkSupport.capacitorID
+        )
         FrameworkRequirements.runInstall(remedy, onOutput: { line in
             frameworkInstallLog.append(line)
+        }, onProgress: { progress in
+            frameworkInstallProgress = progress
         }, completion: { success in
             frameworkInstalling = false
+            frameworkInstallProgress = nil
             if success { frameworkCheckRevision += 1 }
         })
     }
@@ -2311,8 +2320,35 @@ extension Notification.Name {
                                         Text("Install output").appFont(.caption2, weight: .semibold)
                                         Spacer()
                                         if frameworkInstalling { ProgressView().controlSize(.mini) }
-                                        Button("Clear") { frameworkInstallLog = []; frameworkInstalling = false }
+                                        Button("Clear") { frameworkInstallLog = []; frameworkInstalling = false; frameworkInstallProgress = nil }
                                             .controlSize(.mini)
+                                    }
+                                    if let progress = frameworkInstallProgress {
+                                        VStack(alignment: .leading, spacing: 3) {
+                                            HStack(spacing: 6) {
+                                                Text(progress.frameworkID == FrameworkSupport.tauriID
+                                                     ? "Installing the private Rust toolchain (Tauri v2)"
+                                                     : "Installing the private Node.js runtime (Capacitor 9)")
+                                                    .appFont(.caption2, weight: .semibold)
+                                                    .lineLimit(1)
+                                                Spacer(minLength: 4)
+                                                Text(progress.percentText)
+                                                    .appFont(.caption2, weight: .semibold)
+                                                    .monospacedDigit()
+                                                    .foregroundStyle(.secondary)
+                                            }
+                                            ProgressView(value: progress.clampedFraction, total: 1)
+                                                .progressViewStyle(.linear)
+                                            Text(progress.phase)
+                                                .appFont(.caption2)
+                                                .foregroundStyle(.secondary)
+                                                .lineLimit(2)
+                                                .fixedSize(horizontal: false, vertical: true)
+                                        }
+                                        .padding(6)
+                                        .frame(maxWidth: .infinity, alignment: .leading)
+                                        .background(appAccent.opacity(0.05), in: RoundedRectangle(cornerRadius: 6, style: .continuous))
+                                        .overlay(RoundedRectangle(cornerRadius: 6, style: .continuous).strokeBorder(appAccent.opacity(0.16)))
                                     }
                                     ForEach(Array(frameworkInstallLog.suffix(10).enumerated()), id: \.offset) { _, line in
                                         Text(line.isEmpty ? " " : line)

@@ -5530,7 +5530,7 @@ func runTests() async {
         check(tauriSwift.first(where: { $0.path == "App/TauriBridgeView.swift" })?.contents.contains("TauriBridgeView") == true, "the Tauri bridge hosts the bundled dist/ frontend")
         let tauriCargo = TauriProjectFiles.cargoTOML(appName: "TauriApp", devicePluginIDs: ["camera", "geolocation"])
         check(tauriCargo.contains("tauri-plugin-nativecamera") && tauriCargo.contains("tauri-plugin-geolocation"), "the Tauri Cargo.toml lists the selected plugin crates")
-        check(tauriCargo.contains("name = \"app_core\"") && tauriCargo.contains("crate-type = [\"staticlib\", \"cdylib\", \"lib\"]"), "the Tauri Cargo.toml builds a static library the app links")
+        check(tauriCargo.contains("name = \"app_core\"") && tauriCargo.contains("crate-type = [\"staticlib\", \"cdylib\"]"), "the Tauri Cargo.toml builds a static library the app links")
         let tauriCaps = TauriProjectFiles.capabilityJSON(devicePluginIDs: ["camera", "biometrics"])
         check(tauriCaps.contains("nativecamera:default") && tauriCaps.contains("biometric:default"), "the Tauri capability file lists the selected plugin permissions")
         let tauriLib = TauriProjectFiles.libRS(appName: "TauriApp", devicePluginIDs: ["camera", "haptics"])
@@ -5539,6 +5539,31 @@ func runTests() async {
         let tauriConf = TauriProjectFiles.tauriConfJSON(appName: "TauriApp", bundleID: "com.example.TauriApp")
         check(tauriConf.contains("\"frontendDist\": \"../dist\"") && tauriConf.contains("com.example.TauriApp"), "the Tauri config points at the dist/ frontend and the app bundle id")
         check(TauriProjectFiles.rustModuleName(for: "tauri-plugin-nativecamera") == "tauri_plugin_nativecamera", "Tauri crate names map to their Rust module names")
+        // The transactional installer must stage every home: the Rust
+        // environment for an install points at the staging folders, never at
+        // Frameworks/rust, so a failed install cannot leave a partial
+        // toolchain behind and tauri-cli really lands in the staged Cargo.
+        let stagingRustup = URL(fileURLWithPath: "/tmp/iosba-staging/rustup", isDirectory: true)
+        let stagingCargo = URL(fileURLWithPath: "/tmp/iosba-staging/cargo", isDirectory: true)
+        let stagedEnv = TauriToolchain.environment(rustupHome: stagingRustup, cargoHome: stagingCargo)
+        check(stagedEnv["RUSTUP_HOME"] == stagingRustup.path && stagedEnv["CARGO_HOME"] == stagingCargo.path, "the install environment scopes RUSTUP_HOME and CARGO_HOME to the staging folders")
+        check(!stagedEnv["RUSTUP_HOME"]!.contains("Library/Application Support") && !stagedEnv["CARGO_HOME"]!.contains("Library/Application Support"), "the install environment never points at the final Frameworks/rust folder")
+        check((stagedEnv["PATH"] ?? "").hasPrefix(stagingCargo.appendingPathComponent("bin").path), "the staged Cargo bin directory is first on PATH during the install")
+        let liveEnv = TauriToolchain.environment()
+        check(liveEnv["RUSTUP_HOME"] == TauriToolchain.rustupHome().path && liveEnv["CARGO_HOME"] == TauriToolchain.cargoHome().path, "the normal Rust environment uses the final private homes")
+        // Install progress shown by the progress bar (Capacitor Node.js and
+        // the Tauri Rust toolchain).
+        let progressStart = FrameworkInstallProgress(fraction: 0, phase: "Starting the install…", frameworkID: FrameworkSupport.tauriID)
+        check(progressStart.percent == 0 && progressStart.percentText == "0 %" && !progressStart.isFinished, "install progress starts at 0 %")
+        let progressMid = FrameworkInstallProgress(fraction: 0.56, phase: "Building tauri-cli from source (42 crates)…", frameworkID: FrameworkSupport.tauriID)
+        check(progressMid.percent == 56 && progressMid.percentText == "56 %" && !progressMid.isFinished, "install progress reports the current percentage")
+        let progressDone = FrameworkInstallProgress(fraction: 1, phase: "Done", frameworkID: FrameworkSupport.capacitorID)
+        check(progressDone.clampedFraction == 1 && progressDone.percent == 100 && progressDone.isFinished, "install progress finishes at 100 %")
+        let progressOver = FrameworkInstallProgress(fraction: 1.4, phase: "Done", frameworkID: "tauri")
+        check(progressOver.clampedFraction == 1 && progressOver.percent == 100, "install progress clamps above 100 %")
+        let progressUnder = FrameworkInstallProgress(fraction: -0.2, phase: "x", frameworkID: "tauri")
+        check(progressUnder.clampedFraction == 0 && progressUnder.percent == 0, "install progress clamps below 0 %")
+        check(progressMid.frameworkID == FrameworkSupport.tauriID && progressDone.frameworkID == FrameworkSupport.capacitorID, "install progress names the framework being installed")
         // iPhone Duo foldable support (@erkamyaman/capacitor-foldable)
         let duoWeb = FrameworkScaffold.starterWebFiles(appName: "DuoApp", frameworkID: "capacitor", iphoneDuo: true)
         let duoWebPaths = Set(duoWeb.map(\.path))

@@ -59,6 +59,15 @@ The Tauri toolchain install is **transactional**. Every file is downloaded and b
 
 The install also pulls in the `llvm-tools` component. It provides `llvm-objcopy`, which the Tauri build uses to export the Swift symbols of a device plugin that has a Swift side — the Camera plugin for instance. Without that component the plugin compiles but fails to link on Xcode 27 with an undefined `_init_plugin_…` symbol, so the component is part of the private toolchain and appears as its own line in the Doctor.
 
+### Install progress
+
+Both installs show a **progress bar** with a percentage and the current step while they run — in **Settings → Frameworks**, in the New Project **Framework** panel, in the Build & Install framework pre-flight and in the setup panel, so you always know what is happening:
+
+- **Capacitor — Node.js:** preparing the folder, downloading `node-v24…-darwin-arm64.tar.gz` with real byte progress, verifying the SHA-256 checksum, extracting, and installing into `Frameworks/node`, ending at 100 %.
+- **Tauri — Rust toolchain:** downloading the rustup installer, installing the stable toolchain and the iOS targets, building `tauri-cli` from source (the bar shows the number of crates compiled), and moving the staged folders into place, ending at 100 %.
+
+The bar is determinate — it advances with the installer's own output, so a multi-minute install never looks frozen. The **Install output** panel below it shows the raw installer lines.
+
 ### Remove private Rust & Tauri
 
 When you no longer need Rust — for example because you stopped using the Tauri framework — open **Settings → Frameworks** and press **Remove private Rust & Tauri** on the Tauri card. That single button deletes `Frameworks/rust` (Rust, Cargo, the iOS targets and `tauri-cli`) and reports the freed size. Your existing Tauri projects keep their `src-tauri/` sources and Cargo caches in their own folders; they simply need the toolchain reinstalled the next time you build one.
