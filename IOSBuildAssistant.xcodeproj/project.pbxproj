@@ -127,6 +127,7 @@
 		97891F5A0CA73621D0B475DD /* MenuBarAgentIcon.swift in Sources */ = {isa = PBXBuildFile; fileRef = C9D8BA1416353210BEAF5F73 /* MenuBarAgentIcon.swift */; };
 		985DB697D2D9E9A7A3A993FB /* OpenAICompatibleProvidersView.swift in Sources */ = {isa = PBXBuildFile; fileRef = EA2DDCC73C6593703CCB670C /* OpenAICompatibleProvidersView.swift */; };
 		994952D20634D7492B2202FC /* help-app-settings.png in Resources */ = {isa = PBXBuildFile; fileRef = B204E73B12E70719A96C785C /* help-app-settings.png */; };
+		9A348C4F76B1021F68036C8C /* FrameworkInstallCenter.swift in Sources */ = {isa = PBXBuildFile; fileRef = FBDD9E7C6CA9524ED51D7F53 /* FrameworkInstallCenter.swift */; };
 		9AD51E01DEC9FD767188C8CB /* AppleFoundationModelsProvider.swift in Sources */ = {isa = PBXBuildFile; fileRef = C22900C0D9EDDE39C73F90B6 /* AppleFoundationModelsProvider.swift */; };
 		9ED2CF947BFBE70052283FEE /* HelpDiagrams.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1E4AD51DDB96A2D587761D4 /* HelpDiagrams.swift */; };
 		9FD6A1D54F81C8F93DD3680A /* help-load-prompt.png in Resources */ = {isa = PBXBuildFile; fileRef = DE4C52B6DF48F5BEF6DA82FD /* help-load-prompt.png */; };
@@ -409,6 +410,7 @@
 		F8449879F3AE6DF06A4456FF /* AgentMemoryCenterView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AgentMemoryCenterView.swift; sourceTree = "<group>"; };
 		F8B704F03842DA76CF5259CD /* help-signing.png */ = {isa = PBXFileReference; lastKnownFileType = image.png; path = "help-signing.png"; sourceTree = "<group>"; };
 		F8FE916D2CFB9DEB565C3FCE /* ExternalAgentRunner.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ExternalAgentRunner.swift; sourceTree = "<group>"; };
+		FBDD9E7C6CA9524ED51D7F53 /* FrameworkInstallCenter.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FrameworkInstallCenter.swift; sourceTree = "<group>"; };
 		FC0B7853C4D43D4D21A1384C /* MCPPromptDiscovery.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MCPPromptDiscovery.swift; sourceTree = "<group>"; };
 		FCEA3DF6611053A90854308A /* AgentSessionMemory.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AgentSessionMemory.swift; sourceTree = "<group>"; };
 		FE88B35446FA24820BF51B99 /* 14-environment-help.md */ = {isa = PBXFileReference; lastKnownFileType = net.daringfireball.markdown; path = "14-environment-help.md"; sourceTree = "<group>"; };
@@ -505,6 +507,7 @@
 				C9B6124B56E9489F62C30341 /* ExternalAgents.swift */,
 				C63C6FB6127D59C2A2D2160C /* ExternalAgentsSettingsView.swift */,
 				408AB750A96E8EFBABE52F3F /* FloatingAgentIconCustomization.swift */,
+				FBDD9E7C6CA9524ED51D7F53 /* FrameworkInstallCenter.swift */,
 				F33D12E9B02F0C1FA1A9BD87 /* FrameworkPlugins.swift */,
 				609759DF03361AA618AB6340 /* FrameworkScaffold.swift */,
 				55C1F130C1D886DF23C6F001 /* FrameworksSettingsView.swift */,
@@ -868,6 +871,7 @@
 				92FF35176EE4B31C79804DBA /* ExternalAgents.swift in Sources */,
 				3BF6A3A29F5E2B99B01C0F14 /* ExternalAgentsSettingsView.swift in Sources */,
 				1C2E53B4A8F60CBD18FA49C1 /* FloatingAgentIconCustomization.swift in Sources */,
+				9A348C4F76B1021F68036C8C /* FrameworkInstallCenter.swift in Sources */,
 				53F1897BCE2CFEABC9704591 /* FrameworkPlugins.swift in Sources */,
 				EAE6DA47D63259AC0D557784 /* FrameworkScaffold.swift in Sources */,
 				C95679AA4497524D94CA1778 /* FrameworksSettingsView.swift in Sources */,

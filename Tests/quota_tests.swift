@@ -5539,6 +5539,55 @@ func runTests() async {
         let tauriConf = TauriProjectFiles.tauriConfJSON(appName: "TauriApp", bundleID: "com.example.TauriApp")
         check(tauriConf.contains("\"frontendDist\": \"../dist\"") && tauriConf.contains("com.example.TauriApp"), "the Tauri config points at the dist/ frontend and the app bundle id")
         check(TauriProjectFiles.rustModuleName(for: "tauri-plugin-nativecamera") == "tauri_plugin_nativecamera", "Tauri crate names map to their Rust module names")
+        // Tauri v2 serves dist/, Capacitor/WebView serve www/. A model that
+        // still answers with www/ must not abort the whole project creation.
+        check(FrameworkSupport.webRoot(for: "tauri") == "dist" && FrameworkSupport.webRoot(for: "capacitor") == "www", "Tauri serves dist/ and Capacitor serves www/")
+        check(FrameworkSupport.normalizedWebPath("www/index.html", frameworkID: "tauri") == "dist/index.html", "a www/ path from the model is remapped to dist/ for Tauri")
+        check(FrameworkSupport.normalizedWebPath("dist/index.html", frameworkID: "capacitor") == "www/index.html", "a dist/ path from the model is remapped to www/ for Capacitor")
+        check(FrameworkSupport.normalizedWebPath("dist/app.js", frameworkID: "tauri") == "dist/app.js", "the Tauri web root path is kept as-is")
+        let tauriWwwFiles = [
+            AgentFile(path: "www/index.html", contents: "<!doctype html><html><body>Tauri</body></html>"),
+            AgentFile(path: "www/styles.css", contents: "body { color: red; }"),
+            AgentFile(path: "www/app.js", contents: "console.log('ok');")
+        ]
+        do {
+            let remapped = try CodingAgent.validateFilesForTesting(tauriWwwFiles, appName: "TauriApp", adapting: false, frameworkPluginID: "tauri")
+            check(remapped.map(\.path) == ["dist/index.html", "dist/styles.css", "dist/app.js"], "www/ files from the model are remapped to dist/ for a Tauri project")
+        } catch {
+            check(false, "Tauri creation accepts www/ files by remapping them to dist/ (\(error))")
+        }
+        let tauriDistFiles = [
+            AgentFile(path: "dist/index.html", contents: "<!doctype html><html><body>Tauri</body></html>"),
+            AgentFile(path: "dist/styles.css", contents: "body { color: red; }"),
+            AgentFile(path: "dist/app.js", contents: "console.log('ok');")
+        ]
+        do {
+            let validatedTauri = try CodingAgent.validateFilesForTesting(tauriDistFiles, appName: "TauriApp", adapting: false, frameworkPluginID: "tauri")
+            check(validatedTauri.count == 3 && validatedTauri.allSatisfy { $0.path.hasPrefix("dist/") }, "Tauri creation accepts dist/ web files")
+        } catch {
+            check(false, "Tauri creation accepts dist/ web files (\(error))")
+        }
+        var tauriMissingIndex = false
+        do { _ = try CodingAgent.validateFilesForTesting([tauriDistFiles[1], tauriDistFiles[2]], appName: "TauriApp", adapting: false, frameworkPluginID: "tauri") } catch { tauriMissingIndex = true }
+        check(tauriMissingIndex, "Tauri creation requires dist/index.html")
+        check(FrameworkSupport.isAllowedPlaygroundPath("dist/index.html", appName: "TauriApp", frameworkID: "tauri"), "ProjectCreator accepts the remapped dist/ web files for Tauri")
+        check(!FrameworkSupport.isAllowedPlaygroundPath("www/index.html", appName: "TauriApp", frameworkID: "tauri"), "ProjectCreator still rejects the wrong web root for Tauri")
+        // Tauri prompt text must ask for dist/, not www/.
+        let tauriPrompt = FrameworkSupport.createPromptBase(frameworkID: "tauri", devicePluginIDs: [], appName: "TauriApp", bundleID: "com.example.TauriApp", minimum: "18.0", devices: "iPhone")
+        check(tauriPrompt.contains("dist/index.html") && !tauriPrompt.contains("www/index.html"), "the Tauri create prompt asks for dist/index.html")
+        // Model memory: the model chosen when creating a project is reused when
+        // continuing that project later.
+        let modelFolderA = URL(fileURLWithPath: "/tmp/iosba-model-a-\(UUID().uuidString)", isDirectory: true)
+        let modelFolderB = URL(fileURLWithPath: "/tmp/iosba-model-b-\(UUID().uuidString)", isDirectory: true)
+        ProjectPromptModelStore.save(PromptModelPreference(provider: AIProviderKind.deepSeek.rawValue, baseURL: "https://api.deepseek.com", model: "deepseek-flash"), folder: modelFolderA)
+        let savedModel = ProjectPromptModelStore.load(folder: modelFolderA)
+        check(savedModel?.provider == AIProviderKind.deepSeek.rawValue && savedModel?.model == "deepseek-flash" && savedModel?.baseURL == "https://api.deepseek.com", "the model chosen for a project is stored per project folder")
+        check(ProjectPromptModelStore.load(folder: modelFolderB) == nil, "a project without a recorded model has no stored model")
+        let agentPreference = PromptModelPreference(externalAgentID: "agent-1", provider: "External Agent · Codex", baseURL: "", model: "gpt-5")
+        ProjectPromptModelStore.save(agentPreference, folder: modelFolderA)
+        check(ProjectPromptModelStore.load(folder: modelFolderA) == agentPreference, "a stored External Agent preference round-trips")
+        ProjectPromptModelStore.save(nil, folder: modelFolderA)
+        check(ProjectPromptModelStore.load(folder: modelFolderA) == nil, "clearing a stored project model removes the record")
         // The transactional installer must stage every home: the Rust
         // environment for an install points at the staging folders, never at
         // Frameworks/rust, so a failed install cannot leave a partial
@@ -5564,6 +5613,28 @@ func runTests() async {
         let progressUnder = FrameworkInstallProgress(fraction: -0.2, phase: "x", frameworkID: "tauri")
         check(progressUnder.clampedFraction == 0 && progressUnder.percent == 0, "install progress clamps below 0 %")
         check(progressMid.frameworkID == FrameworkSupport.tauriID && progressDone.frameworkID == FrameworkSupport.capacitorID, "install progress names the framework being installed")
+        // Floating install bar state (shared across every page).
+        await MainActor.run { FrameworkInstallCenter.shared.begin(frameworkID: FrameworkSupport.tauriID) }
+        let centerStart = await MainActor.run { (FrameworkInstallCenter.shared.isInstalling, FrameworkInstallCenter.shared.progress?.frameworkID ?? "") }
+        check(centerStart.0 && centerStart.1 == FrameworkSupport.tauriID, "the floating install bar appears when an install begins")
+        await MainActor.run {
+            FrameworkInstallCenter.shared.update(FrameworkInstallProgress(fraction: 0.5, phase: "Building tauri-cli from source (12 crates)…", frameworkID: FrameworkSupport.tauriID))
+        }
+        let centerMidPercent = await MainActor.run { FrameworkInstallCenter.shared.progress?.percent ?? -1 }
+        let centerMidPhase = await MainActor.run { FrameworkInstallCenter.shared.progress?.phase ?? "" }
+        check(centerMidPercent == 50 && centerMidPhase.contains("tauri-cli"), "the floating install bar follows the reported progress and step")
+        await MainActor.run {
+            FrameworkInstallCenter.shared.appendLine("Compiling serde v1.0.0")
+            FrameworkInstallCenter.shared.appendLine("   ")
+        }
+        let centerLines = await MainActor.run { FrameworkInstallCenter.shared.recentLines }
+        check(centerLines == ["Compiling serde v1.0.0"], "the floating install bar keeps the installer output tail without blank lines")
+        await MainActor.run { FrameworkInstallCenter.shared.finish(success: true) }
+        let centerAfterFinish = await MainActor.run { (FrameworkInstallCenter.shared.isInstalling, FrameworkInstallCenter.shared.progress?.isFinished ?? false) }
+        check(!centerAfterFinish.0 && centerAfterFinish.1, "the floating install bar closes and ends at 100 %")
+        await MainActor.run { FrameworkInstallCenter.shared.finish(success: false) }
+        let centerAfterFail = await MainActor.run { FrameworkInstallCenter.shared.isInstalling }
+        check(!centerAfterFail, "a failed install also closes the floating install bar")
         // iPhone Duo foldable support (@erkamyaman/capacitor-foldable)
         let duoWeb = FrameworkScaffold.starterWebFiles(appName: "DuoApp", frameworkID: "capacitor", iphoneDuo: true)
         let duoWebPaths = Set(duoWeb.map(\.path))

@@ -47,7 +47,8 @@ enum ProjectContextCache {
             "Generated automatically by iOS Build Assistant. \(files.count) \(frameworkLabel == nil ? "Swift " : "")files, \(totalChars) characters total.",
         ]
         if let frameworkLabel {
-            lines.append("Framework plugin: \(frameworkLabel) (id: \(frameworkPluginID ?? "")); native device plugins: \(devicePluginIDs.isEmpty ? "none" : devicePluginIDs.joined(separator: ", ")); iPhone Duo foldable support: \(iphoneDuo ? "enabled (@erkamyaman/capacitor-foldable, www/foldable.css + www/foldable.js)" : "off"). Web UI lives in www/; keep Swift to the thin bridge.")
+            let webRoot = FrameworkSupport.webRoot(for: frameworkPluginID)
+            lines.append("Framework plugin: \(frameworkLabel) (id: \(frameworkPluginID ?? "")); native device plugins: \(devicePluginIDs.isEmpty ? "none" : devicePluginIDs.joined(separator: ", ")); iPhone Duo foldable support: \(iphoneDuo ? "enabled (@erkamyaman/capacitor-foldable, www/foldable.css + www/foldable.js)" : "off"). Web UI lives in \(webRoot)/; keep Swift to the thin bridge.")
         }
         lines += [
             "This file is a compact structural digest; full file contents are only provided for files relevant to the current request.",
@@ -67,9 +68,9 @@ enum ProjectContextCache {
                 if !types.isEmpty { lines.append("- types: \(types.prefix(20).joined(separator: ", "))") }
                 if !functions.isEmpty { lines.append("- funcs: \(functions.prefix(30).joined(separator: ", "))") }
                 if !props.isEmpty { lines.append("- properties: \(props.prefix(25).joined(separator: ", "))") }
-            } else if FrameworkSupport.isWebFilePath(file.path) {
+            } else if FrameworkSupport.isWebFilePath(file.path, frameworkID: frameworkPluginID) {
                 let preview = file.contents.split(separator: "\n").prefix(3).joined(separator: " ").prefix(160)
-                lines.append("- web source (www/); first lines: \(preview)")
+                lines.append("- web source (\(FrameworkSupport.webRoot(for: frameworkPluginID))/); first lines: \(preview)")
             }
         }
         lines += [

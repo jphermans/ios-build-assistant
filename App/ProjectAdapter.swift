@@ -1037,7 +1037,7 @@ struct ProjectAdapter {
             } else if includeWeb {
                 let standardized = url.standardizedFileURL
                 let relative = standardized.path.hasPrefix(rootPrefix) ? String(standardized.path.dropFirst(rootPrefix.count)) : ""
-                if FrameworkSupport.isWebFilePath(relative) { urls.append(url) }
+                if FrameworkSupport.isWebFilePath(relative, frameworkID: frameworkPluginID) { urls.append(url) }
             }
         }
         urls.sort { $0.path.localizedStandardCompare($1.path) == .orderedAscending }

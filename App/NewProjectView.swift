@@ -75,6 +75,9 @@ extension Notification.Name {
     @State private var savedIcons: [SavedIcon] = []
     @State private var showingSavedIcons = false
     @State private var autosaveReady = false
+    /// True when the Create flow created the empty project folder itself so
+    /// the Agent Terminal can run inside it before ProjectCreator writes files.
+    @State private var createdTargetFolder = false
     @State private var autosaveStatus = "Auto-save on"
     @State private var autosaveTask: Task<Void, Never>?
     @State private var allSkills: [AgentSkill] = []
@@ -96,7 +99,6 @@ extension Notification.Name {
     @State private var frameworkAutoPermissions: Set<AppPermission> = []
     @State private var frameworkInstallLog: [String] = []
     @State private var frameworkInstalling = false
-    @State private var frameworkInstallProgress: FrameworkInstallProgress?
     @State private var frameworkCheckRevision = 0
     @State private var frameworkRequirementReport = FrameworkRequirementReport(frameworkID: nil, items: [])
     @State private var frameworkRequirementLoading = false
@@ -277,12 +279,21 @@ extension Notification.Name {
     private var trimmedPrompt: String { prompt.trimmingCharacters(in: .whitespacesAndNewlines) }
     private var autoDetectedPermissions: [AppPermission] { AppPermission.detect(in: trimmedPrompt) }
     private var effectivePermissions: [AppPermission] {
+        // Web framework projects (Vanilla WebView, Capacitor 9, Tauri v2) get
+        // their native permissions only from the per-project device plugin
+        // checklist. SwiftUI prompt keyword detection and the hidden SwiftUI
+        // permission picker must never add a capability the user did not pick.
+        if FrameworkSupport.isWebFramework(effectiveFrameworkID) {
+            return FrameworkSupport.requiredPermissions(frameworkID: effectiveFrameworkID, devicePluginIDs: Array(selectedDevicePluginIDs))
+        }
         let base = AppPermission.combined(selected: selectedPermissions, prompt: trimmedPrompt)
-        let required = FrameworkSupport.requiredPermissions(frameworkID: effectiveFrameworkID, devicePluginIDs: Array(selectedDevicePluginIDs))
-        return AppPermission.allCases.filter { base.contains($0) || required.contains($0) }
+        return AppPermission.allCases.filter { base.contains($0) }
     }
     private var effectiveCapabilities: [AppleCapability] {
-        AppleCapability.effective(selected: selectedCapabilities, permissions: effectivePermissions)
+        // Framework projects use the device plugin checklist instead of Apple
+        // capabilities; nothing from the hidden SwiftUI picker applies.
+        if FrameworkSupport.isWebFramework(effectiveFrameworkID) { return [] }
+        return AppleCapability.effective(selected: selectedCapabilities, permissions: effectivePermissions)
     }
     private var capabilitySummary: String {
         let names = effectiveCapabilities.map(\.shortName)
@@ -503,6 +514,31 @@ extension Notification.Name {
 
     private func applyPromptExternalAgent(_ agent: ExternalAgent) {
         selectedExternalAgentID = agent.id
+    }
+
+    /// Re-selects the provider/model (or External Agent) a project was created
+    /// or last edited with, so continuing the project keeps using that model.
+    private func restorePromptModel(_ preference: PromptModelPreference) {
+        if let agentID = preference.externalAgentID,
+           let agent = externalAgents.first(where: { $0.id == agentID && $0.enabled }) {
+            selectedExternalAgentID = agent.id
+            selectedProfileID = nil
+            refreshAI()
+            return
+        }
+        let providerRaw = preference.provider.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard let provider = AIProviderKind(rawValue: providerRaw) else { return }
+        let base = preference.baseURL.trimmingCharacters(in: .whitespacesAndNewlines)
+        let model = preference.model.trimmingCharacters(in: .whitespacesAndNewlines)
+        let restoredBase = base.isEmpty ? provider.defaultBaseURL : base
+        let restoredModel = model.isEmpty ? provider.defaultModel : model
+        let restoredProfiles = AIProfileStore.upsert(provider: provider, baseURL: restoredBase, model: restoredModel)
+        profiles = restoredProfiles
+        let restoredKey = AIProfile(provider: provider, baseURL: restoredBase, model: restoredModel).key
+        if let match = restoredProfiles.first(where: { $0.key == restoredKey }) {
+            applyPromptProfile(match)
+        }
+        refreshAI()
     }
     private var effectivePrompt: String {
         let withoutSkills = SkillsStore().promptByStrippingInvocations(from: generationPrompt, skills: allSkills)
@@ -2193,18 +2229,10 @@ extension Notification.Name {
     private func frameworkInstallRemedy(_ remedy: FrameworkRequirement.Remedy) {
         frameworkInstalling = true
         frameworkInstallLog = []
-        frameworkInstallProgress = FrameworkInstallProgress(
-            fraction: 0,
-            phase: "Starting the install…",
-            frameworkID: remedy == .installManagedRust ? FrameworkSupport.tauriID : FrameworkSupport.capacitorID
-        )
         FrameworkRequirements.runInstall(remedy, onOutput: { line in
             frameworkInstallLog.append(line)
-        }, onProgress: { progress in
-            frameworkInstallProgress = progress
         }, completion: { success in
             frameworkInstalling = false
-            frameworkInstallProgress = nil
             if success { frameworkCheckRevision += 1 }
         })
     }
@@ -2320,35 +2348,8 @@ extension Notification.Name {
                                         Text("Install output").appFont(.caption2, weight: .semibold)
                                         Spacer()
                                         if frameworkInstalling { ProgressView().controlSize(.mini) }
-                                        Button("Clear") { frameworkInstallLog = []; frameworkInstalling = false; frameworkInstallProgress = nil }
+                                        Button("Clear") { frameworkInstallLog = []; frameworkInstalling = false }
                                             .controlSize(.mini)
-                                    }
-                                    if let progress = frameworkInstallProgress {
-                                        VStack(alignment: .leading, spacing: 3) {
-                                            HStack(spacing: 6) {
-                                                Text(progress.frameworkID == FrameworkSupport.tauriID
-                                                     ? "Installing the private Rust toolchain (Tauri v2)"
-                                                     : "Installing the private Node.js runtime (Capacitor 9)")
-                                                    .appFont(.caption2, weight: .semibold)
-                                                    .lineLimit(1)
-                                                Spacer(minLength: 4)
-                                                Text(progress.percentText)
-                                                    .appFont(.caption2, weight: .semibold)
-                                                    .monospacedDigit()
-                                                    .foregroundStyle(.secondary)
-                                            }
-                                            ProgressView(value: progress.clampedFraction, total: 1)
-                                                .progressViewStyle(.linear)
-                                            Text(progress.phase)
-                                                .appFont(.caption2)
-                                                .foregroundStyle(.secondary)
-                                                .lineLimit(2)
-                                                .fixedSize(horizontal: false, vertical: true)
-                                        }
-                                        .padding(6)
-                                        .frame(maxWidth: .infinity, alignment: .leading)
-                                        .background(appAccent.opacity(0.05), in: RoundedRectangle(cornerRadius: 6, style: .continuous))
-                                        .overlay(RoundedRectangle(cornerRadius: 6, style: .continuous).strokeBorder(appAccent.opacity(0.16)))
                                     }
                                     ForEach(Array(frameworkInstallLog.suffix(10).enumerated()), id: \.offset) { _, line in
                                         Text(line.isEmpty ? " " : line)
@@ -2452,7 +2453,7 @@ extension Notification.Name {
                                     .foregroundStyle(.secondary)
                                     .fixedSize(horizontal: false, vertical: true)
                             }
-                            Text(plugin.isWebFramework ? "The coding agent builds all UI in www/ (index.html, styles.css, app.js) and uses only these native plugins. Checked plugins are saved per app in the project database and .iosproject draft." : "")
+                            Text(plugin.isWebFramework ? "The coding agent builds all UI in \(FrameworkSupport.webRoot(for: plugin.id))/ (index.html, styles.css, app.js) and uses only these native plugins. Checked plugins are saved per app in the project database and .iosproject draft." : "")
                                 .appFont(.caption2)
                                 .foregroundStyle(.secondary)
                                 .fixedSize(horizontal: false, vertical: true)
@@ -4770,9 +4771,22 @@ extension Notification.Name {
         if adapt {
             adaptError = "Stopped by user."
         } else {
+            removeCreatedTargetFolderIfEmpty()
             errorMessage = "Stopped by user."
         }
         appendAgentOutput("Stopped by user — no further models will be tried.")
+    }
+
+    /// Removes the empty project folder created for the Agent Terminal before
+    /// the coding agent ran, so a cancelled or failed create leaves nothing.
+    private func removeCreatedTargetFolderIfEmpty() {
+        guard createdTargetFolder else { return }
+        createdTargetFolder = false
+        let folder = request.folder
+        let contents = (try? FileManager.default.contentsOfDirectory(atPath: folder.path)) ?? []
+        if contents.filter({ $0 != ".DS_Store" }).isEmpty {
+            try? FileManager.default.removeItem(at: folder)
+        }
     }
 
     private func chooseReferenceApp() {
@@ -5739,6 +5753,11 @@ extension Notification.Name {
                     ProjectAgentOverridesStore.save(savedOverrides, folder: loaded.folder)
                 }
                 terminalTranscript.bind(to: loaded.folder)
+                if let preference = ProjectPromptModelStore.load(folder: loaded.folder) {
+                    restorePromptModel(preference)
+                    let modelText = preference.model.trimmingCharacters(in: .whitespacesAndNewlines)
+                    appendAgentOutput("Continuing \(loaded.name) with the model it was created or last edited with: \(preference.provider)\(modelText.isEmpty ? "" : " · \(modelText)").")
+                }
                 includeTests = loaded.hasTestTarget
                 if loaded.hasTestTarget {
                     appendAgentOutput("Unit tests detected: \(UnitTestSupport.testTargetName(for: loaded.name))/ — 'Generate / update unit tests' is on for this project.")
@@ -5992,6 +6011,7 @@ extension Notification.Name {
         focusedField = nil
         agentOutput = []
         terminalTranscript.reset()
+        terminalTranscript.bind(to: adapted.folder)
         agentStartedAt = Date()
         appendAgentOutput("Starting adaptation of \(adapted.name)…")
         if let command = activeSlashExpansion.command {
@@ -6196,6 +6216,7 @@ extension Notification.Name {
         draft.aiProvider = aiSettings.provider.rawValue
         draft.aiBaseURL = aiSettings.baseURL
         draft.aiModel = aiSettings.model
+        ProjectPromptModelStore.save(ProjectPromptModelStore.current(settings: aiSettings, externalAgent: selectedExternalAgent), folder: project.folder)
         draft.lottieFiles = lottieFiles.isEmpty ? nil : lottieFiles
         draft.developerName = DeveloperIdentityStore().loadName()
         draft.developerLogoPNG = DeveloperIdentityStore().loadLogoPNG() ?? Data()
@@ -6544,6 +6565,15 @@ extension Notification.Name {
         busy = true
         agentOutput = []
         terminalTranscript.reset()
+        // The Agent Terminal runs inside the new project folder, so create the
+        // (empty) folder now and bind the transcript to it — otherwise the
+        // terminal panel would keep showing the previously opened project.
+        let targetFolder = request.folder
+        if !FileManager.default.fileExists(atPath: targetFolder.path) {
+            try? FileManager.default.createDirectory(at: targetFolder, withIntermediateDirectories: true)
+            createdTargetFolder = true
+        }
+        terminalTranscript.bind(to: targetFolder)
         agentStartedAt = Date()
         appendAgentOutput("Starting coding agent for \(previewName)…")
         appendAgentOutput("Target folder: \(request.folder.path)")
@@ -6581,6 +6611,7 @@ extension Notification.Name {
                     developerIdentityHasLogo: identity?.hasLogo ?? false,
                     referenceImage: referenceImage,
                     externalAgent: selectedAgent,
+                    terminalFolder: targetFolder,
                     toolApproval: { request in
                         AgentToolApprovalPrompt.request(request)
                     },
@@ -6610,7 +6641,7 @@ extension Notification.Name {
                 }
                 let packages = webSelection ? [] : SwiftPackageDependency.merged(initialPackages + agentResult.packages)
                 try Task.checkCancellation()
-                let fileKind = effectiveFrameworkID == nil ? "Swift files" : "framework files (thin Swift bridge + www/)"
+                let fileKind = effectiveFrameworkID == nil ? "Swift files" : "framework files (thin Swift bridge + \(FrameworkSupport.webRoot(for: effectiveFrameworkID)))/"
                 appendAgentOutput("Writing \(files.count) \(fileKind) into the scaffold folders…")
                 activity = "Writing \(files.count) \(fileKind) and generating \(previewName).xcodeproj…"
                 let created = try await Task.detached(priority: .userInitiated) {
@@ -6622,6 +6653,9 @@ extension Notification.Name {
                     appendAgentOutput("Warning: project created on disk but could not be saved to the database.")
                 }
                 ProjectAgentOverridesStore.save(projectAgentOverrides, folder: created.folder)
+                // Remember the model that created the project so continuing it
+                // later reuses the same provider/model (or External Agent).
+                ProjectPromptModelStore.save(ProjectPromptModelStore.current(settings: settings, externalAgent: selectedAgent), folder: created.folder)
                 AgentMemoryStore().add(appName: request.name, prompt: idea, files: files, provider: selectedAgent.map { "External Agent · \($0.trimmedName)" } ?? settings.provider.rawValue, model: selectedAgent?.trimmedModelOverride ?? settings.trimmedModel)
                 if let plan = editedPlanOverride ?? agentResult.plan { AgentPlanStore.save(plan, folder: created.folder) }
                 appendAgentOutput("XcodeGen created \(created.project.lastPathComponent) · scheme \(created.scheme).")
@@ -6673,10 +6707,14 @@ extension Notification.Name {
         case .success(let created):
             autosaveTask?.cancel()
             autosaveReady = false
+            createdTargetFolder = false
             DraftAutosaveStore().clear()
             NotificationCenter.default.post(name: .openCreatedProject, object: created.project)
             AppWindows.closeWindow("newProject")
         case .failure(let error):
+            // Remove the empty folder we created for the Agent Terminal so a
+            // failed or cancelled create leaves nothing behind.
+            removeCreatedTargetFolderIfEmpty()
             errorMessage = error.localizedDescription
         }
     }

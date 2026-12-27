@@ -195,9 +195,20 @@ enum AppPage: Equatable {
         .frame(width: AppWindowMetrics.width, height: AppWindowMetrics.height)
         .background(canvas)
         .background(WindowSizeLock())
+        .frameworkInstallFloatingBar()
         .onAppear {
             MenuBarAgentIconController.shared.start()
             backgroundCenter.configure()
+            // Demo/verification hook: pin the floating install bar at a sample
+            // state so its layout can be screenshotted (`--demo-install-progress`).
+            if CommandLine.arguments.contains("--demo-install-progress") {
+                FrameworkInstallCenter.shared.begin(frameworkID: FrameworkSupport.tauriID)
+                FrameworkInstallCenter.shared.update(FrameworkInstallProgress(
+                    fraction: 0.62,
+                    phase: "Building tauri-cli from source (183 crates)…",
+                    frameworkID: FrameworkSupport.tauriID
+                ))
+            }
         }
         .sheet(item: $backgroundCenter.presentedSession) { session in
             BackgroundSessionResultSheet(session: session)

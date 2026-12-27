@@ -11,7 +11,7 @@ order: 28
 
 Framework plugins let iOS Build Assistant create **web apps inside a native iOS app** instead of a pure SwiftUI app. The AI still plans, writes and verifies the project, but for a framework project it writes HTML, CSS and JavaScript into the app's web folder and keeps only a thin native Swift shell around it.
 
-Three built-in plugins ship with the app. All are **Off by default** and can be switched on in **Settings → Frameworks** (Advanced mode only — Easy mode keeps the simple SwiftUI flow):
+Three built-in plugins ship with the app. All are **Off by default** and can be switched on in **Settings → Frameworks** (Advanced mode only — Easy mode keeps the simple SwiftUI flow). You can open it from the app menu (**iOS Build Assistant → Frameworks Settings…**) or from the **Settings & Help** menu in Build & Install, next to App Settings, AI Settings, Terminal Settings and Publish Settings:
 
 - **Vanilla WebView — Zero Dependency:** Apple's built-in `WKWebView` with a lightweight `WKScriptMessageHandler` bridge (`App/WebViewBridge.swift`). It needs no external tools, npm packages or Swift packages, so it is ideal for fast smoke tests and simple offline pages.
 - **Capacitor — Web / HTML / JS:** Ionic Capacitor 9 (Swift Package Manager) with `CAPBridgeViewController` and **per-app selectable native device plugins**. This is the right choice when the web app needs the camera, location, haptics, files or other native features.
@@ -61,7 +61,7 @@ The install also pulls in the `llvm-tools` component. It provides `llvm-objcopy`
 
 ### Install progress
 
-Both installs show a **progress bar** with a percentage and the current step while they run — in **Settings → Frameworks**, in the New Project **Framework** panel, in the Build & Install framework pre-flight and in the setup panel, so you always know what is happening:
+Both installs show a **floating progress bar** with a percentage and the current step while they run. The card hovers above every page at the bottom of the window, so it stays visible while you scroll or switch pages — no matter where you started the install:
 
 - **Capacitor — Node.js:** preparing the folder, downloading `node-v24…-darwin-arm64.tar.gz` with real byte progress, verifying the SHA-256 checksum, extracting, and installing into `Frameworks/node`, ending at 100 %.
 - **Tauri — Rust toolchain:** downloading the rustup installer, installing the stable toolchain and the iOS targets, building `tauri-cli` from source (the bar shows the number of crates compiled), and moving the staged folders into place, ending at 100 %.

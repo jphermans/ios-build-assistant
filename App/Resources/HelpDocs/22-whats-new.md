@@ -18,7 +18,12 @@ The Complete Help PDF includes a hand-drawn Excalidraw-style visual guide page b
 - **Transactional rollback:** the install is staged in a temporary folder and only moved into place once every step succeeded, so a failed or cancelled install leaves zero partial files.
 - **Per-app native device plugins:** Camera, Geolocation, Haptics, Filesystem, Notifications, Share and Biometrics. Each checked plugin syncs its Rust crate, its capability permissions and its required `Info.plist` privacy keys automatically.
 - **No lag:** the requirement checks for Capacitor and Tauri now run in the background, so activating a framework never freezes the window.
-- **Progress bar while installing:** installing the private Node.js runtime (Capacitor) or the private Rust toolchain (Tauri) shows a progress bar with a percentage and the current step — downloading Node.js, verifying the checksum, extracting, installing the Rust toolchain and the iOS targets, building `tauri-cli` from source. You always know what the installer is doing and how far along it is.
+- **Floating progress bar while installing:** the progress bar now floats above every page (a card at the bottom of the window), so it stays visible while you scroll or switch pages. Installing the private Node.js runtime (Capacitor) or the private Rust toolchain (Tauri) shows the percentage and the current step — downloading Node.js, verifying the checksum, extracting, installing the Rust toolchain and the iOS targets, building `tauri-cli` from source. You always know what the installer is doing and how far along it is.
+- **Tauri creation always works:** a model that still returns `www/` files for a Tauri project is remapped to `dist/` instead of failing with "unsafe file path: www/index.html".
+- **Agent Terminal shows the right project:** the terminal runs inside the project the agent is working on (Create with AI, Edit with AI and Fix with AI) instead of the last trusted folder.
+- **No phantom capabilities:** web framework projects take their native permissions only from the per-app device plugin checklist, so an unselected plugin no longer shows up as Camera.
+- **The chosen model is remembered per project:** the provider and model you pick when creating a project are saved with it and preselected when you continue the project in Edit with AI or Fix with AI.
+- **Frameworks Settings… shortcut:** **Settings → Frameworks** is now in the app menu and in the Settings & Help menu, next to App Settings, AI Settings, Terminal Settings and Publish Settings.
 
 ## Delete project backups and cap backup history (1.4.3)
 

@@ -641,13 +641,33 @@ enum FrameworkRequirements {
             }
         case .installManagedNode:
             Task.detached(priority: .userInitiated) {
-                let ok = await installManagedNode(onOutput: onOutput, onProgress: onProgress)
-                await MainActor.run { completion(ok) }
+                await MainActor.run { FrameworkInstallCenter.shared.begin(frameworkID: FrameworkSupport.capacitorID) }
+                let ok = await installManagedNode(onOutput: { line in
+                    onOutput(line)
+                    FrameworkInstallCenter.shared.appendLine(line)
+                }, onProgress: { progress in
+                    onProgress(progress)
+                    FrameworkInstallCenter.shared.update(progress)
+                })
+                await MainActor.run {
+                    completion(ok)
+                    FrameworkInstallCenter.shared.finish(success: ok)
+                }
             }
         case .installManagedRust:
             Task.detached(priority: .userInitiated) {
-                let outcome = await TauriToolchain.install(onOutput: onOutput, onProgress: onProgress)
-                await MainActor.run { completion(outcome.success) }
+                await MainActor.run { FrameworkInstallCenter.shared.begin(frameworkID: FrameworkSupport.tauriID) }
+                let outcome = await TauriToolchain.install(onOutput: { line in
+                    onOutput(line)
+                    FrameworkInstallCenter.shared.appendLine(line)
+                }, onProgress: { progress in
+                    onProgress(progress)
+                    FrameworkInstallCenter.shared.update(progress)
+                })
+                await MainActor.run {
+                    completion(outcome.success)
+                    FrameworkInstallCenter.shared.finish(success: outcome.success)
+                }
             }
         }
     }
@@ -952,6 +972,21 @@ enum FrameworkSupport {
         guard lower.hasPrefix(webRootPrefix(for: frameworkID)) else { return false }
         let ext = (lower as NSString).pathExtension
         return webExtensions.contains(ext)
+    }
+
+    /// Rewrites a web file path that uses the other web root to the folder the
+    /// framework actually serves: `www/...` becomes `dist/...` for Tauri v2 and
+    /// `dist/...` becomes `www/...` for Vanilla WebView / Capacitor 9. Models
+    /// sometimes fall back to `www/` even when the prompt asks for `dist/`, and
+    /// rejecting that used to abort the whole project creation.
+    static func normalizedWebPath(_ path: String, frameworkID: String?) -> String {
+        let root = webRoot(for: frameworkID)
+        for candidate in ["www/", "dist/"] where candidate != root + "/" {
+            if path.lowercased().hasPrefix(candidate) {
+                return root + "/" + String(path.dropFirst(candidate.count))
+            }
+        }
+        return path
     }
 
     static func isAllowedPlaygroundPath(_ path: String, appName: String, frameworkID: String) -> Bool {

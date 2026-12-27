@@ -237,7 +237,7 @@ enum PromptAgentChoice: Identifiable, Equatable {
 /// Edit with AI, or Fix with AI). Used to preselect the same model for the next
 /// prompt and for Fix with AI, so a project keeps using the model the user chose
 /// for it instead of silently switching to another global default.
-struct PromptModelPreference: Equatable {
+struct PromptModelPreference: Equatable, Codable {
     var externalAgentID: String?
     var provider: String
     var baseURL: String
@@ -252,6 +252,50 @@ struct PromptModelPreference: Equatable {
 
     var isEmpty: Bool {
         externalAgentID == nil && provider.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && model.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+    }
+}
+
+/// Remembers the provider/model (or External Agent) a project was created or
+/// last edited with, keyed by the canonical project folder, so continuing the
+/// project reuses the exact model that was chosen for it instead of silently
+/// falling back to whatever AI Settings currently says.
+enum ProjectPromptModelStore {
+    static let keyPrefix = "project.promptModel."
+
+    static func key(for folder: URL) -> String {
+        keyPrefix + ProjectBackupStore.projectHash(for: AgentTerminalSettings.canonicalFolder(folder))
+    }
+
+    static func load(folder: URL) -> PromptModelPreference? {
+        guard let raw = SettingsDatabase.string(forKey: key(for: folder)),
+              let data = raw.data(using: .utf8),
+              let decoded = try? JSONDecoder().decode(PromptModelPreference.self, from: data),
+              !decoded.isEmpty else { return nil }
+        return decoded
+    }
+
+    static func save(_ preference: PromptModelPreference?, folder: URL) {
+        guard let preference, !preference.isEmpty else {
+            SettingsDatabase.remove(forKey: key(for: folder))
+            return
+        }
+        guard let data = try? JSONEncoder().encode(preference),
+              let json = String(data: data, encoding: .utf8) else { return }
+        SettingsDatabase.set(json, forKey: key(for: folder))
+    }
+
+    /// Preference for the model in use right now: an External Agent wins over
+    /// a provider/model, mirroring how the prompt picker routes the run.
+    static func current(settings: AISettings, externalAgent: ExternalAgent?) -> PromptModelPreference {
+        if let agent = externalAgent {
+            return PromptModelPreference(
+                externalAgentID: agent.id,
+                provider: "External Agent · \(agent.trimmedName)",
+                baseURL: "",
+                model: agent.trimmedModelOverride
+            )
+        }
+        return PromptModelPreference(provider: settings.provider.rawValue, baseURL: settings.baseURL, model: settings.model)
     }
 }
 

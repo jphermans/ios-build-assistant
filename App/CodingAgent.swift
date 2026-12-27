@@ -503,6 +503,7 @@ enum CodingAgent {
         referenceImage: ReferenceImageAttachment? = nil,
         externalAgent: ExternalAgent? = nil,
         workspaceRoot: URL? = nil,
+        terminalFolder: URL? = nil,
         toolApproval: (@MainActor (AgentToolApprovalRequest) async -> AgentToolApprovalDecision)? = nil,
         terminalTranscript: AgentTerminalTranscript? = nil,
         projectAgentOverrides: ProjectAgentOverrides? = nil,
@@ -599,7 +600,7 @@ enum CodingAgent {
             }
         } else {
             if let frameworkID, let plugin = FrameworkCatalog.plugin(id: frameworkID) {
-                await onOutput?("Prompt: \(effectivePrompt.count) characters — requesting a \(plugin.name) app (thin Swift bridge + HTML/CSS/JS in www/)…")
+                await onOutput?("Prompt: \(effectivePrompt.count) characters — requesting a \(plugin.name) app (thin Swift bridge + HTML/CSS/JS in \(FrameworkSupport.webRoot(for: frameworkID))/)…")
                 await onOutput?("Framework plugin: \(plugin.name) · device plugins: \(devicePluginIDs.isEmpty ? "none" : devicePluginIDs.joined(separator: ", "))")
             } else {
                 await onOutput?("Prompt: \(effectivePrompt.count) characters — requesting a multi-file SwiftUI app…")
@@ -657,7 +658,7 @@ enum CodingAgent {
         var referenceSection = ""
         if !referenceText.isEmpty {
             if let frameworkID, FrameworkSupport.isWebFramework(frameworkID) {
-                referenceSection = "\n\n=== REFERENCE BINARY ANALYSIS — FUNCTIONAL REFERENCE ONLY ===\nUse the analyzed reference architecture, screens, data models and API structure as a functional reference to build a clean, original web app in www/ for your \(FrameworkCatalog.plugin(id: frameworkID)?.name ?? frameworkID) project. Do not copy protected assets, branding, credentials or literal source code from the reference; write fresh HTML/CSS/JS code that fits the requested app.\n\(referenceText)"
+                referenceSection = "\n\n=== REFERENCE BINARY ANALYSIS — FUNCTIONAL REFERENCE ONLY ===\nUse the analyzed reference architecture, screens, data models and API structure as a functional reference to build a clean, original web app in \(FrameworkSupport.webRoot(for: frameworkID))/ for your \(FrameworkCatalog.plugin(id: frameworkID)?.name ?? frameworkID) project. Do not copy protected assets, branding, credentials or literal source code from the reference; write fresh HTML/CSS/JS code that fits the requested app.\n\(referenceText)"
             } else {
                 referenceSection = "\n\n=== REFERENCE BINARY ANALYSIS — FUNCTIONAL REFERENCE ONLY ===\nUse the analyzed reference architecture, screens, data models and API structure as a functional reference to build a clean, original iOS 18 SwiftUI app using @Observable, NavigationStack and iPhone Duo adaptive layout. Do not copy protected assets, branding, credentials or literal source code from the reference; write fresh code that fits the requested app.\n\(referenceText)"
             }
@@ -792,15 +793,38 @@ enum CodingAgent {
         }
         var terminalSession: AgentTerminalSession?
         if externalAgent == nil, AgentTerminalSettings.isEnabled {
-            var terminalFolder: URL?
-            if let root = workspaceRoot, AgentWorkspaceSession.isValidWorkspace(root) {
-                terminalFolder = root
-            } else if let folder = adaptContext?.projectFolder, AgentWorkspaceSession.isValidWorkspace(folder) {
-                terminalFolder = folder
-            } else if let trusted = AgentTerminalSettings.firstTrustedFolder(), AgentWorkspaceSession.isValidWorkspace(trusted) {
-                terminalFolder = trusted
+            // The Agent Terminal always runs in the folder of the project
+            // being worked on. A new project passes its target folder
+            // explicitly; Edit/Fix pass the existing project. Only a run with
+            // no project context at all may fall back to the first trusted
+            // folder — never an unrelated project.
+            var terminalFolderCandidate: URL?
+            if let requested = terminalFolder {
+                terminalFolderCandidate = requested
+            } else if let root = workspaceRoot {
+                terminalFolderCandidate = root
+            } else if let folder = adaptContext?.projectFolder {
+                terminalFolderCandidate = folder
+            } else if let trusted = AgentTerminalSettings.firstTrustedFolder() {
+                terminalFolderCandidate = trusted
             }
-            if let folder = terminalFolder {
+            // A transcript that is bound to another folder would show the
+            // wrong project — bind it to the intended folder right away.
+            if let candidate = terminalFolderCandidate, let transcript = terminalTranscript {
+                await transcript.bind(to: candidate)
+            }
+            var folder: URL?
+            if let candidate = terminalFolderCandidate {
+                if AgentWorkspaceSession.isValidWorkspace(candidate) {
+                    folder = candidate
+                } else {
+                    let isNewProject = workspaceRoot == nil && adaptContext == nil && terminalFolder != nil
+                    await onOutput?(isNewProject
+                        ? "Agent terminal skipped: the project folder \(candidate.path) does not exist yet, so the terminal starts on the first Edit with AI after the project is created."
+                        : "Agent terminal skipped: the project folder does not exist (\(candidate.path)).")
+                }
+            }
+            if let folder {
                 let canonicalFolder = AgentTerminalSettings.canonicalFolder(folder)
                 let recorder: AgentBackupRecorder
                 if let existing = sharedBackupRecorder, existing.rootURL.path == canonicalFolder.path {
@@ -827,7 +851,7 @@ enum CodingAgent {
                 await session.emitSessionStarted()
                 let trusted = AgentTerminalSettings.isTrusted(folder: folder)
                 await onOutput?("Agent terminal enabled for \(folder.path) — \(trusted ? "folder trusted" : "folder is not trusted yet; first command asks to trust this folder"); safe read-only commands run automatically, everything else asks first.")
-            } else {
+            } else if terminalFolderCandidate == nil {
                 await onOutput?("Agent terminal skipped: enable it and trust a folder in Settings → Terminal (or use Edit/Fix on an existing project folder).")
             }
         }
@@ -1716,7 +1740,8 @@ enum CodingAgent {
     private static func isMarkdownSourcePath(_ candidate: String, frameworkPluginID: String?) -> Bool {
         guard candidate.contains("/") else { return false }
         if candidate.lowercased().hasSuffix(".swift") { return true }
-        return FrameworkSupport.isWebFramework(frameworkPluginID) && FrameworkSupport.isWebFilePath(candidate)
+        return FrameworkSupport.isWebFramework(frameworkPluginID)
+            && FrameworkSupport.isWebFilePath(FrameworkSupport.normalizedWebPath(candidate, frameworkID: frameworkPluginID), frameworkID: frameworkPluginID)
     }
 
     private static func pathFromFenceInfo(_ info: String, frameworkPluginID: String? = nil) -> String? {
@@ -1740,15 +1765,18 @@ enum CodingAgent {
     private static func markdownPathHeader(_ line: String, frameworkPluginID: String? = nil) -> String? {
         guard !line.isEmpty else { return nil }
         let hasSwift = line.contains(".swift")
-        let hasWeb = FrameworkSupport.isWebFramework(frameworkPluginID) && line.contains("www/")
+        let hasWeb = FrameworkSupport.isWebFramework(frameworkPluginID) && (line.contains("www/") || line.contains("dist/"))
         guard hasSwift || hasWeb else { return nil }
         let swiftPatterns = [
             #"^\s*(?:#{1,6}\s*)?(?:[-*]\s+)?(?:file(?:name)?|path)\s*:\s*[`"'*_]*((?:[A-Za-z0-9_.+\-]+/)+[A-Za-z0-9_.+\-]+\.swift)[`"'*_]*"#,
             #"^\s*(?:#{1,6}\s*)?(?:[-*]\s+)?[`"'*_]*((?:[A-Za-z0-9_.+\-]+/)+[A-Za-z0-9_.+\-]+\.swift)[`"'*_]*(?:\s*(?:—|–|-|:).*)?$"#,
         ]
+        // Tauri v2 serves dist/, the other web frameworks serve www/. Accept
+        // both here and normalise to the framework's real web root below.
+        let webRootPattern = FrameworkSupport.isWebFramework(frameworkPluginID) ? "(?:www|dist)" : "www"
         let webPatterns = [
-            #"^\s*(?:#{1,6}\s*)?(?:[-*]\s+)?(?:file(?:name)?|path)\s*:\s*[`"'*_]*((?:www/)[A-Za-z0-9_./+\-]+\.(?:html|css|js|ts|json|svg))[`"'*_]*"#,
-            #"^\s*(?:#{1,6}\s*)?(?:[-*]\s+)?[`"'*_]*((?:www/)[A-Za-z0-9_./+\-]+\.(?:html|css|js|ts|json|svg))[`"'*_]*(?:\s*(?:—|–|-|:).*)?$"#,
+            #"^\s*(?:#{1,6}\s*)?(?:[-*]\s+)?(?:file(?:name)?|path)\s*:\s*[`"'*_]*(\#(webRootPattern)/[A-Za-z0-9_./+\-]+\.(?:html|css|js|ts|json|svg))[`"'*_]*"#,
+            #"^\s*(?:#{1,6}\s*)?(?:[-*]\s+)?[`"'*_]*(\#(webRootPattern)/[A-Za-z0-9_./+\-]+\.(?:html|css|js|ts|json|svg))[`"'*_]*(?:\s*(?:—|–|-|:).*)?$"#,
         ]
         let patterns = swiftPatterns + (FrameworkSupport.isWebFramework(frameworkPluginID) ? webPatterns : [])
         for pattern in patterns {
@@ -1757,7 +1785,8 @@ enum CodingAgent {
             if let match = regex.firstMatch(in: line, range: range),
                match.numberOfRanges > 1,
                let pathRange = Range(match.range(at: 1), in: line) {
-                return normalizedPath(String(line[pathRange]))
+                let candidate = normalizedPath(String(line[pathRange]))
+                return FrameworkSupport.normalizedWebPath(candidate, frameworkID: frameworkPluginID)
             }
         }
         return nil
@@ -2032,8 +2061,12 @@ enum CodingAgent {
         var totalBytes = 0
         var swiftCount = 0
         var hasIndexHTML = false
+        let webRoot = FrameworkSupport.webRoot(for: frameworkPluginID)
         for file in rawFiles {
-            let path = normalizedPath(file.path)
+            // Tauri v2 serves dist/, the other web frameworks serve www/. A
+            // model that still answers with www/ is mapped to the framework's
+            // real web root instead of failing the whole run.
+            let path = FrameworkSupport.normalizedWebPath(normalizedPath(file.path), frameworkID: frameworkPluginID)
             guard !path.isEmpty else { throw AgentError.invalidResponse("The model returned a file with an empty path.") }
             guard !path.hasPrefix("/"), !path.hasPrefix("~"), !path.contains("\\") else {
                 throw AgentError.invalidResponse("The model returned an unsafe file path: \(path).")
@@ -2042,10 +2075,10 @@ enum CodingAgent {
             guard components.count >= 2, components.count <= 8, components.allSatisfy({ !$0.isEmpty && $0 != "." && $0 != ".." }) else {
                 throw AgentError.invalidResponse("The model returned an unsafe file path: \(path).")
             }
-            let allowedWeb = FrameworkSupport.isWebFilePath(path)
+            let allowedWeb = FrameworkSupport.isWebFilePath(path, frameworkID: frameworkPluginID)
             let allowedSwift = path.hasSuffix(".swift") && FrameworkSupport.isAllowedPlaygroundPath(path, appName: appName, frameworkID: frameworkPluginID)
             guard allowedWeb || allowedSwift else {
-                throw AgentError.invalidResponse("The model returned a file that is not allowed for the \(frameworkPluginID) framework: \(path). Use www/ (html, css, js, ts, json, svg) or the thin Swift bridge files.")
+                throw AgentError.invalidResponse("The model returned a file that is not allowed for the \(frameworkPluginID) framework: \(path). Use \(webRoot)/ (html, css, js, ts, json, svg) or the thin Swift bridge files.")
             }
             guard path != "App/\(appName)App.swift" else {
                 throw AgentError.invalidResponse("The model must not replace App/\(appName)App.swift.")
@@ -2063,21 +2096,21 @@ enum CodingAgent {
                 }
                 swiftCount += 1
             }
-            if path == "www/index.html" { hasIndexHTML = true }
+            if path == "\(webRoot)/index.html" { hasIndexHTML = true }
             totalBytes += contents.utf8.count
             guard totalBytes <= maxTotalBytes else { throw AgentError.invalidResponse("The generated source is too large.") }
             files.append(AgentFile(path: path, contents: contents))
         }
         guard !files.isEmpty else { throw AgentError.invalidResponse("The model returned no files.") }
         guard swiftCount <= 2 else {
-            throw AgentError.invalidResponse("The framework response returned \(swiftCount) Swift files; only 1-2 thin bridge Swift files are allowed. Put the app UI and logic in www/.")
+            throw AgentError.invalidResponse("The framework response returned \(swiftCount) Swift files; only 1-2 thin bridge Swift files are allowed. Put the app UI and logic in \(webRoot)/.")
         }
         if !adapting {
             guard hasIndexHTML else {
-                throw AgentError.invalidResponse("The framework response must include www/index.html as the web app entry point.")
+                throw AgentError.invalidResponse("The framework response must include \(webRoot)/index.html as the web app entry point.")
             }
-            guard files.contains(where: { FrameworkSupport.isWebFilePath($0.path) }) else {
-                throw AgentError.invalidResponse("The framework response must include web files under www/ (index.html, styles.css, app.js).")
+            guard files.contains(where: { FrameworkSupport.isWebFilePath($0.path, frameworkID: frameworkPluginID) }) else {
+                throw AgentError.invalidResponse("The framework response must include web files under \(webRoot)/ (index.html, styles.css, app.js).")
             }
         }
         return files
@@ -2113,22 +2146,23 @@ enum CodingAgent {
         if let frameworkID = frameworkPluginID, FrameworkSupport.isWebFramework(frameworkID) {
             let pluginName = FrameworkCatalog.plugin(id: frameworkID)?.name ?? frameworkID
             let pluginSection = FrameworkSupport.promptSection(frameworkID: frameworkID, devicePluginIDs: devicePluginIDs, appName: appName) ?? ""
+            let webRoot = FrameworkSupport.webRoot(for: frameworkID)
             return """
             That response could not be used: \(failure)
             \(developerRule)
             \(contextBlock)
             This is a \(pluginName) web app. Reply again with ONLY the complete \(adapting ? "new or changed" : "") web app files for the existing web project, using this exact plain-text format (no JSON, no Markdown fences, no commentary outside blocks):
-            ===FILE: www/index.html===
+            ===FILE: \(webRoot)/index.html===
             <!doctype html>
             ...complete HTML...
             ===END FILE===
-            ===FILE: www/styles.css===
+            ===FILE: \(webRoot)/styles.css===
             ...complete CSS...
             ===END FILE===
-            ===FILE: www/app.js===
+            ===FILE: \(webRoot)/app.js===
             ...complete JavaScript...
             ===END FILE===
-            Put ALL screens, navigation, state, models, styling and logic in www/ (HTML5, CSS3, JavaScript). www/index.html is required. Return 1 to 12 files under www/ using only .html, .css, .js, .ts, .json or .svg extensions. Do not return SwiftUI views, Swift models, stores, components, App/\(appName)App.swift, any @main entry point, project.yml, package.json, capacitor.config.json, Info.plist, assets or Markdown fences. At most 1-2 thin existing Swift bridge files (App/ContentView.swift plus App/WebViewBridge.swift or App/CapacitorBridgeView.swift) may be returned only if a minimal bridge change is genuinely required. Use ONLY the checked native device plugins and their JS APIs; do not write Swift permission code, Info.plist snippets or AVFoundation/PhotosUI/CoreLocation Swift code.\(pluginSection)
+            Put ALL screens, navigation, state, models, styling and logic in \(webRoot)/ (HTML5, CSS3, JavaScript). \(webRoot)/index.html is required. Return 1 to 12 files under \(webRoot)/ using only .html, .css, .js, .ts, .json or .svg extensions. Do not return SwiftUI views, Swift models, stores, components, App/\(appName)App.swift, any @main entry point, project.yml, package.json, capacitor.config.json, tauri.conf.json, Cargo.toml, Info.plist, assets or Markdown fences. At most 1-2 thin existing Swift bridge files (App/ContentView.swift plus App/WebViewBridge.swift or App/CapacitorBridgeView.swift or App/TauriBridgeView.swift) may be returned only if a minimal bridge change is genuinely required. Use ONLY the checked native device plugins and their JS APIs; do not write Swift permission code, Info.plist snippets or AVFoundation/PhotosUI/CoreLocation Swift code.\(pluginSection)
             """
         }
         if adapting {
@@ -2288,17 +2322,18 @@ enum CodingAgent {
 
     /// Developer credit rules for web framework apps: render the exact name in
     /// the web UI and never refer to SwiftUI Components/DeveloperAboutView.swift.
-    private static func webDeveloperIdentitySection(name: String, hasLogo: Bool) -> String {
+    private static func webDeveloperIdentitySection(name: String, hasLogo: Bool, frameworkPluginID: String? = nil) -> String {
         let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty || hasLogo else { return "" }
+        let webRoot = FrameworkSupport.webRoot(for: frameworkPluginID)
         var lines = ["", "", "DEVELOPER IDENTITY — REQUIRED FOR THIS WEB APP:"]
         if !trimmed.isEmpty {
             lines.append("- Developer/studio name: \"\(trimmed)\". Use this exact spelling and capitalization in a web About/credits screen, footer or settings/about panel and in HTML accessibility labels. Do not insert spaces between words or change capitalization.")
         }
         if hasLogo {
-            lines.append("- The developer logo is bundled at www/DeveloperLogo.png (relative path from www/index.html). Show it in the web About/credits screen with <img src=\"DeveloperLogo.png\" alt=\"\(trimmed.isEmpty ? "Developer logo" : trimmed)\"> and do not return or overwrite DeveloperLogo.png.")
+            lines.append("- The developer logo is bundled at \(webRoot)/DeveloperLogo.png (relative path from \(webRoot)/index.html). Show it in the web About/credits screen with <img src=\"DeveloperLogo.png\" alt=\"\(trimmed.isEmpty ? "Developer logo" : trimmed)\"> and do not return or overwrite DeveloperLogo.png.")
         }
-        lines.append("- Never credit a different developer, invent another spelling, or omit the About/credits entry. Build the About/credits view in HTML/CSS/JS inside www/; do not use SwiftUI or Components/DeveloperAboutView.swift.")
+        lines.append("- Never credit a different developer, invent another spelling, or omit the About/credits entry. Build the About/credits view in HTML/CSS/JS inside \(webRoot)/; do not use SwiftUI or Components/DeveloperAboutView.swift.")
         return lines.joined(separator: "\n")
     }
 
@@ -2383,7 +2418,7 @@ enum CodingAgent {
         let webFramework = frameworkPluginID.map(FrameworkSupport.isWebFramework) ?? false
         var combined = base + selfDirectedDeveloperSection
         if webFramework {
-            combined += webDeveloperIdentitySection(name: developerIdentityName, hasLogo: developerIdentityHasLogo)
+            combined += webDeveloperIdentitySection(name: developerIdentityName, hasLogo: developerIdentityHasLogo, frameworkPluginID: frameworkPluginID)
         } else {
             combined += developerIdentitySection(name: developerIdentityName, hasLogo: developerIdentityHasLogo)
             let permissions = AppPermission.allCases.filter { selectedPermissions.contains($0) || AppPermission.detect(in: userPrompt).contains($0) }

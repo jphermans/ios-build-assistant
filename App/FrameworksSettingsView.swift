@@ -11,9 +11,6 @@ import SwiftUI
     @State private var enabledIDs = FrameworkPluginStore.enabledIDs()
     @State private var installLog: [String] = []
     @State private var installing = false
-    /// Live progress of the running install (Node.js for Capacitor, the
-    /// private Rust toolchain for Tauri), shown as a progress bar.
-    @State private var installProgress: FrameworkInstallProgress?
     @State private var refreshToken = 0
     @State private var pendingDisablePlugin: FrameworkPlugin?
     /// Requirement reports per framework, filled in off the main thread so
@@ -30,7 +27,6 @@ import SwiftUI
                 ForEach(FrameworkFrameworkRow.all) { plugin in
                     frameworkCard(plugin)
                 }
-                if installing { installProgressPanel }
                 if !installLog.isEmpty { installLogPanel }
                 doctorNote
             }
@@ -328,38 +324,6 @@ import SwiftUI
         .id("\(plugin.id)-\(refreshToken)-\(isOn)")
     }
 
-    private var installProgressPanel: some View {
-        let progress = installProgress
-        let isTauri = progress?.frameworkID == FrameworkSupport.tauriID
-        let title = isTauri
-            ? "Installing the private Rust toolchain (Tauri v2)"
-            : "Installing the private Node.js runtime (Capacitor 9)"
-        return VStack(alignment: .leading, spacing: 7) {
-            HStack(spacing: 8) {
-                ProgressView().controlSize(.small)
-                Text(title)
-                    .appFont(.caption, weight: .semibold)
-                    .lineLimit(2)
-                Spacer(minLength: 4)
-                Text(progress?.percentText ?? "…")
-                    .appFont(.caption, weight: .semibold)
-                    .monospacedDigit()
-                    .foregroundStyle(.secondary)
-            }
-            ProgressView(value: progress?.clampedFraction ?? 0, total: 1)
-                .progressViewStyle(.linear)
-            Text(progress?.phase ?? "Starting the install…")
-                .appFont(.caption2)
-                .foregroundStyle(.secondary)
-                .lineLimit(2)
-                .fixedSize(horizontal: false, vertical: true)
-        }
-        .padding(11)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .background(appAccent.opacity(0.05), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
-        .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).strokeBorder(appAccent.opacity(0.18)))
-    }
-
     private var installLogPanel: some View {
         VStack(alignment: .leading, spacing: 6) {
             HStack {
@@ -428,18 +392,10 @@ import SwiftUI
     private func runRemedy(_ remedy: FrameworkRequirement.Remedy) {
         installing = true
         installLog = []
-        installProgress = FrameworkInstallProgress(
-            fraction: 0,
-            phase: "Starting the install…",
-            frameworkID: remedy == .installManagedRust ? FrameworkSupport.tauriID : FrameworkSupport.capacitorID
-        )
         FrameworkRequirements.runInstall(remedy, onOutput: { line in
             installLog.append(line)
-        }, onProgress: { progress in
-            installProgress = progress
         }, completion: { success in
             installing = false
-            installProgress = nil
             if success { refreshToken += 1 }
         })
     }

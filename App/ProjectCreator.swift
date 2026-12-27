@@ -219,12 +219,12 @@ struct ProjectCreator {
                 if frameworkID == FrameworkSupport.tauriID {
                     try FrameworkScaffold.writeTauriProjectFiles(appFolder: appFolder, request: request, devicePluginIDs: selectedDevicePlugins, webFiles: webStarter, iconPNG: usableIcon, log: log)
                 }
+                let webRootFolder = appFolder.appendingPathComponent(FrameworkSupport.webRoot(for: frameworkID), isDirectory: true)
                 if let developerIdentity, developerIdentity.isAvailable {
-                    let www = appFolder.appendingPathComponent("www", isDirectory: true)
-                    try fm.createDirectory(at: www, withIntermediateDirectories: true)
+                    try fm.createDirectory(at: webRootFolder, withIntermediateDirectories: true)
                     if let logoPNG = developerIdentity.logoPNG, !logoPNG.isEmpty {
-                        try logoPNG.write(to: www.appendingPathComponent("DeveloperLogo.png"), options: .atomic)
-                        log("Developer identity: bundled www/DeveloperLogo.png for the web app.\n")
+                        try logoPNG.write(to: webRootFolder.appendingPathComponent("DeveloperLogo.png"), options: .atomic)
+                        log("Developer identity: bundled \(FrameworkSupport.webRoot(for: frameworkID))/DeveloperLogo.png for the web app.\n")
                     }
                     if developerIdentity.hasName {
                         log("Developer identity: web UI credit for \"\(developerIdentity.name)\" included in the prompt.\n")
