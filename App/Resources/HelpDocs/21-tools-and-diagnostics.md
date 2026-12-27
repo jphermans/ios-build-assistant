@@ -22,6 +22,8 @@ Press **Run Doctor** and a small sheet first asks **what to check**:
 
 Choose **Check Everything** in the sheet to run the full report (every enabled framework plugin). A focused run only reports the toolchain and plugin check for the app type you picked, and the report header names the target (for example `Target: Tauri v2`).
 
+The Doctor runs in the background: while it works a spinner shows next to the buttons with **Checking Tauri v2…** (or SwiftUI app, Vanilla WebView, Capacitor 9), the buttons are disabled, and when it finishes the notice changes to **Doctor check completed (…)**. The checks for the chosen app type — the Doctor target, the framework plugin state and the framework toolchain — are listed first at the top of the report, before Xcode, xcodebuild, Swift and the other environment checks, and the report scrolls back to the top after every run.
+
 Every run checks this Mac and the app's own state:
 
 - Xcode developer directory, `xcodebuild` and `swift` versions

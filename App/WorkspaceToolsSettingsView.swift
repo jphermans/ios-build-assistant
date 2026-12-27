@@ -15,6 +15,7 @@ struct WorkspaceToolsSettingsView: View {
     @State private var doctorReport = ""
     @State private var doctorNotice: String?
     @State private var doctorTargetQuestion = false
+    @State private var doctorRunning = false
     @State private var lastDoctorReport: AgentDoctor.Report?
     @State private var presets = AgentPresetBundleStore.load()
     @State private var newPresetName = ""
@@ -73,25 +74,32 @@ struct WorkspaceToolsSettingsView: View {
 
     private var doctorCard: some View {
         card("Doctor & diagnostics", icon: "stethoscope", tint: .green) {
-            Text("Checks Xcode, xcodebuild, Swift, XcodeGen, Git, optional Node/uv tools, the SQLite database, saved key account names (never values), MCP servers, skills, Agent Terminal, automation and session memory. Press Run Doctor and pick what to check: a SwiftUI app or one of the framework plugins (Vanilla WebView, Capacitor 9, Tauri v2) — framework toolchains are only reported for the one you choose. Save the report to share when something is not working.")
+            Text("Checks Xcode, xcodebuild, Swift, XcodeGen, Git, optional Node/uv tools, the SQLite database, saved key account names (never values), MCP servers, skills, Agent Terminal, automation and session memory. Press Run Doctor and pick what to check: a SwiftUI app or one of the framework plugins (Vanilla WebView, Capacitor 9, Tauri v2) — framework toolchains are only reported for the one you choose, and its checks are listed first at the top of the report. Save the report to share when something is not working.")
                 .font(.system(size: 13 * appFontScale)).foregroundStyle(.secondary)
                 .fixedSize(horizontal: false, vertical: true)
             HStack(spacing: 8) {
-                Button { doctorTargetQuestion = true } label: { Label("Run Doctor", systemImage: "play.fill") }.controlSize(.small)
-                Button { saveDoctorReport() } label: { Label("Save Report…", systemImage: "square.and.arrow.up") }.controlSize(.small)
-                Button { NSPasteboard.general.clearContents(); NSPasteboard.general.setString(doctorReport, forType: .string); doctorNotice = "Diagnostics report copied to the clipboard." } label: { Label("Copy", systemImage: "doc.on.doc") }.controlSize(.small)
+                Button { doctorTargetQuestion = true } label: { Label("Run Doctor", systemImage: "play.fill") }.controlSize(.small).disabled(doctorRunning)
+                Button { saveDoctorReport() } label: { Label("Save Report…", systemImage: "square.and.arrow.up") }.controlSize(.small).disabled(doctorRunning || doctorReport.isEmpty)
+                Button { NSPasteboard.general.clearContents(); NSPasteboard.general.setString(doctorReport, forType: .string); doctorNotice = "Diagnostics report copied to the clipboard." } label: { Label("Copy", systemImage: "doc.on.doc") }.controlSize(.small).disabled(doctorRunning || doctorReport.isEmpty)
+                if doctorRunning { ProgressView().controlSize(.small) }
                 Spacer()
-                if let doctorNotice { Text(doctorNotice).font(.system(size: 12 * appFontScale)).foregroundStyle(.secondary) }
+                if let doctorNotice { Text(doctorNotice).font(.system(size: 12 * appFontScale, weight: doctorRunning ? .regular : .semibold)).foregroundStyle(.secondary) }
             }
-            ScrollView {
-                Text(doctorReport.isEmpty ? "Press Run Doctor to inspect this Mac." : doctorReport)
-                    .font(.system(size: 11.5 * appFontScale, design: .monospaced))
-                    .textSelection(.enabled)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .padding(10)
+            ScrollViewReader { proxy in
+                ScrollView {
+                    Text(doctorReport.isEmpty ? "Press Run Doctor to inspect this Mac." : doctorReport)
+                        .font(.system(size: 11.5 * appFontScale, design: .monospaced))
+                        .textSelection(.enabled)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .padding(10)
+                        .id("doctor-report-top")
+                }
+                .frame(maxHeight: 190)
+                .background(Color.black.opacity(appearance == .dark ? 0.22 : 0.04), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+                .onChange(of: doctorReport) { _, _ in
+                    proxy.scrollTo("doctor-report-top", anchor: .top)
+                }
             }
-            .frame(maxHeight: 190)
-            .background(Color.black.opacity(appearance == .dark ? 0.22 : 0.04), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
         }
     }
 
@@ -152,10 +160,18 @@ struct WorkspaceToolsSettingsView: View {
     }
 
     private func runDoctor(target: AgentDoctor.Target?) {
-        let report = target.map { AgentDoctor.run(target: $0) } ?? AgentDoctor.run()
-        lastDoctorReport = report
-        doctorReport = report.text
-        doctorNotice = target.map { "Doctor check completed (\($0.title))." } ?? "Doctor check completed (all app types)."
+        guard !doctorRunning else { return }
+        doctorRunning = true
+        doctorNotice = target.map { "Checking \($0.title)…" } ?? "Checking all app types…"
+        DispatchQueue.global(qos: .userInitiated).async {
+            let report = target.map { AgentDoctor.run(target: $0) } ?? AgentDoctor.run()
+            DispatchQueue.main.async {
+                lastDoctorReport = report
+                doctorReport = report.text
+                doctorNotice = target.map { "Doctor check completed (\($0.title))." } ?? "Doctor check completed (all app types)."
+                doctorRunning = false
+            }
+        }
     }
 
     private func saveDoctorReport() {

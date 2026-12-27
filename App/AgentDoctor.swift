@@ -197,13 +197,23 @@ enum AgentDoctor {
         text += "macOS: \(ProcessInfo.processInfo.operatingSystemVersionString)\n"
         text += "Architecture: \(ProcessInfo.processInfo.machineHardwareName)\n\n"
         text += "CHECKS\n"
-        for check in checks {
+        for check in orderedChecks(checks, target: target) {
             text += "• [\(check.status)] \(check.title): \(check.detail)\n"
         }
         text += "\nWARNINGS / NOTES\n"
         for warning in warnings { text += "• \(warning)\n" }
         text += "\nPrivacy: this report lists saved token account names only — never token values, API keys or full prompts.\n"
         return Report(generatedAt: now, text: SecretRedactor.redactAppText(text), checks: checks, warnings: warnings)
+    }
+
+    /// Keeps the general environment checks in their usual order, but puts the
+    /// checks for the chosen app type first so a focused run visibly changes
+    /// the report the user sees at the top of the card.
+    static func orderedChecks(_ checks: [Check], target: Target?) -> [Check] {
+        guard target != nil else { return checks }
+        let focused = checks.filter { $0.id == "doctor-target" || $0.id.hasPrefix("framework-") }
+        let general = checks.filter { $0.id != "doctor-target" && !$0.id.hasPrefix("framework-") }
+        return focused + general
     }
 
     static func exportData(_ report: Report = run()) -> Data {

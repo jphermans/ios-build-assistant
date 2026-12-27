@@ -25,7 +25,7 @@ enum FrameworkScaffold {
         <html lang="en">
         <head>
           <meta charset="utf-8">
-          <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+          <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, minimum-scale=1, user-scalable=no, viewport-fit=cover">
           <meta name="theme-color" content="#0f172a">
           <title>\(safeName)</title>
           <link rel="stylesheet" href="styles.css">\(duoHead)
@@ -51,6 +51,10 @@ enum FrameworkScaffold {
         </html>
         """
         let css = """
+        html, body {
+          touch-action: manipulation;
+          -webkit-text-size-adjust: 100%;
+        }
         :root {
           color-scheme: light dark;
           --bg: #f3f6fb;
@@ -303,9 +307,7 @@ enum FrameworkScaffold {
                         }
             """)
         }
-        let switchBody = cases.isEmpty
-            ? "            _ = (message, body, action)\n"
-            : cases.joined(separator: "\n")
+        let switchBody = cases.isEmpty ? "" : cases.joined(separator: "\n")
         return """
         import SwiftUI
         import WebKit
@@ -316,6 +318,22 @@ enum FrameworkScaffold {
         struct WebViewBridge: UIViewRepresentable {
             private let enabledDevicePlugins: Set<String> = [\(list)]
 
+            private static let noZoomScript = [
+                "(function () {",
+                "  try {",
+                "    var meta = document.querySelector('meta[name=viewport]');",
+                "    if (!meta) { meta = document.createElement('meta'); meta.setAttribute('name', 'viewport'); (document.head || document.documentElement).appendChild(meta); }",
+                "    meta.setAttribute('content', 'width=device-width, initial-scale=1, maximum-scale=1, minimum-scale=1, user-scalable=no, viewport-fit=cover');",
+                "    var style = document.createElement('style');",
+                "    style.textContent = 'html, body { touch-action: manipulation !important; -webkit-text-size-adjust: 100% !important; }';",
+                "    (document.head || document.documentElement).appendChild(style);",
+                "    document.addEventListener('gesturestart', function (event) { event.preventDefault(); }, { passive: false });",
+                "    document.addEventListener('gesturechange', function (event) { event.preventDefault(); }, { passive: false });",
+                "    document.addEventListener('dblclick', function (event) { event.preventDefault(); }, { passive: false });",
+                "  } catch (error) {}",
+                "})();"
+            ].joined(separator: "\\n")
+
             func makeCoordinator() -> Coordinator {
                 Coordinator(enabled: enabledDevicePlugins)
             }
@@ -324,11 +342,16 @@ enum FrameworkScaffold {
                 let configuration = WKWebViewConfiguration()
                 configuration.allowsInlineMediaPlayback = true
                 configuration.mediaTypesRequiringUserActionForPlayback = []
+                configuration.userContentController.addUserScript(WKUserScript(source: Self.noZoomScript, injectionTime: .atDocumentEnd, forMainFrameOnly: true))
         \(registerHandler)
                 let webView = WKWebView(frame: .zero, configuration: configuration)
                 webView.isOpaque = false
                 webView.backgroundColor = .clear
                 webView.scrollView.backgroundColor = .clear
+                webView.scrollView.minimumZoomScale = 1
+                webView.scrollView.maximumZoomScale = 1
+                webView.scrollView.bouncesZoom = false
+                webView.scrollView.pinchGestureRecognizer?.isEnabled = false
                 context.coordinator.webView = webView
                 if let url = Bundle.main.url(forResource: "index", withExtension: "html", subdirectory: "www") {
                     webView.loadFileURL(url, allowingReadAccessTo: url.deletingLastPathComponent())
@@ -533,14 +556,35 @@ enum FrameworkScaffold {
         /// app target; this bridge loads the bundled frontend and exposes the
         /// Tauri IPC channel to it.
         struct TauriBridgeView: UIViewRepresentable {
+            private static let noZoomScript = [
+                "(function () {",
+                "  try {",
+                "    var meta = document.querySelector('meta[name=viewport]');",
+                "    if (!meta) { meta = document.createElement('meta'); meta.setAttribute('name', 'viewport'); (document.head || document.documentElement).appendChild(meta); }",
+                "    meta.setAttribute('content', 'width=device-width, initial-scale=1, maximum-scale=1, minimum-scale=1, user-scalable=no, viewport-fit=cover');",
+                "    var style = document.createElement('style');",
+                "    style.textContent = 'html, body { touch-action: manipulation !important; -webkit-text-size-adjust: 100% !important; }';",
+                "    (document.head || document.documentElement).appendChild(style);",
+                "    document.addEventListener('gesturestart', function (event) { event.preventDefault(); }, { passive: false });",
+                "    document.addEventListener('gesturechange', function (event) { event.preventDefault(); }, { passive: false });",
+                "    document.addEventListener('dblclick', function (event) { event.preventDefault(); }, { passive: false });",
+                "  } catch (error) {}",
+                "})();"
+            ].joined(separator: "\\n")
+
             func makeUIView(context: Context) -> WKWebView {
                 let configuration = WKWebViewConfiguration()
                 configuration.allowsInlineMediaPlayback = true
                 configuration.mediaTypesRequiringUserActionForPlayback = []
+                configuration.userContentController.addUserScript(WKUserScript(source: Self.noZoomScript, injectionTime: .atDocumentEnd, forMainFrameOnly: true))
                 let webView = WKWebView(frame: .zero, configuration: configuration)
                 webView.isOpaque = false
                 webView.backgroundColor = .clear
                 webView.scrollView.backgroundColor = .clear
+                webView.scrollView.minimumZoomScale = 1
+                webView.scrollView.maximumZoomScale = 1
+                webView.scrollView.bouncesZoom = false
+                webView.scrollView.pinchGestureRecognizer?.isEnabled = false
                 if let url = Bundle.main.url(forResource: "index", withExtension: "html", subdirectory: "dist") {
                     webView.loadFileURL(url, allowingReadAccessTo: url.deletingLastPathComponent())
                 } else {
@@ -647,8 +691,10 @@ enum FrameworkScaffold {
           "appId": "\(request.bundleID)",
           "appName": "\(jsonEscaped(request.name))",
           "webDir": "\(request.name)/www",
+          "zoomEnabled": false,
           "ios": {
-            "contentInset": "never"
+            "contentInset": "never",
+            "zoomEnabled": false
           }
         }
         """

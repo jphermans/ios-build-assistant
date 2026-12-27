@@ -83,6 +83,15 @@ Cargo crates for a project live only in that project's own `src-tauri/target` fo
 5. Write your prompt as usual and press **Create with AI**. For a framework project the AI creates the web files (`www/index.html`, `www/styles.css` and `www/app.js` for WebView and Capacitor; `dist/index.html`, `dist/styles.css` and `dist/app.js` for Tauri — more files are allowed in that folder) and only edits the native shell when needed. The web prompt omits SwiftUI-only permission/capability/package/Lottie/test instructions and ends with highest-priority **WEB FRAMEWORK RULES**; if a reply still returns SwiftUI files the automatic correction asks for web files, not SwiftUI files. For Capacitor the generated `www/` is also mirrored into `ios/App/App/public` at creation. For Tauri the `src-tauri/` Rust core is generated too (Cargo.toml, build.rs, tauri.conf.json, the capability file and the Rust sources) and the XcodeGen project links the compiled Rust library. The project is saved in the database with its framework and device plugins.
 6. **Edit with AI** keeps the same framework rules: the prompt asks for web files in the framework's web folder, so the app screens stay HTML/CSS/JS instead of being rewritten as SwiftUI views. Changing the device plugin checklist updates `package.json` (Capacitor) or the Rust crates and capability file (Tauri), the project permissions and requirements at the next build.
 
+## No accidental zoom in web apps
+
+Every web project created by the app — **Vanilla WebView**, **Capacitor 9** and **Tauri v2** — keeps the page scale locked so tapping a few times never enlarges the screen:
+
+- `index.html` (in `www/` or `dist/`) ships `<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, minimum-scale=1, user-scalable=no, viewport-fit=cover">` and `styles.css` starts with `html, body { touch-action: manipulation; -webkit-text-size-adjust: 100%; }`.
+- The generated `App/WebViewBridge.swift` (Vanilla WebView) and `App/TauriBridgeView.swift` (Tauri v2) set `minimumZoomScale = 1`, `maximumZoomScale = 1`, `bouncesZoom = false` and turn off `pinchGestureRecognizer` on the `WKWebView`, and inject a user script at document end that rewrites the viewport meta, adds `touch-action: manipulation` and calls `preventDefault()` on `gesturestart`, `gesturechange` and `dblclick`.
+- Capacitor projects get `"zoomEnabled": false` (and `ios.zoomEnabled: false`) in `capacitor.config.json`, which Capacitor's bridge honours for its own `WKWebView`.
+- The framework prompts tell the AI to keep the same viewport meta and `touch-action: manipulation` rules on every screen it writes, including after **Edit with AI**.
+
 ## Device plugins and their Info.plist keys
 
 **Vanilla WebView** ships lightweight handlers implemented directly in `WebViewBridge.swift` (only the handlers you tick are compiled into the bridge):

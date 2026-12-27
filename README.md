@@ -72,6 +72,14 @@ That is macOS quarantine, not a corrupted app. After dragging **iOS Build Assist
 
 ## 🆕 What's New
 
+### 🆕 Version 1.6.1 — Doctor runs in the background and shows the chosen app type's checks first
+
+- **Doctor feedback while it runs:** **Settings → Tools → Run Doctor** now runs the checks off the main thread, so the window never freezes. A spinner appears next to the buttons with **Checking Tauri v2…** (or SwiftUI app, Vanilla WebView, Capacitor 9), the buttons are disabled until the run finishes and the notice changes to **Doctor check completed (…)**.
+- **The chosen app type's checks come first:** a focused report now lists the Doctor target, the framework plugin state and the framework toolchain at the top of the report card, before Xcode, xcodebuild, Swift and the other environment checks — so picking a target or switching between them visibly changes what you see. The report scrolls back to the top after every run.
+- **No accidental zoom in web apps:** every generated web project — Vanilla WebView, Capacitor 9 and Tauri v2 — locks the screen scale so tapping a few times can no longer enlarge the page. The starter `index.html` uses `width=device-width, initial-scale=1, maximum-scale=1, minimum-scale=1, user-scalable=no, viewport-fit=cover`, the starter `styles.css` sets `touch-action: manipulation` and `-webkit-text-size-adjust: 100%`, the generated WKWebView bridges (WebView and Tauri) disable pinch zoom (`pinchGestureRecognizer`, `minimumZoomScale`/`maximumZoomScale = 1`, `bouncesZoom = false`) and inject a user script at document end that enforces the viewport meta, `touch-action: manipulation` and `preventDefault()` on `gesturestart`/`gesturechange`/`dblclick`, Capacitor gets `"zoomEnabled": false` in `capacitor.config.json`, and the framework prompts now ask for the same viewport/CSS rules on every screen the AI writes.
+- **WebView project with no device plugins now builds:** an empty Native Device Plugins selection used to leave a bare statement inside the generated `switch action { … }` in `WebViewBridge.swift`, which does not compile once you press Build. The placeholder is gone, so a plain Vanilla WebView project compiles cleanly.
+- **All four targets behave the same:** SwiftUI app, Vanilla WebView, Capacitor 9 and Tauri v2, in the GUI and in `--doctor <target>`. **1471 tests pass.** Version 1.6.1 (165).
+
 ### 🆕 Version 1.6.0 — Tauri plugin modules imported per project, Doctor chooser and floating install progress
 
 - **Doctor asks what to check:** in Advanced mode, **Settings → Tools → Run Doctor** first opens a small sheet asking whether to check a **SwiftUI app** or one of the framework plugins (**Vanilla WebView**, **Capacitor 9**, **Tauri v2**). A focused run only reports the framework toolchain and plugin state for the type you pick (SwiftUI has neither) and names the target in the report header; **Check Everything** runs the full report. From a terminal: `--doctor swiftui`, `--doctor webview`, `--doctor capacitor`, `--doctor tauri` or `--doctor all`.
@@ -87,11 +95,6 @@ That is macOS quarantine, not a corrupted app. After dragging **iOS Build Assist
 - **Per-project native device plugins:** Camera, Geolocation, Haptics, Filesystem, Notifications, Share and Biometrics are selectable per app. Each checked plugin adds its Rust crate to `src-tauri/Cargo.toml`, its permissions to `src-tauri/capabilities/default.json` and its required `Info.plist` privacy keys to the project — automatically.
 - **No lag when a framework is activated:** the requirement checks for Capacitor and Tauri now run off the main thread and are cached, so the window never stutters while the toolchain is probed. `--framework-check tauri` and `--prepare-framework` give the same diagnostics from a terminal.
 - **The `llvm-tools` component is included:** Tauri device plugins that have a Swift side (Camera) need `llvm-objcopy` to export their Swift symbols on Xcode 27 — without it the plugin fails to link with an undefined `_init_plugin_…` symbol. The private toolchain therefore installs the `llvm-tools` component too, and the Doctor lists it as its own requirement.
-
-### 🆕 Version 1.4.3 — Delete project backups and keep backup history small
-
-- **Deleting a project deletes its backups too:** removing a project (Remove from Database Only or Delete Project and Folder) now also deletes its app-managed AI edit backups under `~/Library/Application Support/iOS Build Assistant/Backups/<project-hash>/`, its checkpoint history and any local `.iosbuildassistant-backups` folder, so no orphaned backup data is left behind.
-- **Bounded backup retention, including existing projects:** AI edit backups are capped at the **5 newest snapshots per project** (older ones are pruned automatically when saving and at app launch). Checkpoints are capped at **20 per project**. Local `.iosbuildassistant-backups` keep only the **2 newest** unused-Swift prune snapshots. On launch the app prunes every existing project's backups/checkpoints and removes backup folders for projects no longer in the library. **1358 tests pass.** Version 1.4.3 (162).
 
 ## ✨ At a glance
 
@@ -291,7 +294,7 @@ The demo app uses five SwiftUI files — `App/ContentView.swift`, `Models/Greeti
 ### 📖 Built-in Help & About
 
 <p align="center">
-  <img src="docs/screenshots/help.png" alt="Built-in Help Center showing the Start Here topic with navigation, search and the Version 1.6.0 footer" width="620">
+  <img src="docs/screenshots/help.png" alt="Built-in Help Center showing the Start Here topic with navigation, search and the Version 1.6.1 footer" width="620">
   <br>
   <sub>Help → iOS Build Assistant Help (⌘?) opens in the same window and covers new projects, the tool check, destinations, signing, export methods and troubleshooting.</sub>
 </p>
@@ -488,7 +491,7 @@ The built app is at `.build/Build/Products/Release/iOS Build Assistant.app`. You
 The script regenerates the project, builds an Apple Silicon (arm64) Release app (`ARCHS=arm64`, verified arm64-only with `lipo`), ad-hoc signs and verifies the app, stages it with an Applications symlink and volume icon, and creates and verifies:
 
 ```text
-dist/iOS-Build-Assistant-1.6.0.dmg
+dist/iOS-Build-Assistant-1.6.1.dmg
 ```
 
 For a Gatekeeper-clean release, sign with your **Developer ID Application** certificate and notarize the DMG (first store a notarytool profile once with `xcrun notarytool store-credentials AC_PASSWORD`):

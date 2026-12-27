@@ -4909,6 +4909,11 @@ func runTests() async {
         let doctorTauri = AgentDoctor.run(target: .tauri)
         check(doctorTauri.text.contains("Target: Tauri v2") && doctorTauri.checks.contains(where: { $0.id == "framework-toolchain-tauri" }) && !doctorTauri.checks.contains(where: { $0.id == "framework-toolchain" }), "the Tauri Doctor run reports only the Tauri toolchain")
         check(doctorTauri.checks.contains(where: { $0.id == "framework-tauri" }) && !doctorTauri.checks.contains(where: { $0.id == "framework-capacitor" }), "the Tauri Doctor run checks only the Tauri plugin")
+        let orderedTauri = AgentDoctor.orderedChecks(doctorTauri.checks, target: .tauri).map(\.id)
+        check(orderedTauri.first == "doctor-target" && orderedTauri.prefix(3).contains("framework-toolchain-tauri") && orderedTauri.firstIndex(of: "framework-toolchain-tauri")! < orderedTauri.firstIndex(of: "xcode")!, "a focused Doctor run lists the chosen app type's checks before the general environment checks")
+        check(doctorTauri.text.range(of: "Framework toolchain (Tauri v2)")!.lowerBound < doctorTauri.text.range(of: "Xcode developer directory")!.lowerBound, "the focused Doctor report text shows the chosen framework checks first")
+        let fullDoctorOrder = AgentDoctor.run()
+        check(AgentDoctor.orderedChecks(fullDoctorOrder.checks, target: nil).map(\.id) == fullDoctorOrder.checks.map(\.id), "the full Doctor report keeps its usual check order")
 
         let doctorReport = AgentDoctor.run()
         check(doctorReport.text.contains("iOS Build Assistant — Doctor & Diagnostics") && doctorReport.checks.contains(where: { $0.id == "settings-db" }) && doctorReport.checks.contains(where: { $0.id == "memory" }) && doctorReport.text.contains("never token values"), "doctor diagnostics report includes environment, database and memory checks")
@@ -5541,6 +5546,23 @@ func runTests() async {
         let tauriSwift = FrameworkScaffold.starterSwiftFiles(request: tauriRequest, frameworkID: "tauri", devicePluginIDs: [])
         check(tauriSwift.map(\.path) == ["App/TauriAppApp.swift", "App/ContentView.swift", "App/TauriBridgeView.swift"], "the Tauri scaffold writes the app entry, ContentView and TauriBridgeView")
         check(tauriSwift.first(where: { $0.path == "App/TauriBridgeView.swift" })?.contents.contains("TauriBridgeView") == true, "the Tauri bridge hosts the bundled dist/ frontend")
+
+        let tauriBridgeText = tauriSwift.first(where: { $0.path == "App/TauriBridgeView.swift" })?.contents ?? ""
+        check(tauriBridgeText.contains("noZoomScript") && tauriBridgeText.contains("user-scalable=no") && tauriBridgeText.contains("touch-action: manipulation") && tauriBridgeText.contains("pinchGestureRecognizer?.isEnabled = false") && tauriBridgeText.contains("maximumZoomScale = 1"), "the Tauri bridge disables pinch, double-tap and programmatic zoom on its WKWebView")
+        check(tauriWeb.first(where: { $0.path == "dist/index.html" })?.contents.contains("maximum-scale=1, minimum-scale=1, user-scalable=no") == true && tauriWeb.first(where: { $0.path == "dist/styles.css" })?.contents.contains("touch-action: manipulation") == true, "the Tauri starter web app disables zoom in its viewport meta and CSS")
+        let webTemplateRequest = NewProjectRequest(name: "WebApp", organization: "com.example", minimum: "18.0", devices: .universal, destination: URL(fileURLWithPath: "/tmp"))
+        let webTemplateSwift = FrameworkScaffold.starterSwiftFiles(request: webTemplateRequest, frameworkID: "webview", devicePluginIDs: [])
+        let webBridgeText = webTemplateSwift.first(where: { $0.path == "App/WebViewBridge.swift" })?.contents ?? ""
+        check(webBridgeText.contains("noZoomScript") && webBridgeText.contains("user-scalable=no") && webBridgeText.contains("touch-action: manipulation") && webBridgeText.contains("pinchGestureRecognizer?.isEnabled = false") && webBridgeText.contains("maximumZoomScale = 1"), "the Vanilla WebView bridge disables pinch, double-tap and programmatic zoom on its WKWebView")
+        check(!webBridgeText.contains("_ = (message, body, action)") && webBridgeText.contains("switch action {"), "a Vanilla WebView project with no device plugins generates a valid switch (no bare placeholder statement)")
+        let webStarter = FrameworkScaffold.starterWebFiles(appName: "WebApp", frameworkID: "webview")
+        check(webStarter.first(where: { $0.path == "www/index.html" })?.contents.contains("maximum-scale=1, minimum-scale=1, user-scalable=no") == true && webStarter.first(where: { $0.path == "www/styles.css" })?.contents.contains("touch-action: manipulation") == true, "the Vanilla WebView starter web app disables zoom in its viewport meta and CSS")
+        let capStarter = FrameworkScaffold.starterWebFiles(appName: "CapApp", frameworkID: "capacitor")
+        check(capStarter.first(where: { $0.path == "www/index.html" })?.contents.contains("user-scalable=no") == true && capStarter.first(where: { $0.path == "www/styles.css" })?.contents.contains("touch-action: manipulation") == true, "the Capacitor starter web app disables zoom in its viewport meta and CSS")
+        let capConfigData = FrameworkScaffold.capacitorConfigJSON(request: webTemplateRequest).data(using: .utf8) ?? Data()
+        let capConfigObj = (try? JSONSerialization.jsonObject(with: capConfigData)) as? [String: Any]
+        let capIOSConfig = capConfigObj?["ios"] as? [String: Any]
+        check(capConfigObj?["zoomEnabled"] as? Bool == false && capIOSConfig?["zoomEnabled"] as? Bool == false, "the Capacitor config turns off WKWebView zooming on iOS")
         let tauriCargo = TauriProjectFiles.cargoTOML(appName: "TauriApp", devicePluginIDs: ["camera", "geolocation"])
         check(tauriCargo.contains("tauri-plugin-nativecamera") && tauriCargo.contains("tauri-plugin-geolocation"), "the Tauri Cargo.toml lists the selected plugin crates")
         check(tauriCargo.contains("name = \"app_core\"") && tauriCargo.contains("crate-type = [\"staticlib\", \"cdylib\"]"), "the Tauri Cargo.toml builds a static library the app links")

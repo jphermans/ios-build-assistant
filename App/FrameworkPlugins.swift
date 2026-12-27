@@ -1446,7 +1446,7 @@ enum FrameworkSupport {
         Structure:
         - \(root)/index.html is required and must load \(root)/styles.css and \(root)/app.js with relative paths (or inline small extras). Make a polished, genuinely useful, responsive mobile web app with clear hierarchy, generous spacing, system fonts/colors, accessible labels and sensible empty states.
         - Build all screens, navigation, state and logic in HTML/CSS/JavaScript. Use localStorage for persistence when appropriate. Do not use external CDNs, remote scripts or network assets unless the user explicitly asks; keep it self-contained and offline-capable.
-        - Add a viewport meta tag with width=device-width, initial-scale=1, viewport-fit=cover and respect env(safe-area-inset-*) in CSS.
+        - Add a viewport meta tag with width=device-width, initial-scale=1, maximum-scale=1, minimum-scale=1, user-scalable=no, viewport-fit=cover and respect env(safe-area-inset-*) in CSS. Never allow page zoom: put touch-action: manipulation on html and body, and keep body text at least 16px so tapping does not zoom the screen.
         - Return 1 to 12 files: \(root)/index.html, \(root)/styles.css, \(root)/app.js and optional extra files under \(root)/. You may return at most 1-2 thin Swift bridge files only if absolutely required; do not create SwiftUI views, models, stores, Assets, project.yml, package.json or @main files.
         - Never include App/\(appName)App.swift or any @main entry point.
         \(promptSection(frameworkID: frameworkID, devicePluginIDs: devicePluginIDs, appName: appName, iphoneDuo: iphoneDuo) ?? "")

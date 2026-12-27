@@ -11,6 +11,16 @@ order: 22
 
 The Complete Help PDF includes a hand-drawn Excalidraw-style visual guide page before this topic (and before every other diagrammed topic). It shows recent improvements on one page. Press **Save Complete Help as PDF…** in the Help sidebar or footer to get it.
 
+## Doctor updates for every app type (1.6.1)
+
+- **Running in the background:** pressing **Run Doctor** and picking a target now shows a spinner and **Checking Tauri v2…** (or SwiftUI app, Vanilla WebView, Capacitor 9) next to the buttons, disables the buttons while it works and then reports **Doctor check completed (…)** — the window never freezes.
+- **Target checks first:** the Doctor target, the framework plugin state and the framework toolchain are listed at the top of the report before Xcode, xcodebuild, Swift and the other environment checks, so switching between SwiftUI app, Vanilla WebView, Capacitor 9 and Tauri v2 visibly changes the report. The report scrolls back to the top after every run.
+
+## WebView apps no longer zoom (1.6.1)
+
+- **Screen stays put when tapping:** every new web project (Vanilla WebView, Capacitor 9, Tauri v2) disables page zoom. The starter `index.html` sets `maximum-scale=1, minimum-scale=1, user-scalable=no`, the starter `styles.css` sets `touch-action: manipulation`, the generated WebView/Tauri bridges turn off pinching and zooming on the `WKWebView` and inject a user script that keeps the viewport locked, Capacitor gets `"zoomEnabled": false` in `capacitor.config.json`, and the framework prompts ask the AI to keep the same rules on every screen.
+- **Vanilla WebView with no device plugins builds again:** the empty Native Device Plugins selection no longer leaves an invalid placeholder inside the generated `switch` in `WebViewBridge.swift`.
+
 ## Tauri plugin modules, Doctor chooser and floating install progress (1.6.0)
 
 - **Tauri plugins ship as separate files and are imported only when you tick them:** the iOS-capable Tauri v2 plugins now live in the app as `App/Resources/TauriPlugins.bundle/<plugin>/manifest.json` + `register.rs`. Creating or editing a Tauri project copies just the selected plugins into `src-tauri/src/plugins/<plugin>.rs` (plus a generated `mod.rs` and `plugins::<name>::register(builder)` calls in `lib.rs`), and unticking a plugin removes its module again. Nine new iOS plugins are available: Clipboard, Dialog, Persistent store, SQL database, HTTP client, Logging, Opener, Upload & download and Barcode scanner. Plugins that do not support iOS are never offered. Read the catalog from a terminal with `--tauri-plugins`.
