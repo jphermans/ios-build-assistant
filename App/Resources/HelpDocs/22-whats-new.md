@@ -11,13 +11,8 @@ order: 22
 
 The Complete Help PDF includes a hand-drawn Excalidraw-style visual guide page before this topic (and before every other diagrammed topic). It shows recent improvements on one page. Press **Save Complete Help as PDF…** in the Help sidebar or footer to get it.
 
-## Tauri v2 framework plugin with a private Rust toolchain (1.5.0)
+## Tauri plugin modules, Doctor chooser and floating install progress (1.6.0)
 
-- **Tauri v2 is now a framework plugin:** enable it in **Settings → Frameworks** and pick it in **New Project**. The app writes a `WKWebView` frontend in `dist/` and a Rust core in `src-tauri/` (Cargo.toml, build.rs, tauri.conf.json, the capability file and the Rust sources), then compiles the Rust core with Cargo and links it into the app.
-- **The Rust toolchain stays private:** it installs into `~/Library/Application Support/iOS Build Assistant/Frameworks/rust` with `RUSTUP_HOME` and `CARGO_HOME` scoped strictly to the app — `~/.rustup`, `~/.cargo`, Homebrew and `/usr/local` are untouched. **Remove private Rust & Tauri** deletes it again in one click when you no longer need Rust.
-- **Transactional rollback:** the install is staged in a temporary folder and only moved into place once every step succeeded, so a failed or cancelled install leaves zero partial files.
-- **Per-app native device plugins:** Camera, Geolocation, Haptics, Filesystem, Notifications, Share and Biometrics. Each checked plugin syncs its Rust crate, its capability permissions and its required `Info.plist` privacy keys automatically.
-- **No lag:** the requirement checks for Capacitor and Tauri now run in the background, so activating a framework never freezes the window.
 - **Tauri plugins ship as separate files and are imported only when you tick them:** the iOS-capable Tauri v2 plugins now live in the app as `App/Resources/TauriPlugins.bundle/<plugin>/manifest.json` + `register.rs`. Creating or editing a Tauri project copies just the selected plugins into `src-tauri/src/plugins/<plugin>.rs` (plus a generated `mod.rs` and `plugins::<name>::register(builder)` calls in `lib.rs`), and unticking a plugin removes its module again. Nine new iOS plugins are available: Clipboard, Dialog, Persistent store, SQL database, HTTP client, Logging, Opener, Upload & download and Barcode scanner. Plugins that do not support iOS are never offered. Read the catalog from a terminal with `--tauri-plugins`.
 - **Doctor asks what to check:** in **Settings → Tools**, pressing **Run Doctor** first asks whether to check a **SwiftUI app** or one of the framework plugins (**Vanilla WebView**, **Capacitor 9**, **Tauri v2**). Only the chosen framework's toolchain and plugin state are reported (SwiftUI reports none); **Check Everything** runs the full report. Terminal: `--doctor swiftui|webview|capacitor|tauri|all`.
 - **Floating progress bar while installing:** the progress bar now floats above every page (a card at the bottom of the window), so it stays visible while you scroll or switch pages. Installing the private Node.js runtime (Capacitor) or the private Rust toolchain (Tauri) shows the percentage and the current step — downloading Node.js, verifying the checksum, extracting, installing the Rust toolchain and the iOS targets, building `tauri-cli` from source. You always know what the installer is doing and how far along it is.
@@ -26,6 +21,14 @@ The Complete Help PDF includes a hand-drawn Excalidraw-style visual guide page b
 - **No phantom capabilities:** web framework projects take their native permissions only from the per-app device plugin checklist, so an unselected plugin no longer shows up as Camera.
 - **The chosen model is remembered per project:** the provider and model you pick when creating a project are saved with it and preselected when you continue the project in Edit with AI or Fix with AI.
 - **Frameworks Settings… shortcut:** **Settings → Frameworks** is now in the app menu and in the Settings & Help menu, next to App Settings, AI Settings, Terminal Settings and Publish Settings.
+
+## Tauri v2 framework plugin with a private Rust toolchain (1.5.0)
+
+- **Tauri v2 is now a framework plugin:** enable it in **Settings → Frameworks** and pick it in **New Project**. The app writes a `WKWebView` frontend in `dist/` and a Rust core in `src-tauri/` (Cargo.toml, build.rs, tauri.conf.json, the capability file and the Rust sources), then compiles the Rust core with Cargo and links it into the app.
+- **The Rust toolchain stays private:** it installs into `~/Library/Application Support/iOS Build Assistant/Frameworks/rust` with `RUSTUP_HOME` and `CARGO_HOME` scoped strictly to the app — `~/.rustup`, `~/.cargo`, Homebrew and `/usr/local` are untouched. **Remove private Rust & Tauri** deletes it again in one click when you no longer need Rust.
+- **Transactional rollback:** the install is staged in a temporary folder and only moved into place once every step succeeded, so a failed or cancelled install leaves zero partial files.
+- **Per-app native device plugins:** Camera, Geolocation, Haptics, Filesystem, Notifications, Share and Biometrics. Each checked plugin syncs its Rust crate, its capability permissions and its required `Info.plist` privacy keys automatically.
+- **No lag:** the requirement checks for Capacitor and Tauri now run in the background, so activating a framework never freezes the window.
 
 ## Delete project backups and cap backup history (1.4.3)
 

@@ -84,7 +84,7 @@
       <div class="container-wide hero-content">
         <div class="eyebrow reveal">
           <span class="pulse-dot" aria-hidden="true"></span>
-          Native macOS <span class="sep">·</span> Apple Silicon <span class="sep">·</span> <span data-release-version>v1.5.0</span>
+          Native macOS <span class="sep">·</span> Apple Silicon <span class="sep">·</span> <span data-release-version>v1.6.0</span>
         </div>
         <h1 class="hero-title">
           <span class="line"><span>Build iOS apps.</span></span>
@@ -99,7 +99,7 @@
           <a class="btn btn-primary btn-lg shine" data-download href="https://github.com/jphermans/ios-build-assistant/releases/latest" target="_blank" rel="noopener">
             <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3v12m0 0 5-5m-5 5-5-5M5 20h14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>
             Download for macOS
-            <span class="btn-note" data-release-version>v1.5.0</span>
+            <span class="btn-note" data-release-version>v1.6.0</span>
           </a>
           <a class="btn btn-ghost btn-lg" href="#features">
             Explore features
@@ -585,7 +585,7 @@
       <div class="container">
         <div class="section-head reveal">
           <span class="kicker">Release notes</span>
-          <h2>What’s new in <span class="grad-text" data-release-version>v1.5.0</span></h2>
+          <h2>What’s new in <span class="grad-text" data-release-version>v1.6.0</span></h2>
           <p>Every release is published on GitHub with a DMG and full notes. The latest release details below stay in sync with GitHub.</p>
         </div>
 
@@ -594,13 +594,14 @@
             <div class="release-glow" aria-hidden="true"></div>
             <div class="release-head">
               <span class="release-badge">Latest release</span>
-              <span class="release-version" data-release-version>v1.5.0</span>
+              <span class="release-version" data-release-version>v1.6.0</span>
             </div>
-            <h3 id="latest-release-title">Tauri v2 framework plugin, private Rust toolchain, WebView &amp; Capacitor 9, Backup &amp; Sync, Easy &amp; Advanced setup and plain-language Help</h3>
-            <p class="release-date" id="latest-release-date">December 2026 · iOS Build Assistant 1.5.0 (163)</p>
+            <h3 id="latest-release-title">Tauri plugins imported per project, Doctor chooser, floating install progress, WebView &amp; Capacitor 9, Backup &amp; Sync and plain-language Help</h3>
+            <p class="release-date" id="latest-release-date">December 2026 · iOS Build Assistant 1.6.0 (164)</p>
             <ul class="release-list" id="latest-release-highlights">
-              <li><strong>Tauri plugin modules bundled in the app and imported per project (1.5.0)</strong> — the Tauri v2 plugin catalog is now data in the app bundle (<code>App/Resources/TauriPlugins.bundle/&lt;plugin&gt;/manifest.json</code> + <code>register.rs</code>) and lists only iOS-capable plugins. Creating or editing a Tauri project copies just the selected plugins into <code>src-tauri/src/plugins/&lt;plugin&gt;.rs</code> with a generated <code>mod.rs</code> and <code>plugins::&lt;name&gt;::register(builder)</code> calls, writes the crate’s Cargo features and mobile-only target section, and unticking a plugin deletes its module again. Nine new iOS plugins: Clipboard, Dialog, Persistent store, SQL database, HTTP client, Logging, Opener, Upload &amp; download and Barcode scanner; non-iOS plugins are never offered. Check the catalog with <code>--tauri-plugins</code>.</li>
-              <li><strong>Doctor asks what to check (1.5.0)</strong> — in Advanced mode, <strong>Settings → Tools → Run Doctor</strong> now opens a small chooser first: <strong>SwiftUI app</strong> or one of the framework plugins (<strong>Vanilla WebView</strong>, <strong>Capacitor 9</strong>, <strong>Tauri v2</strong>). A focused run only reports the framework toolchain and plugin state for the chosen type and names the target in the report header; <strong>Check Everything</strong> runs the full report. From a terminal: <code>--doctor swiftui</code>, <code>--doctor webview</code>, <code>--doctor capacitor</code>, <code>--doctor tauri</code> or <code>--doctor all</code>.</li>
+              <li><strong>Tauri plugin modules bundled in the app and imported per project (1.6.0)</strong> — the Tauri v2 plugin catalog is now data in the app bundle (<code>App/Resources/TauriPlugins.bundle/&lt;plugin&gt;/manifest.json</code> + <code>register.rs</code>) and lists only iOS-capable plugins. Creating or editing a Tauri project copies just the selected plugins into <code>src-tauri/src/plugins/&lt;plugin&gt;.rs</code> with a generated <code>mod.rs</code> and <code>plugins::&lt;name&gt;::register(builder)</code> calls, writes the crate’s Cargo features and mobile-only target section, and unticking a plugin deletes its module again. Nine new iOS plugins: Clipboard, Dialog, Persistent store, SQL database, HTTP client, Logging, Opener, Upload &amp; download and Barcode scanner; non-iOS plugins are never offered. Check the catalog with <code>--tauri-plugins</code>.</li>
+              <li><strong>Doctor asks what to check (1.6.0)</strong> — in Advanced mode, <strong>Settings → Tools → Run Doctor</strong> now opens a small chooser first: <strong>SwiftUI app</strong> or one of the framework plugins (<strong>Vanilla WebView</strong>, <strong>Capacitor 9</strong>, <strong>Tauri v2</strong>). A focused run only reports the framework toolchain and plugin state for the chosen type and names the target in the report header; <strong>Check Everything</strong> runs the full report. From a terminal: <code>--doctor swiftui</code>, <code>--doctor webview</code>, <code>--doctor capacitor</code>, <code>--doctor tauri</code> or <code>--doctor all</code>.</li>
+              <li><strong>Floating install progress and framework fixes (1.6.0)</strong> — installing the private Node.js runtime or the private Rust toolchain now shows a floating progress card at the bottom of the window that stays visible on every page, with percentage, bar, spinner and the latest log line. A Tauri project is always created (a model answering with <code>www/</code> is remapped to <code>dist/</code>), the Agent Terminal runs in the working project folder, web projects take permissions only from the checked device plugins, and the provider/model you picked is remembered per project.</li>
               <li><strong>Tauri v2 framework plugin with a private Rust toolchain (1.5.0)</strong> — <strong>Settings → Frameworks</strong> now offers a third opt-in plugin alongside Vanilla WebView and Capacitor 9: <strong>Tauri v2</strong>, which builds a lightweight native iOS app from a <code>WKWebView</code> frontend in <code>dist/</code> and a Rust core in <code>src-tauri/</code> that Cargo compiles into a static library the app links. The Rust toolchain installs privately into <code>~/Library/Application Support/iOS Build Assistant/Frameworks/rust</code> with <code>RUSTUP_HOME</code> and <code>CARGO_HOME</code> scoped strictly to the app — <code>~/.rustup</code>, <code>~/.cargo</code>, Homebrew and <code>/usr/local</code> stay untouched — and uninstalls with one click via <strong>Remove private Rust &amp; Tauri</strong>. The install is <strong>transactional</strong>: everything is staged in a temporary folder and only moved into place once the toolchain, the iOS targets <code>aarch64-apple-ios</code>/<code>aarch64-apple-ios-sim</code> and <code>tauri-cli</code> have all succeeded, so a failed or cancelled install leaves zero partial files. Per-project native device plugins (Camera, Geolocation, Haptics, Filesystem, Notifications, Share, Biometrics) sync their Rust crate, capability permissions and <code>Info.plist</code> privacy keys automatically. Requirement checks for both Capacitor and Tauri now run off the main thread and are cached, so activating a framework never stutters the window. Installing either runtime shows a <strong>floating determinate progress bar</strong> with a percentage and the current step (Node.js download with real byte progress, checksum, extract, Rust toolchain and iOS targets, <code>tauri-cli</code> build with crate count) that stays above every page while you scroll or switch pages. <code>--framework-check tauri</code> and <code>--prepare-framework</code> give the same diagnostics from a terminal. A model that answers with <code>www/</code> for a Tauri project is remapped to <code>dist/</code> instead of failing; the Agent Terminal runs in the project the agent is working on; web framework projects take permissions only from the per-app device-plugin checklist; the model chosen when creating a project is remembered and preselected when continuing it; and <strong>Frameworks Settings…</strong> is in the app menu and the Settings &amp; Help menu.</li>
               <li><strong>Delete project backups and bounded backup retention (1.4.3)</strong> — deleting a project now removes its app-managed AI backups (<code>~/Library/Application Support/iOS Build Assistant/Backups/&lt;project-hash&gt;/</code>), checkpoint history and local <code>.iosbuildassistant-backups</code> folder so no orphaned data stays on disk. Retention keeps only the 5 newest AI backups per project, 20 checkpoints per project and 2 local prune snapshots; existing projects are pruned automatically at launch and backups for projects no longer in the library are removed.</li>
               <li><strong>One combined Gruvbox theme (1.4.2)</strong> — Gruvbox Dark and Gruvbox Light are merged into a single <strong>Gruvbox</strong> theme: dark canvas #282828 warm charcoal from Gruvbox Dark and light canvas #fbf1c7 warm parchment from Gruvbox Light, sharing a burnt-orange accent. Appearance (Light/Dark/System) picks the dark or light canvas; saved Gruvbox Dark/Light selections migrate automatically. The picker now shows 7 themes.</li>
@@ -859,7 +860,7 @@ keeping the existing game and screens unchanged.</pre>
               <div class="download-top">
                 <div>
                   <span class="mini-label">Latest release</span>
-                  <h3>iOS Build Assistant <span class="version-chip" data-release-version>v1.5.0</span></h3>
+                  <h3>iOS Build Assistant <span class="version-chip" data-release-version>v1.6.0</span></h3>
                   <p>Apple Silicon (arm64) · macOS 14+ · Free &amp; open source</p>
                 </div>
                 <a class="btn btn-primary btn-lg shine" data-download href="https://github.com/jphermans/ios-build-assistant/releases/latest" target="_blank" rel="noopener">
@@ -1079,7 +1080,7 @@ IOS_BUILD_ASSISTANT_NOTARY_PROFILE="AC_PASSWORD" \
           <a class="btn btn-primary btn-lg shine" data-download href="https://github.com/jphermans/ios-build-assistant/releases/latest" target="_blank" rel="noopener">
             <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3v12m0 0 5-5m-5 5-5-5M5 20h14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>
             Download for macOS
-            <span class="btn-note" data-release-version>v1.5.0</span>
+            <span class="btn-note" data-release-version>v1.6.0</span>
           </a>
           <a class="btn btn-ghost btn-lg" href="https://github.com/jphermans/ios-build-assistant" target="_blank" rel="noopener">
             <svg viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M12 .6a11.4 11.4 0 0 0-3.6 22.2c.6.1.8-.2.8-.6v-2c-3.3.7-4-1.4-4-1.4-.5-1.3-1.2-1.7-1.2-1.7-1-.7.1-.7.1-.7 1.1.1 1.7 1.2 1.7 1.2 1 1.7 2.7 1.2 3.3.9.1-.7.4-1.2.7-1.5-2.6-.3-5.4-1.3-5.4-5.8 0-1.3.5-2.3 1.2-3.2-.1-.3-.5-1.5.1-3.1 0 0 1-.3 3.3 1.2a11 11 0 0 1 6 0c2.3-1.5 3.3-1.2 3.3-1.2.6 1.6.2 2.8.1 3.1.7.9 1.2 1.9 1.2 3.2 0 4.5-2.8 5.5-5.4 5.8.4.4.8 1.1.8 2.2v3.3c0 .4.2.7.8.6A11.4 11.4 0 0 0 12 .6Z"/></svg>
@@ -1137,7 +1138,7 @@ IOS_BUILD_ASSISTANT_NOTARY_PROFILE="AC_PASSWORD" \
     </div>
     <div class="container-wide footer-bottom">
       <span>© <span id="year">2026</span> JPHsystems · Built with SwiftUI · MIT License</span>
-      <span class="footer-status"><span class="pulse-dot tiny" aria-hidden="true"></span> Latest release: <span data-release-version>v1.5.0</span></span>
+      <span class="footer-status"><span class="pulse-dot tiny" aria-hidden="true"></span> Latest release: <span data-release-version>v1.6.0</span></span>
     </div>
   </footer>
 
