@@ -3104,18 +3104,34 @@ import UniformTypeIdentifiers
             return
         }
         frameworkReportID = detected
-        frameworkReport = FrameworkRequirements.check(frameworkID: detected, minimumIOS: minimum)
+        // The requirement check spawns toolchain probes, so it never runs on
+        // the main thread — a cached report is used until a fresh one has
+        // been computed in the background.
+        if let cached = FrameworkRequirements.cachedReport(frameworkID: detected, minimumIOS: minimum) {
+            frameworkReport = cached
+        } else {
+            frameworkReport = nil
+        }
+        let requestedID = detected
+        Task { @MainActor in
+            let report = await FrameworkRequirements.checkAsync(frameworkID: requestedID, minimumIOS: minimum)
+            guard frameworkReportID == requestedID else { return }
+            frameworkReport = report
+        }
     }
 
     private func installFrameworkRemedy(_ remedy: FrameworkRequirement.Remedy) {
         switch remedy {
-        case .installManagedNode:
+        case .installManagedNode, .installManagedRust:
             frameworkInstallLog = []
             FrameworkRequirements.runInstall(remedy, onOutput: { line in
                 frameworkInstallLog.append(line)
                 if frameworkInstallLog.count > 12 { frameworkInstallLog.removeFirst(frameworkInstallLog.count - 12) }
             }, completion: { success in
-                if success { frameworkInstallLog.append("Node.js private runtime ready.") }
+                if success {
+                    frameworkInstallLog.append(remedy == .installManagedRust ? "Private Rust toolchain ready." : "Node.js private runtime ready.")
+                }
+                FrameworkRequirements.invalidateRequirementCache()
                 refreshFrameworkPreflight()
                 checkSetup()
             })
@@ -3167,7 +3183,7 @@ import UniformTypeIdentifiers
                             }
                         }
                     }
-                    Text("Install the missing tools here, then press Recheck. Capacitor builds also run npm install and npx cap sync ios with live output in the Build Log.")
+                    Text("Install the missing tools here, then press Recheck. Capacitor builds also run npm install and npx cap sync ios, and Tauri builds run cargo build for the Rust core, with live output in the Build Log.")
                         .appFont(.caption2).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
                 } else {
                     Text(report.summaryText).appFont(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
@@ -3193,6 +3209,7 @@ import UniformTypeIdentifiers
     private func remedyHelpText(_ remedy: FrameworkRequirement.Remedy) -> String {
         switch remedy {
         case .installManagedNode: return "Downloads Node.js 24+ into ~/Library/Application Support/iOS Build Assistant/Frameworks/node with live output and SHA-256 verification. No admin rights; easy to remove."
+        case .installManagedRust: return "Downloads a private Rust toolchain (Rust, Cargo, the iOS targets and tauri-cli) into ~/Library/Application Support/iOS Build Assistant/Frameworks/rust with live output. No admin rights; transactional install; easy to remove."
         case .openURL(let url): return "Opens \(url)."
         }
     }

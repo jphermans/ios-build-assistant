@@ -196,7 +196,9 @@ struct ProjectCreator {
             }
             let gitignoreText = frameworkID == FrameworkSupport.capacitorID
                 ? gitignore + "\n# Node / Capacitor\nnode_modules/\nios/App/CapApp-SPM/symlinks/\nios/App/CapApp-SPM/.swiftpm/\nios/App/App/public/\n"
-                : gitignore
+                : (frameworkID == FrameworkSupport.tauriID
+                    ? gitignore + "\n# Tauri\nsrc-tauri/target/\nRustLib/\n"
+                    : gitignore)
             try write(gitignoreText, to: folder.appendingPathComponent(".gitignore"))
             let webStarter = frameworkID.map { FrameworkScaffold.starterWebFiles(appName: request.name, frameworkID: $0, iphoneDuo: iphoneDuoEnabled) } ?? []
             if let frameworkID {
@@ -213,6 +215,9 @@ struct ProjectCreator {
                 log("Framework plugin: \(FrameworkCatalog.plugin(id: frameworkID)?.name ?? frameworkID) — wrote thin Swift bridge and www/ starter\(selectedDevicePlugins.isEmpty ? "" : " with native device plugins: \(selectedDevicePlugins.joined(separator: ", "))")\(iphoneDuoEnabled ? " + iPhone Duo foldable support (@erkamyaman/capacitor-foldable, FoldableBridgeViewController, www/foldable.css + www/foldable.js)" : "").\n")
                 if frameworkID == FrameworkSupport.capacitorID {
                     try FrameworkScaffold.writeCapacitorProjectFiles(folder: folder, request: request, devicePluginIDs: selectedDevicePlugins, iphoneDuo: iphoneDuoEnabled, webFiles: webStarter, log: log)
+                }
+                if frameworkID == FrameworkSupport.tauriID {
+                    try FrameworkScaffold.writeTauriProjectFiles(appFolder: appFolder, request: request, devicePluginIDs: selectedDevicePlugins, webFiles: webStarter, iconPNG: usableIcon, log: log)
                 }
                 if let developerIdentity, developerIdentity.isAvailable {
                     let www = appFolder.appendingPathComponent("www", isDirectory: true)
@@ -1360,6 +1365,10 @@ struct ProjectCreator {
                 "        excludes:",
                 "          - www",
             ]
+            if frameworkID == FrameworkSupport.tauriID {
+                lines.append("          - dist")
+                lines.append("          - src-tauri")
+            }
             if hasEntitlements { lines.append("          - \(appEntitlementsFile)") }
         } else if hasEntitlements {
             lines += [
@@ -1385,6 +1394,8 @@ struct ProjectCreator {
             lines += FrameworkScaffold.webviewResourceSourceLines(appName: request.name, baseIndent: "      ")
         } else if frameworkID == FrameworkSupport.capacitorID {
             lines += FrameworkScaffold.capacitorResourceSourceLines(baseIndent: "      ")
+        } else if frameworkID == FrameworkSupport.tauriID {
+            lines += FrameworkScaffold.tauriResourceSourceLines(appName: request.name, baseIndent: "      ")
         }
         if hasWidgetExtension || !SwiftPackageDependency.merged(packages).isEmpty || frameworkID == FrameworkSupport.capacitorID {
             lines.append("    dependencies:")
@@ -1413,6 +1424,14 @@ struct ProjectCreator {
             "        INFOPLIST_KEY_UISupportedInterfaceOrientations_iPhone: \"UIInterfaceOrientationPortrait UIInterfaceOrientationLandscapeLeft UIInterfaceOrientationLandscapeRight\"",
             "        INFOPLIST_KEY_UISupportedInterfaceOrientations_iPad: \"UIInterfaceOrientationPortrait UIInterfaceOrientationPortraitUpsideDown UIInterfaceOrientationLandscapeLeft UIInterfaceOrientationLandscapeRight\"",
         ]
+        if frameworkID == FrameworkSupport.tauriID {
+            // The Rust core is compiled by Cargo into RustLib/ before the
+            // Xcode build and linked into the app target.
+            lines += [
+                "        LIBRARY_SEARCH_PATHS: \"$(SRCROOT)/RustLib\"",
+                "        OTHER_LDFLAGS: \"-l\(TauriProjectFiles.libraryName)\"",
+            ]
+        }
         lines += AppPermission.projectYMLSettings(appName: request.name, permissions: permissions)
         // Capability-specific Info.plist keys (for example NSSupportsLiveActivities)
         // are added after the permission keys, without duplicating keys that

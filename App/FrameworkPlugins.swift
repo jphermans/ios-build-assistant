@@ -6,7 +6,8 @@ import CryptoKit
 
 /// One selectable native device plugin for a framework plugin. For `webview`
 /// these are lightweight Swift handlers in WebViewBridge.swift; for `capacitor`
-/// they are official @capacitor/* npm packages that ship SPM packages.
+/// they are official @capacitor/* npm packages that ship SPM packages; for
+/// `tauri` they are official Tauri v2 Rust crates with their JS bindings.
 struct FrameworkDevicePlugin: Identifiable, Codable, Hashable {
     let id: String
     let name: String
@@ -14,6 +15,13 @@ struct FrameworkDevicePlugin: Identifiable, Codable, Hashable {
     let npmPackage: String?
     let requiredPermissions: [AppPermission]
     let jsExample: String
+    /// Rust crate for Tauri v2 plugins (nil for every other framework).
+    let rustCrate: String?
+    /// Cargo version requirement for the Rust crate (nil for every other
+    /// framework). Some Tauri plugins are published outside the 2.x line.
+    let rustCrateVersion: String?
+    /// Tauri permission identifiers written into the capability file.
+    let tauriPermissions: [String]
 }
 
 // MARK: - Framework plugin definition
@@ -48,10 +56,10 @@ enum FrameworkCatalog {
         summary: "Build the whole UI in modern HTML5, CSS3 and JavaScript inside www/ and host it in Apple's built-in WKWebView with a tiny native bridge. No external tools or packages — ideal for instant smoke tests and prototypes.",
         iconName: "safari.fill",
         devicePlugins: [
-            FrameworkDevicePlugin(id: "haptics", name: "Haptics", summary: "Light, medium, heavy, success, warning and error feedback through UIKit feedback generators.", npmPackage: nil, requiredPermissions: [], jsExample: "window.webkit.messageHandlers.nativeBridge.postMessage({ action: \"haptics\", style: \"light\" });"),
-            FrameworkDevicePlugin(id: "share", name: "Share sheet", summary: "Share text, links or files with the system UIActivityViewController sheet.", npmPackage: nil, requiredPermissions: [], jsExample: "window.webkit.messageHandlers.nativeBridge.postMessage({ action: \"share\", text: \"Hello\", url: \"https://example.com\" });"),
-            FrameworkDevicePlugin(id: "device-info", name: "Device info", summary: "Read device name, model, iOS version and a stable per-install identifier.", npmPackage: nil, requiredPermissions: [], jsExample: "window.webkit.messageHandlers.nativeBridge.postMessage({ action: \"deviceInfo\", requestId: \"info-1\" });"),
-            FrameworkDevicePlugin(id: "clipboard", name: "Clipboard", summary: "Copy text to and read text from UIPasteboard.", npmPackage: nil, requiredPermissions: [], jsExample: "window.webkit.messageHandlers.nativeBridge.postMessage({ action: \"clipboard\", operation: \"read\", requestId: \"clip-1\" });")
+            FrameworkDevicePlugin(id: "haptics", name: "Haptics", summary: "Light, medium, heavy, success, warning and error feedback through UIKit feedback generators.", npmPackage: nil, requiredPermissions: [], jsExample: "window.webkit.messageHandlers.nativeBridge.postMessage({ action: \"haptics\", style: \"light\" });", rustCrate: nil, rustCrateVersion: nil, tauriPermissions: []),
+            FrameworkDevicePlugin(id: "share", name: "Share sheet", summary: "Share text, links or files with the system UIActivityViewController sheet.", npmPackage: nil, requiredPermissions: [], jsExample: "window.webkit.messageHandlers.nativeBridge.postMessage({ action: \"share\", text: \"Hello\", url: \"https://example.com\" });", rustCrate: nil, rustCrateVersion: nil, tauriPermissions: []),
+            FrameworkDevicePlugin(id: "device-info", name: "Device info", summary: "Read device name, model, iOS version and a stable per-install identifier.", npmPackage: nil, requiredPermissions: [], jsExample: "window.webkit.messageHandlers.nativeBridge.postMessage({ action: \"deviceInfo\", requestId: \"info-1\" });", rustCrate: nil, rustCrateVersion: nil, tauriPermissions: []),
+            FrameworkDevicePlugin(id: "clipboard", name: "Clipboard", summary: "Copy text to and read text from UIPasteboard.", npmPackage: nil, requiredPermissions: [], jsExample: "window.webkit.messageHandlers.nativeBridge.postMessage({ action: \"clipboard\", operation: \"read\", requestId: \"clip-1\" });", rustCrate: nil, rustCrateVersion: nil, tauriPermissions: [])
         ],
         requiresNodeMajor: nil,
         requiresXcodeMajor: nil,
@@ -66,20 +74,43 @@ enum FrameworkCatalog {
         summary: "Build the app in HTML/CSS/JavaScript and wrap it with Ionic Capacitor 9 using Swift Package Manager. Select official @capacitor/* device plugins per app; each plugin adds its npm package, SPM product and required Info.plist privacy keys automatically.",
         iconName: "square.stack.3d.up.fill",
         devicePlugins: [
-            FrameworkDevicePlugin(id: "camera", name: "Camera", summary: "@capacitor/camera — take photos or pick from the photo library. Adds Camera, Photo Library and Save-to-Photos Info.plist keys.", npmPackage: "@capacitor/camera", requiredPermissions: [.camera, .photoLibrary, .photoLibraryAdd], jsExample: "await Capacitor.Plugins.Camera.getPhoto({ quality: 90, resultType: \"uri\" });"),
-            FrameworkDevicePlugin(id: "geolocation", name: "Geolocation", summary: "@capacitor/geolocation — current position and watch location. Adds Location When In Use Info.plist key.", npmPackage: "@capacitor/geolocation", requiredPermissions: [.locationWhenInUse], jsExample: "await Capacitor.Plugins.Geolocation.getCurrentPosition();"),
-            FrameworkDevicePlugin(id: "haptics", name: "Haptics", summary: "@capacitor/haptics — impact and notification haptic feedback.", npmPackage: "@capacitor/haptics", requiredPermissions: [], jsExample: "await Capacitor.Plugins.Haptics.impact({ style: \"MEDIUM\" });"),
-            FrameworkDevicePlugin(id: "filesystem", name: "Filesystem", summary: "@capacitor/filesystem — read and write files in app storage.", npmPackage: "@capacitor/filesystem", requiredPermissions: [], jsExample: "await Capacitor.Plugins.Filesystem.writeFile({ path: \"notes/a.txt\", data: \"Hello\", directory: \"DATA\" });"),
-            FrameworkDevicePlugin(id: "preferences", name: "Preferences", summary: "@capacitor/preferences — small key/value storage that persists across launches.", npmPackage: "@capacitor/preferences", requiredPermissions: [], jsExample: "await Capacitor.Plugins.Preferences.set({ key: \"theme\", value: \"dark\" });"),
-            FrameworkDevicePlugin(id: "share", name: "Share", summary: "@capacitor/share — native share sheet for text and links.", npmPackage: "@capacitor/share", requiredPermissions: [], jsExample: "await Capacitor.Plugins.Share.share({ title: \"Hello\", text: \"From my app\" });"),
-            FrameworkDevicePlugin(id: "local-notifications", name: "Local notifications", summary: "@capacitor/local-notifications — schedule local reminders; asks notification permission at runtime (no Info.plist key).", npmPackage: "@capacitor/local-notifications", requiredPermissions: [], jsExample: "await Capacitor.Plugins.LocalNotifications.requestPermissions();")
+            FrameworkDevicePlugin(id: "camera", name: "Camera", summary: "@capacitor/camera — take photos or pick from the photo library. Adds Camera, Photo Library and Save-to-Photos Info.plist keys.", npmPackage: "@capacitor/camera", requiredPermissions: [.camera, .photoLibrary, .photoLibraryAdd], jsExample: "await Capacitor.Plugins.Camera.getPhoto({ quality: 90, resultType: \"uri\" });", rustCrate: nil, rustCrateVersion: nil, tauriPermissions: []),
+            FrameworkDevicePlugin(id: "geolocation", name: "Geolocation", summary: "@capacitor/geolocation — current position and watch location. Adds Location When In Use Info.plist key.", npmPackage: "@capacitor/geolocation", requiredPermissions: [.locationWhenInUse], jsExample: "await Capacitor.Plugins.Geolocation.getCurrentPosition();", rustCrate: nil, rustCrateVersion: nil, tauriPermissions: []),
+            FrameworkDevicePlugin(id: "haptics", name: "Haptics", summary: "@capacitor/haptics — impact and notification haptic feedback.", npmPackage: "@capacitor/haptics", requiredPermissions: [], jsExample: "await Capacitor.Plugins.Haptics.impact({ style: \"MEDIUM\" });", rustCrate: nil, rustCrateVersion: nil, tauriPermissions: []),
+            FrameworkDevicePlugin(id: "filesystem", name: "Filesystem", summary: "@capacitor/filesystem — read and write files in app storage.", npmPackage: "@capacitor/filesystem", requiredPermissions: [], jsExample: "await Capacitor.Plugins.Filesystem.writeFile({ path: \"notes/a.txt\", data: \"Hello\", directory: \"DATA\" });", rustCrate: nil, rustCrateVersion: nil, tauriPermissions: []),
+            FrameworkDevicePlugin(id: "preferences", name: "Preferences", summary: "@capacitor/preferences — small key/value storage that persists across launches.", npmPackage: "@capacitor/preferences", requiredPermissions: [], jsExample: "await Capacitor.Plugins.Preferences.set({ key: \"theme\", value: \"dark\" });", rustCrate: nil, rustCrateVersion: nil, tauriPermissions: []),
+            FrameworkDevicePlugin(id: "share", name: "Share", summary: "@capacitor/share — native share sheet for text and links.", npmPackage: "@capacitor/share", requiredPermissions: [], jsExample: "await Capacitor.Plugins.Share.share({ title: \"Hello\", text: \"From my app\" });", rustCrate: nil, rustCrateVersion: nil, tauriPermissions: []),
+            FrameworkDevicePlugin(id: "local-notifications", name: "Local notifications", summary: "@capacitor/local-notifications — schedule local reminders; asks notification permission at runtime (no Info.plist key).", npmPackage: "@capacitor/local-notifications", requiredPermissions: [], jsExample: "await Capacitor.Plugins.LocalNotifications.requestPermissions();", rustCrate: nil, rustCrateVersion: nil, tauriPermissions: [])
         ],
         requiresNodeMajor: 24,
         requiresXcodeMajor: 27,
         minimumIOS: "16.0"
     )
 
-    static let all: [FrameworkPlugin] = [webview, capacitor]
+    /// Tauri v2 — a `WKWebView` frontend in `dist/` plus a Rust core in
+    /// `src-tauri/` compiled by Cargo and linked into the app.
+    static let tauri = FrameworkPlugin(
+        id: "tauri",
+        name: "Tauri v2 — Rust Core + Web UI",
+        badgeTitle: "Tauri",
+        tagline: "Tauri v2 with a Rust core and per-app native plugins",
+        summary: "Build a lightweight native iOS app with Tauri v2: the UI lives in dist/ as plain HTML/CSS/JS inside a WKWebView, and the native logic lives in src-tauri/ as a Rust core compiled by Cargo. Select official Tauri v2 device plugins per app; each plugin adds its Rust crate, JS bindings, capability permissions and required Info.plist privacy keys automatically.",
+        iconName: "gearshape.2.fill",
+        devicePlugins: [
+            FrameworkDevicePlugin(id: "camera", name: "Camera", summary: "tauri-plugin-nativecamera — live camera preview and photo capture on iOS and Android. Adds Camera, Photo Library and Save-to-Photos Info.plist keys.", npmPackage: "@tauri-apps/plugin-camera", requiredPermissions: [.camera, .photoLibrary, .photoLibraryAdd], jsExample: "const photo = await invoke('plugin:nativecamera|take_picture');", rustCrate: "tauri-plugin-nativecamera", rustCrateVersion: "0.1", tauriPermissions: ["nativecamera:default", "nativecamera:allow-start-preview", "nativecamera:allow-stop-preview", "nativecamera:allow-take-picture"]),
+            FrameworkDevicePlugin(id: "geolocation", name: "Geolocation", summary: "tauri-plugin-geolocation — current position and watch location. Adds Location When In Use Info.plist key.", npmPackage: "@tauri-apps/plugin-geolocation", requiredPermissions: [.locationWhenInUse], jsExample: "const position = await invoke('plugin:geolocation|get_current_position');", rustCrate: "tauri-plugin-geolocation", rustCrateVersion: "2", tauriPermissions: ["geolocation:default", "geolocation:allow-get-current-position", "geolocation:allow-request-permissions", "geolocation:allow-watch-position"]),
+            FrameworkDevicePlugin(id: "haptics", name: "Haptics", summary: "tauri-plugin-haptics — impact and notification haptic feedback.", npmPackage: "@tauri-apps/plugin-haptics", requiredPermissions: [], jsExample: "await invoke('plugin:haptics|impact', { style: 'Medium' });", rustCrate: "tauri-plugin-haptics", rustCrateVersion: "2", tauriPermissions: ["haptics:default", "haptics:allow-impact-feedback", "haptics:allow-notification-feedback"]),
+            FrameworkDevicePlugin(id: "filesystem", name: "Filesystem", summary: "tauri-plugin-fs — read and write files in the app's storage.", npmPackage: "@tauri-apps/plugin-fs", requiredPermissions: [], jsExample: "await invoke('plugin:fs|write_text_file', { path: 'notes/a.txt', contents: 'Hello' });", rustCrate: "tauri-plugin-fs", rustCrateVersion: "2", tauriPermissions: ["fs:default", "fs:allow-read-file", "fs:allow-write-text-file", "fs:allow-exists", "fs:allow-mkdir", "fs:allow-remove", "fs:allow-read-dir"]),
+            FrameworkDevicePlugin(id: "notifications", name: "Notifications", summary: "tauri-plugin-notification — send native notifications; asks permission at runtime (no Info.plist key).", npmPackage: "@tauri-apps/plugin-notification", requiredPermissions: [], jsExample: "await invoke('plugin:notification|is_permission_granted');", rustCrate: "tauri-plugin-notification", rustCrateVersion: "2", tauriPermissions: ["notification:default", "notification:allow-is-permission-granted", "notification:allow-request-permission", "notification:allow-notify"]),
+            FrameworkDevicePlugin(id: "share", name: "Share", summary: "tauri-plugin-share — native share sheet for text, links and files.", npmPackage: "@tauri-apps/plugin-share", requiredPermissions: [], jsExample: "await invoke('plugin:share|share_text', { text: 'Hello from my app' });", rustCrate: "tauri-plugin-share", rustCrateVersion: "2", tauriPermissions: ["share:default", "share:allow-share-file"]),
+            FrameworkDevicePlugin(id: "biometrics", name: "Biometrics", summary: "tauri-plugin-biometric — Face ID / Touch ID authentication. Adds Face ID Info.plist key.", npmPackage: "@tauri-apps/plugin-biometric", requiredPermissions: [.faceID], jsExample: "const result = await invoke('plugin:biometric|authenticate');", rustCrate: "tauri-plugin-biometric", rustCrateVersion: "2", tauriPermissions: ["biometric:default", "biometric:allow-authenticate"])
+        ],
+        requiresNodeMajor: nil,
+        requiresXcodeMajor: 27,
+        minimumIOS: "16.0"
+    )
+
+    static let all: [FrameworkPlugin] = [webview, capacitor, tauri]
 
     static func plugin(id: String?) -> FrameworkPlugin? {
         guard let id else { return nil }
@@ -145,11 +176,17 @@ struct FrameworkRequirement: Identifiable, Equatable {
         /// ~/Library/Application Support/iOS Build Assistant/Frameworks/node
         /// (no admin rights, removable in Settings → Frameworks).
         case installManagedNode
+        /// Downloads a private Rust toolchain (rustup, cargo, the stable
+        /// toolchain, the iOS targets and tauri-cli) into
+        /// ~/Library/Application Support/iOS Build Assistant/Frameworks/rust
+        /// (no admin rights, removable in Settings → Frameworks).
+        case installManagedRust
         case openURL(String)
 
         var buttonTitle: String {
             switch self {
             case .installManagedNode: return "Install"
+            case .installManagedRust: return "Install"
             case .openURL: return "Open Download Page"
             }
         }
@@ -253,7 +290,7 @@ enum FrameworkRequirements {
         return candidates.first { FileManager.default.isExecutableFile(atPath: $0) }
     }
 
-    static func commandOutput(executable: String, arguments: [String], timeout: TimeInterval = 10) -> String? {
+    static func commandOutput(executable: String, arguments: [String], timeout: TimeInterval = 10, environment: [String: String]? = nil) -> String? {
         let process = Process()
         process.executableURL = URL(fileURLWithPath: executable)
         process.arguments = arguments
@@ -261,7 +298,7 @@ enum FrameworkRequirements {
         let pipe = Pipe()
         process.standardOutput = pipe
         process.standardError = pipe
-        process.environment = environmentWithToolchain()
+        process.environment = environment ?? environmentWithToolchain()
         do { try process.run() } catch { return nil }
         let deadline = Date().addingTimeInterval(timeout)
         while process.isRunning && Date() < deadline { Thread.sleep(forTimeInterval: 0.03) }
@@ -330,6 +367,9 @@ enum FrameworkRequirements {
                 )
             ])
         }
+        if plugin.id == FrameworkSupport.tauriID {
+            return tauriRequirements(frameworkID: id, minimumIOS: minimumIOS)
+        }
         var items: [FrameworkRequirement] = []
         let nodeRemedy: FrameworkRequirement.Remedy? = .installManagedNode
 
@@ -369,6 +409,115 @@ enum FrameworkRequirements {
         }
 
         return FrameworkRequirementReport(frameworkID: id, items: items)
+    }
+
+    /// Requirement checklist for Tauri v2: a private Rust toolchain with
+    /// the two iOS targets, the private `tauri-cli` and Xcode.
+    private static func tauriRequirements(frameworkID: String, minimumIOS: String?) -> FrameworkRequirementReport {
+        var items: [FrameworkRequirement] = []
+        let rustRemedy: FrameworkRequirement.Remedy? = .installManagedRust
+
+        if let rustc = TauriToolchain.rustcVersion() {
+            items.append(FrameworkRequirement(id: "rust", title: "Rust", detail: "\(rustc) (private toolchain)", satisfied: true, remedy: nil))
+        } else {
+            items.append(FrameworkRequirement(id: "rust", title: "Rust", detail: "Not installed · Tauri v2 needs a Rust toolchain · installs privately in ~/Library/Application Support/iOS Build Assistant/Frameworks/rust (easy to remove)", satisfied: false, remedy: rustRemedy))
+        }
+
+        if let cargo = TauriToolchain.cargoVersion() {
+            items.append(FrameworkRequirement(id: "cargo", title: "Cargo", detail: "\(cargo)", satisfied: true, remedy: nil))
+        } else {
+            items.append(FrameworkRequirement(id: "cargo", title: "Cargo", detail: "Not found · installs with the private Rust toolchain", satisfied: false, remedy: rustRemedy))
+        }
+
+        let missing = TauriToolchain.missingTargets()
+        if missing.isEmpty {
+            items.append(FrameworkRequirement(id: "rust-targets", title: "iOS targets", detail: TauriToolchain.requiredTargets.joined(separator: ", "), satisfied: true, remedy: nil))
+        } else {
+            items.append(FrameworkRequirement(id: "rust-targets", title: "iOS targets", detail: "Missing \(missing.joined(separator: ", ")) · installs with the private Rust toolchain", satisfied: false, remedy: rustRemedy))
+        }
+
+        if let cli = TauriToolchain.tauriCLIVersion() {
+            items.append(FrameworkRequirement(id: "tauri-cli", title: "tauri-cli", detail: "\(cli)", satisfied: true, remedy: nil))
+        } else {
+            items.append(FrameworkRequirement(id: "tauri-cli", title: "tauri-cli", detail: "Not found · installs with the private Rust toolchain", satisfied: false, remedy: rustRemedy))
+        }
+
+        // The `llvm-tools` component is what exports the Swift symbols of the
+        // native device plugins on Xcode 27. Without it a plugin that has a
+        // Swift side (Camera) fails to link with an undefined symbol.
+        if TauriToolchain.hasLLVMTools() {
+            items.append(FrameworkRequirement(id: "llvm-tools", title: "llvm-tools", detail: "Installed (exports the Swift plugin symbols)", satisfied: true, remedy: nil))
+        } else {
+            items.append(FrameworkRequirement(id: "llvm-tools", title: "llvm-tools", detail: "Missing · Tauri device plugins with a Swift side (Camera) cannot link without it · installs with the private Rust toolchain", satisfied: false, remedy: rustRemedy))
+        }
+
+        let xcodeActual = xcodeVersion()
+        let requiredXcode = 27
+        if let xcodeActual, let major = majorVersion(xcodeActual), major >= requiredXcode {
+            items.append(FrameworkRequirement(id: "xcode", title: "Xcode", detail: "\(xcodeActual) (requires \(requiredXcode)+)", satisfied: true, remedy: nil))
+        } else if let xcodeActual {
+            items.append(FrameworkRequirement(id: "xcode", title: "Xcode", detail: "\(xcodeActual) found · Tauri v2 requires Xcode \(requiredXcode)+", satisfied: false, remedy: .openURL(xcodeStoreURL)))
+        } else {
+            items.append(FrameworkRequirement(id: "xcode", title: "Xcode", detail: "Not selected · requires Xcode \(requiredXcode)+", satisfied: false, remedy: .openURL(xcodeStoreURL)))
+        }
+
+        if let minimumIOS, let pluginMin = iosMajor("16.0"), let chosen = iosMajor(minimumIOS), chosen < pluginMin {
+            items.append(FrameworkRequirement(id: "ios-minimum", title: "Minimum iOS", detail: "iOS \(minimumIOS) selected · Tauri v2 requires iOS 16.0+", satisfied: false, remedy: nil))
+        }
+
+        return FrameworkRequirementReport(frameworkID: frameworkID, items: items)
+    }
+
+    // MARK: Cached, non-blocking requirement checks
+
+    /// Cached requirement reports, so opening a settings pane or a project
+    /// never spawns toolchain probes on the main thread. The cache is
+    /// invalidated explicitly (Recheck, an install, a build).
+    private static let cacheLock = NSLock()
+    nonisolated(unsafe) private static var reportCache: [String: FrameworkRequirementReport] = [:]
+
+    /// Cache key for a framework's requirement report.
+    private static func cacheKey(frameworkID: String?, minimumIOS: String?) -> String {
+        "\(frameworkID ?? "")|\(minimumIOS ?? "")"
+    }
+
+    /// Returns the cached report for a framework without running any
+    /// toolchain probes. Returns nil when nothing is cached yet.
+    static func cachedReport(frameworkID: String?, minimumIOS: String? = nil) -> FrameworkRequirementReport? {
+        let key = cacheKey(frameworkID: frameworkID, minimumIOS: minimumIOS)
+        cacheLock.lock()
+        defer { cacheLock.unlock() }
+        return reportCache[key]
+    }
+
+    /// Stores a report in the cache.
+    static func storeCachedReport(_ report: FrameworkRequirementReport, frameworkID: String?, minimumIOS: String? = nil) {
+        let key = cacheKey(frameworkID: frameworkID, minimumIOS: minimumIOS)
+        cacheLock.lock()
+        reportCache[key] = report
+        cacheLock.unlock()
+    }
+
+    /// Drops every cached requirement report. Called after an install, a
+    /// framework toggle or a manual Recheck so the next read is fresh.
+    static func invalidateRequirementCache() {
+        cacheLock.lock()
+        reportCache.removeAll()
+        cacheLock.unlock()
+    }
+
+    /// Runs the requirement check off the main thread and caches the result.
+    /// Every toolchain probe (node, npm, xcodebuild, rustc, cargo, rustup,
+    /// tauri-cli) runs in a subprocess, so this must never be called while
+    /// drawing a view — that is what makes the UI stutter when a framework is
+    /// activated.
+    static func checkAsync(frameworkID: String?, minimumIOS: String? = nil) async -> FrameworkRequirementReport {
+        let report = await Task.detached(priority: .userInitiated) {
+            let result = check(frameworkID: frameworkID, minimumIOS: minimumIOS)
+            storeCachedReport(result, frameworkID: frameworkID, minimumIOS: minimumIOS)
+            return result
+        }.value
+        return report
     }
 
     // MARK: Managed user-library runtimes
@@ -411,8 +560,10 @@ enum FrameworkRequirements {
 
     /// Deletes the local Capacitor framework runtime files installed under
     /// ~/Library/Application Support/iOS Build Assistant/Frameworks (the private
-    /// Node.js runtime and any npm cache). Project node_modules folders on disk
-    /// are never touched. Returns the bytes removed.
+    /// Node.js runtime and any npm cache). The private Rust toolchain in
+    /// `Frameworks/rust` belongs to Tauri and has its own removal button, so
+    /// it is moved aside and restored afterwards. Project node_modules folders
+    /// on disk are never touched. Returns the bytes removed.
     @discardableResult
     static func removeManagedCapacitorRuntime() -> Int64 {
         let fm = FileManager.default
@@ -421,19 +572,33 @@ enum FrameworkRequirements {
         var bytes: Int64 = 0
         if let enumerator = fm.enumerator(at: root, includingPropertiesForKeys: [.fileSizeKey, .isRegularFileKey], options: [.skipsHiddenFiles]) {
             for case let url as URL in enumerator {
+                // The private Rust toolchain has its own removal button.
+                if url.path.hasPrefix(TauriToolchain.managedRoot().path) { continue }
                 if let values = try? url.resourceValues(forKeys: [.isRegularFileKey, .fileSizeKey]), values.isRegularFile == true {
                     bytes += Int64(values.fileSize ?? 0)
                 }
             }
         }
+        // Move the private Rust toolchain aside so it survives the cleanup.
+        let rustRoot = TauriToolchain.managedRoot()
+        let rustStash = fm.temporaryDirectory.appendingPathComponent("iosba-rust-stash-\(UUID().uuidString)", isDirectory: true)
+        let rustExists = fm.fileExists(atPath: rustRoot.path)
+        if rustExists {
+            try? fm.moveItem(at: rustRoot, to: rustStash)
+        }
         do {
             try fm.removeItem(at: root)
-            return bytes
         } catch {
             // Fall back to removing the private Node.js runtime if anything in
             // the root could not be removed.
+            if rustExists { try? fm.moveItem(at: rustStash, to: rustRoot) }
             return removeManagedNode() ? bytes : 0
         }
+        if rustExists {
+            try? fm.createDirectory(at: root, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
+            try? fm.moveItem(at: rustStash, to: rustRoot)
+        }
+        return bytes
     }
 
     /// Runs an explicit install/download action while streaming output. The UI
@@ -452,6 +617,11 @@ enum FrameworkRequirements {
             Task.detached(priority: .userInitiated) {
                 let ok = await installManagedNode(onOutput: onOutput)
                 await MainActor.run { completion(ok) }
+            }
+        case .installManagedRust:
+            Task.detached(priority: .userInitiated) {
+                let outcome = await TauriToolchain.install(onOutput: onOutput)
+                await MainActor.run { completion(outcome.success) }
             }
         }
     }
@@ -605,6 +775,7 @@ enum FrameworkSupport {
     }
     static let webviewID = "webview"
     static let capacitorID = "capacitor"
+    static let tauriID = "tauri"
     static let capacitorMajor = "9"
     static let capacitorCoreVersion = "^9.2.1"
     static let capacitorCLIVersion = "^9.2.1"
@@ -615,7 +786,19 @@ enum FrameworkSupport {
 
     static func isWebFramework(_ id: String?) -> Bool {
         guard let id else { return false }
-        return id == webviewID || id == capacitorID
+        return id == webviewID || id == capacitorID || id == tauriID
+    }
+
+    /// Folder that holds the web frontend of a framework project.
+    /// Vanilla WebView and Capacitor use `www/`; Tauri v2 uses `dist/`,
+    /// which is the folder its `tauri.conf.json` points at.
+    static func webRoot(for frameworkID: String?) -> String {
+        frameworkID == tauriID ? "dist" : "www"
+    }
+
+    /// Full folder prefix (with trailing slash) of the web frontend.
+    static func webRootPrefix(for frameworkID: String?) -> String {
+        "\(webRoot(for: frameworkID))/"
     }
 
     static func isWebFrameworkID(_ id: String?) -> Bool { isWebFramework(id) }
@@ -642,20 +825,23 @@ enum FrameworkSupport {
         requiredPermissions(frameworkID: frameworkID, devicePluginIDs: devicePluginIDs).flatMap(\.infoPlistKeys)
     }
 
-    static func isWebFilePath(_ path: String) -> Bool {
+    static func isWebFilePath(_ path: String, frameworkID: String? = nil) -> Bool {
         let lower = path.lowercased()
-        guard lower.hasPrefix("www/") else { return false }
+        guard lower.hasPrefix(webRootPrefix(for: frameworkID)) else { return false }
         let ext = (lower as NSString).pathExtension
         return webExtensions.contains(ext)
     }
 
     static func isAllowedPlaygroundPath(_ path: String, appName: String, frameworkID: String) -> Bool {
-        if isWebFilePath(path) { return true }
+        if isWebFilePath(path, frameworkID: frameworkID) { return true }
         if frameworkID == webviewID {
             return path == "App/ContentView.swift" || path == "App/WebViewBridge.swift"
         }
         if frameworkID == capacitorID {
             return path == "App/ContentView.swift" || path == "App/CapacitorBridgeView.swift"
+        }
+        if frameworkID == tauriID {
+            return path == "App/ContentView.swift" || path == "App/TauriBridgeView.swift"
         }
         return false
     }
@@ -668,7 +854,21 @@ enum FrameworkSupport {
         if yml.contains("CapApp-SPM") || fm.fileExists(atPath: folder.appendingPathComponent("capacitor.config.json").path) {
             return capacitorID
         }
-        if fm.fileExists(atPath: folder.appendingPathComponent("www/index.html").path) {
+        if fm.fileExists(atPath: folder.appendingPathComponent("src-tauri/tauri.conf.json").path)
+            || fm.fileExists(atPath: folder.appendingPathComponent("src-tauri/Cargo.toml").path) {
+            return tauriID
+        }
+        for root in [folder.appendingPathComponent(appName ?? folder.lastPathComponent), folder] {
+            if fm.fileExists(atPath: root.appendingPathComponent("src-tauri/tauri.conf.json").path)
+                || fm.fileExists(atPath: root.appendingPathComponent("src-tauri/Cargo.toml").path) {
+                return tauriID
+            }
+            if fm.fileExists(atPath: root.appendingPathComponent("App/TauriBridgeView.swift").path) {
+                return tauriID
+            }
+        }
+        if fm.fileExists(atPath: folder.appendingPathComponent("www/index.html").path)
+            || fm.fileExists(atPath: folder.appendingPathComponent("dist/index.html").path) {
             let resolvedName = appName ?? folder.lastPathComponent
             for root in [folder.appendingPathComponent(resolvedName), folder] {
                 if fm.fileExists(atPath: root.appendingPathComponent("App/WebViewBridge.swift").path) {
@@ -682,8 +882,23 @@ enum FrameworkSupport {
         return nil
     }
 
-    /// Extracts selected Capacitor device plugins from package.json when metadata is missing.
+    /// Extracts selected device plugins from the project files when the
+    /// metadata is missing: Capacitor npm dependencies or the Tauri Rust
+    /// crates in `src-tauri/Cargo.toml`.
     static func detectedDevicePlugins(in folder: URL, frameworkID: String?) -> [String] {
+        if frameworkID == tauriID {
+            let roots = [folder.appendingPathComponent("src-tauri"), folder]
+            for root in roots {
+                let cargo = root.appendingPathComponent("Cargo.toml")
+                guard let text = try? String(contentsOf: cargo, encoding: .utf8) else { continue }
+                let found = devicePlugins(for: frameworkID).filter { plugin in
+                    guard let crateName = plugin.rustCrate else { return false }
+                    return text.contains(crateName)
+                }.map(\.id)
+                if !found.isEmpty { return found }
+            }
+            return []
+        }
         guard frameworkID == capacitorID,
               let data = try? Data(contentsOf: folder.appendingPathComponent("package.json")),
               let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
@@ -773,6 +988,56 @@ enum FrameworkSupport {
         return !fm.fileExists(atPath: publicDir.path) || !fm.fileExists(atPath: packageSwift.path) || !fm.fileExists(atPath: symlink.path)
     }
 
+    /// Keeps an existing Tauri project's Rust core in sync with the
+    /// per-project device plugin checklist: `src-tauri/Cargo.toml` gains or
+    /// loses the plugin crates and `src-tauri/capabilities/default.json`
+    /// gains or loses the plugin permissions. The Rust sources are only
+    /// rewritten when the registered plugin set actually changed, so a
+    /// hand-edited Rust core is never clobbered for an unchanged selection.
+    /// Returns true when a file was rewritten.
+    @discardableResult
+    static func updateTauriProjectFiles(in folder: URL, appName: String, devicePluginIDs: [String]) -> Bool {
+        let fm = FileManager.default
+        let roots = [
+            folder.appendingPathComponent(appName).appendingPathComponent("src-tauri", isDirectory: true),
+            folder.appendingPathComponent("src-tauri", isDirectory: true)
+        ]
+        guard let tauriDir = roots.first(where: { fm.fileExists(atPath: $0.appendingPathComponent("Cargo.toml").path) }) else { return false }
+        let selected = normalizedDevicePluginIDs(devicePluginIDs, frameworkID: tauriID)
+        var changed = false
+
+        let cargoURL = tauriDir.appendingPathComponent("Cargo.toml")
+        if let existing = try? String(contentsOf: cargoURL, encoding: .utf8) {
+            let wanted = TauriProjectFiles.cargoTOML(appName: appName, devicePluginIDs: selected)
+            if existing != wanted {
+                try? wanted.write(to: cargoURL, atomically: true, encoding: .utf8)
+                changed = true
+            }
+        }
+
+        let capabilityURL = tauriDir.appendingPathComponent("capabilities/default.json")
+        if fm.fileExists(atPath: capabilityURL.path),
+           let existing = try? String(contentsOf: capabilityURL, encoding: .utf8) {
+            let wanted = TauriProjectFiles.capabilityJSON(devicePluginIDs: selected)
+            if existing != wanted {
+                try? wanted.write(to: capabilityURL, atomically: true, encoding: .utf8)
+                changed = true
+            }
+        }
+
+        // The Rust entry point registers the plugins; only rewrite it when
+        // the registered set differs from what is already there.
+        let libURL = tauriDir.appendingPathComponent("src/lib.rs")
+        if let existing = try? String(contentsOf: libURL, encoding: .utf8) {
+            let wanted = TauriProjectFiles.libRS(appName: appName, devicePluginIDs: selected)
+            if existing != wanted {
+                try? wanted.write(to: libURL, atomically: true, encoding: .utf8)
+                changed = true
+            }
+        }
+        return changed
+    }
+
     // MARK: Prompt sections
 
     /// Keeps an existing Capacitor project's package.json dependencies in
@@ -822,23 +1087,29 @@ enum FrameworkSupport {
         guard let id = frameworkID, let plugin = FrameworkCatalog.plugin(id: id) else { return nil }
         let selected = normalizedDevicePluginIDs(devicePluginIDs, frameworkID: id)
         let selectedPlugins = selected.compactMap { FrameworkCatalog.devicePlugin(frameworkID: id, devicePluginID: $0) }
+        let root = webRoot(for: id)
+        let bridgeFiles = id == webviewID
+            ? "App/ContentView.swift and App/WebViewBridge.swift"
+            : (id == capacitorID
+                ? "App/ContentView.swift and App/CapacitorBridgeView.swift"
+                : "App/ContentView.swift and App/TauriBridgeView.swift")
         var text = """
 
         FRAMEWORK PLUGIN — \(plugin.name) (ACTIVE):
-        This app is a \(plugin.name) web app, not a native SwiftUI app. Build ALL UI, navigation, state, business logic, styling and data handling in modern HTML5, CSS3 and JavaScript inside the www/ folder. The entry point is www/index.html; split code into www/styles.css, www/app.js and any additional .html/.css/.js/.ts/.json/.svg files under www/.
-        Keep Swift code to the strictest minimum: only the thin bridge already supplied by the scaffold is needed (App/ContentView.swift and App/WebViewBridge.swift for webview, or App/ContentView.swift and App/CapacitorBridgeView.swift for capacitor). You may update App/ContentView.swift or the bridge file only if a tiny bridge change is genuinely required; never add SwiftUI screens, stores or models for app UI. Never include App/\(appName)App.swift or any @main entry point.
+        This app is a \(plugin.name) web app, not a native SwiftUI app. Build ALL UI, navigation, state, business logic, styling and data handling in modern HTML5, CSS3 and JavaScript inside the \(root)/ folder. The entry point is \(root)/index.html; split code into \(root)/styles.css, \(root)/app.js and any additional .html/.css/.js/.ts/.json/.svg files under \(root)/.
+        Keep Swift code to the strictest minimum: only the thin bridge already supplied by the scaffold is needed (\(bridgeFiles)). You may update App/ContentView.swift or the bridge file only if a tiny bridge change is genuinely required; never add SwiftUI screens, stores or models for app UI. Never include App/\(appName)App.swift or any @main entry point.
         Do not apply SwiftUI multi-screen or view-hierarchy rules to the app screens; build every screen as web UI. Use responsive CSS (flexbox/grid, env(safe-area-inset-*), media queries, viewport-fit=cover) instead.
         Return complete file blocks in this format, e.g.:
-        ===FILE: www/index.html===
+        ===FILE: \(root)/index.html===
         ...complete HTML...
         ===END FILE===
-        ===FILE: www/styles.css===
+        ===FILE: \(root)/styles.css===
         ...complete CSS...
         ===END FILE===
-        ===FILE: www/app.js===
+        ===FILE: \(root)/app.js===
         ...complete JavaScript...
         ===END FILE===
-        Allowed file paths: www/ (html, css, js, ts, json, svg) and only the thin Swift bridge files above. Do not return project.yml, package.json, capacitor.config.json, assets or @main files. Keep all files UTF-8 text without Markdown fences.
+        Allowed file paths: \(root)/ (html, css, js, ts, json, svg) and only the thin Swift bridge files above. Do not return project.yml, package.json, capacitor.config.json, tauri.conf.json, Cargo.toml, assets or @main files. Keep all files UTF-8 text without Markdown fences.
         """
         if id == webviewID {
             text += """
@@ -847,13 +1118,22 @@ enum FrameworkSupport {
             Vanilla WebView native bridge API:
             - JavaScript calls window.webkit.messageHandlers.nativeBridge.postMessage({...}). Only the checked plugins below are compiled into WebViewBridge.swift; do not use unselected plugins or browser-only fallbacks for them.
             """
-        } else {
+        } else if id == capacitorID {
             text += """
 
 
             Capacitor 9 JavaScript API (Capacitor is injected into the WebView by the native shell; use Capacitor.Plugins.<PluginName>):
             - Use Capacitor.Plugins.Camera, Geolocation, Haptics, Filesystem, Preferences, Share or LocalNotifications only for the checked plugins below; do not use unselected plugins or browser-only fallbacks for them.
             - Capacitor core runs inside the bundled www/ folder; no bundler is required. Load any scripts with relative paths from www/index.html.
+            """
+        } else {
+            text += """
+
+
+            Tauri v2 JavaScript API (the Rust core injects the Tauri API into the WebView; use window.__TAURI__):
+            - Use invoke('plugin:<name>|<command>', payload) for the checked plugins below; the Tauri JS bindings are installed as npm packages and imported from \(root)/app.js.
+            - The Rust core lives in src-tauri/ and is already wired with the selected plugins; do not write Rust files, Cargo.toml, tauri.conf.json or capability files.
+            - The Tauri frontend runs from the bundled \(root)/ folder; no bundler is required. Load any scripts with relative paths from \(root)/index.html.
             """
         }
         if selectedPlugins.isEmpty {
@@ -896,7 +1176,8 @@ enum FrameworkSupport {
         let selected = normalizedDevicePluginIDs(devicePluginIDs, frameworkID: frameworkID)
         let selectedPlugins = selected.compactMap { FrameworkCatalog.devicePlugin(frameworkID: frameworkID, devicePluginID: $0) }
         let pluginLine = selectedPlugins.isEmpty ? "none — use only standard web APIs" : selectedPlugins.map(\.name).joined(separator: ", ")
-        return "\n\nIMPORTANT — this is a \(name) web app project: build the whole app as a self-contained web app inside www/ (www/index.html, www/styles.css, www/app.js, …). Checked native device plugins: \(pluginLine). Use only those plugin APIs; do not write SwiftUI screens, Swift models or Swift permission code."
+        let root = webRoot(for: frameworkID)
+        return "\n\nIMPORTANT — this is a \(name) web app project: build the whole app as a self-contained web app inside \(root)/ (\(root)/index.html, \(root)/styles.css, \(root)/app.js, …). Checked native device plugins: \(pluginLine). Use only those plugin APIs; do not write SwiftUI screens, Swift models or Swift permission code."
 
     }
 
@@ -909,24 +1190,28 @@ enum FrameworkSupport {
         let selected = normalizedDevicePluginIDs(devicePluginIDs, frameworkID: frameworkID)
         let selectedPlugins = selected.compactMap { FrameworkCatalog.devicePlugin(frameworkID: frameworkID, devicePluginID: $0) }
         let pluginLine = selectedPlugins.isEmpty ? "none selected — use only standard web APIs" : selectedPlugins.map(\.name).joined(separator: ", ")
+        let root = webRoot(for: frameworkID)
         let bridgeFiles = frameworkID == webviewID
             ? "App/ContentView.swift and App/WebViewBridge.swift"
-            : "App/ContentView.swift and App/CapacitorBridgeView.swift"
+            : (frameworkID == capacitorID
+                ? "App/ContentView.swift and App/CapacitorBridgeView.swift"
+                : "App/ContentView.swift and App/TauriBridgeView.swift")
         return """
 
 
         === WEB FRAMEWORK RULES — HIGHEST PRIORITY (OVERRIDES ALL EARLIER SECTIONS) ===
-        - This project is a \(name) web app, NOT a native SwiftUI app. Every screen, control, navigation flow, state store, model and style lives in www/ as HTML5, CSS3 and JavaScript. The native Swift shell, Xcode project, Info.plist, app icon and npm/SPM wiring are already generated by the app.
-        - Return ONLY complete file blocks for www/ paths (allowed extensions: .html, .css, .js, .ts, .json, .svg; www/index.html is required). You may return at most 1-2 thin existing Swift bridge files (\(bridgeFiles)) only if a tiny bridge change is genuinely required. Never return App/\(appName)App.swift, any @main entry point, SwiftUI views/models/stores/components, project.yml, package.json, capacitor.config.json, Info.plist, assets or Markdown fences.
+        - This project is a \(name) web app, NOT a native SwiftUI app. Every screen, control, navigation flow, state store, model and style lives in \(root)/ as HTML5, CSS3 and JavaScript. The native Swift shell, Xcode project, Info.plist, app icon and the framework wiring are already generated by the app.
+        - Return ONLY complete file blocks for \(root)/ paths (allowed extensions: .html, .css, .js, .ts, .json, .svg; \(root)/index.html is required). You may return at most 1-2 thin existing Swift bridge files (\(bridgeFiles)) only if a tiny bridge change is genuinely required. Never return App/\(appName)App.swift, any @main entry point, SwiftUI views/models/stores/components, project.yml, package.json, capacitor.config.json, tauri.conf.json, Cargo.toml, Info.plist, assets or Markdown fences.
         - Ignore any earlier SwiftUI, Swift, @Observable, NavigationStack, Components/DeveloperAboutView.swift, WidgetKit, Live Activities, App Intents, Swift Package Manager, Lottie, Swift Testing, AVFoundation, PhotosUI, CoreLocation or Info.plist code instructions — including skills, memory and MCP context — because they do not apply to this web app. Native permissions and Info.plist usage keys are already configured from the checked device plugins; implement native features ONLY through the checked plugin APIs, never with Swift permission code or browser getUserMedia fallbacks.
         - Checked native device plugins for this app: \(pluginLine). Integrate every checked plugin meaningfully in the app using its listed JS API; do not use unselected plugins.
-        - Final answer format: a short <plan> block, then ===FILE: www/...=== … ===END FILE=== blocks with complete file contents. No commentary after the file blocks.
+        - Final answer format: a short <plan> block, then ===FILE: \(root)/...=== … ===END FILE=== blocks with complete file contents. No commentary after the file blocks.
         """
     }
 
     static func createPromptBase(frameworkID: String, devicePluginIDs: [String], appName: String, bundleID: String, minimum: String, devices: String, iphoneDuo: Bool = false) -> String {
         let plugin = FrameworkCatalog.plugin(id: frameworkID)
         let name = plugin?.name ?? frameworkID
+        let root = webRoot(for: frameworkID)
         return """
         You are an expert web app engineer building a complete modern HTML5/CSS3/JavaScript app for iOS inside a \(name) shell. Return only source files for the app; the native Swift shell, Xcode project, icon and Info.plist are supplied separately.
 
@@ -941,24 +1226,24 @@ enum FrameworkSupport {
         Workflow (plan, then build):
         - Start with a short <plan>...</plan> block containing 3-6 concise bullet lines: the screens, data model, state and files you will write. It is shown in Agent output and is never saved as a file.
         - Then write every complete app file in the exact block format below. Do not add commentary after the files.
-        - Only .swift files are syntax-checked with swiftc -parse; web files are validated for allowed paths, UTF-8 content and a required www/index.html entry point.
+        - Only .swift files are syntax-checked with swiftc -parse; web files are validated for allowed paths, UTF-8 content and a required \(root)/index.html entry point.
 
         Return only plain-text file blocks after the plan, with no JSON, no Markdown fences and no commentary outside the blocks:
-        ===FILE: www/index.html===
+        ===FILE: \(root)/index.html===
         <!doctype html>...
         ===END FILE===
-        ===FILE: www/styles.css===
+        ===FILE: \(root)/styles.css===
         ...
         ===END FILE===
-        ===FILE: www/app.js===
+        ===FILE: \(root)/app.js===
         ...
         ===END FILE===
 
         Structure:
-        - www/index.html is required and must load www/styles.css and www/app.js with relative paths (or inline small extras). Make a polished, genuinely useful, responsive mobile web app with clear hierarchy, generous spacing, system fonts/colors, accessible labels and sensible empty states.
-        - Build all screens, navigation, state and logic in HTML/CSS/JavaScript. Use localStorage or Capacitor Preferences for persistence when appropriate. Do not use external CDNs, remote scripts or network assets unless the user explicitly asks; keep it self-contained and offline-capable.
+        - \(root)/index.html is required and must load \(root)/styles.css and \(root)/app.js with relative paths (or inline small extras). Make a polished, genuinely useful, responsive mobile web app with clear hierarchy, generous spacing, system fonts/colors, accessible labels and sensible empty states.
+        - Build all screens, navigation, state and logic in HTML/CSS/JavaScript. Use localStorage for persistence when appropriate. Do not use external CDNs, remote scripts or network assets unless the user explicitly asks; keep it self-contained and offline-capable.
         - Add a viewport meta tag with width=device-width, initial-scale=1, viewport-fit=cover and respect env(safe-area-inset-*) in CSS.
-        - Return 1 to 12 files: www/index.html, www/styles.css, www/app.js and optional extra files under www/. You may return at most 1-2 thin Swift bridge files only if absolutely required; do not create SwiftUI views, models, stores, Assets, project.yml, package.json or @main files.
+        - Return 1 to 12 files: \(root)/index.html, \(root)/styles.css, \(root)/app.js and optional extra files under \(root)/. You may return at most 1-2 thin Swift bridge files only if absolutely required; do not create SwiftUI views, models, stores, Assets, project.yml, package.json or @main files.
         - Never include App/\(appName)App.swift or any @main entry point.
         \(promptSection(frameworkID: frameworkID, devicePluginIDs: devicePluginIDs, appName: appName, iphoneDuo: iphoneDuo) ?? "")
         """
@@ -967,6 +1252,7 @@ enum FrameworkSupport {
     static func adaptPromptBase(frameworkID: String, devicePluginIDs: [String], appName: String, bundleID: String, minimum: String, devices: String, filePaths: [String], iphoneDuo: Bool = false) -> String {
         let plugin = FrameworkCatalog.plugin(id: frameworkID)
         let name = plugin?.name ?? frameworkID
+        let root = webRoot(for: frameworkID)
         return """
         You are an expert web app engineer adapting an EXISTING \(name) app in place. The app already works and the user wants to add or change something without starting over. Preserve the original concept, visual identity, screens, data and behaviour; make the smallest coherent set of changes that satisfies the request.
 
@@ -986,17 +1272,17 @@ enum FrameworkSupport {
         - Web files are validated for allowed paths and non-empty UTF-8 content; only .swift files are syntax-checked with swiftc -parse.
 
         Return format (plain text only, no JSON, no Markdown fences, no commentary outside blocks):
-        ===FILE: www/index.html===
+        ===FILE: \(root)/index.html===
         ...complete updated file...
         ===END FILE===
-        ===FILE: www/app.js===
+        ===FILE: \(root)/app.js===
         ...complete updated file...
         ===END FILE===
 
         Adaptation rules:
-        - Build all UI, navigation, state and logic in modern HTML5, CSS3 and JavaScript inside www/. www/index.html is the entry point. Return 1 to 12 files under www/ (html, css, js, ts, json, svg) and only the thin Swift bridge files below when truly needed.
-        - Do not add SwiftUI screens, stores or multi-screen layout rules; all app screens live in www/.
-        - You may update App/ContentView.swift and App/WebViewBridge.swift (webview) or App/CapacitorBridgeView.swift (capacitor) only for a minimal bridge change. Never return App/\(appName)App.swift, any @main entry point, project.yml, package.json, capacitor.config.json, Info.plist, assets or non-web/non-bridge files.
+        - Build all UI, navigation, state and logic in modern HTML5, CSS3 and JavaScript inside \(root)/. \(root)/index.html is the entry point. Return 1 to 12 files under \(root)/ (html, css, js, ts, json, svg) and only the thin Swift bridge files below when truly needed.
+        - Do not add SwiftUI screens, stores or multi-screen layout rules; all app screens live in \(root)/.
+        - You may update App/ContentView.swift and App/WebViewBridge.swift (webview), App/CapacitorBridgeView.swift (capacitor) or App/TauriBridgeView.swift (tauri) only for a minimal bridge change. Never return App/\(appName)App.swift, any @main entry point, project.yml, package.json, capacitor.config.json, tauri.conf.json, Cargo.toml, Info.plist, assets or non-web/non-bridge files.
         - Some requests include a compact project-context digest and only the full contents of relevant existing files. Only edit files whose full contents are included, or new files. If you need an existing file whose full contents were omitted, reply with ONLY `NEED_FILES: path1, path2` — the app will include those files and retry automatically.
         - Keep the existing app working exactly as before and keep its look and feel unless the user asks for a visual change.
         \(promptSection(frameworkID: frameworkID, devicePluginIDs: devicePluginIDs, appName: appName, iphoneDuo: iphoneDuo) ?? "")

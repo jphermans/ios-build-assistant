@@ -2398,7 +2398,7 @@ extension Notification.Name {
                                     )) {
                                         VStack(alignment: .leading, spacing: 1) {
                                             Text(device.name).appFont(.caption2, weight: .semibold)
-                                            Text(device.npmPackage.map { "@capacitor · \($0)" } ?? "Built-in Swift handler")
+                                            Text(devicePackageLabel(device))
                                                 .appFont(.caption2)
                                                 .foregroundStyle(.secondary)
                                         }
@@ -2435,13 +2435,31 @@ extension Notification.Name {
         if currentFramework?.id == FrameworkSupport.webviewID {
             return "Check the lightweight Swift bridge handlers this app needs. WebViewBridge.swift implements only the checked handlers via window.webkit.messageHandlers.nativeBridge.postMessage({...})."
         }
+        if currentFramework?.id == FrameworkSupport.tauriID {
+            return "Check the official Tauri v2 plugins this app needs. Each checked plugin adds its Rust crate to src-tauri/Cargo.toml, its permissions to src-tauri/capabilities/default.json, and the required Info.plist privacy keys to the project — automatically."
+        }
         return "Check the official @capacitor/* plugins this app needs. Their npm packages and SPM products are added to package.json/project.yml, synced by npx cap sync ios, and required Info.plist privacy keys are added automatically."
+    }
+
+    /// Short label under each device plugin: the npm package for Capacitor,
+    /// the Rust crate for Tauri, or the built-in Swift handler for WebView.
+    private func devicePackageLabel(_ device: FrameworkDevicePlugin) -> String {
+        switch currentFramework?.id {
+        case FrameworkSupport.tauriID:
+            return device.rustCrate.map { "Rust · \($0)" } ?? "Built-in Rust handler"
+        case FrameworkSupport.capacitorID:
+            return device.npmPackage.map { "@capacitor · \($0)" } ?? "Built-in Swift handler"
+        default:
+            return device.npmPackage.map { $0 } ?? "Built-in Swift handler"
+        }
     }
 
     private func remedyDetailText(_ remedy: FrameworkRequirement.Remedy) -> String {
         switch remedy {
         case .installManagedNode:
             return "Install a private Node.js 24+ runtime in ~/Library/Application Support/iOS Build Assistant/Frameworks/node (no admin, easy to remove)."
+        case .installManagedRust:
+            return "Install a private Rust toolchain (Rust, Cargo, the iOS targets and tauri-cli) in ~/Library/Application Support/iOS Build Assistant/Frameworks/rust (no admin, easy to remove)."
         case .openURL(let url):
             return url.hasPrefix("itmsapps") ? "Update or install Xcode from the App Store." : "Open \(url) for the official installer."
         }
@@ -6035,6 +6053,11 @@ extension Notification.Name {
                     }
                     if adaptIPhoneDuo {
                         writeFoldableWebFilesIfMissing(folder: adapted.folder, appName: adapted.name)
+                    }
+                }
+                if adaptFrameworkID == FrameworkSupport.tauriID {
+                    if FrameworkSupport.updateTauriProjectFiles(in: adapted.folder, appName: adapted.name, devicePluginIDs: adaptDevicePlugins) {
+                        appendAgentOutput("Tauri Rust core updated for device plugins: \(adaptDevicePlugins.isEmpty ? "no native plugins" : adaptDevicePlugins.joined(separator: ", ")).")
                     }
                 }
                 let result = try await Task.detached(priority: .userInitiated) {

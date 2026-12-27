@@ -702,6 +702,36 @@ extension AppIconGenerator {
         return true
     }
 
+    /// Converts an icon PNG into an RGBA PNG, which Tauri's build requires for
+    /// its bundled app icon. The app's own iOS icon is opaque (iOS 26 rules),
+    /// so the alpha channel is added here. Returns nil when the source cannot
+    /// be decoded.
+    static func rgbaPNG(from data: Data) -> Data? {
+        guard !data.isEmpty,
+              let source = CGImageSourceCreateWithData(data as CFData, nil),
+              let image = CGImageSourceCreateImageAtIndex(source, 0, nil) else { return nil }
+        let width = image.width
+        let height = image.height
+        guard width > 0, height > 0 else { return nil }
+        var pixels = [UInt8](repeating: 0, count: width * height * 4)
+        guard let context = CGContext(
+            data: &pixels,
+            width: width,
+            height: height,
+            bitsPerComponent: 8,
+            bytesPerRow: width * 4,
+            space: CGColorSpaceCreateDeviceRGB(),
+            bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+        ) else { return nil }
+        context.draw(image, in: CGRect(x: 0, y: 0, width: width, height: height))
+        guard let rgba = context.makeImage() else { return nil }
+        var output = NSMutableData()
+        guard let destination = CGImageDestinationCreateWithData(output, UTType.png.identifier as CFString, 1, nil) else { return nil }
+        CGImageDestinationAddImage(destination, rgba, nil)
+        guard CGImageDestinationFinalize(destination) else { return nil }
+        return output as Data
+    }
+
     /// Writes AppIcon-1024.png plus its Dark and Tinted variants and the
     /// Contents.json declaring all three appearances. Returns changed names.
     @discardableResult

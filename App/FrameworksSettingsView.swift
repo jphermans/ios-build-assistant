@@ -13,6 +13,10 @@ import SwiftUI
     @State private var installing = false
     @State private var refreshToken = 0
     @State private var pendingDisablePlugin: FrameworkPlugin?
+    /// Requirement reports per framework, filled in off the main thread so
+    /// activating a framework never stutters the window.
+    @State private var requirementReports: [String: FrameworkRequirementReport] = [:]
+    @State private var reportsLoading = false
 
     private var canvas: Color { appTheme.canvas(for: appearance) }
 
@@ -31,6 +35,7 @@ import SwiftUI
             .frame(maxWidth: .infinity)
         }
         .background(canvas)
+        .task(id: refreshToken) { await refreshRequirementReports() }
         .alert("Disable Capacitor and delete the framework?", isPresented: Binding(
             get: { pendingDisablePlugin != nil },
             set: { if !$0 { pendingDisablePlugin = nil } }
@@ -66,7 +71,23 @@ import SwiftUI
                 }
             }
         }
+        FrameworkRequirements.invalidateRequirementCache()
         refreshToken += 1
+    }
+
+    /// Loads every framework's requirement report off the main thread. The
+    /// checks spawn toolchain probes (node, npm, xcodebuild, rustc, cargo,
+    /// rustup, tauri-cli), so they must never run while a view is drawn.
+    private func refreshRequirementReports() async {
+        reportsLoading = true
+        var collected: [String: FrameworkRequirementReport] = [:]
+        for plugin in FrameworkCatalog.all {
+            let report = await FrameworkRequirements.checkAsync(frameworkID: plugin.id)
+            collected[plugin.id] = report
+        }
+        guard !Task.isCancelled else { return }
+        requirementReports = collected
+        reportsLoading = false
     }
 
     private var guide: some View {
@@ -94,7 +115,8 @@ import SwiftUI
 
     private func frameworkCard(_ plugin: FrameworkPlugin) -> some View {
         let isOn = enabledIDs.contains(plugin.id)
-        let report = FrameworkRequirements.check(frameworkID: plugin.id)
+        let report = requirementReports[plugin.id]
+            ?? FrameworkRequirementReport(frameworkID: plugin.id, items: [])
         return VStack(alignment: .leading, spacing: 11) {
             HStack(alignment: .top, spacing: 10) {
                 Image(systemName: plugin.iconName)
@@ -142,6 +164,14 @@ import SwiftUI
                 }
                 .controlSize(.small)
                 .help("Re-run the framework requirement checks (Node, npm, Xcode, minimum iOS).")
+            }
+            if reportsLoading && requirementReports[plugin.id] == nil {
+                HStack(alignment: .center, spacing: 6) {
+                    ProgressView().controlSize(.small)
+                    Text("Checking requirements…")
+                        .appFont(.caption2)
+                        .foregroundStyle(.secondary)
+                }
             }
             VStack(alignment: .leading, spacing: 6) {
                 ForEach(report.items) { item in
@@ -207,6 +237,38 @@ import SwiftUI
                 .overlay(RoundedRectangle(cornerRadius: 8, style: .continuous).strokeBorder(.primary.opacity(0.07)))
             }
 
+            if plugin.id == FrameworkSupport.tauriID {
+                HStack(alignment: .top, spacing: 8) {
+                    Image(systemName: "folder.fill").foregroundStyle(appAccent).appFont(.caption)
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("Private Rust toolchain (no admin installs)").appFont(.caption, weight: .semibold)
+                        Text(TauriToolchain.managedRoot().path)
+                            .appFont(.caption2, design: .monospaced)
+                            .foregroundStyle(.secondary)
+                            .textSelection(.enabled)
+                            .lineLimit(2)
+                            .truncationMode(.middle)
+                        Text(TauriToolchain.isInstalled()
+                             ? "Using the private Rust toolchain (rustc \(TauriToolchain.rustcVersion() ?? "?"), cargo \(TauriToolchain.cargoVersion() ?? "?"), tauri-cli \(TauriToolchain.tauriCLIVersion() ?? "?")) in your user Library folder. RUSTUP_HOME and CARGO_HOME are scoped to this folder — nothing was written to ~/.rustup, ~/.cargo, Homebrew or /usr/local."
+                             : "Install downloads Rust, Cargo, the iOS targets, tauri-cli and the llvm-tools component into this folder (not into ~/.rustup, ~/.cargo, Homebrew or /usr/local). The install is transactional: a failed or cancelled install leaves zero partial files. Cargo crates stay in each project's own src-tauri/target folder, so deleting the project removes them cleanly.")
+                            .appFont(.caption2)
+                            .foregroundStyle(.secondary)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                    Spacer(minLength: 4)
+                    if TauriToolchain.isInstalled() {
+                        Button("Remove private Rust & Tauri") { removeManagedRust() }
+                            .controlSize(.small)
+                            .disabled(installing)
+                            .help("Delete ~/Library/Application Support/iOS Build Assistant/Frameworks/rust (Rust, Cargo, the iOS targets and tauri-cli). Existing Tauri projects keep their src-tauri/ sources and can reinstall the toolchain later.")
+                    }
+                }
+                .padding(9)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .background(.primary.opacity(0.03), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+                .overlay(RoundedRectangle(cornerRadius: 8, style: .continuous).strokeBorder(.primary.opacity(0.07)))
+            }
+
             if !plugin.devicePlugins.isEmpty {
                 VStack(alignment: .leading, spacing: 5) {
                     Text("Selectable native device plugins (per app)")
@@ -218,7 +280,7 @@ import SwiftUI
                                 .foregroundStyle(appAccent)
                                 .appFont(.caption2)
                             VStack(alignment: .leading, spacing: 1) {
-                                Text(device.name + (device.npmPackage.map { "  ·  \($0)" } ?? "  ·  built-in Swift handler"))
+                                Text(device.name + (device.rustCrate.map { "  ·  \($0)" } ?? (device.npmPackage.map { "  ·  \($0)" } ?? "  ·  built-in Swift handler")))
                                     .appFont(.caption2, weight: .semibold)
                                 Text(device.summary)
                                     .appFont(.caption2)
@@ -312,6 +374,8 @@ import SwiftUI
         switch remedy {
         case .installManagedNode:
             return "Downloads a private Node.js 24+ runtime into ~/Library/Application Support/iOS Build Assistant/Frameworks/node — no admin rights and no system-wide files; remove it again with the button below."
+        case .installManagedRust:
+            return "Downloads a private Rust toolchain (Rust, Cargo, the iOS targets and tauri-cli) into ~/Library/Application Support/iOS Build Assistant/Frameworks/rust — no admin rights and nothing written to ~/.rustup, ~/.cargo or Homebrew; remove it again with the button below."
         case .openURL(let url):
             return url.hasPrefix("itmsapps") ? "Update or install Xcode from the App Store." : "Open \(url) for the official installer."
         }
@@ -320,6 +384,7 @@ import SwiftUI
     private func remedyHelp(_ remedy: FrameworkRequirement.Remedy) -> String {
         switch remedy {
         case .installManagedNode: return "Downloads and extracts Node.js 24+ into your user Library folder with live output and SHA-256 verification. Easy to uninstall."
+        case .installManagedRust: return "Downloads and extracts a private Rust toolchain with the iOS targets and tauri-cli into your user Library folder, with live output. The install is transactional — a failed or cancelled install leaves zero partial files. Easy to uninstall with Remove private Rust & Tauri."
         case .openURL(let url): return "Opens \(url) in your browser."
         }
     }
@@ -339,6 +404,21 @@ import SwiftUI
         let removed = FrameworkRequirements.removeManagedNode()
         installLog = [removed ? "Removed private Node.js runtime from ~/Library/Application Support/iOS Build Assistant/Frameworks/node." : "No private Node.js runtime folder was found to remove."]
         enabledIDs = FrameworkPluginStore.enabledIDs()
+        FrameworkRequirements.invalidateRequirementCache()
+        refreshToken += 1
+    }
+
+    /// Removes the private Rust toolchain and tauri-cli in one click, so
+    /// Rust can be uninstalled cleanly when Tauri is no longer used.
+    private func removeManagedRust() {
+        let bytes = TauriToolchain.removeManagedToolchain()
+        let path = TauriToolchain.managedRoot().path
+        if bytes > 0 {
+            installLog = ["Removed the private Rust toolchain (\(ByteCountFormatter.string(fromByteCount: bytes, countStyle: .file))) from \(path). Rust, Cargo, the iOS targets and tauri-cli are gone; existing Tauri projects keep their src-tauri/ sources."]
+        } else {
+            installLog = ["No private Rust toolchain was found at \(path) — nothing to remove."]
+        }
+        FrameworkRequirements.invalidateRequirementCache()
         refreshToken += 1
     }
 }

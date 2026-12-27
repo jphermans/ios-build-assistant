@@ -141,14 +141,19 @@ struct BuildTools: @unchecked Sendable {
     }
 
     /// Runs Capacitor's JavaScript dependency installation, optional web build
-    /// script and `npx cap sync ios` with visible streaming output before
-    /// xcodebuild. Never called silently — the user started the build.
-    func prepareFrameworkIfNeeded(folder: URL, frameworkID: String?, minimum: String) throws {
+    /// script and `npx cap sync ios`, or Tauri v2's Cargo build of the Rust
+    /// core, with visible streaming output before xcodebuild. Never called
+    /// silently — the user started the build.
+    func prepareFrameworkIfNeeded(folder: URL, frameworkID: String?, minimum: String, destination: Destination? = nil) throws {
         guard let frameworkID else { return }
         let report = FrameworkRequirements.check(frameworkID: frameworkID, minimumIOS: minimum)
         guard report.ready else {
             let pluginName = FrameworkCatalog.plugin(id: frameworkID)?.name ?? frameworkID
             throw BuildError("Framework requirements are not met for \(pluginName): \(report.summaryText). Open Settings → Frameworks (Advanced) or Doctor to check and install the missing tools, then build again.")
+        }
+        if frameworkID == FrameworkSupport.tauriID {
+            try prepareTauriCore(folder: folder, destination: destination)
+            return
         }
         guard frameworkID == FrameworkSupport.capacitorID else { return }
         let deviceIDs = FrameworkSupport.detectedDevicePlugins(in: folder, frameworkID: frameworkID)
@@ -171,6 +176,77 @@ struct BuildTools: @unchecked Sendable {
         log("\n$ \(npx) cap sync ios\n")
         try run(npx, ["cap", "sync", "ios"], stage: "cap sync ios", at: folder)
         log("Framework prepare finished: npm install / web build / cap sync ios complete.\n")
+    }
+
+    /// Builds the Tauri v2 Rust core with the app's private Rust toolchain
+    /// and copies the resulting static library into the app target's search
+    /// path so Xcode links it. The output is streamed into the Build Log —
+    /// nothing happens silently.
+    func prepareTauriCore(folder: URL, destination: Destination?) throws {
+        // The Rust core lives in <AppName>/src-tauri, next to the App/ sources.
+        let yml = (try? String(contentsOf: folder.appendingPathComponent("project.yml"), encoding: .utf8)) ?? ""
+        let appName = UnitTestSupport.projectName(inProjectYML: yml) ?? folder.lastPathComponent
+        let roots = [
+            folder.appendingPathComponent(appName).appendingPathComponent("src-tauri", isDirectory: true),
+            folder.appendingPathComponent("src-tauri", isDirectory: true)
+        ]
+        guard let tauriDir = roots.first(where: { fm.fileExists(atPath: $0.appendingPathComponent("Cargo.toml").path) }) else {
+            throw BuildError("This Tauri project has no src-tauri/Cargo.toml. Re-create the project with the Tauri v2 framework, then build again.")
+        }
+        let cargo = TauriToolchain.cargoExecutable().path
+        guard fm.isExecutableFile(atPath: cargo) else {
+            throw BuildError("Tauri v2 needs Cargo. Install the private Rust toolchain from Settings → Frameworks, then build again.")
+        }
+        // The Rust target must match the Xcode destination, otherwise the
+        // linker sees a library with the wrong architecture.
+        let target = destination == .simulator ? "aarch64-apple-ios-sim" : "aarch64-apple-ios"
+        stage("Building the Tauri Rust core (cargo build --target \(target))…")
+        log("\n$ \(cargo) build --release --target \(target)\n")
+        let environment = TauriToolchain.environment()
+        let process = Process()
+        process.executableURL = URL(fileURLWithPath: cargo)
+        process.arguments = ["build", "--release", "--target", target]
+        process.currentDirectoryURL = tauriDir
+        process.standardInput = FileHandle.nullDevice
+        let pipe = Pipe()
+        process.standardOutput = pipe
+        process.standardError = pipe
+        process.environment = environment
+        do { try process.run() } catch {
+            throw BuildError("Could not start Cargo: \(error.localizedDescription)")
+        }
+        var buffer = Data()
+        while true {
+            let chunk = pipe.fileHandleForReading.availableData
+            if chunk.isEmpty { break }
+            buffer.append(chunk)
+            while let newline = buffer.firstIndex(of: 10) {
+                let line = String(decoding: buffer[..<newline], as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines)
+                buffer.removeSubrange(...newline)
+                if !line.isEmpty { log(line + "\n") }
+            }
+        }
+        if !buffer.isEmpty {
+            let line = String(decoding: buffer, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines)
+            if !line.isEmpty { log(line + "\n") }
+        }
+        process.waitUntilExit()
+        guard process.terminationStatus == 0 else {
+            throw BuildError("Building the Tauri Rust core failed (cargo exit \(process.terminationStatus)). See the log for the compiler output.")
+        }
+        // Copy the static library next to the project so the Xcode target can
+        // link it with -lapp_core.
+        let built = tauriDir.appendingPathComponent("target/\(target)/release/lib\(TauriProjectFiles.libraryName).a")
+        guard fm.fileExists(atPath: built.path) else {
+            throw BuildError("Cargo finished but the Tauri static library was not found at \(built.path).")
+        }
+        let libDir = folder.appendingPathComponent("RustLib", isDirectory: true)
+        try fm.createDirectory(at: libDir, withIntermediateDirectories: true)
+        let destination = libDir.appendingPathComponent("lib\(TauriProjectFiles.libraryName).a")
+        if fm.fileExists(atPath: destination.path) { try fm.removeItem(at: destination) }
+        try fm.copyItem(at: built, to: destination)
+        log("Tauri: linked \(destination.lastPathComponent) into the app target.\n")
+        log("Framework prepare finished: cargo build of the Rust core complete.\n")
     }
 
     private func projectArgs(_ project: URL) throws -> [String] {
@@ -348,7 +424,7 @@ struct BuildTools: @unchecked Sendable {
         let cwd = request.project.deletingLastPathComponent()
         let ymlName = (try? String(contentsOf: cwd.appendingPathComponent("project.yml"), encoding: .utf8)).flatMap { UnitTestSupport.projectName(inProjectYML: $0) }
         let detectedFramework = request.frameworkPluginID ?? FrameworkSupport.detectFramework(in: cwd, appName: ymlName)
-        try prepareFrameworkIfNeeded(folder: cwd, frameworkID: detectedFramework, minimum: request.minimum)
+        try prepareFrameworkIfNeeded(folder: cwd, frameworkID: detectedFramework, minimum: request.minimum, destination: request.target)
         if SchemeResolver.isKnownAppScheme(request.scheme, project: request.project) == false {
             let appSchemes = SchemeResolver.appSchemeNames(for: request.project)
             let choices = appSchemes.isEmpty ? "the iOS app scheme" : appSchemes.joined(separator: ", ")

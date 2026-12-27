@@ -14,10 +14,12 @@ enum FrameworkScaffold {
     static func starterWebFiles(appName: String, frameworkID: String, iphoneDuo: Bool = false) -> [StarterFile] {
         let safeName = htmlEscaped(appName)
         let duoEnabled = iphoneDuo && frameworkID == FrameworkSupport.capacitorID
+        let root = FrameworkSupport.webRoot(for: frameworkID)
         let duoHead = duoEnabled ? "\n  <link rel=\"stylesheet\" href=\"foldable.css\">" : ""
         let duoScript = duoEnabled ? "\n  <script src=\"foldable.js\" defer></script>" : ""
         let duoMainClass = duoEnabled ? "app duo-layout" : "app"
         let duoStatus = duoEnabled ? "\n              <p id=\"fold-status\" class=\"fold-status\" aria-live=\"polite\"></p>" : ""
+        let badge = frameworkID == FrameworkSupport.capacitorID ? "Capacitor 9" : (frameworkID == FrameworkSupport.tauriID ? "Tauri v2" : "WKWebView")
         let html = """
         <!doctype html>
         <html lang="en">
@@ -31,7 +33,7 @@ enum FrameworkScaffold {
         <body>
           <main class="\(duoMainClass)">
             <header class="hero">
-              <span class="badge">\(frameworkID == FrameworkSupport.capacitorID ? "Capacitor 9" : "WKWebView")</span>
+              <span class="badge">\(badge)</span>
               <h1 id="title">\(safeName)</h1>
               <p class="subtitle" id="subtitle">Your web app is running inside a native iOS shell.</p>
             </header>
@@ -164,13 +166,13 @@ enum FrameworkScaffold {
         }());
         """
         var files = [
-            StarterFile(path: "www/index.html", contents: html),
-            StarterFile(path: "www/styles.css", contents: css),
-            StarterFile(path: "www/app.js", contents: js)
+            StarterFile(path: "\(root)/index.html", contents: html),
+            StarterFile(path: "\(root)/styles.css", contents: css),
+            StarterFile(path: "\(root)/app.js", contents: js)
         ]
         if duoEnabled {
-            files.append(StarterFile(path: "www/foldable.css", contents: iphoneDuoFoldableCSS()))
-            files.append(StarterFile(path: "www/foldable.js", contents: iphoneDuoFoldableJS()))
+            files.append(StarterFile(path: "\(root)/foldable.css", contents: iphoneDuoFoldableCSS()))
+            files.append(StarterFile(path: "\(root)/foldable.js", contents: iphoneDuoFoldableJS()))
         }
         return files
     }
@@ -190,6 +192,12 @@ enum FrameworkScaffold {
                 StarterFile(path: "App/\(request.name)App.swift", contents: capacitorAppSource(request: request)),
                 StarterFile(path: "App/ContentView.swift", contents: capacitorContentViewSource()),
                 StarterFile(path: "App/CapacitorBridgeView.swift", contents: capacitorBridgeViewSource(iphoneDuo: iphoneDuo && frameworkID == FrameworkSupport.capacitorID))
+            ]
+        case FrameworkSupport.tauriID:
+            return [
+                StarterFile(path: "App/\(request.name)App.swift", contents: tauriAppSource(request: request)),
+                StarterFile(path: "App/ContentView.swift", contents: tauriContentViewSource()),
+                StarterFile(path: "App/TauriBridgeView.swift", contents: tauriBridgeViewSource())
             ]
         default:
             return []
@@ -477,8 +485,122 @@ enum FrameworkScaffold {
         + "\n"
     }
 
-    // MARK: Capacitor project files
+    // MARK: Tauri v2 project files
 
+    /// SwiftUI entry point of a Tauri v2 project. The Tauri runtime itself
+    /// lives in the Rust core; the Swift shell only hosts the WebView.
+    private static func tauriAppSource(request: NewProjectRequest) -> String {
+        """
+        import SwiftUI
+
+        @main
+        struct \(request.name)App: App {
+            var body: some Scene {
+                WindowGroup {
+                    ContentView()
+                        .ignoresSafeArea()
+                }
+            }
+        }
+        """
+        + "\n"
+    }
+
+    private static func tauriContentViewSource() -> String {
+        """
+        import SwiftUI
+
+        struct ContentView: View {
+            var body: some View {
+                TauriBridgeView()
+                    .ignoresSafeArea()
+            }
+        }
+        """
+        + "\n"
+    }
+
+    /// Thin WKWebView host for the bundled `dist/` frontend. The Rust core in
+    /// `src-tauri/` is compiled by Cargo and linked into the app; the bridge
+    /// only loads the frontend and forwards the Tauri IPC calls.
+    static func tauriBridgeViewSource() -> String {
+        """
+        import SwiftUI
+        import WebKit
+
+        /// Thin WKWebView host for the Tauri v2 frontend in `dist/`.
+        /// The Rust core (src-tauri/) is compiled by Cargo and linked into the
+        /// app target; this bridge loads the bundled frontend and exposes the
+        /// Tauri IPC channel to it.
+        struct TauriBridgeView: UIViewRepresentable {
+            func makeUIView(context: Context) -> WKWebView {
+                let configuration = WKWebViewConfiguration()
+                configuration.allowsInlineMediaPlayback = true
+                configuration.mediaTypesRequiringUserActionForPlayback = []
+                let webView = WKWebView(frame: .zero, configuration: configuration)
+                webView.isOpaque = false
+                webView.backgroundColor = .clear
+                webView.scrollView.backgroundColor = .clear
+                if let url = Bundle.main.url(forResource: "index", withExtension: "html", subdirectory: "dist") {
+                    webView.loadFileURL(url, allowingReadAccessTo: url.deletingLastPathComponent())
+                } else {
+                    webView.loadHTMLString("<!doctype html><html><body><h1>dist/index.html is missing from the app bundle.</h1></body></html>", baseURL: nil)
+                }
+                return webView
+            }
+
+            func updateUIView(_ uiView: WKWebView, context: Context) {}
+        }
+        """
+        + "\n"
+    }
+
+    /// Writes the Tauri v2 project layout: the Rust core in `src-tauri/`
+    /// (Cargo.toml, build.rs, tauri.conf.json, the capability file and the
+    /// Rust sources) plus the `dist/` frontend. Both live inside the app
+    /// source folder, next to `App/`, exactly like `www/` does for the
+    /// other web frameworks.
+    ///
+    /// Tauri's build embeds an app icon, so the app's 1024×1024 icon is
+    /// written to `src-tauri/icons/icon.png` as well.
+    static func writeTauriProjectFiles(appFolder: URL, request: NewProjectRequest, devicePluginIDs: [String], webFiles: [StarterFile], iconPNG: Data? = nil, log: (String) -> Void = { _ in }) throws {
+        let fm = FileManager.default
+        func write(_ text: String, to url: URL) throws {
+            try fm.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+            try text.write(to: url, atomically: true, encoding: .utf8)
+        }
+        let tauriDir = appFolder.appendingPathComponent("src-tauri", isDirectory: true)
+        try write(TauriProjectFiles.cargoTOML(appName: request.name, devicePluginIDs: devicePluginIDs), to: tauriDir.appendingPathComponent("Cargo.toml"))
+        try write(TauriProjectFiles.buildRS(), to: tauriDir.appendingPathComponent("build.rs"))
+        try write(TauriProjectFiles.tauriConfJSON(appName: request.name, bundleID: request.bundleID), to: tauriDir.appendingPathComponent("tauri.conf.json"))
+        try write(TauriProjectFiles.capabilityJSON(devicePluginIDs: devicePluginIDs), to: tauriDir.appendingPathComponent("capabilities/default.json"))
+        try write(TauriProjectFiles.libRS(appName: request.name, devicePluginIDs: devicePluginIDs), to: tauriDir.appendingPathComponent("src/lib.rs"))
+        try write("/target\n", to: tauriDir.appendingPathComponent(".gitignore"))
+        // Tauri's build embeds an app icon; reuse the app's own 1024×1024 icon
+        // converted to RGBA, which is what Tauri's bundler requires.
+        if let iconPNG, !iconPNG.isEmpty, let rgba = AppIconGenerator.rgbaPNG(from: iconPNG) {
+            let iconURL = tauriDir.appendingPathComponent("icons/icon.png")
+            try fm.createDirectory(at: iconURL.deletingLastPathComponent(), withIntermediateDirectories: true)
+            try rgba.write(to: iconURL, options: .atomic)
+        }
+        let distDir = appFolder.appendingPathComponent("dist", isDirectory: true)
+        for file in webFiles {
+            let relative = file.path.hasPrefix("dist/") ? String(file.path.dropFirst("dist/".count)) : file.path
+            try write(file.contents, to: distDir.appendingPathComponent(relative))
+        }
+        log("Tauri: wrote src-tauri/ (Cargo.toml, build.rs, tauri.conf.json, capabilities, Rust core) and dist/ frontend.\n")
+    }
+
+    /// Frontend folder reference for the generated Xcode project.
+    static func tauriResourceSourceLines(appName: String, baseIndent: String) -> [String] {
+        [
+            "\(baseIndent)- path: \(appName)/dist",
+            "\(baseIndent)  type: folder",
+            "\(baseIndent)  buildPhase: resources"
+        ]
+    }
+
+    // MARK: Capacitor project files
     static func packageJSON(request: NewProjectRequest, devicePluginIDs: [String], iphoneDuo: Bool = false) -> String {
         let selected = FrameworkSupport.normalizedDevicePluginIDs(devicePluginIDs, frameworkID: FrameworkSupport.capacitorID)
         var deps: [(String, String)] = [

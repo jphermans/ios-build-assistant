@@ -214,8 +214,8 @@ enum SetupSync {
     }
 
     /// SQL predicate matching framework projects: explicit metadata plus files
-    /// that only Capacitor/WebView projects contain (detects older rows).
-    private static let frameworkProjectPredicate = "COALESCE(framework_plugin_id, '') <> '' OR id IN (SELECT project_id FROM project_files WHERE path = 'www/index.html' OR path LIKE 'ios/App/CapApp-SPM/%' OR path = 'App/WebViewBridge.swift' OR path = 'App/CapacitorBridgeView.swift')"
+    /// that only Capacitor/WebView/Tauri projects contain (detects older rows).
+    private static let frameworkProjectPredicate = "COALESCE(framework_plugin_id, '') <> '' OR id IN (SELECT project_id FROM project_files WHERE path = 'www/index.html' OR path = 'dist/index.html' OR path LIKE 'ios/App/CapApp-SPM/%' OR path LIKE 'src-tauri/%' OR path = 'App/WebViewBridge.swift' OR path = 'App/CapacitorBridgeView.swift' OR path = 'App/TauriBridgeView.swift')"
 
     private static func openSnapshot(_ url: URL, readonly: Bool) throws -> OpaquePointer {
         var db: OpaquePointer?

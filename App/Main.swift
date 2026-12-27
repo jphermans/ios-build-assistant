@@ -331,7 +331,7 @@ import SwiftUI
         if args.count >= 2 && args[1] == "--framework-check" {
             let raw = args.count >= 3 ? args[2] : ""
             guard let plugin = FrameworkCatalog.plugin(id: raw) else {
-                print("Usage: --framework-check <webview|capacitor>")
+                print("Usage: --framework-check <webview|capacitor|tauri>")
                 exit(64)
             }
             let report = FrameworkRequirements.check(frameworkID: plugin.id)
@@ -685,7 +685,7 @@ import SwiftUI
                 let raw: String
                 if token == "--framework" {
                     guard index + 1 < tokens.count, !tokens[index + 1].isEmpty else {
-                        print("--framework needs a framework id (webview or capacitor).")
+                        print("--framework needs a framework id (webview, capacitor or tauri).")
                         return nil
                     }
                     raw = tokens[index + 1]
@@ -715,7 +715,7 @@ import SwiftUI
                 }
                 if !devicePluginIDs.contains(raw) { devicePluginIDs.append(raw) }
             } else {
-                print("Unknown option: \(token). Supported options: --version <version>, --capability <id>, --package <url|version|product>, --include-tests, --framework <webview|capacitor>, --device-plugin <id>, --iphone-duo\(allowSkills ? ", --skill <id>, --reference-image <path>" : "").")
+                print("Unknown option: \(token). Supported options: --version <version>, --capability <id>, --package <url|version|product>, --include-tests, --framework <webview|capacitor|tauri>, --device-plugin <id>, --iphone-duo\(allowSkills ? ", --skill <id>, --reference-image <path>" : "").")
                 return nil
             }
         }
@@ -728,7 +728,7 @@ import SwiftUI
                 return nil
             }
         } else if !devicePluginIDs.isEmpty {
-            print("--device-plugin requires --framework <webview|capacitor>.")
+            print("--device-plugin requires --framework <webview|capacitor|tauri>.")
             return nil
         }
         if iphoneDuo && frameworkPluginID != FrameworkSupport.capacitorID {

@@ -11,6 +11,14 @@ order: 22
 
 The Complete Help PDF includes a hand-drawn Excalidraw-style visual guide page before this topic (and before every other diagrammed topic). It shows recent improvements on one page. Press **Save Complete Help as PDF…** in the Help sidebar or footer to get it.
 
+## Tauri v2 framework plugin with a private Rust toolchain (1.5.0)
+
+- **Tauri v2 is now a framework plugin:** enable it in **Settings → Frameworks** and pick it in **New Project**. The app writes a `WKWebView` frontend in `dist/` and a Rust core in `src-tauri/` (Cargo.toml, build.rs, tauri.conf.json, the capability file and the Rust sources), then compiles the Rust core with Cargo and links it into the app.
+- **The Rust toolchain stays private:** it installs into `~/Library/Application Support/iOS Build Assistant/Frameworks/rust` with `RUSTUP_HOME` and `CARGO_HOME` scoped strictly to the app — `~/.rustup`, `~/.cargo`, Homebrew and `/usr/local` are untouched. **Remove private Rust & Tauri** deletes it again in one click when you no longer need Rust.
+- **Transactional rollback:** the install is staged in a temporary folder and only moved into place once every step succeeded, so a failed or cancelled install leaves zero partial files.
+- **Per-app native device plugins:** Camera, Geolocation, Haptics, Filesystem, Notifications, Share and Biometrics. Each checked plugin syncs its Rust crate, its capability permissions and its required `Info.plist` privacy keys automatically.
+- **No lag:** the requirement checks for Capacitor and Tauri now run in the background, so activating a framework never freezes the window.
+
 ## Delete project backups and cap backup history (1.4.3)
 
 - **Deleting a project also deletes its backups:** AI edit backups (`~/Library/Application Support/iOS Build Assistant/Backups/<project-hash>/`), checkpoint history and local `.iosbuildassistant-backups` are removed with the project.

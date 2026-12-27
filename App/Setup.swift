@@ -164,11 +164,13 @@ enum SetupChecker {
     }
 
     /// Framework plugin prerequisites (only enabled plugins appear). WebView
-    /// requires no tools; Capacitor checks Node.js 24+, npm and Xcode 27+.
+    /// requires no tools; Capacitor checks Node.js 24+, npm and Xcode 27+;
+    /// Tauri v2 checks Rust, Cargo, the iOS targets and tauri-cli.
     static func frameworkSetupItems() -> [SetupItem] {
         let brewPath = homebrewExecutable()
         return FrameworkPluginStore.enabledPlugins().map { plugin in
-            let report = FrameworkRequirements.check(frameworkID: plugin.id)
+            let report = FrameworkRequirements.cachedReport(frameworkID: plugin.id)
+                ?? FrameworkRequirements.check(frameworkID: plugin.id)
             let action: SetupItem.Action?
             if report.ready {
                 action = nil
