@@ -439,7 +439,22 @@ enum MCPStore {
     }
 
     static func token(for server: MCPServerConfig) -> String? {
-        AITokenStore.read(account: server.tokenAccount)
+        if !server.isStdio, let oauth = MCPOAuthStore.validAccessToken(serverID: server.id) {
+            return oauth
+        }
+        return AITokenStore.read(account: server.tokenAccount)
+    }
+
+    /// Resolves the bearer token for a remote server for one connection: an
+    /// OAuth access token (refreshed when expired) takes precedence over the
+    /// static token saved in Settings → MCP.
+    static func effectiveToken(for server: MCPServerConfig, session: URLSession? = nil) async -> String? {
+        if !server.isStdio, MCPOAuthStore.hasTokens(serverID: server.id) {
+            if let oauth = await MCPOAuth.accessToken(for: server, session: session ?? .shared) {
+                return oauth
+            }
+        }
+        return token(for: server)
     }
 
     static func maskedToken(for server: MCPServerConfig) -> String? {
@@ -640,6 +655,26 @@ final class MCPHTTPClient: MCPToolCalling {
     func getPrompt(name: String, arguments: [String: String]) async throws -> String {
         let object = try await request(method: "prompts/get", params: ["name": name, "arguments": arguments])
         return MCPPromptDiscovery.renderPromptText(object)
+    }
+
+    func listResources() async throws -> (resources: [MCPResourceInfo], templates: [MCPResourceTemplate]) {
+        var resources: [MCPResourceInfo] = []
+        var templates: [MCPResourceTemplate] = []
+        if let object = try? await request(method: "resources/list", params: [:]) {
+            resources = MCPResourceDiscovery.parseResources(object)
+        }
+        if let templatesObject = try? await request(method: "resources/templates/list", params: [:]) {
+            templates = MCPResourceDiscovery.parseTemplates(templatesObject)
+        }
+        return (resources, templates)
+    }
+
+    func readResource(uri: String) async throws -> String {
+        let object = try await request(method: "resources/read", params: ["uri": uri])
+        if let error = object["error"] as? [String: Any] {
+            throw MCPClientError("\(server.name) error: \((error["message"] as? String) ?? "unknown MCP error")")
+        }
+        return MCPResourceDiscovery.renderContents(object)
     }
 
     func callTool(_ name: String, arguments: [String: Any]) async throws -> String {
@@ -1003,6 +1038,26 @@ final class MCPStdioClient: MCPToolCalling {
         return MCPPromptDiscovery.renderPromptText(object)
     }
 
+    func listResources() async throws -> (resources: [MCPResourceInfo], templates: [MCPResourceTemplate]) {
+        var resources: [MCPResourceInfo] = []
+        var templates: [MCPResourceTemplate] = []
+        if let object = try? await request(method: "resources/list", params: [:]) {
+            resources = MCPResourceDiscovery.parseResources(object)
+        }
+        if let templatesObject = try? await request(method: "resources/templates/list", params: [:]) {
+            templates = MCPResourceDiscovery.parseTemplates(templatesObject)
+        }
+        return (resources, templates)
+    }
+
+    func readResource(uri: String) async throws -> String {
+        let object = try await request(method: "resources/read", params: ["uri": uri])
+        if let error = object["error"] as? [String: Any] {
+            throw MCPClientError("\(server.name) error: \((error["message"] as? String) ?? "unknown MCP error")")
+        }
+        return MCPResourceDiscovery.renderContents(object)
+    }
+
     func callTool(_ name: String, arguments: [String: Any]) async throws -> String {
         let object = try await request(method: "tools/call", params: ["name": name, "arguments": arguments])
         if let result = object["result"] as? [String: Any] {
@@ -1237,13 +1292,14 @@ enum MCPDiagnostics {
             if tools.isEmpty { return "Connected (local stdio) — 0 tools reported. Process stopped." }
             return "Connected (local stdio) — \(tools.count) tool\(tools.count == 1 ? "" : "s"): \(tools.map(\.name).joined(separator: ", ")). Process stopped."
         }
+        let resolvedToken = await MCPStore.effectiveToken(for: server, session: session) ?? token
         if server.isGitHub {
-            let trimmed = token?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+            let trimmed = resolvedToken?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
             guard !trimmed.isEmpty else {
                 throw MCPClientError("GitHub Personal Access Token is required for GitHub MCP. Create a token at github.com/settings/tokens, save it under GitHub Personal Access Token in Settings → MCP, then press Test.")
             }
         }
-        let client = try MCPHTTPClient(server: server, token: token, session: session)
+        let client = try MCPHTTPClient(server: server, token: resolvedToken, session: session)
         let tools = try await client.connect()
         if tools.isEmpty { return "Connected — 0 tools reported." }
         return "Connected — \(tools.count) tool\(tools.count == 1 ? "" : "s"): \(tools.map(\.name).joined(separator: ", "))"

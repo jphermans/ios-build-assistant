@@ -854,3 +854,58 @@ struct SkillsStore {
         return lines.joined(separator: "\n")
     }
 }
+
+/// On-demand skill loading (progressive disclosure, like opencode's skill
+/// tool): instead of inlining every enabled skill's full instructions in the
+/// system prompt, a compact index lists id, name and description and the model
+/// calls `skill` to load the complete instructions of the skills it applies.
+enum AgentSkillTool {
+    static let name = "skill"
+
+    static func availableSkills(_ skills: [AgentSkill]) -> [AgentSkill] {
+        skills.filter { $0.enabled && !$0.instructions.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
+    }
+
+    /// Compact index for the system prompt: one line per skill with id, name
+    /// and a shortened description (never the full instructions).
+    static func indexSection(for skills: [AgentSkill]) -> String {
+        let list = availableSkills(skills)
+        guard !list.isEmpty else { return "" }
+        var lines = [
+            "Agent Skills available on demand — user-enabled instructions for this app. Call the `skill` tool with a skill id (or name) to load its complete instructions before applying it; the user's explicit app idea still wins if it conflicts with a skill.",
+            "Available skills:",
+        ]
+        for skill in list {
+            let description = skill.description
+                .replacingOccurrences(of: "\n", with: " ")
+                .trimmingCharacters(in: .whitespacesAndNewlines)
+            let clipped = description.count > 180 ? String(description.prefix(180)) + "…" : description
+            lines.append("- \(skill.id) — \(skill.name)\(clipped.isEmpty ? "" : ": \(clipped)")")
+        }
+        return lines.joined(separator: "\n")
+    }
+
+    static func spec() -> AgentToolSpec {
+        AgentToolSpec(
+            name: name,
+            description: "Load the complete instructions of an enabled Agent Skill by id or name (see the available skills list in the system prompt). Returns the full skill text to apply to the files you write. Use it when a skill matches the task.",
+            parameters: [
+                "type": "object",
+                "properties": [
+                    "name": ["type": "string", "description": "Skill id or name from the available skills list."],
+                ],
+                "required": ["name"],
+                "additionalProperties": false,
+            ]
+        )
+    }
+
+    static func load(_ query: String, from skills: [AgentSkill]) -> AgentSkill? {
+        let needle = query.trimmingCharacters(in: .whitespacesAndNewlines).lowercased().replacingOccurrences(of: "/", with: "")
+        guard !needle.isEmpty else { return nil }
+        let list = availableSkills(skills)
+        if let exact = list.first(where: { $0.id.lowercased() == needle || $0.name.lowercased() == needle }) { return exact }
+        if let slugged = list.first(where: { SkillsStore.slug(for: $0.name).lowercased() == needle }) { return slugged }
+        return list.first { $0.id.lowercased().contains(needle) || $0.name.lowercased().contains(needle) }
+    }
+}

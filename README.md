@@ -74,6 +74,20 @@ That is macOS quarantine, not a corrupted app. After dragging **iOS Build Assist
 
 ## 🆕 What's New
 
+### 🆕 Version 1.9.0 — Agent toolbox: safer edits, questions, plans, compaction, retries, automations and MCP OAuth
+
+- **Better file edits:** new **edit_file** tool replaces exact text (one match required unless `replace_all`, CRLF preserved) and **apply_patch** applies a multi-file `*** Begin Patch` (Update / Add / Delete / Move, `@@` hints) as one all-or-nothing approved call. Both snapshot through `ProjectBackupStore` and can be reverted.
+- **Search & multimodal read:** **glob_files** (`**/*.swift`), `search_files` with `regex: true` and `include`/`exclude` globs (up to 400 results over 2,000 files), and `read_file` attaches PNG/JPEG/WebP/GIF/HEIC images and PDFs (text or rendered page 1) as multimodal input.
+- **Agent asks and plans:** **ask_user** (1–3 multiple-choice questions with a free-form field, disabled in the autonomous Kanban queue) and **update_todos** (visible working plan per project).
+- **On-demand skills:** a compact skill index in the system prompt plus a `skill` tool that loads the full instructions when needed — fewer tokens than inlining every skill.
+- **Reliability:** in-profile provider retries (429/5xx/timeouts/unreachable, 2s→10s backoff with jitter, `Retry-After` capped at 15 min, never auth/bad-request/cert failures), schema-guided tool-argument repair for local/weak models (numeric strings, stringified JSON, fenced JSON, aliases like bash → terminal), one automatic retry after an empty model turn, context compaction with a "Context N% of M tokens" meter and a `/compact` slash command.
+- **Kanban auto-fix & git branches:** **Auto-fix** stepper (0–3, default 1) feeds verification build errors back to the AI before the queue halts; **Git branch per task** runs each card on its own `kanban/<slug>` branch (clean trees only) with a **Merge** button on Done cards and automatic branch cleanup on failure/Stop.
+- **Subagents:** `delegate_subagent` gains the read-only workspace tools (list_directory, read_file, search_files, glob_files) and `background: true` — findings arrive later as `<background-result>` messages.
+- **History & export:** SQLite FTS5 full-text history search over transcripts, sessions and lessons (Settings → Automation) plus the agent's `search_past_sessions` tool, auto session titles, **Export Markdown…** and **Export JSON…** for transcripts and background sessions.
+- **Scheduled automations:** cron-based Kanban card creation (Backlog or Ready for AI) while the app is open, with Run Now, pause and last outcome; automations never call an AI provider themselves.
+- **MCP resources & OAuth 2.1:** `list_mcp_resources` / `read_mcp_resource` tools, and **Sign in with OAuth…** in Settings → MCP (metadata discovery, dynamic client registration, PKCE S256 with loopback redirect, token refresh, Sign Out). Static Bearer tokens keep working.
+- **Docs:** new Help topic **Agent toolbox — better edits, questions, plans and search**, updated Kanban/Automation topics, refreshed Help/About screenshots and website. Version 1.9.0 (170).
+
 ### 🆕 Version 1.8.2 — Kanban works on new projects too, refreshed website screenshots
 
 - **Kanban for new projects:** the Kanban board and the Autonomous AI Queue work on **new projects** exactly like on existing ones — the board belongs to the project and the **Kanban** button appears in the Build & Install header as soon as a newly created app opens (Advanced mode). A brand-new board starts empty: add cards with **+ New Task** or press **Import from Last AI Plan** to import the checklist the AI returned while creating the app, and Run Queue uses the provider and model remembered at creation. The Help topic **Kanban board and Autonomous AI Queue** now says so explicitly (verified end to end: created a new Notes app from the New Project wizard, opened Kanban from its header, added a card and checked it in `settings.sqlite3`).
@@ -524,7 +538,7 @@ The built app is at `.build/Build/Products/Release/iOS Build Assistant.app`. You
 The script regenerates the project, builds an Apple Silicon (arm64) Release app (`ARCHS=arm64`, verified arm64-only with `lipo`), ad-hoc signs and verifies the app, stages it with an Applications symlink and volume icon, and creates and verifies:
 
 ```text
-dist/iOS-Build-Assistant-1.8.2.dmg
+dist/iOS-Build-Assistant-1.9.0.dmg
 ```
 
 For a Gatekeeper-clean release, sign with your **Developer ID Application** certificate and notarize the DMG (first store a notarytool profile once with `xcrun notarytool store-credentials AC_PASSWORD`):

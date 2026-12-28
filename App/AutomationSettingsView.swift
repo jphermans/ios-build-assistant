@@ -19,6 +19,18 @@ import AppKit
     @ObservedObject private var backgroundCenter = BackgroundSessionCenter.shared
     @State private var backgroundNotifications: Bool = BackgroundSessionCenter.notificationsEnabled
     @State private var notice: String?
+    @State private var historyQuery = ""
+    @State private var historyHits: [SessionHistorySearch.Hit] = []
+    @State private var webSearchEnabled = AgentWebSearchSettings.isEnabled
+    @State private var retryAttempts = AgentRequestRetry.maxAttempts
+    @State private var automations: [AgentAutomation] = []
+    @State private var autoName = ""
+    @State private var autoCron = "0 8 * * 1-5"
+    @State private var autoCardTitle = ""
+    @State private var autoPrompt = ""
+    @State private var autoAction: AgentAutomation.Action = .backlogCard
+    @State private var autoFolder = ""
+    @State private var autoProjectName = ""
 
     private var totals: AgentUsageTotals { AgentUsageStore.totals(usage) }
     private var recentUsage: [AgentUsageRecord] { Array(usage.suffix(12).reversed()) }
@@ -415,6 +427,125 @@ import AppKit
                 }
             }
 
+            card("Scheduled automations", icon: "calendar.badge.clock", tint: appTheme.accentColor) {
+                Text("Add Kanban cards on a schedule while the app is open (5-field cron: minute hour day-of-month month day-of-week, e.g. 0 8 * * 1-5). Automations never call an AI provider by themselves — a Ready for AI card waits for your Run Queue.")
+                    .font(.system(size: 13 * appFontScale)).foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+                if automations.isEmpty {
+                    Text("No automations yet.").font(.system(size: 13 * appFontScale)).foregroundStyle(.secondary)
+                } else {
+                    VStack(alignment: .leading, spacing: 8) {
+                        ForEach(automations) { automation in
+                            VStack(alignment: .leading, spacing: 3) {
+                                HStack(spacing: 8) {
+                                    Toggle("", isOn: Binding(get: { automation.enabled }, set: { value in
+                                        updateAutomation(automation.id) { $0.enabled = value }
+                                    }))
+                                    .labelsHidden().toggleStyle(.switch).controlSize(.mini)
+                                    Text(automation.name.isEmpty ? automation.cardTitle : automation.name)
+                                        .font(.system(size: 13 * appFontScale, weight: .semibold)).lineLimit(1)
+                                    Spacer()
+                                    if let next = automation.nextRun() {
+                                        Text("next: \(next.formatted(date: .abbreviated, time: .shortened))")
+                                            .font(.system(size: 11 * appFontScale)).foregroundStyle(.secondary)
+                                    }
+                                    Button("Run Now") { runAutomation(automation.id) }.controlSize(.mini)
+                                    Button(role: .destructive) { deleteAutomation(automation.id) } label: { Image(systemName: "trash") }
+                                        .controlSize(.mini).accessibilityLabel("Delete automation")
+                                }
+                                Text(automation.summary).font(.system(size: 11 * appFontScale)).foregroundStyle(.secondary).lineLimit(2)
+                                if let outcome = automation.lastOutcome {
+                                    Text("Last run: \(outcome)").font(.system(size: 11 * appFontScale)).foregroundStyle(.secondary).lineLimit(2)
+                                }
+                            }
+                            .padding(8)
+                            .background(Color.primary.opacity(0.05), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+                        }
+                    }
+                }
+                Divider().opacity(0.5)
+                VStack(alignment: .leading, spacing: 6) {
+                    Text("New automation").font(.system(size: 14 * appFontScale, weight: .semibold))
+                    HStack(spacing: 8) {
+                        TextField("Name (e.g. Daily test run)", text: $autoName).textFieldStyle(.roundedBorder)
+                        TextField("0 8 * * 1-5", text: $autoCron).textFieldStyle(.roundedBorder).frame(width: 130)
+                    }
+                    HStack(spacing: 8) {
+                        TextField("Card title (e.g. Run unit tests and fix failures)", text: $autoCardTitle).textFieldStyle(.roundedBorder)
+                        Picker("", selection: $autoAction) {
+                            ForEach(AgentAutomation.Action.allCases) { action in Text(action.title).tag(action) }
+                        }
+                        .labelsHidden().frame(width: 250)
+                    }
+                    TextField("Card prompt (optional — details for the AI when the card runs)", text: $autoPrompt).textFieldStyle(.roundedBorder)
+                    HStack(spacing: 8) {
+                        Text(autoFolder.isEmpty ? "No project folder selected" : "\(autoProjectName.isEmpty ? URL(fileURLWithPath: autoFolder).lastPathComponent : autoProjectName) — \(autoFolder)")
+                            .font(.system(size: 12 * appFontScale)).foregroundStyle(.secondary).lineLimit(1)
+                        Spacer()
+                        Button("Choose Project Folder…") { chooseAutomationFolder() }.controlSize(.small)
+                        Button("Add Automation") { addAutomation() }
+                            .controlSize(.small)
+                            .disabled(autoCron.trimmingCharacters(in: .whitespaces).isEmpty || autoCardTitle.trimmingCharacters(in: .whitespaces).isEmpty || autoFolder.isEmpty || AgentCronExpression(autoCron) == nil)
+                    }
+                }
+            }
+
+            card("History search & provider resilience", icon: "clock.arrow.circlepath", tint: appTheme.accentColor) {
+                Toggle(isOn: Binding(get: { webSearchEnabled }, set: { value in
+                    webSearchEnabled = value
+                    AgentWebSearchSettings.isEnabled = value
+                })) {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("Web search tool (websearch)").font(.system(size: 15 * appFontScale, weight: .semibold))
+                        Text("Let the coding agent search the web with DuckDuckGo (no API key) for current documentation. Returns up to 5 title/URL/snippet results; off by default; still gated by the .web permission rules.")
+                            .font(.system(size: 13 * appFontScale)).foregroundStyle(.secondary)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                }
+                .toggleStyle(.switch).controlSize(.small)
+                Stepper(value: Binding(get: { retryAttempts }, set: { value in
+                    retryAttempts = AgentRequestRetry.clamped(value)
+                    AgentRequestRetry.maxAttempts = retryAttempts
+                }), in: AgentRequestRetry.minimumAttempts...AgentRequestRetry.maximumAttempts) {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("Provider request attempts: \(retryAttempts)").font(.system(size: 15 * appFontScale, weight: .semibold))
+                        Text("Retries rate limits (429), 5xx errors, timeouts and unreachable-network errors with exponential backoff (2s → 10s, jitter) and honours Retry-After up to 15 minutes. Auth, bad-request and certificate failures are never retried; cancellation stops immediately.")
+                            .font(.system(size: 13 * appFontScale)).foregroundStyle(.secondary)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                }
+                .controlSize(.small)
+                Divider().opacity(0.5)
+                VStack(alignment: .leading, spacing: 6) {
+                    Text("Search past sessions and transcripts").font(.system(size: 14 * appFontScale, weight: .semibold))
+                    HStack(spacing: 8) {
+                        TextField("Words to search for…", text: $historyQuery)
+                            .textFieldStyle(.roundedBorder)
+                            .onSubmit { runHistorySearch() }
+                        Button("Search") { runHistorySearch() }.controlSize(.small)
+                        if !historyHits.isEmpty {
+                            Button("Clear") { historyQuery = ""; historyHits = [] }.controlSize(.small)
+                        }
+                    }
+                    Text("Full-text search (SQLite FTS5) across saved Agent Terminal transcripts, finished background sessions and lessons. The same index powers the agent's search_past_sessions tool.")
+                        .font(.system(size: 12 * appFontScale)).foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                    if !historyHits.isEmpty {
+                        VStack(alignment: .leading, spacing: 6) {
+                            ForEach(historyHits) { hit in
+                                VStack(alignment: .leading, spacing: 2) {
+                                    Text("[\(hit.kind)] \(hit.title)").font(.system(size: 12 * appFontScale, weight: .semibold)).lineLimit(1)
+                                    Text(hit.snippet.replacingOccurrences(of: "\n", with: " ")).font(.system(size: 11 * appFontScale)).foregroundStyle(.secondary).lineLimit(2)
+                                }
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                                .padding(8)
+                                .background(Color.primary.opacity(0.05), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+                            }
+                        }
+                    }
+                }
+            }
+
             if let notice {
                 Label(notice, systemImage: "info.circle")
                     .font(.system(size: 13 * appFontScale)).foregroundStyle(.secondary)
@@ -424,6 +555,9 @@ import AppKit
             hooks = AgentHooksStore.load()
             commands = AgentSlashCommandStore.load()
             usage = AgentUsageStore.load()
+            webSearchEnabled = AgentWebSearchSettings.isEnabled
+            retryAttempts = AgentRequestRetry.maxAttempts
+            automations = AgentAutomationStore.load()
         }
     }
 
@@ -446,6 +580,69 @@ import AppKit
             Text(label).font(.system(size: 11 * appFontScale, weight: .semibold)).foregroundStyle(.secondary)
             Text(value).font(.system(size: 16 * appFontScale, weight: .bold)).monospacedDigit()
         }
+    }
+
+    private func chooseAutomationFolder() {
+        let panel = NSOpenPanel()
+        panel.canChooseFiles = false
+        panel.canChooseDirectories = true
+        panel.allowsMultipleSelection = false
+        panel.message = "Choose the project folder the automation should add Kanban cards to"
+        guard panel.runModal() == .OK, let folder = panel.url else { return }
+        autoFolder = folder.path
+        let xcode = ProjectFileStore.findXcodeProject(in: folder)
+        autoProjectName = xcode?.deletingPathExtension().lastPathComponent ?? folder.lastPathComponent
+    }
+
+    private func addAutomation() {
+        let trimmedCron = autoCron.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard AgentCronExpression(trimmedCron) != nil else {
+            notice = "Invalid cron expression “\(trimmedCron)”. Use 5 fields, for example 0 8 * * 1-5."
+            return
+        }
+        let title = autoCardTitle.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !title.isEmpty, !autoFolder.isEmpty else { return }
+        let automation = AgentAutomation(
+            name: autoName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? title : autoName.trimmingCharacters(in: .whitespacesAndNewlines),
+            cron: trimmedCron,
+            timeZoneID: TimeZone.current.identifier,
+            projectFolder: autoFolder,
+            projectName: autoProjectName,
+            cardTitle: title,
+            prompt: autoPrompt.trimmingCharacters(in: .whitespacesAndNewlines),
+            action: autoAction
+        )
+        automations.append(automation)
+        AgentAutomationStore.save(automations)
+        notice = "Added automation “\(automation.name)” — next run \(automation.nextRun()?.formatted(date: .abbreviated, time: .shortened) ?? "never")."
+        autoName = ""
+        autoCardTitle = ""
+        autoPrompt = ""
+    }
+
+    private func updateAutomation(_ id: String, _ change: (inout AgentAutomation) -> Void) {
+        guard let index = automations.firstIndex(where: { $0.id == id }) else { return }
+        change(&automations[index])
+        AgentAutomationStore.save(automations)
+    }
+
+    private func deleteAutomation(_ id: String) {
+        automations.removeAll { $0.id == id }
+        AgentAutomationStore.save(automations)
+    }
+
+    private func runAutomation(_ id: String) {
+        if let outcome = AgentAutomationScheduler.shared.runNow(id: id) {
+            notice = outcome
+            automations = AgentAutomationStore.load()
+        }
+    }
+
+    private func runHistorySearch() {
+        let query = historyQuery.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !query.isEmpty else { historyHits = []; return }
+        historyHits = SessionHistorySearch.search(query: query, limit: 10)
+        if historyHits.isEmpty { notice = "No history matches “\(query)” yet." }
     }
 
     private func saveCommandsToProject() {

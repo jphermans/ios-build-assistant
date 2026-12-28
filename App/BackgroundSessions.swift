@@ -192,6 +192,12 @@ final class BackgroundSessionCenter: ObservableObject {
         }
         let finished = sessions[index]
         persist()
+        SessionHistorySearch.index(
+            kind: "session",
+            sourceID: "session:\(finished.id.uuidString)",
+            title: AgentSessionTitle.suggest(prompt: finished.title, projectName: finished.projectName),
+            body: [finished.summary, finished.outputTail].filter { !$0.isEmpty }.joined(separator: "\n")
+        )
         if status != .running && Self.notificationsEnabled {
             deliverNotification(for: finished)
         }
@@ -270,8 +276,41 @@ struct BackgroundSessionResultSheet: View {
     @Environment(\.appTheme) private var appTheme
     @Environment(\.colorScheme) private var appearance
     @Environment(\.dismiss) private var dismiss
+    @State private var exportNotice: String?
 
     private var canvas: Color { appTheme.canvas(for: appearance) }
+
+    private func exportMarkdown() {
+        let panel = NSSavePanel()
+        panel.title = "Export Session as Markdown"
+        panel.nameFieldStringValue = "Session-\(session.projectName.isEmpty ? "Task" : session.projectName).md"
+        panel.allowedContentTypes = [.init(filenameExtension: "md") ?? .plainText]
+        panel.canCreateDirectories = true
+        guard panel.runModal() == .OK, let url = panel.url else { return }
+        var lines: [String] = [
+            "# \(session.title)",
+            "",
+            "- Kind: \(session.kind.displayName)",
+            "- Status: \(session.status.displayName)",
+            "- Project: \(session.projectName.isEmpty ? "—" : session.projectName)",
+            "- Started: \(session.startedAt.formatted(date: .abbreviated, time: .shortened))",
+            "- Ended: \(session.endedAt?.formatted(date: .abbreviated, time: .shortened) ?? "—")",
+            "",
+            "## Summary",
+            "",
+            session.summary.isEmpty ? "_No summary._" : session.summary,
+            "",
+            "## Output",
+            "",
+            "```text",
+            session.outputTail.isEmpty ? "(no output)" : session.outputTail,
+            "```",
+            "",
+        ]
+        lines = lines.map { SecretRedactor.redactAppText($0) }
+        try? lines.joined(separator: "\n").write(to: url, atomically: true, encoding: .utf8)
+        exportNotice = "Exported to \(url.lastPathComponent)"
+    }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
@@ -310,6 +349,12 @@ struct BackgroundSessionResultSheet: View {
                         NSPasteboard.general.setString(session.outputTail, forType: .string)
                     }
                     .controlSize(.small)
+                    Button("Export Markdown…") { exportMarkdown() }
+                        .controlSize(.small)
+                        .help("Save this session as a Markdown file with summary and output")
+                }
+                if let exportNotice {
+                    Text(exportNotice).appFont(.caption).foregroundStyle(.secondary)
                 }
                 Spacer()
                 Button("Close") { dismiss() }.controlSize(.small)

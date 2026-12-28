@@ -5,11 +5,14 @@ struct KanbanRunOutcome: Equatable {
     var backupTimestamp: String?
     var changedFiles: [String]
     var summary: String
+    /// Git branch created for this card when "Git branch per task" is on.
+    var branch: String?
 
-    init(backupTimestamp: String? = nil, changedFiles: [String] = [], summary: String = "Applied") {
+    init(backupTimestamp: String? = nil, changedFiles: [String] = [], summary: String = "Applied", branch: String? = nil) {
         self.backupTimestamp = backupTimestamp
         self.changedFiles = changedFiles
         self.summary = summary
+        self.branch = branch
     }
 }
 
@@ -70,6 +73,13 @@ struct KanbanAgentResolution {
 /// active card to `Ready for AI` unchanged.
 @MainActor final class KanbanQueueRunner: ObservableObject {
     static let verifyBuildKey = "kanban.verifyBuildAfterEachTask.v1"
+    static let autoFixAttemptsKey = "kanban.autoFixAttempts.v1"
+    static let defaultAutoFixAttempts = 1
+    static let maximumAutoFixAttempts = 3
+
+    static func clampedAutoFixAttempts(_ value: Int) -> Int {
+        min(max(value, 0), maximumAutoFixAttempts)
+    }
 
     let store: KanbanStore
     let projectFolder: URL
@@ -84,6 +94,14 @@ struct KanbanAgentResolution {
     @Published private(set) var lastQueueMessage: String?
     @Published private(set) var activePhase: String?
     @Published private(set) var verifyBuildAfterEachTask: Bool
+    /// How many AI correction turns run when the verification build fails
+    /// before the queue halts (0 = halt immediately, default 1, max 3).
+    @Published private(set) var autoFixAttempts: Int
+    /// Opt-in git isolation: each card runs on its own branch (Done keeps the
+    /// branch until Merge; a failure or Stop deletes it and returns to base).
+    @Published private(set) var gitBranchPerTask: Bool
+    private var activeGitBranch: String?
+    private var activeGitBaseBranch: String?
 
     /// Test seam: replaces the real AI/apply/build pipeline. Production code
     /// leaves this nil and runs `executeWithAI`.
@@ -107,11 +125,25 @@ struct KanbanAgentResolution {
         } else {
             verifyBuildAfterEachTask = SettingsDatabase.bool(forKey: Self.verifyBuildKey, default: true)
         }
+        let storedAutoFix = SettingsDatabase.string(forKey: Self.autoFixAttemptsKey).flatMap { Int($0) } ?? Self.defaultAutoFixAttempts
+        autoFixAttempts = Self.clampedAutoFixAttempts(storedAutoFix)
+        gitBranchPerTask = ProjectGitIsolation.isEnabled
+    }
+
+    func setGitBranchPerTask(_ enabled: Bool) {
+        gitBranchPerTask = enabled
+        ProjectGitIsolation.isEnabled = enabled
     }
 
     func setVerifyBuildAfterEachTask(_ enabled: Bool) {
         verifyBuildAfterEachTask = enabled
         SettingsDatabase.set(enabled ? "1" : "0", forKey: Self.verifyBuildKey)
+    }
+
+    func setAutoFixAttempts(_ attempts: Int) {
+        let clamped = Self.clampedAutoFixAttempts(attempts)
+        autoFixAttempts = clamped
+        SettingsDatabase.set(String(clamped), forKey: Self.autoFixAttemptsKey)
     }
 
     // MARK: - Public control
@@ -196,6 +228,7 @@ struct KanbanAgentResolution {
                 var done = fresh
                 done.column = .done
                 done.backupTimestamp = outcome.backupTimestamp ?? fresh.backupTimestamp
+                done.branch = outcome.branch ?? fresh.branch
                 done.lastError = nil
                 done.sortOrder = (store.tasks(in: .done).map(\.sortOrder).max() ?? -1) + 1
                 done.updatedAt = Date()
@@ -214,6 +247,7 @@ struct KanbanAgentResolution {
                 if let timestamp = (error as? KanbanRunError)?.backupTimestamp {
                     returned.backupTimestamp = timestamp ?? fresh.backupTimestamp
                 }
+                cleanupActiveGitBranchAfterFailure()
                 if cancelled {
                     returned.lastError = nil
                     message = "Queue stopped — “\(fresh.title)” is back in Ready for AI."
@@ -318,6 +352,21 @@ struct KanbanAgentResolution {
         }.value
         try Task.checkCancellation()
 
+        var cardBranch: String?
+        if gitBranchPerTask, ProjectGitIsolation.isGitRepo(folder) {
+            do {
+                let base = try ProjectGitIsolation.currentBranch(in: folder)
+                let name = ProjectGitIsolation.branchName(for: task)
+                _ = try ProjectGitIsolation.createBranch(name, in: folder)
+                activeGitBranch = name
+                activeGitBaseBranch = base
+                cardBranch = name
+                append("Git branch for this card: \(name) (from \(base)) — Done keeps the branch for Merge.")
+            } catch {
+                append("Git branch per task skipped: \(error.localizedDescription) — using ProjectBackupStore snapshots for Revert.")
+            }
+        }
+
         var prompt = task.effectivePrompt.trimmingCharacters(in: .whitespacesAndNewlines)
         if prompt.count < 4 { prompt = "Implement the task: \(task.title)" }
         let request = NewProjectRequest(
@@ -347,6 +396,7 @@ struct KanbanAgentResolution {
             externalAgent: resolution.externalAgent,
             workspaceRoot: loaded.folder,
             toolApproval: { _ in .allowOnce },
+            allowsQuestions: false,
             onOutput: { [weak self] line in self?.append(line) }
         )
         try Task.checkCancellation()
@@ -391,26 +441,196 @@ struct KanbanAgentResolution {
         if let plan = agentResult.plan { AgentPlanStore.save(plan, folder: projectFolder) }
 
         if verifyBuildAfterEachTask {
-            activePhase = "Verifying the Simulator Debug build…"
-            do {
-                try await verifyBuild(folder: projectFolder)
-            } catch let error as KanbanRunError {
-                if error.isCancellation { throw KanbanRunError.cancelled }
-                throw KanbanRunError.failedAfterChanges(error.errorDescription ?? "Verification build failed.", backupTimestamp: backupTimestamp)
-            } catch {
-                if Self.isCancellation(error) { throw KanbanRunError.cancelled }
-                throw KanbanRunError.failedAfterChanges(error.localizedDescription, backupTimestamp: backupTimestamp)
+            let verification = try await verifyBuildWithAutoFix(
+                folder: projectFolder,
+                initialLoaded: loaded,
+                prompt: prompt,
+                resolution: resolution,
+                backupTimestamp: backupTimestamp
+            )
+            if !verification.passed {
+                throw KanbanRunError.failedAfterChanges(verification.message, backupTimestamp: backupTimestamp)
             }
         }
-        return KanbanRunOutcome(backupTimestamp: backupTimestamp, changedFiles: applyResult.changedFiles, summary: applyResult.summary)
+        if let cardBranch {
+            do {
+                try ProjectGitIsolation.commitAll(message: "Kanban: \(task.title)", in: folder)
+                append("Committed the card's changes on \(cardBranch).")
+            } catch {
+                append("Git commit on \(cardBranch) failed: \(error.localizedDescription)")
+            }
+            activeGitBranch = nil
+            activeGitBaseBranch = nil
+        }
+        return KanbanRunOutcome(backupTimestamp: backupTimestamp, changedFiles: applyResult.changedFiles, summary: applyResult.summary, branch: cardBranch)
+    }
+
+    /// Removes a card's branch after a failed/stopped run and returns to the
+    /// branch that was checked out before the card started.
+    private func cleanupActiveGitBranchAfterFailure() {
+        guard let branch = activeGitBranch else { return }
+        let folder = projectFolder
+        if let base = activeGitBaseBranch {
+            try? ProjectGitIsolation.checkout(base, in: folder)
+        }
+        ProjectGitIsolation.deleteBranch(branch, in: folder)
+        append("Removed branch \(branch) after the failed run and returned to \(activeGitBaseBranch ?? "the previous branch").")
+        activeGitBranch = nil
+        activeGitBaseBranch = nil
+    }
+
+    /// Merges a Done card's branch into the currently checked-out branch and
+    /// clears the card's branch field. Returns an error message on failure.
+    func mergeTaskBranch(_ task: KanbanTask) -> String? {
+        guard let branch = task.branch, !branch.isEmpty else { return "This card has no branch to merge." }
+        do {
+            let target = try ProjectGitIsolation.currentBranch(in: projectFolder)
+            guard target != branch else { return "Check out another branch before merging \(branch)." }
+            _ = try ProjectGitIsolation.merge(branch, into: target, in: projectFolder, message: "Merge Kanban card: \(task.title)")
+            if var updated = store.task(id: task.id) {
+                updated.branch = nil
+                store.update(updated)
+            }
+            append("Merged \(branch) into \(target).")
+            return nil
+        } catch {
+            append("Merge failed: \(error.localizedDescription)")
+            return error.localizedDescription
+        }
+    }
+
+    struct VerificationResult {
+        let passed: Bool
+        let message: String
+    }
+
+    /// Runs the verification build, and when it fails asks the AI to repair the
+    /// reported compiler errors up to `autoFixAttempts` times (applying each fix
+    /// with its own ProjectBackupStore snapshot), re-verifying after each try.
+    /// The card keeps the snapshot from before it ran so Revert restores the
+    /// pre-card state.
+    private func verifyBuildWithAutoFix(
+        folder: URL,
+        initialLoaded: AdaptableProject,
+        prompt: String,
+        resolution: KanbanAgentResolution,
+        backupTimestamp: String?
+    ) async throws -> VerificationResult {
+        var loaded = initialLoaded
+        var attempt = 0
+        _ = backupTimestamp
+        while true {
+            activePhase = "Verifying the Simulator Debug build…"
+            let outcome: VerificationOutcome
+            do {
+                outcome = try await verifyBuildOnce(folder: folder)
+            } catch let error as KanbanRunError where error.isCancellation {
+                throw KanbanRunError.cancelled
+            } catch {
+                if Self.isCancellation(error) { throw KanbanRunError.cancelled }
+                return VerificationResult(passed: false, message: error.localizedDescription)
+            }
+            if outcome.passed {
+                append("Verification build passed.")
+                return VerificationResult(passed: true, message: "Verification build passed.")
+            }
+            append("Verification build failed: \(outcome.message)")
+            guard attempt < autoFixAttempts else {
+                return VerificationResult(passed: false, message: outcome.message)
+            }
+            attempt += 1
+            activePhase = "Auto-fix attempt \(attempt) of \(autoFixAttempts)…"
+            append("Auto-fix attempt \(attempt) of \(autoFixAttempts): asking \(resolution.providerLabel) to fix the verification errors…")
+            guard let xcode = ProjectFileStore.findXcodeProject(in: folder) else {
+                return VerificationResult(passed: false, message: outcome.message)
+            }
+            let reloaded = try await Task.detached(priority: .userInitiated) { () -> AdaptableProject in
+                try ProjectAdapter.load(from: xcode)
+            }.value
+            try Task.checkCancellation()
+            loaded = reloaded
+            let requestForFix = NewProjectRequest(
+                name: reloaded.name,
+                organization: reloaded.organization,
+                minimum: reloaded.minimum,
+                version: reloaded.version,
+                devices: reloaded.devices,
+                destination: reloaded.folder.deletingLastPathComponent(),
+                includeTests: reloaded.hasTestTarget,
+                frameworkPluginID: reloaded.frameworkPluginID,
+                devicePluginIDs: reloaded.selectedDevicePluginIDs,
+                iphoneDuo: reloaded.iphoneDuo
+            )
+            let errors = BuildCompilerError.parse(outcome.output, projectDirectory: reloaded.folder)
+            let fixedFiles: [AgentFile]
+            do {
+                fixedFiles = try await CodingAgent.repairBuildErrors(
+                    request: requestForFix,
+                    adaptContext: reloaded.adaptContext,
+                    errors: errors,
+                    buildFailureExcerpt: outcome.output,
+                    settings: resolution.settings,
+                    token: resolution.token,
+                    skills: nil,
+                    memoryNotes: AgentMemoryStore.notes,
+                    projectMemory: AgentMemoryStore().load(),
+                    externalAgent: resolution.externalAgent,
+                    workspaceRoot: reloaded.folder,
+                    toolApproval: { _ in .allowOnce },
+                    onOutput: { [weak self] line in self?.append(line) }
+                )
+            } catch {
+                if Self.isCancellation(error) || Task.isCancelled { throw KanbanRunError.cancelled }
+                append("Auto-fix attempt \(attempt) failed: \(error.localizedDescription)")
+                return VerificationResult(passed: false, message: "\(outcome.message) — auto-fix attempt \(attempt) failed: \(error.localizedDescription)")
+            }
+            try Task.checkCancellation()
+            guard !fixedFiles.isEmpty else {
+                append("Auto-fix attempt \(attempt): the AI returned no corrected files.")
+                return VerificationResult(passed: false, message: outcome.message)
+            }
+            let profileName = resolution.profileName
+            let applyTarget = reloaded
+            let fixApply = try await Task.detached(priority: .userInitiated) { () -> AdaptApplyResult in
+                try ProjectAdapter(project: applyTarget, log: { _ in })
+                    .apply(
+                        files: fixedFiles,
+                        versionBump: .patch,
+                        packages: [],
+                        includeTests: applyTarget.hasTestTarget,
+                        commitMessage: "Kanban auto-fix: \(prompt.prefix(60))",
+                        checkpointPrompt: prompt,
+                        checkpointResponse: fixedFiles.map(\.path).joined(separator: "\n"),
+                        checkpointProfile: profileName
+                    )
+            }.value
+            if let fixBackup = fixApply.backupFolder {
+                append("Auto-fix snapshot: \(fixBackup.path)")
+            }
+            append("Auto-fix attempt \(attempt) applied: \(fixApply.summary)")
+            await Task.detached(priority: .utility) {
+                _ = try? ProjectFileStore.syncProject(folder: folder)
+            }.value
+            await Task.detached(priority: .utility) {
+                _ = try? ProjectFileStore.syncProject(folder: reloaded.folder)
+            }.value
+        }
+    }
+
+    struct VerificationOutcome {
+        let passed: Bool
+        let output: String
+        let message: String
     }
 
     /// Fast Simulator Debug build check via the shared Verify DerivedData
     /// cache (`xcodebuild … -destination 'generic/platform=iOS Simulator'
     /// -quiet build CODE_SIGNING_ALLOWED=NO`), cancellable with Stop Queue.
-    private func verifyBuild(folder: URL) async throws {
+    /// Returns the outcome instead of throwing on build failure so the caller
+    /// can run auto-fix attempts with the compiler output.
+    private func verifyBuildOnce(folder: URL) async throws -> VerificationOutcome {
         guard let command = await AgentTerminalVerification.resolvedBuildCommand(folder: folder) else {
-            throw KanbanRunError.failed("Verification build failed: no .xcodeproj or .xcworkspace found in this project.")
+            return VerificationOutcome(passed: false, output: "", message: "Verification build failed: no .xcodeproj or .xcworkspace found in this project.")
         }
         let cancellation = BuildCancellation()
         buildCancellation = cancellation
@@ -438,9 +658,9 @@ struct KanbanAgentResolution {
         }.value
         try Task.checkCancellation()
         if result.status != 0 {
-            throw KanbanRunError.failed(Self.buildFailureMessage(output: result.output, folder: folder))
+            return VerificationOutcome(passed: false, output: result.output, message: Self.buildFailureMessage(output: result.output, folder: folder))
         }
-        append("Verification build passed.")
+        return VerificationOutcome(passed: true, output: result.output, message: "Verification build passed.")
     }
 
     /// Summarises a failed verification build: the first parsed Swift compiler

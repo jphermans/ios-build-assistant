@@ -2911,7 +2911,7 @@ func runTests() async {
 
         let workspaceSession = AgentWorkspaceSession(rootURL: wsRoot)
         let workspaceOnlyRuntime = AgentToolRuntime(workspace: workspaceSession, mcp: nil)
-        check(workspaceOnlyRuntime.hasTools && workspaceOnlyRuntime.toolSpecs.count == 7 && workspaceOnlyRuntime.promptSection().contains("WORKSPACE TOOLS"), "AgentToolRuntime combines workspace tools and keeps Phase 1 prompt section")
+        check(workspaceOnlyRuntime.hasTools && workspaceOnlyRuntime.toolSpecs.count >= 10 && workspaceOnlyRuntime.promptSection().contains("WORKSPACE TOOLS") && Set(workspaceOnlyRuntime.toolSpecs.map(\.name)).isSuperset(of: ["edit_file", "apply_patch", "glob_files"]), "AgentToolRuntime combines workspace tools and keeps Phase 1 prompt section")
         workspaceOnlyRuntime.close()
 
         let factory = FakeMCPConnectionFactory(tools: [readTool, writeTool, shellTool])
@@ -4848,7 +4848,7 @@ func runTests() async {
         check(subagentCounter.value == 1 && !subagentResult.isError && subagentResult.text.contains("RecipeStore owns the recipe array"), "subagent runs a read-only chat call and returns its findings")
         MockURLProtocol.handler = nil
 
-        let steeringRuntime = AgentToolRuntime(workspace: nil, mcp: nil, subagentRunner: { task in
+        let steeringRuntime = AgentToolRuntime(workspace: nil, mcp: nil, subagentRunner: { task, _, _ in
             AgentWorkspaceToolResult(text: "child handled: \(task.prefix(30))", isError: false)
         })
         check(steeringRuntime.toolSpecs.contains(where: { $0.name == AgentSubagentTool.name }), "tool runtime exposes delegate_subagent when a runner is configured")
@@ -6167,6 +6167,445 @@ func runTests() async {
         let advanced = AppExperiencePolicy(.advanced)
         check(!easy.showsKanban && advanced.showsKanban, "Kanban board and AI queue are Advanced-only (hidden in Easy mode)")
     }
+
+    // MARK: - 1.9.0 agent toolbox tests (opencode-inspired P0/P1/P2)
+
+    // edit_file engine (exact string replace)
+    do {
+        let base = "let a = 1\nlet b = 2\nlet a = 1\n"
+        let ok = try? AgentTextEdit.apply(contents: base, oldString: "let b = 2", newString: "let b = 3", replaceAll: false)
+        check(ok?.contents == "let a = 1\nlet b = 3\nlet a = 1\n" && ok?.replacements == 1, "AgentTextEdit replaces a unique match exactly")
+        check(ok?.addedLines == 1 && ok?.removedLines == 1, "AgentTextEdit reports added and removed line counts")
+        let ambiguous = try? AgentTextEdit.apply(contents: base, oldString: "let a = 1", newString: "let a = 9", replaceAll: false)
+        check(ambiguous == nil, "AgentTextEdit rejects ambiguous matches without replace_all")
+        let all = try? AgentTextEdit.apply(contents: base, oldString: "let a = 1", newString: "let a = 9", replaceAll: true)
+        check(all?.replacements == 2 && all?.contents == "let a = 9\nlet b = 2\nlet a = 9\n", "AgentTextEdit replace_all replaces every occurrence")
+        let missing = try? AgentTextEdit.apply(contents: base, oldString: "let z = 9", newString: "x", replaceAll: false)
+        check(missing == nil, "AgentTextEdit reports a missing old_string")
+        let same = try? AgentTextEdit.apply(contents: base, oldString: "let b = 2", newString: "let b = 2", replaceAll: false)
+        check(same == nil, "AgentTextEdit rejects a no-op edit")
+        let crlf = "line1\r\nline2\r\nline3\r\n"
+        let crlfEdit = try? AgentTextEdit.apply(contents: crlf, oldString: "line2\nline3", newString: "line2\nlineX", replaceAll: false)
+        check(crlfEdit?.contents == "line1\r\nline2\r\nlineX\r\n", "AgentTextEdit preserves CRLF line endings (got \(crlfEdit?.contents.debugDescription ?? "nil"))")
+    }
+
+    // apply_patch parser (multi-file, atomic validation)
+    do {
+        let original = "struct A {\n    var x = 1\n    func f() {}\n}\n"
+        let patch = """
+        *** Begin Patch
+        *** Update File: App/A.swift
+        @@ struct A
+         struct A {
+        -    var x = 1
+        +    var x = 2
+             func f() {}
+         }
+        *** Add File: App/B.swift
+        +struct B {}
+        *** Update File: App/A.swift
+        *** Move to: App/C.swift
+         struct A {
+        *** Delete File: App/Old.swift
+        *** End Patch
+        """
+        func read(_ path: String) throws -> String? {
+            switch path {
+            case "App/A.swift": return "struct A {\n    var x = 1\n    func f() {}\n}\n"
+            case "App/Old.swift": return "old"
+            default: return nil
+            }
+        }
+        let results = try? AgentPatch.parseAndApply(patch, readFile: read)
+        check(results?.count == 4, "AgentPatch parses 4 hunks (got \(results?.count ?? -1))")
+        if let results {
+            let update = results[0]
+            check(update.kind == .update && update.newText == "struct A {\n    var x = 2\n    func f() {}\n}\n", "AgentPatch Update File replaces removed lines with added lines (got \(update.newText?.debugDescription ?? "nil"))")
+            let add = results[1]
+            check(add.kind == .add && add.newText == "struct B {}\n", "AgentPatch Add File creates the new file text")
+            let move = results[2]
+            check(move.kind == .move && move.destination == "App/C.swift", "AgentPatch Move to keeps the same content on the destination")
+            check(results[3].kind == .delete && results[3].path == "App/Old.swift", "AgentPatch Delete File is recorded")
+        }
+        let badContext = """
+        *** Begin Patch
+        *** Update File: App/A.swift
+        -    var y = 1
+        +    var y = 2
+        *** End Patch
+        """
+        check((try? AgentPatch.parseAndApply(badContext, readFile: read)) == nil, "AgentPatch rejects an Update hunk whose context is not found")
+        let noEnd = "*** Begin Patch\n*** Delete File: App/Old.swift\n"
+        check((try? AgentPatch.parseAndApply(noEnd, readFile: read)) == nil, "AgentPatch requires *** End Patch")
+        let ambiguous = "*** Begin Patch\n*** Update File: App/Dup.swift\n-let a = 1\n+let a = 2\n*** End Patch"
+        check((try? AgentPatch.parseAndApply(ambiguous, readFile: { _ in "let a = 1\nlet a = 1\n" })) == nil, "AgentPatch rejects hunks that match more than once")
+        _ = original
+    }
+
+    // glob matcher + workspace tools end-to-end (edit_file, apply_patch, glob_files, regex search, image read)
+    do {
+        check(AgentGlobPattern.matches(pattern: "*.swift", path: "ContentView.swift"), "AgentGlobPattern matches a root *.swift pattern")
+        check(!AgentGlobPattern.matches(pattern: "*.swift", path: "View/ContentView.swift"), "AgentGlobPattern * does not cross folders")
+        check(AgentGlobPattern.matches(pattern: "**/*.swift", path: "A/B/C.swift"), "AgentGlobPattern **/*.swift matches nested paths")
+        check(AgentGlobPattern.matches(pattern: "**/*View*.swift", path: "App/Views/HomeView.swift"), "AgentGlobPattern matches **/*View*.swift")
+        check(AgentGlobPattern.matches(pattern: "Notes/**", path: "Notes/App.swift"), "AgentGlobPattern matches Folder/**")
+        check(AgentGlobPattern.matches(pattern: "Model?.swift", path: "Model1.swift"), "AgentGlobPattern ? matches one character")
+    }
+
+    let workspaceTools = await Task { @MainActor () -> (Bool, Bool, Bool, Bool, Bool, Bool, Bool) in
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent("iosba-wstools-\(UUID().uuidString)", isDirectory: true)
+        try? FileManager.default.createDirectory(at: root.appendingPathComponent("Sources"), withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let fileURL = root.appendingPathComponent("Sources/App.swift")
+        try? "struct App {\n    let name = \"Old\"\n    let count = 1\n}\n".write(to: fileURL, atomically: true, encoding: .utf8)
+        let session = AgentWorkspaceSession(rootURL: root, approval: { _ in .allowOnce })
+        let names = Set(session.toolSpecs().map(\.name))
+        let specsOK = names.isSuperset(of: ["edit_file", "apply_patch", "glob_files", "read_file", "search_files", "write_file"])
+        let editCall = AgentToolCall(id: "1", name: "edit_file", arguments: "{\"path\":\"Sources/App.swift\",\"old_string\":\"let count = 1\",\"new_string\":\"let count = 2\"}")
+        let editResult = await session.execute(editCall)
+        let edited = (try? String(contentsOf: fileURL, encoding: .utf8)) ?? ""
+        let editOK = !editResult.isError && edited.contains("let count = 2") && edited.contains("let name = \"Old\"")
+        let patchText = "*** Begin Patch\n*** Update File: Sources/App.swift\n-    let count = 2\n+    let count = 3\n*** Add File: Sources/Extra.swift\n+struct Extra {}\n*** End Patch"
+        let patchArgs = (try? JSONSerialization.data(withJSONObject: ["patch": patchText])).flatMap { String(data: $0, encoding: .utf8) } ?? "{}"
+        let patchResult = await session.execute(AgentToolCall(id: "2", name: "apply_patch", arguments: patchArgs))
+        let patched = (try? String(contentsOf: fileURL, encoding: .utf8)) ?? ""
+        let patchOK = !patchResult.isError && patched.contains("let count = 3") && FileManager.default.fileExists(atPath: root.appendingPathComponent("Sources/Extra.swift").path)
+        let globResult = await session.execute(AgentToolCall(id: "3", name: "glob_files", arguments: "{\"pattern\":\"**/*.swift\"}"))
+        let globOK = !globResult.isError && globResult.text.contains("Sources/App.swift") && globResult.text.contains("Sources/Extra.swift")
+        let regexArgs = (try? JSONSerialization.data(withJSONObject: ["query": "let count = \\d", "regex": true, "include": ["*.swift"]])).flatMap { String(data: $0, encoding: .utf8) } ?? "{}"
+        let regexResult = await session.execute(AgentToolCall(id: "4", name: "search_files", arguments: regexArgs))
+        let regexOK = !regexResult.isError && regexResult.text.contains("Sources/App.swift:3")
+        // Image read returns a multimodal attachment.
+        let png = NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: 4, pixelsHigh: 4, bitsPerSample: 8, samplesPerPixel: 4, hasAlpha: true, isPlanar: false, colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0)?.representation(using: .png, properties: [:]) ?? Data()
+        try? png.write(to: root.appendingPathComponent("shot.png"))
+        let imageResult = await session.execute(AgentToolCall(id: "5", name: "read_file", arguments: "{\"path\":\"shot.png\"}"))
+        let imageOK = !imageResult.isError && imageResult.attachments.count == 1 && imageResult.attachments.first?.mimeType == "image/png"
+        // Backup manifest recorded the edit.
+        let backupOK = session.currentBackupManifest() != nil
+        // Bad patch is rejected without touching the file.
+        let badPatch = "*** Begin Patch\n*** Update File: Sources/App.swift\n-not here\n+x\n*** End Patch"
+        let badArgs = (try? JSONSerialization.data(withJSONObject: ["patch": badPatch])).flatMap { String(data: $0, encoding: .utf8) } ?? "{}"
+        let badResult = await session.execute(AgentToolCall(id: "6", name: "apply_patch", arguments: badArgs))
+        let unchanged = (try? String(contentsOf: fileURL, encoding: .utf8)) == patched
+        let badPatchOK = badResult.isError && unchanged
+        return (specsOK, editOK, patchOK, globOK, regexOK, imageOK, backupOK && badPatchOK)
+    }.value
+    check(workspaceTools.0, "workspace tools include edit_file, apply_patch and glob_files")
+    check(workspaceTools.1, "workspace edit_file replaces exact text and keeps the rest of the file")
+    check(workspaceTools.2, "workspace apply_patch updates and adds files in one approved call")
+    check(workspaceTools.3, "workspace glob_files finds nested Swift files")
+    check(workspaceTools.4, "workspace search_files supports regex with include globs")
+    check(workspaceTools.5, "workspace read_file returns images as multimodal attachments")
+    check(workspaceTools.6, "workspace mutations record a backup manifest and a rejected patch leaves the file unchanged")
+
+    // Tool-argument repair (schema-guided, local models)
+    do {
+        let spec = AgentToolSpec(name: "read_file", description: "", parameters: [
+            "type": "object",
+            "properties": ["path": ["type": "string"], "offset": ["type": "integer"], "limit": ["type": "integer"], "replace_all": ["type": "boolean"]],
+            "required": ["path"],
+            "additionalProperties": false,
+        ])
+        let known: Set<String> = ["read_file", "terminal"]
+        let numeric = AgentToolArgumentRepair.repair(arguments: "{\"path\":\"A.swift\",\"limit\":\"20\"}", spec: spec, toolName: "read_file", known: known)
+        check(numeric.arguments.contains("\"limit\":20") && numeric.changed, "repair coerces a numeric string to an integer (got \(numeric.arguments))")
+        let closed = AgentToolArgumentRepair.repair(arguments: "{\"path\":\"A.swift\",\"bogus\":1,\"offset\":null}", spec: spec, toolName: "read_file", known: known)
+        check(!closed.arguments.contains("bogus") && !closed.arguments.contains("null"), "repair drops unknown keys and null optionals (got \(closed.arguments))")
+        let stringified = AgentToolArgumentRepair.repair(arguments: "\"{\\\"path\\\":\\\"A.swift\\\",\\\"replace_all\\\":\\\"true\\\"}\"", spec: spec, toolName: "read_file", known: known)
+        check(stringified.arguments.contains("\"path\":\"A.swift\"") && stringified.arguments.contains("\"replace_all\":true"), "repair unwraps stringified JSON and coerces booleans (got \(stringified.arguments))")
+        let fenced = AgentToolArgumentRepair.repair(arguments: "```json\n{\"path\":\"A.swift\",}\n```", spec: spec, toolName: "read_file", known: known)
+        check(fenced.arguments.contains("\"path\":\"A.swift\""), "repair strips code fences and trailing commas (got \(fenced.arguments))")
+        let aliased = AgentToolArgumentRepair.repair(arguments: "{\"command\":\"ls\"}", spec: nil, toolName: "bash", known: known)
+        check(aliased.toolName == "terminal" && aliased.note?.contains("bash") == true, "repair aliases bash → terminal and notes the rename")
+        let unknownTool = AgentToolArgumentRepair.repair(arguments: "{}", spec: nil, toolName: "not_a_tool", known: known)
+        check(unknownTool.toolName == "not_a_tool", "repair leaves unknown tool names unchanged")
+    }
+
+    // Request retry policy (2s → 10s backoff, Retry-After, no retry on auth)
+    do {
+        let savedRetryBudget = AgentRequestRetry.maxAttempts
+        AgentRequestRetry.maxAttempts = 8
+        defer { AgentRequestRetry.maxAttempts = savedRetryBudget }
+        let rateLimited = AgentError.providerHTTP(ProviderHTTPError(status: 429, message: "rate", retryAfter: Date().addingTimeInterval(7), rateLimitReset: nil, hasRateLimitHeaders: true, errorType: nil, providerCode: nil, bodyText: ""))
+        let delay1 = AgentRequestRetry.delay(for: rateLimited, failedAttempt: 1, jitterSeed: 0.5)
+        check(delay1 != nil && delay1! >= 6.9 && delay1! <= 8.5, "retry honours Retry-After without retrying earlier than asked (got \(String(describing: delay1)))")
+        let server = AgentError.providerHTTP(ProviderHTTPError(status: 503, message: "down", retryAfter: nil, rateLimitReset: nil, hasRateLimitHeaders: false, errorType: nil, providerCode: nil, bodyText: ""))
+        let base = AgentRequestRetry.delay(for: server, failedAttempt: 1, jitterSeed: 0.5) ?? 0
+        check(base >= 1.6 && base <= 2.4, "retry first backoff is about 2s (got \(base))")
+        let later = AgentRequestRetry.delay(for: server, failedAttempt: 5, jitterSeed: 0.5) ?? 0
+        check(later >= 8 && later <= 12, "retry backoff is capped at 10s with jitter (got \(later))")
+        let auth = AgentError.providerHTTP(ProviderHTTPError(status: 401, message: "bad key", retryAfter: nil, rateLimitReset: nil, hasRateLimitHeaders: false, errorType: nil, providerCode: nil, bodyText: ""))
+        check(AgentRequestRetry.delay(for: auth, failedAttempt: 1) == nil, "retry never retries 401 authentication failures")
+        let badRequest = AgentError.providerHTTP(ProviderHTTPError(status: 400, message: "bad", retryAfter: nil, rateLimitReset: nil, hasRateLimitHeaders: false, errorType: nil, providerCode: nil, bodyText: ""))
+        check(AgentRequestRetry.delay(for: badRequest, failedAttempt: 1) == nil, "retry never retries plain 400 bad requests")
+        let timeout = AgentError.timeout(RequestTimeoutInfo(provider: "OpenAI", model: "m", seconds: 180))
+        check(AgentRequestRetry.delay(for: timeout, failedAttempt: 1) != nil, "retry retries timeouts")
+        check(AgentRequestRetry.delay(for: rateLimited, failedAttempt: 8) == nil, "retry stops at the attempt budget")
+        check(AgentRequestRetry.clamped(0) == 1 && AgentRequestRetry.clamped(99) == 8, "retry attempt budget is clamped to 1...8")
+        check(!AgentRequestRetry.isRetryable(CancellationError()), "retry never retries cancellation")
+        let capped = AgentRequestRetry.delay(for: AgentError.providerHTTP(ProviderHTTPError(status: 429, message: "rate", retryAfter: Date().addingTimeInterval(3600), rateLimitReset: nil, hasRateLimitHeaders: false, errorType: nil, providerCode: nil, bodyText: "")), failedAttempt: 1, jitterSeed: 0.5) ?? 0
+        check(capped <= AgentRequestRetry.retryAfterCap * 1.2, "Retry-After is capped at 15 minutes (got \(capped))")
+    }
+
+    // Working plan (todos), questions, skills index, web search parsing
+    do {
+        let items = AgentTodoStore.parse(["todos": [["content": "Add login", "status": "completed"], ["content": "Write tests", "status": "in_progress"], ["content": "Polish UI"], ["content": ""]]])
+        check(items.count == 3 && items[0].isDone && items[1].status == "in_progress" && items[2].status == "pending", "AgentTodoStore parses statuses and skips blank items")
+        check(AgentTodoStore.checklist(items) == "[x] Add login\n[~] Write tests\n[ ] Polish UI", "AgentTodoStore renders a checklist (got \(AgentTodoStore.checklist(items)))")
+        check(AgentTodoStore.formattedLine(items).contains("1/3 done") && AgentTodoStore.formattedLine(items).contains("Write tests"), "AgentTodoStore summary names the in-progress item")
+        let todoFolder = FileManager.default.temporaryDirectory.appendingPathComponent("iosba-todos-\(UUID().uuidString)", isDirectory: true)
+        AgentTodoStore.save(items, folder: todoFolder)
+        check(AgentTodoStore.load(folder: todoFolder) == items, "AgentTodoStore persists the plan per project folder")
+        AgentTodoStore.clear(folder: todoFolder)
+        check(AgentTodoStore.load(folder: todoFolder).isEmpty, "AgentTodoStore clear removes the saved plan")
+
+        let questions = AgentQuestionTool.parseQuestions(from: ["questions": [["question": "Which storage?", "options": ["SwiftData (Recommended)", "JSON files"], "multiple": false], ["question": "Features?"]]])
+        check(questions.count == 2 && questions[0].options.count == 2 && questions[0].multiple == false, "AgentQuestionTool parses questions and options")
+        let answers = [AgentQuestionAnswer(questionId: "q1", question: "Which storage?", answers: ["SwiftData (Recommended)"])]
+        check(AgentQuestionTool.format(questions: questions, answers: answers).contains("\"Which storage?\"=\"SwiftData (Recommended)\""), "AgentQuestionTool formats answers for the model")
+        check(AgentQuestionTool.spec().parameters["required"] as? [String] == ["questions"], "ask_user tool schema requires questions")
+
+        let skills = [
+            AgentSkill(id: "swiftui", name: "SwiftUI Expert", description: "Modern SwiftUI patterns", instructions: "SECRET FULL INSTRUCTIONS BODY", enabled: true, builtIn: true),
+            AgentSkill(id: "off", name: "Disabled", description: "x", instructions: "hidden", enabled: false, builtIn: false),
+        ]
+        let index = AgentSkillTool.indexSection(for: skills)
+        check(index.contains("swiftui — SwiftUI Expert") && index.contains("Modern SwiftUI patterns"), "skill index lists id, name and description")
+        check(!index.contains("SECRET FULL INSTRUCTIONS BODY") && !index.contains("Disabled"), "skill index omits full instructions and disabled skills")
+        check(AgentSkillTool.load("swiftui", from: skills)?.instructions == "SECRET FULL INSTRUCTIONS BODY", "skill tool loads the full instructions by id")
+        check(AgentSkillTool.load("SwiftUI Expert", from: skills)?.id == "swiftui", "skill tool loads by name")
+        check(AgentSkillTool.load("missing", from: skills) == nil, "skill tool returns nil for an unknown skill")
+
+        let html = """
+        <a rel="nofollow" class="result__a" href="//duckduckgo.com/l/?uddg=https%3A%2F%2Fdeveloper.apple.com%2Fdocumentation%2Fswiftui&rut=x">SwiftUI | Apple Developer</a>
+        <a class="result__snippet" href="x">Build <b>interfaces</b> for every Apple platform &amp; more.</a>
+        <a rel="nofollow" class="result__a" href="https://example.com/second">Second result</a>
+        <a class="result__snippet" href="y">Another snippet</a>
+        """
+        let parsedSearch = AgentWebSearch.parse(html: html)
+        check(parsedSearch.count == 2 && parsedSearch[0].url == "https://developer.apple.com/documentation/swiftui", "AgentWebSearch parses DuckDuckGo results and decodes uddg URLs (got \(parsedSearch.first?.url ?? "nil"))")
+        check(parsedSearch[0].title == "SwiftUI | Apple Developer" && parsedSearch[0].snippet.contains("interfaces for every Apple platform & more."), "AgentWebSearch strips tags and decodes entities")
+        check(AgentWebSearch.format(parsedSearch).contains("Second result") && AgentWebSearch.format(parsedSearch).contains("Another snippet"), "AgentWebSearch formats results with title, URL and snippet")
+        check(AgentWebSearch.searchURL(query: "swiftui docs")?.absoluteString.contains("q=swiftui%20docs") == true, "AgentWebSearch builds the search URL")
+    }
+
+    // Session history FTS, auto titles, Markdown/JSON export
+    do {
+        let sourceID = "test-history-\(UUID().uuidString)"
+        _ = SettingsDatabase.historyIndex(kind: "transcript", sourceID: sourceID, title: "Agent transcript — Demo", body: "Fixed the SwiftUI SwiftData crash by adding a model container fallback.")
+        let hits = SessionHistorySearch.search(query: "SwiftData crash")
+        check(hits.contains { $0.sourceID == sourceID && $0.title.contains("Demo") }, "FTS history search finds indexed transcripts by keywords")
+        _ = SettingsDatabase.historyIndex(kind: "transcript", sourceID: sourceID, title: "Agent transcript — Demo v2", body: "Replaced with navigation fix.")
+        let oldHits = SessionHistorySearch.search(query: "SwiftData crash").filter { $0.sourceID == sourceID }
+        let newHits = SessionHistorySearch.search(query: "navigation fix").filter { $0.sourceID == sourceID }
+        check(oldHits.isEmpty && newHits.count == 1, "re-indexing a source replaces its old search text")
+        check(SessionHistorySearch.search(query: "a").isEmpty, "history search ignores too-short queries")
+        SettingsDatabase.historyRemove(sourceID: sourceID)
+        check(!SessionHistorySearch.search(query: "navigation fix").contains { $0.sourceID == sourceID }, "history remove deletes the indexed row")
+
+        check(AgentSessionTitle.suggest(prompt: "Please add a dark mode toggle to the settings screen with persistence", projectName: "Notes") == "Notes: add a dark mode toggle to the settings screen", "AgentSessionTitle builds a short title with the project name and trims filler words (got \(AgentSessionTitle.suggest(prompt: "Please add a dark mode toggle to the settings screen with persistence", projectName: "Notes")))")
+        check(AgentSessionTitle.suggest(prompt: "   ", projectName: "") == "Untitled task", "AgentSessionTitle falls back for an empty prompt")
+        check(AgentSessionTitle.suggest(prompt: String(repeating: "word ", count: 40), projectName: "").count <= AgentSessionTitle.maxLength, "AgentSessionTitle respects the maximum length")
+
+        let events = [
+            AgentTerminalEvent(kind: .session, title: "Session started", folder: "/tmp/Demo"),
+            AgentTerminalEvent(kind: .commandStarted, title: "Run build", command: "xcodebuild build", detail: "Simulator"),
+            AgentTerminalEvent(kind: .commandFinished, title: "Build finished", command: "xcodebuild build", output: "BUILD SUCCEEDED", exitCode: 0, duration: 12.5),
+        ]
+        let markdown = SessionTranscriptExport.markdown(events: events, projectName: "Demo")
+        check(markdown.contains("# Agent transcript — Demo") && markdown.contains("## commandFinished — Build finished") && markdown.contains("```sh\nxcodebuild build\n```"), "markdown export includes headings and command blocks")
+        let json = SessionTranscriptExport.json(events: events)
+        check(json.contains("\"title\" : \"Build finished\"") || json.contains("\"title\":\"Build finished\"") || json.contains("Build finished"), "JSON export serializes the transcript events")
+    }
+
+    // Context compaction
+    do {
+        check(AgentContextCompactor.freeBuffer(contextWindow: 128_000) == 19_200, "compaction frees max(15%, 16k) of the context window (got \(AgentContextCompactor.freeBuffer(contextWindow: 128_000)))")
+        check(AgentContextCompactor.freeBuffer(contextWindow: 32_000) == 16_000, "compaction keeps at least 16k free tokens")
+        var messages: [AgentMessage] = [AgentMessage(role: .system, content: "system prompt")]
+        messages.append(AgentMessage(role: .user, content: "Original task: add a notes list"))
+        for index in 0..<40 {
+            messages.append(AgentMessage(role: .assistant, content: "Step \(index) " + String(repeating: "x", count: 1_400)))
+            messages.append(AgentMessage(role: .tool, content: "tool result \(index) " + String(repeating: "y", count: 1_400), toolCallID: "c\(index)", toolName: "read_file"))
+        }
+        messages.append(AgentMessage(role: .user, content: "Latest steering note"))
+        check(AgentContextCompactor.shouldCompact(messages: messages, contextWindow: 40_000), "compaction triggers when the estimate passes the window minus buffer")
+        check(!AgentContextCompactor.shouldCompact(messages: messages, contextWindow: 400_000), "compaction does not trigger on a huge window")
+        let result = AgentContextCompactor.compact(messages: messages, contextWindow: 40_000)
+        check(result.compacted && result.removedCount > 0, "compaction removes older messages")
+        check(result.messages.first?.role == .system && result.messages.first?.content == "system prompt", "compaction keeps the system prompt first")
+        check(result.messages.contains { $0.content.contains("Context compacted") }, "compaction inserts a summary message")
+        check(result.messages.last?.content == "Latest steering note", "compaction keeps the latest message verbatim")
+        check(result.messages.count < messages.count && AgentContextCompactor.estimatedTokens(result.messages) < AgentContextCompactor.estimatedTokens(messages), "compaction reduces the token estimate")
+        let small = [AgentMessage(role: .system, content: "s"), AgentMessage(role: .user, content: "hi")]
+        check(!AgentContextCompactor.compact(messages: small, contextWindow: 1_000).compacted, "compaction is a no-op for a short conversation")
+        check(AgentContextCompactor.usagePercent(messages: messages, contextWindow: 40_000) > 0, "context usage percent reports a positive number")
+    }
+
+    // Cron automations
+    do {
+        let tz = TimeZone(identifier: "UTC")!
+        let weekdays = AgentCronExpression("0 8 * * 1-5")
+        check(weekdays != nil, "cron parser accepts 0 8 * * 1-5")
+        let formatter = ISO8601DateFormatter()
+        let monday = formatter.date(from: "2026-12-28T06:30:00Z")! // Monday
+        let next = weekdays?.nextDate(after: monday, timeZone: tz)
+        check(next == formatter.date(from: "2026-12-28T08:00:00Z"), "cron nextDate finds Monday 08:00 UTC (got \(String(describing: next)))")
+        let saturday = formatter.date(from: "2027-01-02T09:00:00Z")!
+        let nextMonday = weekdays?.nextDate(after: saturday, timeZone: tz)
+        check(nextMonday == formatter.date(from: "2027-01-04T08:00:00Z"), "cron nextDate skips the weekend to Monday 08:00 UTC (got \(String(describing: nextMonday)))")
+        let every15 = AgentCronExpression("*/15 * * * *")
+        check(every15?.minutes == Set([0, 15, 30, 45]), "cron step field expands to minutes 0,15,30,45")
+        let nextQuarter = every15?.nextDate(after: formatter.date(from: "2026-12-28T06:31:00Z")!, timeZone: tz)
+        check(nextQuarter == formatter.date(from: "2026-12-28T06:45:00Z"), "cron every-15-minutes nextDate rounds up to :45")
+        check(AgentCronExpression("not a cron") == nil && AgentCronExpression("61 * * * *") == nil, "cron parser rejects invalid expressions and out-of-range values")
+        let automation = AgentAutomation(name: "Daily", cron: "0 8 * * 1-5", timeZoneID: "UTC", projectFolder: "/tmp/Demo", projectName: "Demo", cardTitle: "Run tests", prompt: "Run unit tests")
+        let data = try? JSONEncoder().encode([automation])
+        let decoded = data.flatMap { try? JSONDecoder().decode([AgentAutomation].self, from: $0) }
+        check(decoded?.first?.cron == "0 8 * * 1-5" && decoded?.first?.action == .backlogCard, "automation round-trips through JSON")
+        check(automation.summary.contains("Run tests") && automation.summary.contains("Backlog"), "automation summary describes schedule, action and card")
+    }
+
+    let automationRun = await Task { @MainActor () -> (Bool, Bool) in
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent("iosba-automation-\(UUID().uuidString)", isDirectory: true)
+        try? FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let automation = AgentAutomation(name: "Auto", cron: "0 8 * * *", timeZoneID: "UTC", projectFolder: root.path, projectName: "AutoDemo", cardTitle: "Nightly check", prompt: "Check the build", action: .readyForAI)
+        AgentAutomationStore.save([automation])
+        defer { AgentAutomationStore.save([]) }
+        let outcome = AgentAutomationScheduler.shared.runNow(id: automation.id)
+        let projectID = KanbanStore.projectID(for: root)
+        let store = KanbanStore(projectId: projectID)
+        let card = store.tasks(in: .readyForAI).first { $0.title == "Nightly check" }
+        let ok = outcome?.contains("Ready for AI") == true && card != nil
+        let missing = AgentAutomation(name: "Gone", cron: "0 8 * * *", projectFolder: root.appendingPathComponent("missing").path, cardTitle: "X", prompt: "")
+        AgentAutomationStore.save([missing])
+        let failure = AgentAutomationScheduler.shared.runNow(id: missing.id)?.contains("not found") == true
+        AgentAutomationStore.save([])
+        SettingsDatabase.kanbanDeleteTasks(projectID: projectID)
+        return (ok, failure)
+    }.value
+    check(automationRun.0, "automation Run Now adds a Kanban card to Ready for AI in the project")
+    check(automationRun.1, "automation reports a missing project folder without crashing")
+
+    // Git branch per Kanban card
+    do {
+        let task = KanbanTask(id: "1234abcd-0000-0000-0000-000000000000", projectId: "p", title: "Add Search to Notes!", prompt: "")
+        check(ProjectGitIsolation.branchName(for: task) == "kanban/add-search-to-notes-1234ab", "branchName slugs the card title and short id (got \(ProjectGitIsolation.branchName(for: task)))")
+    }
+
+    let gitIsolation = await Task.detached(priority: .utility) { () -> (Bool, Bool, Bool, Bool) in
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent("iosba-git-\(UUID().uuidString)", isDirectory: true)
+        try? FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        try? "base\n".write(to: root.appendingPathComponent("README.md"), atomically: true, encoding: .utf8)
+        _ = LocalGitHistory.initializeAndCommit(folder: root, message: "Initial commit")
+        guard LocalGitHistory.hasGitRepository(root) else { return (false, false, false, false) }
+        let base = (try? ProjectGitIsolation.currentBranch(in: root)) ?? ""
+        let baseOK = base == "main"
+        let cleanOK = (try? ProjectGitIsolation.isClean(root)) == true
+        guard let branch = try? ProjectGitIsolation.createBranch("kanban/test-card", in: root) else { return (baseOK, false, cleanOK, false) }
+        try? "let x = 1\n".write(to: root.appendingPathComponent("Card.swift"), atomically: true, encoding: .utf8)
+        try? ProjectGitIsolation.commitAll(message: "Kanban: test card", in: root)
+        let merged = (try? ProjectGitIsolation.merge(branch, into: base, in: root)) != nil
+        let mergedFileOK = FileManager.default.fileExists(atPath: root.appendingPathComponent("Card.swift").path) && (try? ProjectGitIsolation.currentBranch(in: root)) == base
+        return (baseOK && cleanOK, branch == "kanban/test-card", merged, mergedFileOK)
+    }.value
+    check(gitIsolation.0, "git isolation starts on main with a clean tree")
+    check(gitIsolation.1, "git isolation creates the kanban/<slug> branch")
+    check(gitIsolation.2, "git isolation commits and merges the card branch into main")
+    check(gitIsolation.3, "merged card files are present on the base branch again")
+
+    let kanbanBranchPersistence = await Task { @MainActor () -> (Bool, Bool, Bool) in
+        let pid = "kanban-branch-\(UUID().uuidString)"
+        let store = KanbanStore(projectId: pid)
+        guard let card = store.add(title: "Branch card", prompt: "Do it") else { return (false, false, false) }
+        var updated = store.task(id: card.id)!
+        updated.branch = "kanban/branch-card-123456"
+        _ = store.update(updated)
+        let persisted = SettingsDatabase.kanbanTasks(projectID: pid).first { $0.id == card.id }?.branch == "kanban/branch-card-123456"
+        SettingsDatabase.kanbanDeleteTasks(projectID: pid)
+        let runner = KanbanQueueRunner(store: store, projectFolder: URL(fileURLWithPath: "/tmp/kanban-unused"), holdScreenAwake: false)
+        runner.setAutoFixAttempts(9)
+        let clamped = runner.autoFixAttempts == KanbanQueueRunner.maximumAutoFixAttempts && KanbanQueueRunner.clampedAutoFixAttempts(-1) == 0
+        runner.setAutoFixAttempts(KanbanQueueRunner.defaultAutoFixAttempts)
+        let outcome = KanbanRunOutcome(branch: "kanban/x")
+        return (persisted, clamped, outcome.branch == "kanban/x")
+    }.value
+    check(kanbanBranchPersistence.0, "kanban_tasks stores and reads the card's git branch")
+    check(kanbanBranchPersistence.1, "Kanban auto-fix attempts setting is clamped to 0...3")
+    check(kanbanBranchPersistence.2, "KanbanRunOutcome carries the card branch")
+
+    // MCP OAuth + resources helpers
+    do {
+        let pkce = MCPOAuth.pkcePair()
+        let recomputed = MCPOAuth.base64URL(Data(CryptoKit.SHA256.hash(data: Data(pkce.verifier.utf8))))
+        check(recomputed == pkce.challenge && pkce.verifier.count >= 40, "MCP PKCE challenge is S256 of the verifier")
+        check(MCPOAuth.pkcePair().verifier != pkce.verifier, "MCP PKCE generates a fresh verifier each time")
+        let resourceData = Data("{\"resource\":\"https://mcp.example.com\",\"authorization_servers\":[\"https://auth.example.com\"]}".utf8)
+        let parsedResource = MCPOAuth.parseProtectedResourceMetadata(resourceData)
+        check(parsedResource.authorizationServers == ["https://auth.example.com"] && parsedResource.resource == "https://mcp.example.com", "MCP OAuth parses protected-resource metadata")
+        let asData = Data("{\"authorization_endpoint\":\"https://auth.example.com/authorize\",\"token_endpoint\":\"https://auth.example.com/token\",\"registration_endpoint\":\"https://auth.example.com/register\",\"scopes_supported\":[\"openid\",\"profile\"]}".utf8)
+        let metadata = MCPOAuth.parseAuthorizationServerMetadata(asData)
+        check(metadata?.authorizationEndpoint == "https://auth.example.com/authorize" && metadata?.registrationEndpoint == "https://auth.example.com/register" && metadata?.scopes == ["openid", "profile"], "MCP OAuth parses authorization-server metadata")
+        if let metadata {
+            let url = MCPOAuth.authorizationURL(metadata: metadata, clientID: "cid", redirectURI: "http://127.0.0.1:4444/callback", state: "st", challenge: "ch", scopes: ["openid"])
+            let text = url?.absoluteString ?? ""
+            check(text.hasPrefix("https://auth.example.com/authorize?") && text.contains("response_type=code") && text.contains("client_id=cid") && text.contains("code_challenge=ch") && text.contains("code_challenge_method=S256") && text.contains("redirect_uri=http://127.0.0.1:4444/callback") && text.contains("scope=openid"), "MCP OAuth builds the PKCE authorization URL (got \(text))")
+        }
+        let json = ["access_token": "abc", "refresh_token": "r1", "expires_in": 3600, "token_type": "Bearer"] as [String: Any]
+        let parsedTokens = try? MCPOAuth.tokens(from: json, clientID: "cid", tokenEndpoint: "https://auth.example.com/token", resource: "https://mcp.example.com")
+        check(parsedTokens?.accessToken == "abc" && parsedTokens?.refreshToken == "r1" && parsedTokens?.expiresAt != nil && parsedTokens?.isExpired == false, "MCP OAuth parses token responses with expiry and refresh token")
+        let expired = MCPOAuthTokens(accessToken: "old", refreshToken: "r1", expiresAt: Date().addingTimeInterval(-10))
+        check(expired.isExpired && MCPOAuthTokens(accessToken: "new", expiresAt: Date().addingTimeInterval(600)).isExpired == false, "MCP OAuth detects expired access tokens")
+        let callback = LoopbackOAuthServer.parseCallback(requestLine: "GET /callback?code=xyz&state=st HTTP/1.1")
+        check(callback.code == "xyz" && callback.state == "st" && callback.error == nil, "MCP OAuth parses the loopback callback query")
+        let errorCallback = LoopbackOAuthServer.parseCallback(requestLine: "GET /callback?error=access_denied&state=st HTTP/1.1")
+        check(errorCallback.error == "access_denied" && errorCallback.code == nil, "MCP OAuth parses a refused authorization callback")
+        check(MCPOAuth.protectedResourceMetadataURLs(serverURL: URL(string: "https://mcp.example.com/v1/mcp")!).contains { $0.absoluteString == "https://mcp.example.com/.well-known/oauth-protected-resource/v1/mcp" }, "MCP OAuth tries the path-scoped protected-resource metadata URL")
+        check(MCPOAuth.authorizationServerMetadataURLs(issuer: URL(string: "https://auth.example.com")!).contains { $0.absoluteString == "https://auth.example.com/.well-known/oauth-authorization-server" }, "MCP OAuth tries the standard authorization-server metadata URL")
+
+        let resourcesJSON: [String: Any] = ["result": ["resources": [["uri": "docs://readme", "name": "README", "description": "Project readme", "mimeType": "text/markdown"]], "resourceTemplates": [["uriTemplate": "record://{id}", "name": "Record", "description": "One record"]]]]
+        let resources = MCPResourceDiscovery.parseResources(resourcesJSON)
+        let templates = MCPResourceDiscovery.parseTemplates(resourcesJSON)
+        check(resources.count == 1 && resources[0].uri == "docs://readme" && resources[0].name == "README", "MCP resource discovery parses resources/list entries")
+        check(templates.count == 1 && templates[0].uriTemplate == "record://{id}", "MCP resource discovery parses resource templates")
+        let rendered = MCPResourceDiscovery.renderContents(["result": ["contents": [["uri": "docs://readme", "mimeType": "text/markdown", "text": "# Hello"]]]])
+        check(rendered.contains("# Hello") && rendered.contains("docs://readme"), "MCP resource read renders text contents")
+        check(MCPAgentToolSession.listResourcesSpec().name == "list_mcp_resources" && MCPAgentToolSession.readResourceSpec().name == "read_mcp_resource", "MCP resource tool specs have the expected names")
+    }
+
+    // AgentToolRuntime: local tools (skills, todos, history search) and argument repair wiring
+    let runtimeTools = await Task { () -> (Bool, Bool, Bool, Bool, Bool) in
+        let skills = [AgentSkill(id: "swiftui", name: "SwiftUI Expert", description: "Modern SwiftUI", instructions: "FULL SKILL BODY", enabled: true, builtIn: true)]
+        let runtime = AgentToolRuntime(workspace: nil, mcp: nil, terminal: nil, skills: skills, allowsQuestions: false, onOutput: nil)
+        let names = Set(runtime.toolSpecs.map(\.name))
+        let specsOK = names.contains(AgentSkillTool.name) && names.contains(AgentTodoTool.name) && names.contains(AgentHistorySearchTool.name) && !names.contains(AgentQuestionTool.name)
+        let prompt = runtime.promptSection()
+        let promptOK = prompt.contains("swiftui — SwiftUI Expert") && !prompt.contains("FULL SKILL BODY")
+        let skillResult = await runtime.execute(AgentToolCall(id: "s1", name: "skill", arguments: "{\"name\":\"swiftui\"}"))
+        let skillOK = !skillResult.isError && skillResult.text.contains("FULL SKILL BODY")
+        let todoResult = await runtime.execute(AgentToolCall(id: "t1", name: "update_todos", arguments: "{\"todos\":[{\"content\":\"One\",\"status\":\"in_progress\"}]}"))
+        let todoOK = !todoResult.isError && todoResult.text.contains("[~] One")
+        let historyResult = await runtime.execute(AgentToolCall(id: "h1", name: "search_past_sessions", arguments: "{\"query\":\"zzzz-nonexistent-query\"}"))
+        let historyOK = !historyResult.isError
+        runtime.close()
+        return (specsOK, promptOK, skillOK, todoOK, historyOK)
+    }.value
+    check(runtimeTools.0, "tool runtime registers skill and todos/history tools only when enabled (ask_user off in autonomous mode)")
+    check(runtimeTools.1, "tool runtime prompt lists the skill index without inlining full instructions")
+    check(runtimeTools.2, "tool runtime skill tool returns the full skill instructions")
+    check(runtimeTools.3, "tool runtime update_todos tool returns the checklist and logs the plan")
+    check(runtimeTools.4, "tool runtime search_past_sessions tool returns without error")
+
+    // Subagent spec advertises background execution
+    do {
+        let spec = AgentSubagentTool.spec()
+        let props = spec.parameters["properties"] as? [String: Any] ?? [:]
+        check(props["background"] != nil && props["task"] != nil, "delegate_subagent schema includes task, focus and background")
+        check(AgentSubagentTool.readOnlyToolNames.isSuperset(of: ["read_file", "search_files", "glob_files", "list_directory"]), "subagent read-only tool list covers the workspace read tools")
+    }
+
 
     print("\nAll profile, model cache and settings tests passed.")
 }

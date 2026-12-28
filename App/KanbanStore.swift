@@ -74,6 +74,9 @@ struct KanbanTask: Identifiable, Codable, Equatable {
     /// Last failure message (AI error, validation error or failed verification
     /// build). Cleared when the card runs again.
     var lastError: String? = nil
+    /// Optional git branch created for this card when "Git branch per task" is
+    /// enabled (Done keeps it until Merge).
+    var branch: String? = nil
     var createdAt: Date = Date()
     var updatedAt: Date = Date()
 

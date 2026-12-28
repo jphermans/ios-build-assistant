@@ -111,8 +111,10 @@ enum SettingsDatabase {
         exec(db, "CREATE TABLE IF NOT EXISTS saved_icons (id TEXT PRIMARY KEY NOT NULL, app_name TEXT NOT NULL DEFAULT '', description TEXT NOT NULL DEFAULT '', variation INTEGER NOT NULL DEFAULT 0, png BLOB NOT NULL, saved_at REAL NOT NULL, updated_at REAL NOT NULL);")
         exec(db, "CREATE TABLE IF NOT EXISTS project_usage (project TEXT PRIMARY KEY NOT NULL, requests INTEGER NOT NULL DEFAULT 0, input_tokens INTEGER NOT NULL DEFAULT 0, output_tokens INTEGER NOT NULL DEFAULT 0, cost_usd REAL NOT NULL DEFAULT 0, updated_at REAL NOT NULL);")
         exec(db, "CREATE TABLE IF NOT EXISTS external_agents (id TEXT PRIMARY KEY NOT NULL, name TEXT NOT NULL, transport TEXT NOT NULL, executable_or_url TEXT NOT NULL, arguments_json TEXT NOT NULL, model_override TEXT, working_dir_mode TEXT NOT NULL, enabled INTEGER NOT NULL DEFAULT 1, built_in INTEGER NOT NULL DEFAULT 0, updated_at REAL NOT NULL);")
-        exec(db, "CREATE TABLE IF NOT EXISTS kanban_tasks (id TEXT PRIMARY KEY NOT NULL, project_id TEXT NOT NULL, title TEXT NOT NULL, prompt TEXT NOT NULL DEFAULT '', column_name TEXT NOT NULL DEFAULT 'backlog', priority TEXT NOT NULL DEFAULT 'normal', sort_order INTEGER NOT NULL DEFAULT 0, backup_timestamp TEXT, last_error TEXT, created_at REAL NOT NULL, updated_at REAL NOT NULL);")
+        exec(db, "CREATE TABLE IF NOT EXISTS kanban_tasks (id TEXT PRIMARY KEY NOT NULL, project_id TEXT NOT NULL, title TEXT NOT NULL, prompt TEXT NOT NULL DEFAULT '', column_name TEXT NOT NULL DEFAULT 'backlog', priority TEXT NOT NULL DEFAULT 'normal', sort_order INTEGER NOT NULL DEFAULT 0, backup_timestamp TEXT, last_error TEXT, branch TEXT, created_at REAL NOT NULL, updated_at REAL NOT NULL);")
+        exec(db, "ALTER TABLE kanban_tasks ADD COLUMN branch TEXT;")
         exec(db, "CREATE INDEX IF NOT EXISTS idx_kanban_tasks_project ON kanban_tasks(project_id, column_name, sort_order);")
+        exec(db, "CREATE VIRTUAL TABLE IF NOT EXISTS agent_history_fts USING fts5(kind, source_id UNINDEXED, title, body, updated UNINDEXED, tokenize='porter unicode61');")
         if !isIsolatedTestProcess {
             try? fm.setAttributes([.posixPermissions: 0o600], ofItemAtPath: path)
         } else {
@@ -1115,11 +1117,79 @@ enum SettingsDatabase {
 
     // MARK: - Kanban tasks (per-project Advanced Kanban board)
 
-    private static let kanbanSelectColumns = "id, project_id, title, prompt, column_name, priority, sort_order, backup_timestamp, last_error, created_at, updated_at"
+    // MARK: - Agent history full-text index (FTS5)
+
+    /// Inserts or replaces one searchable history document (transcript, lesson,
+    /// Kanban card run or background session). `sourceID` is unique per kind.
+    @discardableResult
+    static func historyIndex(kind: String, sourceID: String, title: String, body: String) -> Bool {
+        lock.lock(); defer { lock.unlock() }
+        guard let db = openIfNeeded() else { return false }
+        var deleteStmt: OpaquePointer?
+        if sqlite3_prepare_v2(db, "DELETE FROM agent_history_fts WHERE source_id = ?;", -1, &deleteStmt, nil) == SQLITE_OK, let deleteStmt {
+            sqlite3_bind_text(deleteStmt, 1, sourceID, -1, settingsSQLiteTransient)
+            _ = stepWrite(deleteStmt)
+            sqlite3_finalize(deleteStmt)
+        }
+        var insertStmt: OpaquePointer?
+        let sql = "INSERT INTO agent_history_fts (kind, source_id, title, body, updated) VALUES (?, ?, ?, ?, ?);"
+        guard sqlite3_prepare_v2(db, sql, -1, &insertStmt, nil) == SQLITE_OK, let insertStmt else { return false }
+        defer { sqlite3_finalize(insertStmt) }
+        sqlite3_bind_text(insertStmt, 1, kind, -1, settingsSQLiteTransient)
+        sqlite3_bind_text(insertStmt, 2, sourceID, -1, settingsSQLiteTransient)
+        sqlite3_bind_text(insertStmt, 3, title, -1, settingsSQLiteTransient)
+        sqlite3_bind_text(insertStmt, 4, String(body.prefix(200_000)), -1, settingsSQLiteTransient)
+        sqlite3_bind_double(insertStmt, 5, Date().timeIntervalSince1970)
+        return stepWrite(insertStmt)
+    }
+
+    /// Full-text search over the agent history index. Returns rows ordered by
+    /// relevance (kind, sourceID, title, snippet).
+    static func historySearch(query: String, limit: Int = 10) -> [(kind: String, sourceID: String, title: String, snippet: String)] {
+        let tokens = query.lowercased().split(whereSeparator: { !$0.isLetter && !$0.isNumber && $0 != "_" && $0 != "-" }).map(String.init).filter { $0.count >= 2 }
+        guard !tokens.isEmpty else { return [] }
+        lock.lock(); defer { lock.unlock() }
+        guard let db = openIfNeeded() else { return [] }
+        let match = tokens.map { "\"\($0.replacingOccurrences(of: "\"", with: ""))\"*" }.joined(separator: " ")
+        let sql = "SELECT kind, source_id, title, snippet(agent_history_fts, 3, '[', ']', '…', 14) FROM agent_history_fts WHERE agent_history_fts MATCH ? ORDER BY rank LIMIT ?;"
+        var statement: OpaquePointer?
+        guard sqlite3_prepare_v2(db, sql, -1, &statement, nil) == SQLITE_OK, let statement else { return [] }
+        defer { sqlite3_finalize(statement) }
+        sqlite3_bind_text(statement, 1, match, -1, settingsSQLiteTransient)
+        sqlite3_bind_int(statement, 2, Int32(max(1, min(limit, 50))))
+        var rows: [(kind: String, sourceID: String, title: String, snippet: String)] = []
+        while sqlite3_step(statement) == SQLITE_ROW {
+            rows.append((columnText(statement, 0), columnText(statement, 1), columnText(statement, 2), columnText(statement, 3)))
+        }
+        return rows
+    }
+
+    static func historyRemove(sourceID: String) {
+        lock.lock(); defer { lock.unlock() }
+        guard let db = openIfNeeded() else { return }
+        var statement: OpaquePointer?
+        if sqlite3_prepare_v2(db, "DELETE FROM agent_history_fts WHERE source_id = ?;", -1, &statement, nil) == SQLITE_OK, let statement {
+            sqlite3_bind_text(statement, 1, sourceID, -1, settingsSQLiteTransient)
+            _ = stepWrite(statement)
+            sqlite3_finalize(statement)
+        }
+    }
+
+    static func historyCount() -> Int {
+        lock.lock(); defer { lock.unlock() }
+        guard let db = openIfNeeded() else { return 0 }
+        var statement: OpaquePointer?
+        guard sqlite3_prepare_v2(db, "SELECT COUNT(*) FROM agent_history_fts;", -1, &statement, nil) == SQLITE_OK, let statement else { return 0 }
+        defer { sqlite3_finalize(statement) }
+        return sqlite3_step(statement) == SQLITE_ROW ? Int(sqlite3_column_int(statement, 0)) : 0
+    }
+
+    private static let kanbanSelectColumns = "id, project_id, title, prompt, column_name, priority, sort_order, backup_timestamp, last_error, branch, created_at, updated_at"
 
     private static func kanbanTask(from statement: OpaquePointer) -> KanbanTask {
         let backup = sqlite3_column_type(statement, 7) == SQLITE_NULL ? nil : columnText(statement, 7)
         let error = sqlite3_column_type(statement, 8) == SQLITE_NULL ? nil : columnText(statement, 8)
+        let branch = sqlite3_column_type(statement, 9) == SQLITE_NULL ? nil : columnText(statement, 9)
         return KanbanTask(
             id: columnText(statement, 0),
             projectId: columnText(statement, 1),
@@ -1130,8 +1200,9 @@ enum SettingsDatabase {
             sortOrder: Int(sqlite3_column_int(statement, 6)),
             backupTimestamp: backup,
             lastError: error,
-            createdAt: Date(timeIntervalSince1970: sqlite3_column_double(statement, 9)),
-            updatedAt: Date(timeIntervalSince1970: sqlite3_column_double(statement, 10))
+            branch: branch,
+            createdAt: Date(timeIntervalSince1970: sqlite3_column_double(statement, 10)),
+            updatedAt: Date(timeIntervalSince1970: sqlite3_column_double(statement, 11))
         )
     }
 
@@ -1171,7 +1242,7 @@ enum SettingsDatabase {
     static func kanbanUpsertTask(_ task: KanbanTask) -> Bool {
         lock.lock(); defer { lock.unlock() }
         guard let db = openIfNeeded() else { return false }
-        let sql = "INSERT INTO kanban_tasks (\(kanbanSelectColumns)) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT(id) DO UPDATE SET project_id = excluded.project_id, title = excluded.title, prompt = excluded.prompt, column_name = excluded.column_name, priority = excluded.priority, sort_order = excluded.sort_order, backup_timestamp = excluded.backup_timestamp, last_error = excluded.last_error, updated_at = excluded.updated_at;"
+        let sql = "INSERT INTO kanban_tasks (\(kanbanSelectColumns)) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT(id) DO UPDATE SET project_id = excluded.project_id, title = excluded.title, prompt = excluded.prompt, column_name = excluded.column_name, priority = excluded.priority, sort_order = excluded.sort_order, backup_timestamp = excluded.backup_timestamp, last_error = excluded.last_error, branch = excluded.branch, updated_at = excluded.updated_at;"
         var statement: OpaquePointer?
         guard sqlite3_prepare_v2(db, sql, -1, &statement, nil) == SQLITE_OK, let statement else { return false }
         defer { sqlite3_finalize(statement) }
@@ -1192,8 +1263,13 @@ enum SettingsDatabase {
         } else {
             sqlite3_bind_null(statement, 9)
         }
-        sqlite3_bind_double(statement, 10, task.createdAt.timeIntervalSince1970)
-        sqlite3_bind_double(statement, 11, task.updatedAt.timeIntervalSince1970)
+        if let branch = task.branch, !branch.isEmpty {
+            sqlite3_bind_text(statement, 10, branch, -1, settingsSQLiteTransient)
+        } else {
+            sqlite3_bind_null(statement, 10)
+        }
+        sqlite3_bind_double(statement, 11, task.createdAt.timeIntervalSince1970)
+        sqlite3_bind_double(statement, 12, task.updatedAt.timeIntervalSince1970)
         return stepWrite(statement)
     }
 

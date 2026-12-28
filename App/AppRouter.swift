@@ -219,6 +219,7 @@ enum AppPage: Equatable {
         .onAppear {
             MenuBarAgentIconController.shared.start()
             backgroundCenter.configure()
+            AgentAutomationScheduler.shared.start()
             // Demo/verification hook: pin the floating install bar at a sample
             // state so its layout can be screenshotted (`--demo-install-progress`).
             if CommandLine.arguments.contains("--demo-install-progress") {

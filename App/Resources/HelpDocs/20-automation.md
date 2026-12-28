@@ -359,6 +359,16 @@ sqlite3 "$HOME/Library/Application Support/iOS Build Assistant/settings.sqlite3"
 - `agent.checkpoints.v1` — checkpoint timeline records per project.
 - `ai.fallbackChain.v1` — ordered fallback saved-profile IDs.
 
+## Scheduled automations
+
+The **Scheduled automations** card adds Kanban cards on a cron schedule while the app is open (no background agent is installed). Press **Choose Project Folder…**, give the automation a name, a 5-field cron expression (minute hour day-of-month month day-of-week, for example `0 8 * * 1-5` for weekday mornings) and a card title/prompt, then choose whether the card lands in **Backlog** or **Ready for AI**. **Run Now** triggers it immediately; the toggle pauses it; the row shows the next run time and the last outcome. Automations never call an AI provider themselves — a Ready for AI card waits for your **Run Queue** on the board. Automations are stored as JSON under `agent.automations.v1`.
+
+## Provider retries, web search and history search
+
+- **Provider request attempts** (stepper, 1–8, default 4, key `agent.request.retryMaxAttempts.v1`): 429 rate limits, 5xx errors, timeouts and unreachable-network errors are retried with exponential backoff (2s → 10s, jitter) and `Retry-After` up to 15 minutes. 401/403/400/404, certificate failures and cancellation are never retried. After the attempts the fallback chain still applies.
+- **Web search tool (websearch)** (toggle, default off, key `agent.webSearch.enabled.v1`): lets the coding agent search the web with DuckDuckGo (no API key) for current documentation; results are title/URL/snippet only and still gated by `.web` permission rules.
+- **Search past sessions and transcripts:** full-text search (SQLite FTS5 table `agent_history_fts`) over saved Agent Terminal transcripts, finished background sessions and lessons; the same index powers the agent's `search_past_sessions` tool.
+
 ## Plan only and related tools
 
 - **Plan only — never write files until this is turned off** (top card in Settings → Automation, and also available below the prompt) runs Create/Edit with AI in review mode: the plan and prepared files are shown, nothing is written. Turn it off and run again to apply.

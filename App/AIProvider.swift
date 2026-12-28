@@ -1157,29 +1157,68 @@ final class AgentClient {
         return ns.domain == NSURLErrorDomain && ns.code == NSURLErrorCancelled
     }
 
+    /// Sends one provider request with in-profile retry/backoff
+    /// (AgentRequestRetry): retries 429/5xx/timeouts and unreachable-network
+    /// errors with exponential backoff and Retry-After, never retries auth,
+    /// bad-request or certificate failures, and stops immediately on cancel.
     private func send(_ request: URLRequest, settings: AISettings) async throws -> Data {
-        try Task.checkCancellation()
-        do {
-            let (data, response) = try await session.data(for: request)
-            guard let http = response as? HTTPURLResponse else {
-                throw AgentError.http("The provider returned an unexpected response.")
+        let maxAttempts = AgentRequestRetry.maxAttempts
+        var attempt = 0
+        while true {
+            try Task.checkCancellation()
+            attempt += 1
+            let mapped: Error
+            do {
+                let (data, response) = try await session.data(for: request)
+                guard let http = response as? HTTPURLResponse else {
+                    throw AgentError.http("The provider returned an unexpected response.")
+                }
+                if (200..<300).contains(http.statusCode) {
+                    AgentUsageStore.recordResponse(data: data, settings: settings, requestBodyBytes: request.httpBody?.count)
+                    return data
+                }
+                mapped = AgentError.providerHTTP(Self.providerHTTPError(from: data, response: http))
+            } catch let error as AgentError {
+                mapped = error
+            } catch {
+                if Self.isCancellationError(error) || Task.isCancelled {
+                    throw CancellationError()
+                }
+                if Self.isTimeoutError(error) {
+                    let seconds = request.timeoutInterval > 0 ? request.timeoutInterval : session.configuration.timeoutIntervalForRequest
+                    mapped = AgentError.timeout(RequestTimeoutInfo(provider: settings.provider.rawValue, model: settings.trimmedModel, seconds: seconds))
+                } else {
+                    let message = "Could not reach the provider: \(error.localizedDescription)"
+                    if let urlError = error as? URLError, urlError.code == .serverCertificateUntrusted || urlError.code == .serverCertificateHasBadDate || urlError.code == .serverCertificateHasUnknownRoot || urlError.code == .serverCertificateNotYetValid || urlError.code == .secureConnectionFailed {
+                        throw AgentError.http(message)
+                    }
+                    mapped = AgentError.http(message)
+                }
             }
-            guard (200..<300).contains(http.statusCode) else {
-                throw AgentError.providerHTTP(Self.providerHTTPError(from: data, response: http))
+            // When the user configured a fallback profile chain, switch profile
+            // immediately for errors the chain can handle instead of retrying
+            // the failing primary in place first.
+            if !AIFallbackChainStore.profiles().isEmpty, AIFallbackPolicy.isEligible(mapped) {
+                throw mapped
             }
-            AgentUsageStore.recordResponse(data: data, settings: settings, requestBodyBytes: request.httpBody?.count)
-            return data
-        } catch let error as AgentError {
-            throw error
-        } catch {
-            if Self.isCancellationError(error) || Task.isCancelled {
-                throw CancellationError()
+            if let delay = AgentRequestRetry.delay(for: mapped, failedAttempt: attempt), attempt < maxAttempts {
+                let reason: String
+                if let failure = (mapped as? AgentError)?.providerHTTPFailure {
+                    reason = "HTTP \(failure.status)"
+                } else if let info = (mapped as? AgentError)?.timeoutInfo {
+                    reason = "timeout after \(Int(info.seconds.rounded()))s"
+                } else {
+                    reason = "request failed"
+                }
+                fallbackLog?(AgentRequestRetry.retryMessage(attempt: attempt, maxAttempts: maxAttempts, delay: delay, reason: reason))
+                do {
+                    try await Task.sleep(nanoseconds: UInt64(delay * 1_000_000_000))
+                } catch {
+                    throw CancellationError()
+                }
+                continue
             }
-            if Self.isTimeoutError(error) {
-                let seconds = request.timeoutInterval > 0 ? request.timeoutInterval : session.configuration.timeoutIntervalForRequest
-                throw AgentError.timeout(RequestTimeoutInfo(provider: settings.provider.rawValue, model: settings.trimmedModel, seconds: seconds))
-            }
-            throw AgentError.http("Could not reach the provider: \(error.localizedDescription)")
+            throw mapped
         }
     }
 

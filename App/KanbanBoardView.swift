@@ -200,6 +200,29 @@ extension UTType {
                 .help("Run a Simulator Debug xcodebuild check after every applied card. A failing verification returns the card to Ready for AI with the error and halts the queue.")
                 .accessibilityLabel("Verify build after each task")
 
+                Stepper(value: Binding(
+                    get: { runner.autoFixAttempts },
+                    set: { runner.setAutoFixAttempts($0) }
+                ), in: 0...KanbanQueueRunner.maximumAutoFixAttempts) {
+                    Text("Auto-fix \(runner.autoFixAttempts)")
+                        .appFont(.caption)
+                        .foregroundStyle(runner.verifyBuildAfterEachTask ? .secondary : .tertiary)
+                }
+                .controlSize(.small)
+                .disabled(!runner.verifyBuildAfterEachTask || runner.isRunningQueue)
+                .help("When the verification build fails, ask the AI to fix the compiler errors this many times before halting the queue (0 = halt immediately). Each fix is backed up separately; Revert restores the pre-card state.")
+                .accessibilityLabel("Auto-fix attempts after a failed verification build")
+
+                Toggle("Git branch per task", isOn: Binding(
+                    get: { runner.gitBranchPerTask },
+                    set: { runner.setGitBranchPerTask($0) }
+                ))
+                .toggleStyle(.checkbox)
+                .controlSize(.small)
+                .disabled(runner.isRunningQueue)
+                .help("For git repositories with a clean working tree: run each card on its own kanban/<slug> branch. Done keeps the branch and offers Merge; a failed or stopped card deletes the branch and returns to the base branch. Non-git projects keep using snapshots.")
+                .accessibilityLabel("Git branch per task")
+
                 Spacer(minLength: 8)
 
                 if runner.isRunningQueue {
@@ -441,6 +464,13 @@ extension UTType {
                 .background(Color.red.opacity(0.10), in: RoundedRectangle(cornerRadius: 6, style: .continuous))
                 .help(task.lastError ?? "")
             }
+            if let branch = task.branch, !branch.isEmpty {
+                Label(branch, systemImage: "arrow.triangle.branch")
+                    .appFont(.caption2)
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
+                    .help(task.column == .done ? "Branch created for this card — press Merge to merge it into the current branch." : "Branch created for this card.")
+            }
             HStack(spacing: 6) {
                 if task.column == .backlog || task.column == .readyForAI {
                     Button {
@@ -463,6 +493,17 @@ extension UTType {
                     .disabled(runner.isRunningQueue)
                     .help("Restore the files this card changed from its ProjectBackupStore snapshot and return the card to Ready for AI.")
                     .accessibilityLabel("Revert changes of \(task.title)")
+                }
+                if task.column == .done, let branch = task.branch, !branch.isEmpty {
+                    Button {
+                        merge(task)
+                    } label: {
+                        Label("Merge", systemImage: "arrow.triangle.merge")
+                    }
+                    .controlSize(.mini)
+                    .disabled(runner.isRunningQueue)
+                    .help("Merge \(branch) into the currently checked-out branch, then clear the card's branch.")
+                    .accessibilityLabel("Merge branch of \(task.title)")
                 }
                 Spacer(minLength: 0)
             }
@@ -526,6 +567,17 @@ extension UTType {
         case .readyForAI: return appAccent
         case .inProgress: return .orange
         case .done: return .green
+        }
+    }
+
+    // MARK: - Merge branch
+
+    private func merge(_ task: KanbanTask) {
+        if let error = runner.mergeTaskBranch(task) {
+            notice = "Merge failed: \(error)"
+            store.setLastError(id: task.id, message: "Merge failed: \(error)")
+        } else {
+            notice = "Merged the branch of “\(task.title)” into the current branch."
         }
     }
 

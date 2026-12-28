@@ -13,6 +13,7 @@ import AppKit
     @State private var showTokens: Set<String> = []
     @State private var testResults: [String: (text: String, isError: Bool)] = [:]
     @State private var testing: Set<String> = []
+    @State private var signingIn: Set<String> = []
     @State private var useMCP = MCPStore.useDuringGeneration
     @State private var statusMessage: String?
     @State private var statusIsError = false
@@ -286,6 +287,33 @@ import AppKit
                         .disabled((tokens[server.id] ?? "").trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && MCPStore.token(for: server) == nil)
                         .help("Remove the stored token for \(server.name) from the protected SQLite tokens table")
                 }
+            }
+            if !server.isDeepWiki && !server.isStdio {
+                HStack(spacing: 8) {
+                    if signingIn.contains(server.id) {
+                        ProgressView().controlSize(.mini)
+                        Text("Waiting for browser sign-in…").appFont(.caption).foregroundStyle(.secondary)
+                    } else if MCPOAuthStore.hasTokens(serverID: server.id) {
+                        Label("Signed in with OAuth 2.1 (PKCE)", systemImage: "checkmark.shield.fill")
+                            .appFont(.caption, weight: .semibold)
+                            .foregroundStyle(.green)
+                        Button("Sign Out") {
+                            MCPOAuth.signOut(serverID: server.id)
+                            statusMessage = "Signed out of \(server.name); its OAuth tokens were removed."
+                            statusIsError = false
+                            signingIn.remove(server.id)
+                        }
+                        .controlSize(.small)
+                        .help("Remove the stored OAuth access and refresh tokens for \(server.name)")
+                    } else {
+                        Button("Sign in with OAuth…") { signInOAuth(server) }
+                            .controlSize(.small)
+                            .disabled(!server.enabled)
+                            .help("Discover the server's OAuth metadata, open the sign-in page in your browser with a loopback redirect and store the tokens for \(server.name)")
+                        Text("or paste a static Bearer token below").appFont(.caption2).foregroundStyle(.secondary)
+                    }
+                }
+                .padding(.leading, 2)
             }
             if server.isGitHub {
                 VStack(alignment: .leading, spacing: 4) {
@@ -588,6 +616,29 @@ import AppKit
         testResults[server.id] = nil
         statusMessage = "\(server.name): stored token cleared from the SQLite tokens table."
         statusIsError = false
+    }
+
+    private func signInOAuth(_ server: MCPServerConfig) {
+        guard let url = URL(string: server.url.trimmingCharacters(in: .whitespacesAndNewlines)) else {
+            statusMessage = "Enter a valid MCP server URL before signing in."
+            statusIsError = true
+            return
+        }
+        _ = url
+        signingIn.insert(server.id)
+        statusMessage = "Opening the browser for \(server.name) OAuth sign-in…"
+        statusIsError = false
+        Task { @MainActor in
+            do {
+                _ = try await MCPOAuth.signIn(server: server)
+                statusMessage = "Signed in to \(server.name) with OAuth. Press Test to verify the connection."
+                statusIsError = false
+            } catch {
+                statusMessage = "OAuth sign-in failed for \(server.name): \(error.localizedDescription)"
+                statusIsError = true
+            }
+            signingIn.remove(server.id)
+        }
     }
 
     private func testServer(_ server: MCPServerConfig) {

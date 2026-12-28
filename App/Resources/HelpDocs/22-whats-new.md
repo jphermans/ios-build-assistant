@@ -11,6 +11,21 @@ order: 22
 
 The Complete Help PDF includes a hand-drawn Excalidraw-style visual guide page before this topic (and before every other diagrammed topic). It shows recent improvements on one page. Press **Save Complete Help as PDF…** in the Help sidebar or footer to get it.
 
+## Agent toolbox, retries, compaction, automations and MCP OAuth (1.9.0)
+
+- **Safer, cheaper edits:** new **edit_file** tool replaces exact text (single match required unless `replace_all`), and **apply_patch** applies a multi-file `*** Begin Patch` (Update / Add / Delete / Move, `@@` hints) as one all-or-nothing approved call. Both are backed up by `ProjectBackupStore` and can be reverted.
+- **Search & read:** **glob_files** finds files by pattern (`**/*.swift`), `search_files` adds regex plus `include`/`exclude` globs and a 400-match limit, and `read_file` now attaches **images** (PNG/JPEG/WebP/GIF/HEIC) and **PDFs** (text or page 1 image) as multimodal input.
+- **Agent asks and plans:** **ask_user** lets the agent ask 1–3 multiple-choice questions with a free-form answer mid-run (off in the autonomous Kanban queue); **update_todos** keeps a visible working plan per project.
+- **On-demand skills:** the system prompt lists a compact skill index and the model loads a skill's full instructions through the `skill` tool instead of inlining every skill every time. `/skill-name` still works.
+- **Reliability:** in-profile request retries with exponential backoff, jitter and `Retry-After` (never retries auth, bad request or certificate failures); schema-guided tool-argument repair for local models (`"limit": "20"`, stringified JSON, fenced JSON, aliases like bash → terminal); one retry after an empty model turn; context compaction with a visible "Context N% of M tokens" meter and a `/compact` slash command.
+- **Kanban:** **Auto-fix** stepper (0–3, default 1) sends verification build errors back to the AI before halting, and **Git branch per task** runs each card on its own `kanban/<slug>` branch with a **Merge** button on Done cards.
+- **Subagents:** `delegate_subagent` may use the read-only workspace tools and can run in the background, delivering `<background-result>` messages when it finishes.
+- **History & export:** FTS5 full-text history search (Settings → Automation) and the agent's `search_past_sessions` tool, automatic short session titles, and **Export Markdown…** / **Export JSON…** for transcripts and background sessions.
+- **Automations:** cron-scheduled Kanban card creation while the app is open, with Run Now, pause and last outcome.
+- **MCP:** `list_mcp_resources` / `read_mcp_resource` tools and **OAuth 2.1 + PKCE sign-in** with dynamic client registration, loopback redirect and token refresh in Settings → MCP.
+- **Docs:** new Help topic **Agent toolbox — better edits, questions, plans and search**, updated Kanban and Automation topics, refreshed Help/About screenshots and website. Version 1.9.0 (170).
+
+
 ## Kanban for new projects, refreshed 1.8.2 screenshots and website (1.8.2)
 
 - **Kanban on new projects too:** topic **Kanban board and Autonomous AI Queue** now states explicitly that the board belongs to the project — right after **Create Project** the new app opens in Build & Install with the **Kanban** button in the header, the board starts empty (or import the `<plan>` the AI returned), and **Run Queue** uses the provider and model remembered at creation.

@@ -144,6 +144,7 @@ enum AgentTerminalTranscriptHistory {
         let currentKey = key(for: folder)
         _ = SettingsDatabase.set(json, forKey: currentKey)
         enforceRetention(keepingKey: currentKey)
+        SessionHistorySearch.indexTranscript(events: clipped, folder: folder)
     }
 
     /// Synchronous save used by tests or callers that need immediate durability.
@@ -439,6 +440,10 @@ struct AgentTerminalTranscriptPanel: View {
                         .disabled(transcript.events.isEmpty)
                     Button("Export Transcript…") { exportTranscript() }
                         .disabled(transcript.events.isEmpty)
+                    Button("Export Markdown…") { exportMarkdown() }
+                        .disabled(transcript.events.isEmpty)
+                    Button("Export JSON…") { exportJSON() }
+                        .disabled(transcript.events.isEmpty)
                     Divider()
                     Button("Restore Last Run") { transcript.restoreLastTranscript() }
                         .disabled(!transcript.hasSavedHistory)
@@ -709,6 +714,28 @@ struct AgentTerminalTranscriptPanel: View {
         panel.canCreateDirectories = true
         guard panel.runModal() == .OK, let url = panel.url else { return }
         try? transcript.plainText.write(to: url, atomically: true, encoding: .utf8)
+    }
+
+    private func exportMarkdown() {
+        let panel = NSSavePanel()
+        panel.title = "Export Agent Terminal Transcript as Markdown"
+        panel.nameFieldStringValue = "Agent-Terminal-Transcript.md"
+        panel.allowedContentTypes = [.init(filenameExtension: "md") ?? .plainText]
+        panel.canCreateDirectories = true
+        guard panel.runModal() == .OK, let url = panel.url else { return }
+        let markdown = SessionTranscriptExport.markdown(events: transcript.events)
+        try? markdown.write(to: url, atomically: true, encoding: .utf8)
+    }
+
+    private func exportJSON() {
+        let panel = NSSavePanel()
+        panel.title = "Export Agent Terminal Transcript as JSON"
+        panel.nameFieldStringValue = "Agent-Terminal-Transcript.json"
+        panel.allowedContentTypes = [.json]
+        panel.canCreateDirectories = true
+        guard panel.runModal() == .OK, let url = panel.url else { return }
+        let json = SessionTranscriptExport.json(events: transcript.events)
+        try? json.write(to: url, atomically: true, encoding: .utf8)
     }
 
     private func icon(for event: AgentTerminalEvent) -> String {

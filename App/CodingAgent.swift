@@ -212,6 +212,43 @@ enum CodingAgent {
         }
     }
 
+    private static let emptyStopNudge = "You ended this turn without any text or tool call. Continue the task now, or explain in one sentence why you are stopping (and include the required ===FILE blocks if the work is complete)."
+
+    /// Injects background subagent findings as `<background-result>` messages.
+    private static func appendBackgroundResults(runtime: AgentToolRuntime, conversation: inout [AgentMessage], onOutput: (@MainActor (String) -> Void)?) async {
+        let ready = runtime.drainBackgroundResults()
+        guard !ready.isEmpty else { return }
+        await onOutput?("Background subagent finished — \(ready.count) result\(ready.count == 1 ? "" : "s") delivered to the agent.")
+        for entry in ready {
+            conversation.append(AgentMessage(role: .user, content: entry))
+        }
+    }
+
+    /// Compacts older turns when the estimated prompt nears the context window
+    /// (15% free buffer, at least 16k tokens) and reports the context meter.
+    private static func compactIfNeeded(conversation: inout [AgentMessage], settings: AISettings, force: Bool = false, onOutput: (@MainActor (String) -> Void)?) async {
+        let window = AgentUsageStore.contextWindow(provider: settings.provider.rawValue, model: settings.trimmedModel)
+        guard window > 0 else { return }
+        let percent = AgentContextCompactor.usagePercent(messages: conversation, contextWindow: window)
+        let shouldCompact = force || AgentContextCompactor.shouldCompact(messages: conversation, contextWindow: window)
+        guard shouldCompact else {
+            if percent >= 50 { await onOutput?("Context: \(percent)% of \(window) tokens (estimated).") }
+            return
+        }
+        let result = AgentContextCompactor.compact(messages: conversation, contextWindow: window)
+        guard result.compacted else { return }
+        conversation = result.messages
+        let after = AgentContextCompactor.usagePercent(messages: conversation, contextWindow: window)
+        await onOutput?("Context compacted: \(result.removedCount) earlier message\(result.removedCount == 1 ? "" : "s") summarized (\(percent)% → \(after)% of \(window) tokens).")
+    }
+
+    /// Builds the extra user message carrying tool attachments (images read by
+    /// read_file) so every provider receives them as multimodal image input.
+    private static func attachmentMessage(for call: AgentToolCall, result: AgentWorkspaceToolResult) -> AgentMessage? {
+        guard !result.attachments.isEmpty else { return nil }
+        return AgentMessage(role: .user, content: "Multimodal attachment from tool `\(call.name)`: \(result.text)", images: result.attachments)
+    }
+
     private static func runWorkspaceToolLoop(
         client: AgentClient,
         messages: [AgentMessage],
@@ -224,6 +261,7 @@ enum CodingAgent {
         let tools = runtime.toolSpecs
         var conversation = messages
         var useTextProtocol = false
+        var emptyStopRetried = false
         let maxRounds = AgentWorkspaceToolSettings.maxRounds
         for round in 0..<maxRounds {
             try Task.checkCancellation()
@@ -231,6 +269,8 @@ enum CodingAgent {
                 conversation.append(AgentMessage(role: .user, content: "User steering update (follow this now): " + update))
                 await onOutput?("Steering update queued for the next step: \(update.prefix(180))")
             }
+            await appendBackgroundResults(runtime: runtime, conversation: &conversation, onOutput: onOutput)
+            await compactIfNeeded(conversation: &conversation, settings: settings, onOutput: onOutput)
             if round > 0 {
                 await onOutput?("Workspace tools: asking the agent for the next step (round \(round + 1))…")
             }
@@ -251,29 +291,47 @@ enum CodingAgent {
                     throw error
                 }
             }
-            let calls = completion.toolCalls
+            var calls = completion.toolCalls
+            if calls.isEmpty, completion.text.contains("<tool_call>") {
+                calls = parseTextToolCalls(completion.text)
+            }
             if calls.isEmpty {
+                if completion.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                    if !emptyStopRetried {
+                        emptyStopRetried = true
+                        await onOutput?("The model ended its turn with an empty response — asking it to continue once.")
+                        conversation.append(AgentMessage(role: .user, content: emptyStopNudge))
+                        continue
+                    }
+                }
                 return completion.text
             }
+            emptyStopRetried = false
             let labels = calls.map { "\($0.name)\(summarizeToolArguments($0.arguments))" }.joined(separator: ", ")
             await onOutput?("Workspace tools: agent requested \(calls.count) call\(calls.count == 1 ? "" : "s"): \(labels)")
             if useTextProtocol {
                 conversation.append(AgentMessage(role: .assistant, content: completion.text))
                 var resultLines: [String] = []
+                var attachments: [AgentMessage] = []
                 for (index, call) in calls.enumerated() {
                     let result = await executeToolCall(call, runtime: runtime, onOutput: onOutput)
                     resultLines.append("[\(index + 1)] \(call.name): \(result.forModel)")
+                    if let message = attachmentMessage(for: call, result: result) { attachments.append(message) }
                 }
                 conversation.append(AgentMessage(
                     role: .user,
                     content: "Workspace tool results:\n\n\(resultLines.joined(separator: "\n\n"))\n\nContinue. When you are finished, return the final answer with the required ===FILE blocks and no <tool_call> blocks."
                 ))
+                conversation.append(contentsOf: attachments)
             } else {
                 conversation.append(AgentMessage(role: .assistant, content: completion.text, toolCalls: calls))
+                var attachments: [AgentMessage] = []
                 for call in calls {
                     let result = await executeToolCall(call, runtime: runtime, onOutput: onOutput)
                     conversation.append(AgentMessage(role: .tool, content: result.forModel, toolCallID: call.id, toolName: call.name))
+                    if let message = attachmentMessage(for: call, result: result) { attachments.append(message) }
                 }
+                conversation.append(contentsOf: attachments)
             }
         }
         throw AgentError.invalidResponse("The agent used \(maxRounds) workspace tool rounds without returning a final answer. Ask it to continue or split a very large request into smaller parts.")
@@ -289,6 +347,7 @@ enum CodingAgent {
     ) async throws -> String {
         let tools = runtime.toolSpecs
         var conversation = messages
+        var emptyStopRetried = false
         let maxRounds = AgentWorkspaceToolSettings.maxRounds
         let usingOAuth = CodexOAuth.isConnected()
         var useTextProtocol = !usingOAuth
@@ -298,6 +357,8 @@ enum CodingAgent {
                 conversation.append(AgentMessage(role: .user, content: "User steering update (follow this now): " + update))
                 await onOutput?("Steering update queued for the next step: \(update.prefix(180))")
             }
+            await appendBackgroundResults(runtime: runtime, conversation: &conversation, onOutput: onOutput)
+            await compactIfNeeded(conversation: &conversation, settings: settings, onOutput: onOutput)
             if round > 0 {
                 await onOutput?("Workspace tools: asking Codex for the next step (round \(round + 1))…")
             }
@@ -355,27 +416,40 @@ enum CodingAgent {
                 calls = parseTextToolCalls(completion.text)
             }
             if calls.isEmpty {
+                if completion.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty, !emptyStopRetried {
+                    emptyStopRetried = true
+                    await onOutput?("The model ended its turn with an empty response — asking it to continue once.")
+                    conversation.append(AgentMessage(role: .user, content: emptyStopNudge))
+                    continue
+                }
                 return completion.text
             }
+            emptyStopRetried = false
             let labels = calls.map { "\($0.name)\(summarizeToolArguments($0.arguments))" }.joined(separator: ", ")
             await onOutput?("Workspace tools: agent requested \(calls.count) call\(calls.count == 1 ? "" : "s"): \(labels)")
             if native {
                 conversation.append(AgentMessage(role: .assistant, content: completion.text, toolCalls: calls))
+                var attachments: [AgentMessage] = []
                 for call in calls {
                     let result = await executeToolCall(call, runtime: runtime, onOutput: onOutput)
                     conversation.append(AgentMessage(role: .tool, content: result.forModel, toolCallID: call.id, toolName: call.name))
+                    if let message = attachmentMessage(for: call, result: result) { attachments.append(message) }
                 }
+                conversation.append(contentsOf: attachments)
             } else {
                 conversation.append(AgentMessage(role: .assistant, content: completion.text))
                 var resultLines: [String] = []
+                var attachments: [AgentMessage] = []
                 for (index, call) in calls.enumerated() {
                     let result = await executeToolCall(call, runtime: runtime, onOutput: onOutput)
                     resultLines.append("[\(index + 1)] \(call.name): \(result.forModel)")
+                    if let message = attachmentMessage(for: call, result: result) { attachments.append(message) }
                 }
                 conversation.append(AgentMessage(
                     role: .user,
                     content: "Workspace tool results:\n\n\(resultLines.joined(separator: "\n\n"))\n\nContinue. When you are finished, return the final answer with the required ===FILE blocks and no <tool_call> blocks."
                 ))
+                conversation.append(contentsOf: attachments)
             }
         }
         throw AgentError.invalidResponse("The agent used \(maxRounds) workspace tool rounds without returning a final answer. Ask it to continue or split a very large request into smaller parts.")
@@ -508,6 +582,7 @@ enum CodingAgent {
         terminalTranscript: AgentTerminalTranscript? = nil,
         projectAgentOverrides: ProjectAgentOverrides? = nil,
         steering: AgentSteeringQueue? = nil,
+        allowsQuestions: Bool = true,
         onOutput: (@MainActor (String) -> Void)? = nil
     ) async throws -> AgentGenerationResult {
         ScreenAwake.begin(reason: "iOS Build Assistant is creating or editing an iOS app")
@@ -674,7 +749,7 @@ enum CodingAgent {
         var adaptAppName = appName
         var adaptSourceText = ""
         if let adaptContext {
-            var system = adaptSystemPrompt(for: request, context: adaptContext, mcpContext: mcpContext, skills: activeSkills, memoryNotes: memoryNotes, projectMemory: projectMemory, repair: repairContext, userPrompt: effectivePrompt, selectedPermissions: selectedPermissions, selectedCapabilities: selectedCapabilities, includeTests: includeTests)
+            var system = adaptSystemPrompt(for: request, context: adaptContext, mcpContext: mcpContext, skills: externalAgent == nil ? [] : activeSkills, memoryNotes: memoryNotes, projectMemory: projectMemory, repair: repairContext, userPrompt: effectivePrompt, selectedPermissions: selectedPermissions, selectedCapabilities: selectedCapabilities, includeTests: includeTests)
             system += projectInstructions.promptSection()
             if !webFramework {
                 system += SwiftPackageDependency.promptSection(selected: selectedPackageList)
@@ -723,7 +798,7 @@ enum CodingAgent {
                 userMessage = AgentMessage(role: .user, content: "Existing app source files (relative to the app source root):\n\(adaptSourceText)\n\nChange request for the existing \(adaptContext.appName) app:\n\(effectivePromptWithPermissions)")
             }
         } else {
-            var system = systemPrompt(for: request, mcpContext: mcpContext, skills: activeSkills, memoryNotes: memoryNotes, projectMemory: projectMemory, userPrompt: effectivePrompt, selectedPermissions: selectedPermissions, selectedCapabilities: selectedCapabilities, developerIdentityName: developerIdentityName, developerIdentityHasLogo: developerIdentityHasLogo, includeTests: includeTests, frameworkPluginID: frameworkID, devicePluginIDs: devicePluginIDs, iphoneDuo: iphoneDuoEnabled)
+            var system = systemPrompt(for: request, mcpContext: mcpContext, skills: externalAgent == nil ? [] : activeSkills, memoryNotes: memoryNotes, projectMemory: projectMemory, userPrompt: effectivePrompt, selectedPermissions: selectedPermissions, selectedCapabilities: selectedCapabilities, developerIdentityName: developerIdentityName, developerIdentityHasLogo: developerIdentityHasLogo, includeTests: includeTests, frameworkPluginID: frameworkID, devicePluginIDs: devicePluginIDs, iphoneDuo: iphoneDuoEnabled)
             if !webFramework {
                 system += SwiftPackageDependency.promptSection(selected: selectedPackageList)
                 system += LottieAnimationUpload.promptSection(selected: lottieFiles)
@@ -856,12 +931,15 @@ enum CodingAgent {
             }
         }
         var toolRuntime: AgentToolRuntime?
-        if workspaceSession != nil || mcpAgentSession != nil || terminalSession != nil {
-            let subagentRunner = externalAgent == nil ? AgentSubagentTool.makeRunner(projectName: request.name, adaptContext: adaptContext, settings: settings, token: token, session: session, onOutput: onOutput) : nil
-            let runtime = AgentToolRuntime(workspace: workspaceSession, mcp: mcpAgentSession, terminal: terminalSession, subagentRunner: subagentRunner, hookProjectFolder: projectFolder, hookProjectName: request.name, hooks: AgentHooksStore.load(), onOutput: onOutput)
+        if externalAgent == nil {
+            let subagentRunner = AgentSubagentTool.makeRunner(projectName: request.name, adaptContext: adaptContext, workspaceRoot: workspaceSession?.rootURL ?? adaptContext?.projectFolder, settings: settings, token: token, session: session, onOutput: onOutput)
+            let runtime = AgentToolRuntime(workspace: workspaceSession, mcp: mcpAgentSession, terminal: terminalSession, subagentRunner: subagentRunner, hookProjectFolder: projectFolder, hookProjectName: request.name, hooks: AgentHooksStore.load(), skills: activeSkills, allowsQuestions: allowsQuestions, onOutput: onOutput)
             if runtime.hasTools {
                 toolRuntime = runtime
                 systemMessage = AgentMessage(role: .system, content: systemMessage.content + runtime.promptSection())
+                if !AgentSkillTool.availableSkills(activeSkills).isEmpty {
+                    await onOutput?("Agent Skills on demand: \(AgentSkillTool.availableSkills(activeSkills).count) skill\(AgentSkillTool.availableSkills(activeSkills).count == 1 ? "" : "s") available — the model loads one with the skill tool when it applies.")
+                }
             } else {
                 runtime.close()
             }
