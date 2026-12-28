@@ -11,6 +11,13 @@ order: 22
 
 The Complete Help PDF includes a hand-drawn Excalidraw-style visual guide page before this topic (and before every other diagrammed topic). It shows recent improvements on one page. Press **Save Complete Help as PDF…** in the Help sidebar or footer to get it.
 
+## Kanban drag & drop, model dropdown and column meanings (1.11.0)
+
+- **Drag and drop works:** cards can be dragged between columns and reordered within a column again. The exported drag type is now declared in `Support/Info.plist` (`UTExportedTypeDeclarations`), which macOS requires for drops to arrive. Dragging is disabled while the AI Queue runs.
+- **Model dropdown:** adding or editing a card shows a **Model** picker instead of a text field — **Standard (project model)** by default, plus the project's saved model, saved AI profiles and cached provider catalogs (refresh them in Settings → AI). Existing custom values stay selectable. A card override changes only the model; provider, endpoint and key remain the project's.
+- **What the columns mean:** **Backlog** holds tasks you have not queued; **Run Queue** never touches them, while **Run Now** on a card runs that one card anyway and moves it to In Progress → Done. **Ready for AI** is the queue: Run Queue runs those cards top to bottom. **In Progress** shows the active card, **Done** keeps finished cards with Revert and Merge. Hover a column title for the same explanation. Version 1.11.0 (175).
+
+
 ## Kanban verification runs inside the project folder (1.10.2)
 
 - **Fixed `xcodebuild: error: 'WebView.xcodeproj' does not exist`** after a Kanban card finished (reported on a WebView Vanilla project, but the same applied to every framework): the verification build now runs with `cd '<project folder>'` and the shell's working directory set to the project folder, so the relative `-project` argument always resolves.

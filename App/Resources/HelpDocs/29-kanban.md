@@ -143,3 +143,13 @@ Cards are stored in the `kanban_tasks` table of `settings.sqlite3` (columns: `id
 ## Verification build location (1.10.2)
 
 After a card finishes, the verification build runs with its working directory set to the project folder (`cd '<project folder>' && xcodebuild …`), so the relative `-project` argument resolves for every framework including WebView Vanilla, Capacitor and Tauri. If xcodebuild cannot start at all — missing `.xcodeproj`, unknown scheme or no Simulator destination — the card stops with **“Verification build could not run — …”** and the error is not sent to the AI; only real compiler errors go through Auto-fix.
+
+
+## Columns, dragging and the model dropdown (1.11.0)
+
+- **Backlog:** ideas and tasks you are not ready to send to the AI yet. **Run Queue** ignores Backlog cards; **Run Now** on a Backlog card still runs that single card and moves it to **In Progress**, then **Done** when it succeeds.
+- **Ready for AI:** the queue. **Run Queue** runs these cards from top to bottom (with verification build and optional auto-fix). Drag a card here to queue it.
+- **In Progress:** the card the queue is working on right now.
+- **Done:** finished cards (Revert restores the card's snapshot; Merge applies its git branch).
+- **Drag and drop:** drag a card onto another column or onto another card to move/reorder it (blocked while the queue runs or when a WIP limit would be exceeded). This requires the app's exported drag type (`io.jphsystems.IOSBuildAssistant.kanban-task`) in `Support/Info.plist`; 1.11.0 added it, fixing drags that previously did nothing on macOS.
+- **Model dropdown:** the task editor's **Model** picker lists **Standard (project model)**, the project's saved model, saved AI profiles' models and the cached model catalog for those providers (refresh in Settings → AI). The override applies to that card only; provider, endpoint and API key stay the project's remembered profile.

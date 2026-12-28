@@ -53,6 +53,7 @@
 		3BF6A3A29F5E2B99B01C0F14 /* ExternalAgentsSettingsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = C63C6FB6127D59C2A2D2160C /* ExternalAgentsSettingsView.swift */; };
 		3C49DC5A1C626AD92B3E74C4 /* BuilderView+Sections.swift in Sources */ = {isa = PBXBuildFile; fileRef = 63EFE2CAA50E7971734D6E91 /* BuilderView+Sections.swift */; };
 		3D072C67A3F3495DEF80B401 /* ModelCatalog.swift in Sources */ = {isa = PBXBuildFile; fileRef = CB59DDA9F7B36B2C385647D1 /* ModelCatalog.swift */; };
+		3F876AC1F917868431DD4356 /* KanbanModelOptions.swift in Sources */ = {isa = PBXBuildFile; fileRef = C8DFB99274D8428594E5630A /* KanbanModelOptions.swift */; };
 		40232AAFC4D982C1A6ED8F41 /* AppIconGenerator.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0833AF477A70843F6E8E5678 /* AppIconGenerator.swift */; };
 		40648109CE7F2FD34A0BADC8 /* 20-automation.md in Resources */ = {isa = PBXBuildFile; fileRef = C20F4EDB6C73B2924632B127 /* 20-automation.md */; };
 		4191ECEC7288EB19FFF2706D /* help-project-mcp-skills.png in Resources */ = {isa = PBXBuildFile; fileRef = 9F6B07897F581D7126966CE9 /* help-project-mcp-skills.png */; };
@@ -447,6 +448,7 @@
 		C679289B9A4F120861A64010 /* AgentTerminalPTY.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AgentTerminalPTY.swift; sourceTree = "<group>"; };
 		C7007C61D5115D995607E58D /* 11-signing.md */ = {isa = PBXFileReference; lastKnownFileType = net.daringfireball.markdown; path = "11-signing.md"; sourceTree = "<group>"; };
 		C7FAB6FC71C38B1DB25F078D /* SkillsSettingsView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SkillsSettingsView.swift; sourceTree = "<group>"; };
+		C8DFB99274D8428594E5630A /* KanbanModelOptions.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = KanbanModelOptions.swift; sourceTree = "<group>"; };
 		C9AB512F7E02E24E272E974B /* help-push-badge.png */ = {isa = PBXFileReference; lastKnownFileType = image.png; path = "help-push-badge.png"; sourceTree = "<group>"; };
 		C9B6124B56E9489F62C30341 /* ExternalAgents.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ExternalAgents.swift; sourceTree = "<group>"; };
 		C9D8BA1416353210BEAF5F73 /* MenuBarAgentIcon.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MenuBarAgentIcon.swift; sourceTree = "<group>"; };
@@ -622,6 +624,7 @@
 				B636ECF8DDB31688E172B87A /* HelpWindowController.swift */,
 				60BFF3E8716949253EB7138A /* InteractiveTerminalSheet.swift */,
 				1FCDB750F43BE7CB953A5779 /* KanbanBoardView.swift */,
+				C8DFB99274D8428594E5630A /* KanbanModelOptions.swift */,
 				00DCCFCE631A5256A6E81B4A /* KanbanQueueRunner.swift */,
 				D57F3DB44F2839CF4208C3BC /* KanbanStore.swift */,
 				A8D53BD1105DE0A03709B7D9 /* LegacySettingsMigration.swift */,
@@ -1033,6 +1036,7 @@
 				06AE65D75569EF313FECB06D /* HelpWindowController.swift in Sources */,
 				440CBD8CA2D9CCEC58FC1BA1 /* InteractiveTerminalSheet.swift in Sources */,
 				FBFB0F4F99CB94BCEC04D830 /* KanbanBoardView.swift in Sources */,
+				3F876AC1F917868431DD4356 /* KanbanModelOptions.swift in Sources */,
 				A519208C5AE675AA773D27EA /* KanbanQueueRunner.swift in Sources */,
 				99C57C407E972F5DE2B5BD68 /* KanbanStore.swift in Sources */,
 				2ECDEC6EE99262294BAF523B /* LegacySettingsMigration.swift in Sources */,
@@ -1120,19 +1124,15 @@
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
 				ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME = AccentColor;
 				COMBINE_HIDPI_IMAGES = YES;
-				CURRENT_PROJECT_VERSION = 174;
+				CURRENT_PROJECT_VERSION = 175;
 				ENABLE_APP_INTENTS_METADATA = NO;
 				ENABLE_APP_SANDBOX = NO;
-				GENERATE_INFOPLIST_FILE = YES;
-				INFOPLIST_KEY_CFBundleDisplayName = "iOS Build Assistant";
-				INFOPLIST_KEY_CFBundleName = "iOS Build Assistant";
-				INFOPLIST_KEY_LSApplicationCategoryType = "public.app-category.developer-tools";
-				INFOPLIST_KEY_NSHumanReadableCopyright = "© 2026 JPHsystems";
+				INFOPLIST_FILE = Support/Info.plist;
 				LD_RUNPATH_SEARCH_PATHS = (
 					"$(inherited)",
 					"@executable_path/../Frameworks",
 				);
-				MARKETING_VERSION = 1.10.2;
+				MARKETING_VERSION = 1.11.0;
 				OTHER_LDFLAGS = "-lsqlite3";
 				PRODUCT_BUNDLE_IDENTIFIER = io.jphsystems.IOSBuildAssistant;
 				PRODUCT_NAME = "iOS Build Assistant";
@@ -1211,19 +1211,15 @@
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
 				ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME = AccentColor;
 				COMBINE_HIDPI_IMAGES = YES;
-				CURRENT_PROJECT_VERSION = 174;
+				CURRENT_PROJECT_VERSION = 175;
 				ENABLE_APP_INTENTS_METADATA = NO;
 				ENABLE_APP_SANDBOX = NO;
-				GENERATE_INFOPLIST_FILE = YES;
-				INFOPLIST_KEY_CFBundleDisplayName = "iOS Build Assistant";
-				INFOPLIST_KEY_CFBundleName = "iOS Build Assistant";
-				INFOPLIST_KEY_LSApplicationCategoryType = "public.app-category.developer-tools";
-				INFOPLIST_KEY_NSHumanReadableCopyright = "© 2026 JPHsystems";
+				INFOPLIST_FILE = Support/Info.plist;
 				LD_RUNPATH_SEARCH_PATHS = (
 					"$(inherited)",
 					"@executable_path/../Frameworks",
 				);
-				MARKETING_VERSION = 1.10.2;
+				MARKETING_VERSION = 1.11.0;
 				OTHER_LDFLAGS = "-lsqlite3";
 				PRODUCT_BUNDLE_IDENTIFIER = io.jphsystems.IOSBuildAssistant;
 				PRODUCT_NAME = "iOS Build Assistant";

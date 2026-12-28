@@ -368,6 +368,7 @@ extension UTType {
                 Text(column.title)
                     .appFont(.subheadline, weight: .semibold)
                     .lineLimit(1)
+                    .help(columnHelp(column))
                 Spacer(minLength: 4)
                 Text(KanbanWIP.limit(for: column).map { "\(items.count)/\($0)" } ?? "\(items.count)")
                     .font(.system(size: 10 * appFontScale, weight: .bold, design: .rounded))
@@ -428,6 +429,15 @@ extension UTType {
         .accessibilityLabel("\(column.title) column, \(items.count) card\(items.count == 1 ? "" : "s")")
     }
 
+    private func columnHelp(_ column: KanbanColumn) -> String {
+        switch column {
+        case .backlog: return "Backlog — tasks you are not ready to run yet. Nothing here runs with Run Queue; Run Now on a card still runs that one card."
+        case .readyForAI: return "Ready for AI — queued tasks. Run Queue runs these cards top to bottom with the AI and verification build."
+        case .inProgress: return "In Progress — the card the AI Queue is working on right now (moves to Done when it succeeds)."
+        case .done: return "Done — finished cards. Revert restores the AI snapshot; Merge applies a card's git branch."
+        }
+    }
+
     private func handleDrop(_ items: [KanbanTaskTransfer], into column: KanbanColumn, before beforeTaskID: String? = nil) -> Bool {
         guard !runner.isRunningQueue else { return false }
         if let limit = KanbanWIP.limit(for: column), column != .done {
@@ -459,6 +469,7 @@ extension UTType {
             cardBody(task)
         } else {
             cardBody(task)
+                .contentShape(Rectangle())
                 .draggable(KanbanTaskTransfer(taskID: task.id, columnRaw: task.column.rawValue)) {
                     cardBody(task).frame(width: 220)
                 }
@@ -674,16 +685,19 @@ extension UTType {
     @State private var column: KanbanColumn
     @State private var priority: TaskPriority
     @State private var modelOverride: String
+    private let modelOptions: [KanbanModelOption]
 
     init(existing: KanbanTask?, defaultColumn: KanbanColumn, onSave: @escaping (String, String, KanbanColumn, TaskPriority, String?) -> Void) {
         self.existing = existing
         self.defaultColumn = defaultColumn
         self.onSave = onSave
+        let current = existing?.modelOverride?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        self.modelOptions = KanbanModelOptions.available(current: current.isEmpty ? nil : current)
         _title = State(initialValue: existing?.title ?? "")
         _prompt = State(initialValue: existing?.prompt ?? "")
         _column = State(initialValue: existing?.column ?? defaultColumn)
         _priority = State(initialValue: existing?.priority ?? .normal)
-        _modelOverride = State(initialValue: existing?.modelOverride ?? "")
+        _modelOverride = State(initialValue: current)
     }
 
     private var trimmedTitle: String {
@@ -714,11 +728,17 @@ extension UTType {
                     .fixedSize(horizontal: false, vertical: true)
             }
             VStack(alignment: .leading, spacing: 4) {
-                Text("Model override for this card (optional)").appFont(.caption, weight: .semibold).foregroundStyle(.secondary)
-                TextField("Leave empty to use the project's model, e.g. gpt-5-mini", text: $modelOverride)
-                    .textFieldStyle(.roundedBorder)
-                    .font(.system(size: 12 * appFontScale))
-                Text("Used only when this card runs in the AI Queue; the provider and key still come from the project's remembered profile.")
+                Text("Model").appFont(.caption, weight: .semibold).foregroundStyle(.secondary)
+                Picker("Model", selection: $modelOverride) {
+                    ForEach(modelOptions) { option in
+                        Text(option.label).tag(option.id)
+                    }
+                }
+                .labelsHidden()
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .accessibilityLabel("Model for this card")
+                .help("Standard uses the model the project remembers from Create/Edit with AI. Pick a model to override it for this card only.")
+                Text("Standard uses the project's remembered model. A chosen model overrides it for this card only; the provider, endpoint and key still come from the project's remembered profile. Extra models appear here after Refresh Models in Settings → AI.")
                     .appFont(.caption2)
                     .foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)

@@ -6945,6 +6945,27 @@ func runTests() async {
         check(compilerOutcome.message.contains("ContentView.swift:12") && compilerOutcome.message.contains("cannot find 'foo'"), "compiler verification failure reports the first Swift error (got \(compilerOutcome.message))")
     }
 
+    // MARK: - Kanban model dropdown options
+
+    do {
+        let options = KanbanModelOptions.build(
+            current: "legacy-model",
+            saved: [("DeepSeek", "deepseek-chat"), ("OpenAI", "gpt-5")],
+            cached: [
+                ("DeepSeek", [ProviderModel(id: "deepseek-chat", name: "DeepSeek Chat"), ProviderModel(id: "deepseek-reasoner", name: "deepseek-reasoner")]),
+                ("OpenAI", [ProviderModel(id: "gpt-5", name: "GPT-5"), ProviderModel(id: "gpt-5-mini", name: "GPT-5 mini")])
+            ]
+        )
+        check(options.first == .standard, "KanbanModelOptions starts with Standard (project model)")
+        check(options.filter { $0.id == "deepseek-chat" }.count == 1, "KanbanModelOptions dedupes a model present in saved settings and the cached catalog")
+        check(options.contains { $0.id == "deepseek-reasoner" && $0.label == "DeepSeek · deepseek-reasoner" }, "KanbanModelOptions labels cached models whose name equals their id with the provider")
+        check(options.contains { $0.id == "gpt-5-mini" && $0.label == "OpenAI · GPT-5 mini (gpt-5-mini)" }, "KanbanModelOptions labels cached models with name and id")
+        check(options.contains { $0.id == "legacy-model" && $0.label.contains("current card override") }, "KanbanModelOptions keeps an existing custom override as an option")
+        check(options.dropFirst().map(\.label) == options.dropFirst().map(\.label).sorted { $0.localizedCaseInsensitiveCompare($1) == .orderedAscending }, "KanbanModelOptions sorts choices alphabetically after Standard")
+        let minimal = KanbanModelOptions.build(current: nil, saved: [], cached: [])
+        check(minimal == [.standard], "KanbanModelOptions offers only Standard when nothing is configured")
+    }
+
     print("\nAll profile, model cache and settings tests passed.")
 }
 

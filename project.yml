@@ -14,17 +14,28 @@ targets:
       - path: App/Resources/TauriPlugins.bundle
         type: folder
         buildPhase: resources
+    info:
+      path: Support/Info.plist
+      properties:
+        CFBundleShortVersionString: "$(MARKETING_VERSION)"
+        CFBundleVersion: "$(CURRENT_PROJECT_VERSION)"
+        CFBundleDisplayName: iOS Build Assistant
+        CFBundleName: iOS Build Assistant
+        LSApplicationCategoryType: public.app-category.developer-tools
+        NSHumanReadableCopyright: © 2026 JPHsystems
+        NSPrincipalClass: NSApplication
+        UTExportedTypeDeclarations:
+          - UTTypeIdentifier: io.jphsystems.IOSBuildAssistant.kanban-task
+            UTTypeDescription: iOS Build Assistant Kanban Task
+            UTTypeConformsTo:
+              - public.data
+            UTTypeTagSpecification: {}
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: io.jphsystems.IOSBuildAssistant
-        INFOPLIST_KEY_CFBundleDisplayName: iOS Build Assistant
-        INFOPLIST_KEY_CFBundleName: iOS Build Assistant
-        INFOPLIST_KEY_LSApplicationCategoryType: public.app-category.developer-tools
-        INFOPLIST_KEY_NSHumanReadableCopyright: © 2026 JPHsystems
         PRODUCT_NAME: iOS Build Assistant
-        GENERATE_INFOPLIST_FILE: YES
-        MARKETING_VERSION: 1.10.2
-        CURRENT_PROJECT_VERSION: 174
+        MARKETING_VERSION: 1.11.0
+        CURRENT_PROJECT_VERSION: 175
         SWIFT_VERSION: 5.0
         ARCHS: arm64
         ENABLE_APP_SANDBOX: NO
