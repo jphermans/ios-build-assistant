@@ -11,6 +11,13 @@ order: 22
 
 The Complete Help PDF includes a hand-drawn Excalidraw-style visual guide page before this topic (and before every other diagrammed topic). It shows recent improvements on one page. Press **Save Complete Help as PDF…** in the Help sidebar or footer to get it.
 
+## Trusted-folder cleanup and foldable settings cards (1.9.1)
+
+- **Trusted folders that no longer exist are removed automatically.** Settings → Terminal → Trusted folders prunes entries whose folder is gone from disk (deleted in Finder, moved, or removed with its project) and clears the saved Always-Allow commands for those folders. The cleaned list is saved to `settings.sqlite3`, and missing folders are never offered to Create with AI or Test Terminal.
+- **Deleting a project re-checks trust:** when a project is deleted with its folder, the folder is removed from Trusted folders in the same step; folders kept for safety stay trusted.
+- **Foldable settings cards:** each settings card folds from its header with a chevron and remembers its state (`settings.fold.v1.*`). **Always-allowed commands** fold per folder (folder path plus a command-count badge, Remove All still on the header); long cards — Command approval rules, Add MCP server, How MCP is used, Agent hooks, Custom slash commands, Token usage & context, Scheduled automations and History search & provider resilience — start collapsed so the pages stay compact. Version 1.9.1 (171).
+
+
 ## Agent toolbox, retries, compaction, automations and MCP OAuth (1.9.0)
 
 - **Safer, cheaper edits:** new **edit_file** tool replaces exact text (single match required unless `replace_all`), and **apply_patch** applies a multi-file `*** Begin Patch` (Update / Add / Delete / Move, `@@` hints) as one all-or-nothing approved call. Both are backed up by `ProjectBackupStore` and can be reverted.

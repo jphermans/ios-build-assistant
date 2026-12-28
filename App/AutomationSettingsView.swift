@@ -182,7 +182,7 @@ import AppKit
                 .onChange(of: permissionRules) { _, newValue in AgentPermissionRules.save(newValue) }
             }
 
-            card("Agent hooks", icon: "bolt.badge.clock", tint: .orange) {
+            card("Agent hooks", icon: "bolt.badge.clock", tint: .orange, defaultExpanded: false) {
                 Text("Hooks are shell commands (/bin/zsh -lc) that run around agent tools. Opt-in: only enabled hooks run. PreToolUse exit code 2 blocks the tool and returns stderr to the agent; other exits and PostToolUse/Stop output are logged and appended as warnings. Input JSON is on stdin and in IOSBA_TOOL_ARGUMENTS; environment also provides IOSBA_HOOK_EVENT, IOSBA_HOOK_NAME, IOSBA_TOOL_NAME, IOSBA_TOOL_PATH, IOSBA_TOOL_RESULT, IOSBA_PROJECT_FOLDER and IOSBA_PROJECT_NAME.")
                     .font(.system(size: 13 * appFontScale)).foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
@@ -239,7 +239,7 @@ import AppKit
                 .onChange(of: hooks) { _, newValue in AgentHooksStore.save(newValue) }
             }
 
-            card("Custom slash commands", icon: "terminal", tint: .purple) {
+            card("Custom slash commands", icon: "terminal", tint: .purple, defaultExpanded: false) {
                 Text("A command expands when it is the first token of the prompt in New Project or Edit with AI: /name arguments. $ARGUMENTS in the template is replaced with arguments; without $ARGUMENTS any arguments are appended as Additional instructions. Mid-prompt /skill-id mentions keep working. Names: lowercase letters, digits and hyphens.")
                     .font(.system(size: 13 * appFontScale)).foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
@@ -345,7 +345,7 @@ import AppKit
 
             AgentMemoryCenterView()
 
-            card("Token usage & context", icon: "chart.bar.fill", tint: .green) {
+            card("Token usage & context", icon: "chart.bar.fill", tint: .green, defaultExpanded: false) {
                 if usage.isEmpty {
                     Text("No AI usage recorded yet. Token counts appear after a provider/model call; OpenAI, Anthropic and Google usage fields are read from responses, and providers without usage are estimated from request/response size (marked est.). Free/local models cost $0; unknown models show no cost.")
                         .font(.system(size: 13 * appFontScale)).foregroundStyle(.secondary)
@@ -427,7 +427,7 @@ import AppKit
                 }
             }
 
-            card("Scheduled automations", icon: "calendar.badge.clock", tint: appTheme.accentColor) {
+            card("Scheduled automations", icon: "calendar.badge.clock", tint: appTheme.accentColor, defaultExpanded: false) {
                 Text("Add Kanban cards on a schedule while the app is open (5-field cron: minute hour day-of-month month day-of-week, e.g. 0 8 * * 1-5). Automations never call an AI provider by themselves — a Ready for AI card waits for your Run Queue.")
                     .font(.system(size: 13 * appFontScale)).foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
@@ -490,7 +490,7 @@ import AppKit
                 }
             }
 
-            card("History search & provider resilience", icon: "clock.arrow.circlepath", tint: appTheme.accentColor) {
+            card("History search & provider resilience", icon: "clock.arrow.circlepath", tint: appTheme.accentColor, defaultExpanded: false) {
                 Toggle(isOn: Binding(get: { webSearchEnabled }, set: { value in
                     webSearchEnabled = value
                     AgentWebSearchSettings.isEnabled = value
@@ -561,18 +561,20 @@ import AppKit
         }
     }
 
-    private func card<Content: View>(_ title: String, icon: String, tint: Color, @ViewBuilder content: () -> Content) -> some View {
-        VStack(alignment: .leading, spacing: 11) {
-            HStack(spacing: 8) {
-                Image(systemName: icon).foregroundStyle(tint).font(.system(size: 19 * appFontScale, weight: .semibold))
-                Text(title).font(.system(size: 18 * appFontScale, weight: .bold))
-            }
-            content()
-        }
-        .padding(16)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .background(Color.primary.opacity(0.065), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
-        .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).strokeBorder(Color.primary.opacity(0.15)))
+    private func card<Content: View>(_ title: String, icon: String, tint: Color, defaultExpanded: Bool = true, @ViewBuilder content: () -> Content) -> some View {
+        SettingsFoldPanel(
+            foldID: "automation.\(SettingsFold.slug(title))",
+            title: title,
+            icon: icon,
+            tint: tint,
+            headerStyle: .boldTitle,
+            defaultExpanded: defaultExpanded,
+            padding: 16,
+            radius: 14,
+            surfaceOpacity: 0.065,
+            strokeOpacity: 0.15,
+            content: content
+        )
     }
 
     private func usageStat(_ label: String, _ value: String) -> some View {

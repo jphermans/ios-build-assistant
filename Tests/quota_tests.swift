@@ -6607,6 +6607,97 @@ func runTests() async {
     }
 
 
+    // MARK: - Trusted folders: prune missing folders (1.9.x)
+
+    do {
+        let fm = FileManager.default
+        let base = fm.temporaryDirectory.appendingPathComponent("iosba-trust-prune-\(UUID().uuidString)", isDirectory: true)
+        let keep = base.appendingPathComponent("Keep", isDirectory: true)
+        let gone = base.appendingPathComponent("Gone", isDirectory: true)
+        try fm.createDirectory(at: keep, withIntermediateDirectories: true)
+        try fm.createDirectory(at: gone, withIntermediateDirectories: true)
+        defer {
+            AgentTerminalSettings.untrust(folder: keep)
+            try? fm.removeItem(at: base)
+        }
+        AgentTerminalSettings.trust(folder: keep)
+        AgentTerminalSettings.trust(folder: gone)
+        AgentTerminalSettings.allowCommand("touch marker", folder: gone)
+        let keepPath = AgentTerminalSettings.canonicalFolder(keep).path
+        let gonePath = AgentTerminalSettings.canonicalFolder(gone).path
+        check(AgentTerminalSettings.trustedFolders().contains(keepPath) && AgentTerminalSettings.trustedFolders().contains(gonePath), "trusted folders list includes both folders while they exist")
+        check(AgentTerminalSettings.isTrusted(folder: gone), "existing trusted folder is trusted")
+
+        try fm.removeItem(at: gone)
+        check(!AgentTerminalSettings.isTrusted(folder: gone), "deleted trusted folder is no longer trusted")
+        check(!AgentTerminalSettings.trustedFolders().contains(gonePath), "trustedFolders hides a folder that no longer exists on disk")
+        check(AgentTerminalSettings.trustedFolders().contains(keepPath), "trustedFolders keeps folders that still exist")
+
+        let removed = AgentTerminalSettings.pruneMissingTrustedFolders()
+        check(removed == [gonePath], "pruneMissingTrustedFolders returns only the missing folder (got \(removed))")
+        check(AgentTerminalSettings.trustedFolders() == [keepPath], "prune keeps existing folders and drops missing ones (got \(AgentTerminalSettings.trustedFolders()))")
+        check(!AgentTerminalSettings.isCommandAlwaysAllowed("touch marker", folder: gone), "prune clears always-allow commands saved for the missing folder")
+        check(AgentTerminalSettings.pruneMissingTrustedFolders().isEmpty, "prune is idempotent when every trusted folder exists")
+        if let raw = SettingsDatabase.string(forKey: AgentTerminalSettings.trustedFoldersKey),
+           let data = raw.data(using: .utf8),
+           let persisted = try? JSONDecoder().decode([String].self, from: data) {
+            check(persisted == [keepPath], "prune persists the cleaned trusted folder list to SQLite (got \(persisted))")
+        } else {
+            check(false, "prune leaves a readable trusted folder list in SQLite")
+        }
+    } catch {
+        check(false, "trusted folder prune fixture error: \(error)")
+    }
+
+    do {
+        let fm = FileManager.default
+        let parent = fm.temporaryDirectory.appendingPathComponent("iosba-trust-delete-\(UUID().uuidString)", isDirectory: true)
+        let projectFolder = parent.appendingPathComponent("DeleteTrusted", isDirectory: true)
+        try fm.createDirectory(at: projectFolder, withIntermediateDirectories: true)
+        try "name: DeleteTrusted\n".write(to: projectFolder.appendingPathComponent("project.yml"), atomically: true, encoding: .utf8)
+        defer {
+            AgentTerminalSettings.pruneMissingTrustedFolders()
+            try? fm.removeItem(at: parent)
+        }
+        let saved = try ProjectFileStore.saveProject(folder: projectFolder, name: "DeleteTrusted", bundleID: "com.example.deletetrusted", version: "1.0")
+        AgentTerminalSettings.trust(folder: projectFolder)
+        AgentTerminalSettings.allowCommand("touch delete-marker", folder: projectFolder)
+        let trustedPath = AgentTerminalSettings.canonicalFolder(projectFolder).path
+        check(AgentTerminalSettings.trustedFolders().contains(trustedPath), "project folder is trusted before the project is deleted")
+
+        let result = ProjectFileStore.deleteProject(id: saved.project.id, deletingFolder: true)
+        check(result.databaseRemoved && result.folderRemoved && !fm.fileExists(atPath: projectFolder.path), "project with folder deletion removes the folder")
+        check(!AgentTerminalSettings.trustedFolders().contains(trustedPath), "deleting a project with its folder removes it from the trusted folders list")
+        if let raw = SettingsDatabase.string(forKey: AgentTerminalSettings.trustedFoldersKey),
+           let data = raw.data(using: .utf8),
+           let persisted = try? JSONDecoder().decode([String].self, from: data) {
+            check(!persisted.contains(trustedPath), "deleting a project persists the removal from the SQLite trusted folder list")
+        } else {
+            check(false, "trusted folder list remains readable after project deletion")
+        }
+        check(!AgentTerminalSettings.isCommandAlwaysAllowed("touch delete-marker", folder: projectFolder), "deleting a project clears its always-allow command list")
+    } catch {
+        check(false, "trusted folder project deletion fixture error: \(error)")
+    }
+
+
+    // MARK: - Foldable settings cards (SettingsFold)
+
+    do {
+        check(SettingsFold.slug("Permission rules & auto mode") == "permission-rules-auto-mode", "SettingsFold slugs card titles for stable state ids (got \(SettingsFold.slug("Permission rules & auto mode")))")
+        let id = "test.fold.\(UUID().uuidString)"
+        defer { SettingsDatabase.remove(forKey: SettingsFold.key(id)) }
+        check(SettingsFold.isExpanded(id, default: true), "SettingsFold returns the default state when nothing is saved")
+        check(!SettingsFold.isExpanded(id, default: false), "SettingsFold honours a collapsed default")
+        SettingsFold.setExpanded(id, false)
+        check(!SettingsFold.isExpanded(id, default: true), "SettingsFold persists the collapsed state")
+        check(!SettingsFold.isExpanded("other-\(id)", default: false), "SettingsFold keeps folders independent")
+        SettingsFold.setExpanded(id, true)
+        check(SettingsFold.isExpanded(id, default: false), "SettingsFold persists the expanded state")
+        check(SettingsFold.key(id).hasPrefix("settings.fold.v1."), "SettingsFold stores state under the versioned key prefix")
+    }
+
+
     print("\nAll profile, model cache and settings tests passed.")
 }
 

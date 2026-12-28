@@ -1971,14 +1971,18 @@ enum SettingsTab: String, CaseIterable, Identifiable {
         Text(title).appFont(.caption, weight: .semibold).foregroundStyle(.secondary)
     }
 
-    private func panel<Content: View>(_ title: String, icon: String, @ViewBuilder content: () -> Content) -> some View {
-        VStack(alignment: .leading, spacing: 11) {
-            Label(title, systemImage: icon).appFont(.headline)
-            content()
-        }
-        .padding(14)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .background(.primary.opacity(0.042), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
-        .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).strokeBorder(.primary.opacity(0.09)))
+    private func panel<Content: View>(_ title: String, icon: String, defaultExpanded: Bool = true, @ViewBuilder content: () -> Content) -> some View {
+        SettingsFoldPanel(
+            foldID: "settings.\(SettingsFold.slug(title))",
+            title: title,
+            icon: icon,
+            headerStyle: .headline,
+            defaultExpanded: defaultExpanded,
+            padding: 14,
+            radius: 12,
+            surfaceOpacity: 0.042,
+            strokeOpacity: 0.09,
+            content: content
+        )
     }
 }

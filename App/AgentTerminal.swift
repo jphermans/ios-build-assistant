@@ -97,6 +97,10 @@ enum AgentTerminalSettings {
            let data = raw.data(using: .utf8),
            let persisted = try? JSONDecoder().decode([String].self, from: data) {
             for path in persisted.map({ canonicalFolder(URL(fileURLWithPath: $0)).path }) where seen.insert(path).inserted {
+                // Never expose trusted folders whose folder no longer exists
+                // (deleted in Finder or removed with its project).
+                var isDirectory: ObjCBool = false
+                guard FileManager.default.fileExists(atPath: path, isDirectory: &isDirectory), isDirectory.boolValue else { continue }
                 paths.append(path)
             }
         }
@@ -109,6 +113,38 @@ enum AgentTerminalSettings {
             if seen.insert(path).inserted { paths.append(path) }
         }
         return paths
+    }
+
+    /// Removes trusted-folder entries whose folder no longer exists on disk
+    /// (deleted in Finder, moved, or removed together with its project) and
+    /// clears the saved Always-Allow command lists for those folders. Returns
+    /// the canonical paths that were removed. Folders that still exist are
+    /// kept untouched.
+    @discardableResult
+    static func pruneMissingTrustedFolders() -> [String] {
+        guard let raw = SettingsDatabase.string(forKey: trustedFoldersKey),
+              let data = raw.data(using: .utf8),
+              let persisted = try? JSONDecoder().decode([String].self, from: data) else { return [] }
+        let fm = FileManager.default
+        var kept: [URL] = []
+        var keptPaths = Set<String>()
+        var removed: [String] = []
+        for value in persisted {
+            let folder = canonicalFolder(URL(fileURLWithPath: value, isDirectory: true))
+            var isDirectory: ObjCBool = false
+            if fm.fileExists(atPath: folder.path, isDirectory: &isDirectory), isDirectory.boolValue {
+                if keptPaths.insert(folder.path).inserted {
+                    kept.append(folder)
+                }
+            } else if !removed.contains(folder.path) {
+                removed.append(folder.path)
+                SettingsDatabase.remove(forKey: allowedCommandsKey(for: folder))
+            }
+        }
+        if !removed.isEmpty {
+            saveTrustedFolders(kept)
+        }
+        return removed
     }
 
     static func saveTrustedFolders(_ folders: [URL]) {

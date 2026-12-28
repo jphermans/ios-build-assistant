@@ -248,6 +248,8 @@ enum ProjectFileStore {
         if FileManager.default.fileExists(atPath: local.path) {
             try? FileManager.default.removeItem(at: local)
         }
+        // A deleted project folder must not stay in the trusted folders list.
+        AgentTerminalSettings.pruneMissingTrustedFolders()
     }
 
     /// Deletes a project from the database and optionally removes its working

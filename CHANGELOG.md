@@ -2,6 +2,13 @@
 
 Complete release history for **iOS Build Assistant**. The latest releases are highlighted in the [README](README.md#-whats-new); the older release notes below are preserved verbatim from the README, newest first.
 
+### 🆕 Version 1.9.1 — Trusted-folder cleanup and foldable settings cards
+
+- **Missing trusted folders are removed automatically:** Settings → Terminal → Trusted folders prunes entries whose folder no longer exists on disk (deleted in Finder, moved, or removed with a project) and clears their saved Always-Allow command lists; the cleaned list is persisted to `settings.sqlite3`. `trustedFolders()` never returns folders that are gone, so Create with AI and Test Terminal always use an existing folder.
+- **Deleting a project cleans trust:** deleting a project (with or without its folder) re-checks the trusted folders right afterwards, so a deleted project folder disappears from the trusted list immediately; folders kept for safety stay trusted.
+- **Foldable settings cards:** every settings card can now be folded from its header (chevron, keyboard/VoiceOver labelled, state remembered in `settings.fold.v1.*`). Always-allowed commands fold per folder with a folder + command-count badge and Remove All; long help cards such as Command approval rules, MCP Add server/How MCP is used, Agent hooks, Custom slash commands, Token usage, Scheduled automations and History search start collapsed so the pages stay clean.
+- **Tests:** new tests cover pruning missing trusted folders (returned paths, persistence, always-allow cleanup, idempotence), trusted-folder cleanup after project+folder deletion, hidden missing folders in `trustedFolders()`, and `SettingsFold` defaults/persistence/slugging. Version 1.9.1 (171).
+
 ### 🆕 Version 1.9.0 — Agent toolbox: safer edits, questions, plans, compaction, retries, automations and MCP OAuth
 
 - **Better file edits:** new **edit_file** tool replaces exact text (one match required unless `replace_all`, CRLF preserved) and **apply_patch** applies a multi-file `*** Begin Patch` (Update / Add / Delete / Move, `@@` hints) as one all-or-nothing approved call. Both snapshot through `ProjectBackupStore` and can be reverted.

@@ -269,7 +269,7 @@ import AppKit
     private var trustedPanel: some View {
         panel("Trusted folders", icon: "folder.badge.plus") {
             VStack(alignment: .leading, spacing: 9) {
-                Text("Explicit folder trust is required before any terminal command runs. Edit with AI and Fix with AI use the loaded project folder; the first terminal call shows a Trust This Folder approval, which is saved in the project's .iosbuildassistant/terminal-approvals.json so this project is not asked again. A new project has its own folder and needs a fresh approval. Create with AI uses the first trusted folder listed here.")
+                Text("Explicit folder trust is required before any terminal command runs. Edit with AI and Fix with AI use the loaded project folder; the first terminal call shows a Trust This Folder approval, which is saved in the project's .iosbuildassistant/terminal-approvals.json so this project is not asked again. A new project has its own folder and needs a fresh approval. Create with AI uses the first trusted folder listed here. Trusted folders whose folder no longer exists on disk — deleted in Finder or removed with its project — are removed automatically from this list.")
                     .appFont(.caption)
                     .foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
@@ -366,54 +366,23 @@ import AppKit
                         .foregroundStyle(.secondary)
                 } else {
                     ForEach(allowedCommandGroups) { group in
-                        VStack(alignment: .leading, spacing: 6) {
-                            HStack(spacing: 8) {
-                                Image(systemName: "folder.fill")
-                                    .foregroundStyle(appAccent)
-                                Text(group.folder)
-                                    .font(.system(size: 11 * appFontScale, design: .monospaced))
-                                    .textSelection(.enabled)
-                                    .lineLimit(2)
-                                    .truncationMode(.middle)
-                                Spacer(minLength: 4)
-                                Button("Remove All") {
-                                    AgentTerminalSettings.clearAllowedCommands(for: URL(fileURLWithPath: group.folder))
-                                    reload()
-                                    statusMessage = "Removed all always-allowed commands for \(group.folder)."
-                                    statusIsError = false
-                                }
-                                .controlSize(.small)
-                                .help("Forget every always-allowed command for this folder")
+                        AllowedCommandsGroupView(
+                            group: group,
+                            appFontScale: appFontScale,
+                            appAccent: appAccent,
+                            onRemove: { command in
+                                AgentTerminalSettings.removeAllowedCommand(command, folder: URL(fileURLWithPath: group.folder))
+                                reload()
+                                statusMessage = "Removed always-allowed command: \(AgentTerminalPolicy.displayName(for: command))"
+                                statusIsError = false
+                            },
+                            onRemoveAll: {
+                                AgentTerminalSettings.clearAllowedCommands(for: URL(fileURLWithPath: group.folder))
+                                reload()
+                                statusMessage = "Removed all always-allowed commands for \(group.folder)."
+                                statusIsError = false
                             }
-                            ForEach(Array(group.commands.enumerated()), id: \.offset) { _, command in
-                                HStack(alignment: .top, spacing: 8) {
-                                    Image(systemName: "terminal")
-                                        .font(.system(size: 10, weight: .semibold))
-                                        .foregroundStyle(.secondary)
-                                        .padding(.top, 2)
-                                    Text(command)
-                                        .font(.system(size: 11 * appFontScale, design: .monospaced))
-                                        .textSelection(.enabled)
-                                        .lineLimit(3)
-                                        .truncationMode(.middle)
-                                    Spacer(minLength: 4)
-                                    Button {
-                                        AgentTerminalSettings.removeAllowedCommand(command, folder: URL(fileURLWithPath: group.folder))
-                                        reload()
-                                        statusMessage = "Removed always-allowed command: \(AgentTerminalPolicy.displayName(for: command))"
-                                        statusIsError = false
-                                    } label: {
-                                        Label("Remove", systemImage: "trash")
-                                    }
-                                    .controlSize(.small)
-                                    .help("Ask for approval again the next time this exact command runs in this folder")
-                                }
-                                .padding(7)
-                                .background(.primary.opacity(0.035), in: RoundedRectangle(cornerRadius: 7, style: .continuous))
-                            }
-                        }
-                        .padding(9)
-                        .background(.primary.opacity(0.025), in: RoundedRectangle(cornerRadius: 9, style: .continuous))
+                        )
                     }
                     Text("\(allowedCommandGroups.reduce(0) { $0 + $1.commands.count }) saved command\(allowedCommandGroups.reduce(0) { $0 + $1.commands.count } == 1 ? "" : "s") in \(allowedCommandGroups.count) folder\(allowedCommandGroups.count == 1 ? "" : "s").")
                         .appFont(.caption2)
@@ -450,7 +419,7 @@ import AppKit
     }
 
     private var policyPanel: some View {
-        panel("Command approval rules", icon: "list.bullet.rectangle") {
+        panel("Command approval rules", icon: "list.bullet.rectangle", defaultExpanded: false) {
             VStack(alignment: .leading, spacing: 7) {
                 bullet("Safe read-only commands run automatically after folder trust: pwd, ls, cat, head, tail, wc, grep, rg, which, uname, date, git status/diff/log/show/rev-parse/ls-files, swift --version, xcodebuild -version, xcrun --find.")
                 bullet("Trusting a project folder approves the terminal for that whole project: its commands run without asking again, and the approval is read from .iosbuildassistant/terminal-approvals.json inside the folder so it survives app restarts and a reset settings database. A new project folder starts unapproved.")
@@ -501,7 +470,12 @@ import AppKit
 
     private func reload() {
         enabled = AgentTerminalSettings.isEnabled
+        let removedMissing = AgentTerminalSettings.pruneMissingTrustedFolders()
         trustedFolders = AgentTerminalSettings.trustedFolders()
+        if !removedMissing.isEmpty {
+            statusMessage = "Removed \(removedMissing.count) trusted folder\(removedMissing.count == 1 ? "" : "s") that no longer exist\(removedMissing.count == 1 ? "s" : "") on disk."
+            statusIsError = false
+        }
         allowedCommandGroups = AgentTerminalSettings.allowedCommandGroups()
         savedTranscriptCount = AgentTerminalTranscriptHistory.savedCount()
         verifySyntaxEnabled = AgentVerificationSettings.isSyntaxEnabled()
@@ -516,17 +490,20 @@ import AppKit
         verifyCacheBytes = AgentVerificationCache.totalSizeBytes()
     }
 
-    private func panel<Content: View>(_ title: String, icon: String, @ViewBuilder content: () -> Content) -> some View {
-        VStack(alignment: .leading, spacing: 10) {
-            Label(title, systemImage: icon)
-                .appFont(.callout, weight: .semibold)
-                .foregroundStyle(appAccent)
-            content()
-        }
-        .padding(13)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .background(.primary.opacity(0.035), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
-        .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).strokeBorder(.primary.opacity(0.08)))
+    private func panel<Content: View>(_ title: String, icon: String, defaultExpanded: Bool = true, @ViewBuilder content: () -> Content) -> some View {
+        SettingsFoldPanel(
+            foldID: "terminal.\(SettingsFold.slug(title))",
+            title: title,
+            icon: icon,
+            tint: appAccent,
+            headerStyle: .accentLabel,
+            defaultExpanded: defaultExpanded,
+            padding: 13,
+            radius: 12,
+            surfaceOpacity: 0.035,
+            strokeOpacity: 0.08,
+            content: content
+        )
     }
 
     private func pill(icon: String, text: String) -> some View {
@@ -546,5 +523,93 @@ import AppKit
                 .foregroundStyle(.secondary)
                 .fixedSize(horizontal: false, vertical: true)
         }
+    }
+}
+
+
+/// One folder's saved Always-Allow commands, folded by default so the card
+/// stays compact; the header shows the folder and command count.
+private struct AllowedCommandsGroupView: View {
+    let group: AgentTerminalAllowedCommandGroup
+    let appFontScale: CGFloat
+    let appAccent: Color
+    let onRemove: (String) -> Void
+    let onRemoveAll: () -> Void
+    @State private var expanded: Bool
+
+    init(group: AgentTerminalAllowedCommandGroup, appFontScale: CGFloat, appAccent: Color, onRemove: @escaping (String) -> Void, onRemoveAll: @escaping () -> Void) {
+        self.group = group
+        self.appFontScale = appFontScale
+        self.appAccent = appAccent
+        self.onRemove = onRemove
+        self.onRemoveAll = onRemoveAll
+        _expanded = State(initialValue: SettingsFold.isExpanded("terminal.allowed.\(SettingsFold.slug(group.folder))", default: false))
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            HStack(spacing: 8) {
+                Button {
+                    withAnimation(.easeInOut(duration: 0.15)) {
+                        expanded.toggle()
+                        SettingsFold.setExpanded("terminal.allowed.\(SettingsFold.slug(group.folder))", expanded)
+                    }
+                } label: {
+                    HStack(spacing: 8) {
+                        Image(systemName: expanded ? "chevron.down" : "chevron.right")
+                            .font(.system(size: 9, weight: .bold))
+                            .foregroundStyle(.secondary)
+                            .frame(width: 10)
+                        Image(systemName: "folder.fill")
+                            .foregroundStyle(appAccent)
+                        Text(group.folder)
+                            .font(.system(size: 11 * appFontScale, design: .monospaced))
+                            .textSelection(.enabled)
+                            .lineLimit(expanded ? 2 : 1)
+                            .truncationMode(.middle)
+                        Text("\(group.commands.count)")
+                            .font(.system(size: 10 * appFontScale, weight: .bold))
+                            .foregroundStyle(.secondary)
+                            .padding(.horizontal, 6).padding(.vertical, 1)
+                            .background(Color.primary.opacity(0.08), in: Capsule())
+                        Spacer(minLength: 4)
+                    }
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .help(expanded ? "Collapse the saved commands for this folder" : "Show the \(group.commands.count) saved command\(group.commands.count == 1 ? "" : "s") for this folder")
+                .accessibilityLabel("\(group.folder), \(group.commands.count) always-allowed command\(group.commands.count == 1 ? "" : "s"), \(expanded ? "expanded" : "collapsed")")
+                Button("Remove All") { onRemoveAll() }
+                    .controlSize(.small)
+                    .help("Forget every always-allowed command for this folder")
+            }
+            if expanded {
+                ForEach(Array(group.commands.enumerated()), id: \.offset) { _, command in
+                    HStack(alignment: .top, spacing: 8) {
+                        Image(systemName: "terminal")
+                            .font(.system(size: 10, weight: .semibold))
+                            .foregroundStyle(.secondary)
+                            .padding(.top, 2)
+                        Text(command)
+                            .font(.system(size: 11 * appFontScale, design: .monospaced))
+                            .textSelection(.enabled)
+                            .lineLimit(3)
+                            .truncationMode(.middle)
+                        Spacer(minLength: 4)
+                        Button {
+                            onRemove(command)
+                        } label: {
+                            Label("Remove", systemImage: "trash")
+                        }
+                        .controlSize(.small)
+                        .help("Ask for approval again the next time this exact command runs in this folder")
+                    }
+                    .padding(7)
+                    .background(.primary.opacity(0.035), in: RoundedRectangle(cornerRadius: 7, style: .continuous))
+                }
+            }
+        }
+        .padding(9)
+        .background(.primary.opacity(0.025), in: RoundedRectangle(cornerRadius: 9, style: .continuous))
     }
 }

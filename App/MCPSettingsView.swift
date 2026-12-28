@@ -358,7 +358,7 @@ import AppKit
     }
 
     private var addPanel: some View {
-        panel("Add MCP server", icon: "plus.circle") {
+        panel("Add MCP server", icon: "plus.circle", defaultExpanded: false) {
             VStack(alignment: .leading, spacing: 10) {
                 Text("Add a remote Streamable HTTP MCP server, or a local command (stdio) server that runs only during an AI run or Test and closes immediately afterwards.")
                     .appFont(.caption)
@@ -529,7 +529,7 @@ import AppKit
     }
 
     private var usagePanel: some View {
-        panel("How MCP is used", icon: "wand.and.stars") {
+        panel("How MCP is used", icon: "wand.and.stars", defaultExpanded: false) {
             VStack(alignment: .leading, spacing: 6) {
                 bullet("When every enabled server is disabled, no MCP server is contacted.")
                 bullet("During Create with AI, Edit with AI and Fix with AI the app connects with MCP initialize, sends notifications/initialized, calls tools/list and asks the server for relevant context. Context7 uses resolve-library-id followed by query-docs (or the older get-library-docs tool) for the framework mentioned in your prompt, defaulting to SwiftUI. DeepWiki uses ask_wiki_question (or read_wiki_contents as fallback) for a GitHub owner/repo mentioned in your prompt. GitHub (with a saved Personal Access Token) sends Authorization: Bearer and X-MCP-Readonly: true on every request: with a repo reference it uses search_code scoped to repo:owner/repo and/or get_file_contents; without one it derives technical keywords and searches public Swift/iOS code with language:swift via search_code or search_repositories.")
@@ -542,15 +542,19 @@ import AppKit
         }
     }
 
-    private func panel<Content: View>(_ title: String, icon: String, @ViewBuilder content: () -> Content) -> some View {
-        VStack(alignment: .leading, spacing: 11) {
-            Label(title, systemImage: icon).appFont(.headline)
-            content()
-        }
-        .padding(14)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .background(.primary.opacity(0.042), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
-        .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).strokeBorder(.primary.opacity(0.09)))
+    private func panel<Content: View>(_ title: String, icon: String, defaultExpanded: Bool = true, @ViewBuilder content: () -> Content) -> some View {
+        SettingsFoldPanel(
+            foldID: "mcp.\(SettingsFold.slug(title))",
+            title: title,
+            icon: icon,
+            headerStyle: .headline,
+            defaultExpanded: defaultExpanded,
+            padding: 14,
+            radius: 12,
+            surfaceOpacity: 0.042,
+            strokeOpacity: 0.09,
+            content: content
+        )
     }
 
     private func fieldLabel(_ title: String) -> some View {

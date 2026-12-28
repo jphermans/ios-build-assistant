@@ -84,7 +84,7 @@
       <div class="container-wide hero-content">
         <div class="eyebrow reveal">
           <span class="pulse-dot" aria-hidden="true"></span>
-          Native macOS <span class="sep">·</span> Apple Silicon <span class="sep">·</span> <span data-release-version>v1.9.0</span>
+          Native macOS <span class="sep">·</span> Apple Silicon <span class="sep">·</span> <span data-release-version>v1.9.1</span>
         </div>
         <h1 class="hero-title">
           <span class="line"><span>Build iOS apps.</span></span>
@@ -99,7 +99,7 @@
           <a class="btn btn-primary btn-lg shine" data-download href="https://github.com/jphermans/ios-build-assistant/releases/latest" target="_blank" rel="noopener">
             <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3v12m0 0 5-5m-5 5-5-5M5 20h14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>
             Download for macOS
-            <span class="btn-note" data-release-version>v1.9.0</span>
+            <span class="btn-note" data-release-version>v1.9.1</span>
           </a>
           <a class="btn btn-ghost btn-lg" href="#features">
             Explore features
@@ -395,8 +395,8 @@
               <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9" fill="none" stroke="currentColor" stroke-width="1.8"/><path d="M12 7v5l3.2 2" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg>
             </div>
             <h3>Automations, history search &amp; MCP OAuth</h3>
-            <p>Cron-scheduled automations add Kanban cards to Backlog or Ready for AI while the app is open (Run Now, pause, last outcome; they never call an AI provider themselves). Saved transcripts, finished sessions and lessons are indexed in SQLite FTS5 for instant history search, with short auto-generated session titles and Markdown/JSON transcript export. MCP servers can expose resources (<code>list_mcp_resources</code> / <code>read_mcp_resource</code>) and remote HTTP servers can be signed in with OAuth 2.1 + PKCE directly from Settings → MCP, with token refresh and Sign Out.</p>
-            <div class="feature-tags"><span>Cron automations</span><span>FTS5 history search</span><span>Markdown/JSON export</span><span>Auto session titles</span><span>MCP resources</span><span>MCP OAuth 2.1 + PKCE</span><span>Token refresh</span></div>
+            <p>Cron-scheduled automations add Kanban cards to Backlog or Ready for AI while the app is open (Run Now, pause, last outcome; they never call an AI provider themselves). Saved transcripts, finished sessions and lessons are indexed in SQLite FTS5 for instant history search, with short auto-generated session titles and Markdown/JSON transcript export. MCP servers can expose resources (<code>list_mcp_resources</code> / <code>read_mcp_resource</code>) and remote HTTP servers can be signed in with OAuth 2.1 + PKCE directly from Settings → MCP, with token refresh and Sign Out. Settings cards are foldable with a remembered state, and <strong>Trusted folders</strong> prune missing folders automatically — including when a project is deleted with its folder.</p>
+            <div class="feature-tags"><span>Cron automations</span><span>FTS5 history search</span><span>Markdown/JSON export</span><span>Auto session titles</span><span>MCP resources</span><span>MCP OAuth 2.1 + PKCE</span><span>Token refresh</span><span>Foldable settings cards</span><span>Trusted folder cleanup</span></div>
           </article>
           <article class="feature-card reveal" style="--delay: 70ms">
             <div class="feature-icon icon-violet">
@@ -609,7 +609,7 @@
       <div class="container">
         <div class="section-head reveal">
           <span class="kicker">Release notes</span>
-          <h2>What’s new in <span class="grad-text" data-release-version>v1.9.0</span></h2>
+          <h2>What’s new in <span class="grad-text" data-release-version>v1.9.1</span></h2>
           <p>Every release is published on GitHub with a DMG and full notes. The latest release details below stay in sync with GitHub.</p>
         </div>
 
@@ -618,11 +618,12 @@
             <div class="release-glow" aria-hidden="true"></div>
             <div class="release-head">
               <span class="release-badge">Latest release</span>
-              <span class="release-version" data-release-version>v1.9.0</span>
+              <span class="release-version" data-release-version>v1.9.1</span>
             </div>
-            <h3 id="latest-release-title">Agent toolbox: safer edits, questions, plans, compaction, retries, automations and MCP OAuth</h3>
-            <p class="release-date" id="latest-release-date">December 2026 · iOS Build Assistant 1.9.0 (170)</p>
+            <h3 id="latest-release-title">Trusted-folder cleanup and foldable settings cards</h3>
+            <p class="release-date" id="latest-release-date">December 2026 · iOS Build Assistant 1.9.1 (171)</p>
             <ul class="release-list" id="latest-release-highlights">
+              <li><strong>Trusted folders &amp; foldable settings (1.9.1)</strong> — Settings → Terminal → <strong>Trusted folders</strong> now removes folders that no longer exist on disk (deleted in Finder or removed with a project) and clears their saved Always-Allow command lists; deleting a project re-checks and prunes the trusted list immediately. Every settings card folds from its header with a remembered state, and <strong>Always-allowed commands</strong> fold per folder (folder path + command-count badge, Remove All on the header); long cards such as Command approval rules, Add MCP server and How MCP is used, Agent hooks, Custom slash commands, Token usage and Scheduled automations start collapsed. <strong>Tests pass.</strong></li>
               <li><strong>Agent toolbox (1.9.0) and MCP OAuth</strong> — new <code>edit_file</code> (exact string replace) and <code>apply_patch</code> (multi-file <code>*** Begin Patch</code>) tools with ProjectBackupStore snapshots; <code>glob_files</code>, regex + include/exclude <code>search_files</code>, and multimodal <code>read_file</code> for images and PDFs; <code>ask_user</code> structured questions and <code>update_todos</code> working plans; on-demand <code>skill</code> tool; provider request retries with exponential backoff, jitter and <code>Retry-After</code>; schema-guided tool-argument repair; context compaction with a context meter; Kanban <strong>Auto-fix</strong> attempts and <strong>Git branch per task</strong> with Merge; background subagents; SQLite FTS5 history search, session titles and Markdown/JSON transcript export; cron-scheduled automations; and MCP resources plus OAuth 2.1 + PKCE sign-in. New Help topic <em>Agent toolbox</em>. <strong>Tests pass.</strong></li>
               <li><strong>Kanban works on new projects (1.8.2) and fresh screenshots</strong> — the Kanban board and Autonomous AI Queue belong to the project, so a brand-new app gets the <strong>Kanban</strong> button in the Build &amp; Install header the moment <strong>Create Project</strong> opens it; the board starts empty, <strong>Import from Last AI Plan</strong> fills Backlog from the plan the AI returned, and Run Queue uses the provider/model remembered at creation. The website gallery, README and Help screenshots were recaptured from the 1400pt app — Start Here hub with the Advanced mode chip and a Recent project row, New Project, Edit with AI, Signing &amp; export, Devices &amp; Simulators with demo data, MCP Servers, the App Settings theme picker with seven themes, and the Notes board with the Kanban button badge — and the feature grid now lists the Kanban board &amp; AI queue. <strong>1509 tests pass.</strong></li>
               <li><strong>Wider window and Notes app Kanban example (1.8.1)</strong> — the single window is now <strong>1400pt</strong> wide (was 1220pt), so the Build &amp; Install header buttons (including the <strong>Kanban</strong> badge) fit on one row and the four Kanban columns show full card titles, prompts and Run Now / Revert buttons without truncation or horizontal scrolling. Help topic <em>Kanban board and Autonomous AI Queue</em> now includes a worked <strong>Notes app</strong> example — the AI prompt, the <code>&lt;plan&gt;</code> checklist, the cards moved to Ready for AI, Run Queue with build verification, Revert and Stop Queue — illustrated with two screenshots (the header Kanban badge and the Notes board with Backlog 3, Ready for AI 2 and Done 2). <strong>1509 tests pass.</strong></li>
@@ -896,7 +897,7 @@ keeping the existing game and screens unchanged.</pre>
               <div class="download-top">
                 <div>
                   <span class="mini-label">Latest release</span>
-                  <h3>iOS Build Assistant <span class="version-chip" data-release-version>v1.9.0</span></h3>
+                  <h3>iOS Build Assistant <span class="version-chip" data-release-version>v1.9.1</span></h3>
                   <p>Apple Silicon (arm64) · macOS 14+ · Free &amp; open source</p>
                 </div>
                 <a class="btn btn-primary btn-lg shine" data-download href="https://github.com/jphermans/ios-build-assistant/releases/latest" target="_blank" rel="noopener">
@@ -1116,7 +1117,7 @@ IOS_BUILD_ASSISTANT_NOTARY_PROFILE="AC_PASSWORD" \
           <a class="btn btn-primary btn-lg shine" data-download href="https://github.com/jphermans/ios-build-assistant/releases/latest" target="_blank" rel="noopener">
             <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3v12m0 0 5-5m-5 5-5-5M5 20h14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>
             Download for macOS
-            <span class="btn-note" data-release-version>v1.9.0</span>
+            <span class="btn-note" data-release-version>v1.9.1</span>
           </a>
           <a class="btn btn-ghost btn-lg" href="https://github.com/jphermans/ios-build-assistant" target="_blank" rel="noopener">
             <svg viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M12 .6a11.4 11.4 0 0 0-3.6 22.2c.6.1.8-.2.8-.6v-2c-3.3.7-4-1.4-4-1.4-.5-1.3-1.2-1.7-1.2-1.7-1-.7.1-.7.1-.7 1.1.1 1.7 1.2 1.7 1.2 1 1.7 2.7 1.2 3.3.9.1-.7.4-1.2.7-1.5-2.6-.3-5.4-1.3-5.4-5.8 0-1.3.5-2.3 1.2-3.2-.1-.3-.5-1.5.1-3.1 0 0 1-.3 3.3 1.2a11 11 0 0 1 6 0c2.3-1.5 3.3-1.2 3.3-1.2.6 1.6.2 2.8.1 3.1.7.9 1.2 1.9 1.2 3.2 0 4.5-2.8 5.5-5.4 5.8.4.4.8 1.1.8 2.2v3.3c0 .4.2.7.8.6A11.4 11.4 0 0 0 12 .6Z"/></svg>
@@ -1174,7 +1175,7 @@ IOS_BUILD_ASSISTANT_NOTARY_PROFILE="AC_PASSWORD" \
     </div>
     <div class="container-wide footer-bottom">
       <span>© <span id="year">2026</span> JPHsystems · Built with SwiftUI · MIT License</span>
-      <span class="footer-status"><span class="pulse-dot tiny" aria-hidden="true"></span> Latest release: <span data-release-version>v1.9.0</span></span>
+      <span class="footer-status"><span class="pulse-dot tiny" aria-hidden="true"></span> Latest release: <span data-release-version>v1.9.1</span></span>
     </div>
   </footer>
 
