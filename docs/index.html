@@ -84,7 +84,7 @@
       <div class="container-wide hero-content">
         <div class="eyebrow reveal">
           <span class="pulse-dot" aria-hidden="true"></span>
-          Native macOS <span class="sep">·</span> Apple Silicon <span class="sep">·</span> <span data-release-version>v1.8.1</span>
+          Native macOS <span class="sep">·</span> Apple Silicon <span class="sep">·</span> <span data-release-version>v1.8.2</span>
         </div>
         <h1 class="hero-title">
           <span class="line"><span>Build iOS apps.</span></span>
@@ -99,7 +99,7 @@
           <a class="btn btn-primary btn-lg shine" data-download href="https://github.com/jphermans/ios-build-assistant/releases/latest" target="_blank" rel="noopener">
             <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3v12m0 0 5-5m-5 5-5-5M5 20h14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>
             Download for macOS
-            <span class="btn-note" data-release-version>v1.8.1</span>
+            <span class="btn-note" data-release-version>v1.8.2</span>
           </a>
           <a class="btn btn-ghost btn-lg" href="#features">
             Explore features
@@ -126,7 +126,7 @@
                 <div class="window-pill"><span class="pulse-dot tiny"></span> Environment ready</div>
               </div>
               <div class="window-screen">
-                <img src="screenshots/main.png" width="2440" height="1824" alt="iOS Build Assistant Start Here hub with Create a New iOS App with AI, Open an Existing Project, Pull from GitHub and Devices &amp; Simulators cards" fetchpriority="high">
+                <img src="screenshots/main.png" width="2800" height="1824" alt="iOS Build Assistant Start Here hub with Create a New iOS App with AI, Open an Existing Project, Pull from GitHub and Devices &amp; Simulators cards" fetchpriority="high">
               </div>
               <div class="window-scan" aria-hidden="true"></div>
             </div>
@@ -245,7 +245,7 @@
           <div class="iosba-scene">
             <div class="iosba-window">
               <div class="window-screen">
-                <img src="screenshots/main.png" width="2440" height="1824" alt="iOS Build Assistant app window" loading="lazy">
+                <img src="screenshots/main.png" width="2800" height="1824" alt="iOS Build Assistant app window" loading="lazy">
               </div>
             </div>
           </div>
@@ -374,6 +374,14 @@
             <div class="feature-tags"><span>BYOK</span><span>Live model lists</span><span>Free-model labels</span><span>Local custom endpoints</span></div>
           </article>
 
+          <article class="feature-card reveal" style="--delay: 60ms">
+            <div class="feature-icon icon-violet">
+              <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4" width="5" height="16" rx="1.4" fill="none" stroke="currentColor" stroke-width="1.8"/><rect x="9.5" y="4" width="5" height="10" rx="1.4" fill="none" stroke="currentColor" stroke-width="1.8"/><rect x="16" y="4" width="5" height="13" rx="1.4" fill="none" stroke="currentColor" stroke-width="1.8"/></svg>
+            </div>
+            <h3>Kanban board &amp; AI queue</h3>
+            <p>Every project (new or existing) gets a four-column Kanban board in Advanced mode: Backlog, Ready for AI, In Progress and Done. Drag cards into Ready for AI and press <strong>Run Queue</strong> — the AI implements each card with the project&#8217;s own model, snapshots the changed files with ProjectBackupStore, runs a Simulator Debug verification build between tasks and only then moves the card to Done. A failure halts the queue with an error badge; <strong>Revert</strong> restores a card&#8217;s files and <strong>Stop Queue</strong> cancels the active request and xcodebuild. <strong>Import from Last AI Plan</strong> turns the AI&#8217;s <code>&lt;plan&gt;</code> into Backlog cards and <strong>Add to Kanban</strong> turns a failed build into a bug card with the compiler errors. Try the Notes app walkthrough in Help.</p>
+            <div class="feature-tags"><span>Per-project board</span><span>Run Queue</span><span>Verify build after each task</span><span>Revert snapshot</span><span>Stop Queue</span><span>Plan import</span><span>Add to Kanban</span><span>Advanced mode</span></div>
+          </article>
           <article class="feature-card reveal" style="--delay: 70ms">
             <div class="feature-icon icon-violet">
               <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="5" y="5" width="14" height="14" rx="2" fill="none" stroke="currentColor" stroke-width="1.8"/><path d="M8.5 9l2.5 2.5L8.5 14M13 14h3" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg>
@@ -585,7 +593,7 @@
       <div class="container">
         <div class="section-head reveal">
           <span class="kicker">Release notes</span>
-          <h2>What’s new in <span class="grad-text" data-release-version>v1.8.1</span></h2>
+          <h2>What’s new in <span class="grad-text" data-release-version>v1.8.2</span></h2>
           <p>Every release is published on GitHub with a DMG and full notes. The latest release details below stay in sync with GitHub.</p>
         </div>
 
@@ -594,11 +602,12 @@
             <div class="release-glow" aria-hidden="true"></div>
             <div class="release-head">
               <span class="release-badge">Latest release</span>
-              <span class="release-version" data-release-version>v1.8.1</span>
+              <span class="release-version" data-release-version>v1.8.2</span>
             </div>
-            <h3 id="latest-release-title">Wider 1400pt window, Notes app Kanban walkthrough and Kanban screenshots</h3>
-            <p class="release-date" id="latest-release-date">December 2026 · iOS Build Assistant 1.8.1 (168)</p>
+            <h3 id="latest-release-title">Kanban on new projects too, fresh 1.8.2 screenshots and website</h3>
+            <p class="release-date" id="latest-release-date">December 2026 · iOS Build Assistant 1.8.2 (169)</p>
             <ul class="release-list" id="latest-release-highlights">
+              <li><strong>Kanban works on new projects (1.8.2) and fresh screenshots</strong> — the Kanban board and Autonomous AI Queue belong to the project, so a brand-new app gets the <strong>Kanban</strong> button in the Build &amp; Install header the moment <strong>Create Project</strong> opens it; the board starts empty, <strong>Import from Last AI Plan</strong> fills Backlog from the plan the AI returned, and Run Queue uses the provider/model remembered at creation. The website gallery, README and Help screenshots were recaptured from the 1400pt app — Start Here hub with the Advanced mode chip and a Recent project row, New Project, Edit with AI, Signing &amp; export, Devices &amp; Simulators with demo data, MCP Servers, the App Settings theme picker with seven themes, and the Notes board with the Kanban button badge — and the feature grid now lists the Kanban board &amp; AI queue. <strong>1509 tests pass.</strong></li>
               <li><strong>Wider window and Notes app Kanban example (1.8.1)</strong> — the single window is now <strong>1400pt</strong> wide (was 1220pt), so the Build &amp; Install header buttons (including the <strong>Kanban</strong> badge) fit on one row and the four Kanban columns show full card titles, prompts and Run Now / Revert buttons without truncation or horizontal scrolling. Help topic <em>Kanban board and Autonomous AI Queue</em> now includes a worked <strong>Notes app</strong> example — the AI prompt, the <code>&lt;plan&gt;</code> checklist, the cards moved to Ready for AI, Run Queue with build verification, Revert and Stop Queue — illustrated with two screenshots (the header Kanban badge and the Notes board with Backlog 3, Ready for AI 2 and Done 2). <strong>1509 tests pass.</strong></li>
               <li><strong>Kanban board and Autonomous AI Queue (1.8.0)</strong> — in <strong>Advanced</strong> mode a project's Build &amp; Install header now has a <strong>Kanban</strong> button (badge = cards Ready for AI). The board has four compact columns — <strong>Backlog</strong>, <strong>Ready for AI</strong>, <strong>In Progress</strong>, <strong>Done</strong> — that fit the window without horizontal scrolling; drag cards between columns or reorder inside one, edit/move/delete from the context menu, or add cards with <strong>+ New Task</strong>. <strong>Import from Last AI Plan</strong> turns the last <code>&lt;plan&gt;</code> checklist into Backlog cards and <strong>Add to Kanban</strong> on a failed build creates a <strong>bug</strong> card in Ready for AI pre-filled with the parsed Swift compiler errors. <strong>Run Queue (N ready)</strong> runs the Ready for AI cards one by one with the project's remembered provider/model, applies each edit with a <code>ProjectBackupStore</code> snapshot, optionally runs a Simulator Debug <code>xcodebuild</code> verification (<strong>Verify build after each task</strong>, on by default) and only then moves the card to Done; a failure returns the card to Ready for AI with an error badge and halts the queue, <strong>Revert</strong> restores that card's files, and <strong>Stop Queue</strong> cancels the AI request and terminates xcodebuild. Cards live in the new <code>kanban_tasks</code> table of <code>settings.sqlite3</code> (WAL, included in Backup &amp; Sync). <strong>1509 tests pass.</strong></li>
               <li><strong>Stop Build and responsive pre-flight (1.7.0)</strong> — while a build runs the bottom bar offers <strong>Stop Build</strong> (⌘.) which terminates xcodebuild, cargo, npm/npx, the shell-script build-phase children and the other tools (SIGTERM, then SIGKILL one second later if needed), records the stopped run in Background Sessions and Build History, and shows a <strong>Build stopped</strong> card with a <strong>Back to Setup</strong> button (⌘B). Quitting the app cancels every tracked build. The framework requirements check and the Swift source check now run off the main thread, a blocked framework pre-flight is recorded in Build History, <code>settings.sqlite3</code> runs in WAL mode with write retries on SQLITE_BUSY, the version guard also checks the Help What's New heading and README/CHANGELOG entries, and BuilderView / NewProjectView are split into focused extension files. <strong>Settings → Backup &amp; Sync</strong> also gained a <strong>Database maintenance → Compact &amp; Verify Database</strong> button that runs WAL checkpoint, PRAGMA integrity_check, ANALYZE and VACUUM and reports the space reclaimed, page counts and table row counts.</li>
@@ -718,7 +727,7 @@
           <div class="gallery-stage">
             <button class="gallery-main-btn" type="button" data-lightbox-open aria-label="Open screenshot full screen">
               <span class="gallery-frame">
-                <img id="gallery-main" src="screenshots/main.png" width="2440" height="1824" alt="iOS Build Assistant Start Here hub" loading="lazy">
+                <img id="gallery-main" src="screenshots/main.png" width="2800" height="1824" alt="iOS Build Assistant Start Here hub" loading="lazy">
                 <span class="gallery-zoom" aria-hidden="true">
                   <svg viewBox="0 0 24 24"><circle cx="11" cy="11" r="6.5" fill="none" stroke="currentColor" stroke-width="2"/><path d="m16 16 4.5 4.5M11 8.5v5M8.5 11h5" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>
                   Click to enlarge
@@ -870,7 +879,7 @@ keeping the existing game and screens unchanged.</pre>
               <div class="download-top">
                 <div>
                   <span class="mini-label">Latest release</span>
-                  <h3>iOS Build Assistant <span class="version-chip" data-release-version>v1.8.1</span></h3>
+                  <h3>iOS Build Assistant <span class="version-chip" data-release-version>v1.8.2</span></h3>
                   <p>Apple Silicon (arm64) · macOS 14+ · Free &amp; open source</p>
                 </div>
                 <a class="btn btn-primary btn-lg shine" data-download href="https://github.com/jphermans/ios-build-assistant/releases/latest" target="_blank" rel="noopener">
@@ -1090,7 +1099,7 @@ IOS_BUILD_ASSISTANT_NOTARY_PROFILE="AC_PASSWORD" \
           <a class="btn btn-primary btn-lg shine" data-download href="https://github.com/jphermans/ios-build-assistant/releases/latest" target="_blank" rel="noopener">
             <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3v12m0 0 5-5m-5 5-5-5M5 20h14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>
             Download for macOS
-            <span class="btn-note" data-release-version>v1.8.1</span>
+            <span class="btn-note" data-release-version>v1.8.2</span>
           </a>
           <a class="btn btn-ghost btn-lg" href="https://github.com/jphermans/ios-build-assistant" target="_blank" rel="noopener">
             <svg viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M12 .6a11.4 11.4 0 0 0-3.6 22.2c.6.1.8-.2.8-.6v-2c-3.3.7-4-1.4-4-1.4-.5-1.3-1.2-1.7-1.2-1.7-1-.7.1-.7.1-.7 1.1.1 1.7 1.2 1.7 1.2 1 1.7 2.7 1.2 3.3.9.1-.7.4-1.2.7-1.5-2.6-.3-5.4-1.3-5.4-5.8 0-1.3.5-2.3 1.2-3.2-.1-.3-.5-1.5.1-3.1 0 0 1-.3 3.3 1.2a11 11 0 0 1 6 0c2.3-1.5 3.3-1.2 3.3-1.2.6 1.6.2 2.8.1 3.1.7.9 1.2 1.9 1.2 3.2 0 4.5-2.8 5.5-5.4 5.8.4.4.8 1.1.8 2.2v3.3c0 .4.2.7.8.6A11.4 11.4 0 0 0 12 .6Z"/></svg>
@@ -1148,7 +1157,7 @@ IOS_BUILD_ASSISTANT_NOTARY_PROFILE="AC_PASSWORD" \
     </div>
     <div class="container-wide footer-bottom">
       <span>© <span id="year">2026</span> JPHsystems · Built with SwiftUI · MIT License</span>
-      <span class="footer-status"><span class="pulse-dot tiny" aria-hidden="true"></span> Latest release: <span data-release-version>v1.8.1</span></span>
+      <span class="footer-status"><span class="pulse-dot tiny" aria-hidden="true"></span> Latest release: <span data-release-version>v1.8.2</span></span>
     </div>
   </footer>
 

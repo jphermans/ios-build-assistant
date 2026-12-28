@@ -2,6 +2,12 @@
 
 Complete release history for **iOS Build Assistant**. The latest releases are highlighted in the [README](README.md#-whats-new); the older release notes below are preserved verbatim from the README, newest first.
 
+### 🆕 Version 1.8.2 — Kanban works on new projects too, refreshed website screenshots
+
+- **Kanban for new projects:** the Kanban board and the Autonomous AI Queue work on **new projects** exactly like on existing ones — the board belongs to the project and the **Kanban** button appears in the Build & Install header as soon as a newly created app opens (Advanced mode). A brand-new board starts empty: add cards with **+ New Task** or press **Import from Last AI Plan** to import the checklist the AI returned while creating the app, and Run Queue uses the provider and model remembered at creation. The Help topic **Kanban board and Autonomous AI Queue** now says so explicitly (verified end to end: created a new Notes app from the New Project wizard, opened Kanban from its header, added a card and checked it in `settings.sqlite3`).
+- **Website and README screenshots refreshed against 1.8.2:** the Start Here hub (1400pt wide with the Advanced mode chip and a Recent project row), New Project, Edit with AI, Signing & export (step 3 with the Xcode team picker), Devices & Simulators, MCP Servers, App Settings/Theme picker (seven themes) and the Kanban board/entry screenshots were recaptured from the current app, replacing images from the older 1100–1220pt window. The website feature grid gains a **Kanban board &amp; AI queue** card, and the gallery keeps the Kanban board item.
+- **Tests: 1509 tests pass.** Version 1.8.2 (169).
+
 ### 🆕 Version 1.8.1 — Wider window (1400pt), Notes app Kanban walkthrough and Kanban screenshots
 
 - **Wider window so everything fits:** the single window is now **1400pt** wide (was 1220pt; height unchanged at 880pt). Every page still shares the one fixed size, and the Build & Install header now fits **New Project…, Start, Pull from GitHub…, Edit with AI…, Verify with Terminal, Push to GitHub…** and **Kanban** on one row, while the Kanban board's four columns (Backlog, Ready for AI, In Progress, Done) show full card titles, prompts and Run Now / Revert buttons without truncation or horizontal scrolling.

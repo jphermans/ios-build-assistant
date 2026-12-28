@@ -13,7 +13,9 @@ Every project has its own Kanban board in **Advanced** mode. It keeps the next i
 
 ## Opening the board
 
-1. Load a project in **Build & Install** and make sure the header shows **Advanced mode**.
+The Kanban board belongs to the project, so it works the same for a **new project** and for an **existing project**: as soon as a project is open in **Build & Install** (for a new one, right after **Create Project** finishes and the project opens automatically), the **Kanban** button is in the project header. With a brand-new project the board starts empty — add cards with **+ New Task** or, when the AI returned a `<plan>` while creating the app, press **Import from Last AI Plan**. The queue also uses the provider and model that were remembered when the project was created, so Run Queue works straight away on a new app too.
+
+1. Load a project in **Build & Install** — create a new app with AI or open an existing one — and make sure the header shows **Advanced mode**.
 2. Press **Kanban** in the project header row. The badge next to the button shows how many cards are **Ready for AI**.
 3. Press **Close** (or Esc) to return to Build & Install. Closing is disabled while the queue is running — press **Stop Queue** first.
 

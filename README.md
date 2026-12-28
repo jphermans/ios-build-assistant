@@ -72,6 +72,12 @@ That is macOS quarantine, not a corrupted app. After dragging **iOS Build Assist
 
 ## 🆕 What's New
 
+### 🆕 Version 1.8.2 — Kanban works on new projects too, refreshed website screenshots
+
+- **Kanban for new projects:** the Kanban board and the Autonomous AI Queue work on **new projects** exactly like on existing ones — the board belongs to the project and the **Kanban** button appears in the Build & Install header as soon as a newly created app opens (Advanced mode). A brand-new board starts empty: add cards with **+ New Task** or press **Import from Last AI Plan** to import the checklist the AI returned while creating the app, and Run Queue uses the provider and model remembered at creation. The Help topic **Kanban board and Autonomous AI Queue** now says so explicitly (verified end to end: created a new Notes app from the New Project wizard, opened Kanban from its header, added a card and checked it in `settings.sqlite3`).
+- **Website and README screenshots refreshed against 1.8.2:** the Start Here hub (1400pt wide with the Advanced mode chip and a Recent project row), New Project, Edit with AI, Signing & export (step 3 with the Xcode team picker), Devices & Simulators, MCP Servers, App Settings/Theme picker (seven themes) and the Kanban board/entry screenshots were recaptured from the current app, replacing images from the older 1100–1220pt window. The website feature grid gains a **Kanban board &amp; AI queue** card, and the gallery keeps the Kanban board item.
+- **Tests: 1509 tests pass.** Version 1.8.2 (169).
+
 ### 🆕 Version 1.8.1 — Wider window (1400pt), Notes app Kanban walkthrough and Kanban screenshots
 
 - **Wider window so everything fits:** the single window is now **1400pt** wide (was 1220pt; height unchanged at 880pt). Every page still shares the one fixed size, and the Build & Install header now fits **New Project…, Start, Pull from GitHub…, Edit with AI…, Verify with Terminal, Push to GitHub…** and **Kanban** on one row, while the Kanban board's four columns (Backlog, Ready for AI, In Progress, Done) show full card titles, prompts and Run Now / Revert buttons without truncation or horizontal scrolling.
@@ -226,13 +232,13 @@ defaults delete io.jphsystems.IOSBuildAssistant debug.simulateVersion
 ### 🆕 New iOS Project
 
 <p align="center">
-  <img src="docs/screenshots/new-project.png" alt="New iOS Project page with autosave status and Save/Load buttons, HelloWorld example filled in, Saved icons button, accepted app icon preview on dark and light backgrounds marked Accepted · saved, AI builder prompt, Agent output restoring skills/MCP and saving the icon, and Ready to create with AI status" width="860">
+  <img src="docs/screenshots/new-project.png" alt="New iOS Project page at 1400pt wide: App name field, bundle ID, organization identifier, Generate app icon with the image generator, Upload icon, app icon preview on dark and light backgrounds, Files to create tree, and Start / Create New / Edit with AI / Auto-saved / Save / Load / Clean Project / SwiftUI starter header buttons" width="860">
 </p>
 
 <p align="center"><sub><b>Create a project without Xcode.</b> Press <b>HelloWorld example</b> to fill the app name, a short HelloWorld prompt, the icon description and the free icon generator, or type your own. Set the initial version, preview and accept the app icon, and check the preview, bundle ID and scaffold folders before a single file is written. Work autosaves continuously (header shows the save time) and restores when you return or relaunch; <b>Save</b>/<b>Load</b> add named <code>.iosproject</code> files.</sub></p>
 
 <p align="center">
-  <img src="docs/screenshots/adapt-project.png" alt="Adapt Existing Project page with Create New / Adapt Existing switch, loaded AdaptDemo project showing its standard app icon, bundle ID, iOS 18+, iPhone + iPad, version 1.0.0, Swift source files and an AI change request prompt for adding a Leaderboard or changing the icon" width="900">
+  <img src="docs/screenshots/adapt-project.png" alt="Edit with AI page (step 2 Change) for the Notes project: AI change request prompt, Review plan before writing files, reference screenshot panel, unit tests toggle, provider and model picker, and the Project preview with the app icon, bundle ID, iOS 18+, iPhone, version 0.1.0 and Swift source files" width="900">
 </p>
 
 <p align="center"><sub><b>Adapt an existing app without starting over.</b> Switch to <b>Adapt Existing</b> (or press <b>Adapt with AI…</b> in Build &amp; Install), open the project, and describe what to add — for example a Leaderboard — or generate a replacement icon. Only new or changed Swift files are returned; originals are backed up and XcodeGen refreshes the project. <b>Apply Changes</b> writes the update, then <b>Open in Build &amp; Install</b> builds it.</sub></p>
@@ -516,7 +522,7 @@ The built app is at `.build/Build/Products/Release/iOS Build Assistant.app`. You
 The script regenerates the project, builds an Apple Silicon (arm64) Release app (`ARCHS=arm64`, verified arm64-only with `lipo`), ad-hoc signs and verifies the app, stages it with an Applications symlink and volume icon, and creates and verifies:
 
 ```text
-dist/iOS-Build-Assistant-1.8.1.dmg
+dist/iOS-Build-Assistant-1.8.2.dmg
 ```
 
 For a Gatekeeper-clean release, sign with your **Developer ID Application** certificate and notarize the DMG (first store a notarytool profile once with `xcrun notarytool store-credentials AC_PASSWORD`):

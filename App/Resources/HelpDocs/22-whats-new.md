@@ -11,6 +11,12 @@ order: 22
 
 The Complete Help PDF includes a hand-drawn Excalidraw-style visual guide page before this topic (and before every other diagrammed topic). It shows recent improvements on one page. Press **Save Complete Help as PDF…** in the Help sidebar or footer to get it.
 
+## Kanban for new projects, refreshed 1.8.2 screenshots and website (1.8.2)
+
+- **Kanban on new projects too:** topic **Kanban board and Autonomous AI Queue** now states explicitly that the board belongs to the project — right after **Create Project** the new app opens in Build & Install with the **Kanban** button in the header, the board starts empty (or import the `<plan>` the AI returned), and **Run Queue** uses the provider and model remembered at creation.
+- **Fresh website and README screenshots:** the Start Here hub, New Project, Edit with AI, Signing & export, Devices & Simulators, MCP Servers and App Settings screenshots were recaptured from the 1400pt wide app with the Kanban button, the current theme picker and the current New Project layout.
+
+
 ## Wider window and a Notes app Kanban walkthrough (1.8.1)
 
 - **1400pt wide window:** the single window is wider now, so the Build & Install header buttons (including **Kanban**) fit on one row and the four Kanban columns show complete card titles, prompts and buttons without truncating or scrolling sideways.
