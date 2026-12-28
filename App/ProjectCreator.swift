@@ -39,6 +39,19 @@ struct NewProjectRequest {
         self.iphoneDuo = self.frameworkPluginID == FrameworkSupport.capacitorID && iphoneDuo
     }
 
+    /// Files/folders the app itself writes into a not-yet-created project
+    /// folder (Agent Terminal session, transcript, project instructions,
+    /// context digest, backups). They never count as "other files" when the
+    /// New Project agent has prepared the folder before scaffolding.
+    static let managedBookkeepingEntries: Set<String> = [".DS_Store", ".iosbuildassistant", ".iosbuildassistant-backups"]
+
+    /// Folder entries that are not app-managed bookkeeping. `.iosproject`
+    /// drafts are included (and handled separately as draft-only).
+    static func meaningfulContents(of folder: URL, fileManager: FileManager = .default) -> [String] {
+        let contents = (try? fileManager.contentsOfDirectory(atPath: folder.path)) ?? []
+        return contents.filter { !managedBookkeepingEntries.contains($0) }
+    }
+
     var folder: URL { destination.appendingPathComponent(name, isDirectory: true) }
     var project: URL { folder.appendingPathComponent("\(name).xcodeproj", isDirectory: true) }
     var bundleID: String { "\(organization).\(name)" }
@@ -67,10 +80,12 @@ struct NewProjectRequest {
         }
         if !allowExistingFolder, fileManager.fileExists(atPath: folder.path) {
             // Saving the New Project draft into the destination creates
-            // <Destination>/<Name>/<Name>.iosproject. That folder only holds
-            // our own draft, so creating the app there is safe and preserves it.
-            let contents = (try? fileManager.contentsOfDirectory(atPath: folder.path)) ?? []
-            let meaningful = contents.filter { $0 != ".DS_Store" }
+            // <Destination>/<Name>/<Name>.iosproject. Creating with AI also
+            // prepares the folder for the Agent Terminal (transcript and
+            // approvals live in .iosbuildassistant/). A folder that holds only
+            // our own draft and/or app-managed bookkeeping is safe to use and
+            // keeps those entries.
+            let meaningful = Self.meaningfulContents(of: folder, fileManager: fileManager)
             let draftOnly = meaningful.allSatisfy { $0.lowercased().hasSuffix(".iosproject") }
             if !draftOnly {
                 return "A folder named \(name) already exists there and contains other files. Choose another name or location."
@@ -103,6 +118,11 @@ struct ProjectCreator {
             }
         }
         let folderExisted = fm.fileExists(atPath: request.folder.path)
+        // Keep an existing folder with real user files (and drafts) on failure;
+        // a folder that only holds app-managed bookkeeping from the New Project
+        // agent is cleaned up like a freshly created one.
+        let preexistingUserContent = folderExisted && NewProjectRequest.meaningfulContents(of: request.folder).contains { !$0.lowercased().hasSuffix(".iosproject") }
+        let keepFolderOnFailure = folderExisted && preexistingUserContent
         guard SetupChecker.xcodegenVersion() != nil else {
             throw BuildError("XcodeGen is required to generate the new project. Install it from the Environment panel (or run brew install xcodegen), then try again.")
         }
@@ -338,19 +358,19 @@ struct ProjectCreator {
         } catch {
             // Never leave a half-written folder behind: a retry would otherwise be
             // refused because the app folder already exists.
-            if !folderExisted { try? fm.removeItem(at: folder) }
+            if !keepFolderOnFailure { try? fm.removeItem(at: folder) }
             throw BuildError("Could not write the new project: \(error.localizedDescription)")
         }
         log("$ xcodegen generate\n")
         let generated = SetupChecker.runCommand("/usr/bin/env", ["xcodegen", "generate"], currentDirectory: folder)
         if !generated.output.isEmpty { log(generated.output + "\n") }
         guard generated.succeeded else {
-            if !folderExisted { try? fm.removeItem(at: folder) }
+            if !keepFolderOnFailure { try? fm.removeItem(at: folder) }
             let reason = ProjectCreator.xcodegenFailureReason(from: generated.output)
-            throw BuildError("XcodeGen could not generate the project: \(reason)." + (folderExisted ? " The existing folder was kept." : ""))
+            throw BuildError("XcodeGen could not generate the project: \(reason)." + (keepFolderOnFailure ? " The existing folder was kept." : ""))
         }
         guard fm.fileExists(atPath: request.project.path) else {
-            if !folderExisted { try? fm.removeItem(at: folder) }
+            if !keepFolderOnFailure { try? fm.removeItem(at: folder) }
             throw BuildError("XcodeGen finished but \(request.project.lastPathComponent) was not created.")
         }
         let gitMessage = generatedFiles == nil ? "Create Project" : "Create with AI"

@@ -9,8 +9,10 @@ extension NewProjectView {
         guard createdTargetFolder else { return }
         createdTargetFolder = false
         let folder = request.folder
-        let contents = (try? FileManager.default.contentsOfDirectory(atPath: folder.path)) ?? []
-        if contents.filter({ $0 != ".DS_Store" }).isEmpty {
+        // Only app-managed bookkeeping (.iosbuildassistant transcript/approvals,
+        // .DS_Store) is allowed here — that is what the New Project agent
+        // writes into the folder it prepared for the Agent Terminal.
+        if NewProjectRequest.meaningfulContents(of: folder).isEmpty {
             try? FileManager.default.removeItem(at: folder)
         }
     }

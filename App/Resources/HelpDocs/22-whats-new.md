@@ -11,6 +11,12 @@ order: 22
 
 The Complete Help PDF includes a hand-drawn Excalidraw-style visual guide page before this topic (and before every other diagrammed topic). It shows recent improvements on one page. Press **Save Complete Help as PDF…** in the Help sidebar or footer to get it.
 
+## Create with AI reuses the folder it prepared (1.10.1)
+
+- **Fixed a false “folder already exists” error.** Create with AI (Native SwiftUI, WebView Vanilla, Capacitor and Tauri) briefly prepares the new project folder for the Agent Terminal before writing the app. Files in `.iosbuildassistant/` (transcript, approvals) and `.DS_Store` no longer count as “other files”, so **Create** succeeds and the `.iosbuildassistant/` history is kept in the new project.
+- **Clean retries:** a failed or cancelled create now deletes the prepared folder even when `.iosbuildassistant` is inside it, so the next attempt starts fresh. A folder with your own files or a saved `.iosproject` draft is still protected (never deleted) and a folder with other real files is still refused. Version 1.10.1 (173).
+
+
 ## Review, verify, budget, palette and backups (1.10.0)
 
 Everything from the 1.10.0 improvement pass, in one place — see the **Review changes, budgets, palette and backups** topic for details:

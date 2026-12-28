@@ -2,6 +2,13 @@
 
 Complete release history for **iOS Build Assistant**. The latest releases are highlighted in the [README](README.md#-whats-new); the older release notes below are preserved verbatim from the README, newest first.
 
+### 🆕 Version 1.10.1 — Create with AI no longer rejects the folder it prepared for the Agent Terminal
+
+- **Fixed "A folder named … already exists there and contains other files. Choose another name or location."** when creating an app with **Create with AI** (all frameworks: Native SwiftUI, WebView Vanilla, Capacitor, Tauri). Create with AI prepares the new project folder for the Agent Terminal before scaffolding, and the transcript/approval files in `.iosbuildassistant/` (plus `.DS_Store`) made the final validation think the folder was a foreign existing folder.
+- `NewProjectRequest.meaningfulContents(of:)` now ignores app-managed bookkeeping (`.iosbuildassistant`, `.iosbuildassistant-backups`, `.DS_Store`), so a folder holding only our draft (`.iosproject`) and/or that bookkeeping is accepted and reused; real user files are still rejected with the same clear message.
+- Failed or cancelled creates now remove a prepared folder even when it contains `.iosbuildassistant` (previously the empty-folder check skipped it, leaving a stale folder that blocked retries). A folder with real user files or drafts is still kept on failure, and `ProjectCreator` rollbacks use the same rule.
+- Tests: validation accepts prepared folders for WebView/Capacitor/Tauri, draft+bookkeeping folders, rejects real files, and checks `meaningfulContents` cleanup semantics. Version 1.10.1 (173).
+
 ### 🆕 Version 1.10.0 — Review AI changes, auto-verify, snapshots, ⌘K palette, budgets, WIP limits and backups
 
 - **Review AI changes before writing:** Edit with AI and Fix with AI show a per-file diff sheet (checkbox list + unified diff preview + +/− counts); **Apply Selected** writes only ticked files, **Cancel** writes nothing. Toggle in Settings → Automation → *Change review, auto-verify & notifications* (`agent.reviewChanges.v1`, on by default). Kanban queue runs and automation cards apply directly.

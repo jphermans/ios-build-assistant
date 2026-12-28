@@ -6890,6 +6890,45 @@ func runTests() async {
     check(kanbanExtras.4, "SettingsFilterState starts with an empty filter")
 
 
+    // MARK: - Existing folder validation (Create with AI prepares the folder for the Agent Terminal)
+
+    do {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent("iosba-existing-folder-\(UUID().uuidString)", isDirectory: true)
+        let requestBase = { (name: String) in
+            NewProjectRequest(name: name, organization: "com.example", minimum: "18.0", devices: .phone, destination: root)
+        }
+        // Folder prepared by the New Project agent: only app-managed bookkeeping.
+        let prepared = root.appendingPathComponent("WebView", isDirectory: true)
+        try FileManager.default.createDirectory(at: prepared.appendingPathComponent(".iosbuildassistant/transcripts", isDirectory: true), withIntermediateDirectories: true)
+        try "{}".write(to: prepared.appendingPathComponent(".iosbuildassistant/terminal-approvals.json"), atomically: true, encoding: .utf8)
+        try "[]".write(to: prepared.appendingPathComponent(".iosbuildassistant/transcripts/latest.json"), atomically: true, encoding: .utf8)
+        try Data().write(to: prepared.appendingPathComponent(".DS_Store"))
+        check(NewProjectRequest.meaningfulContents(of: prepared).isEmpty, "managed bookkeeping is not meaningful folder content")
+        check(requestBase("WebView").validationError() == nil, "validation allows a folder holding only .iosbuildassistant and .DS_Store (webview-vanilla Create with AI)")
+        // Draft + managed bookkeeping.
+        try "draft".write(to: prepared.appendingPathComponent("WebView.iosproject"), atomically: true, encoding: .utf8)
+        check(NewProjectRequest.meaningfulContents(of: prepared) == ["WebView.iosproject"], "draft is still listed as meaningful content")
+        check(requestBase("WebView").validationError() == nil, "validation allows a folder with an .iosproject draft plus app-managed bookkeeping")
+        // Real user files are still rejected.
+        try "notes".write(to: prepared.appendingPathComponent("notes.txt"), atomically: true, encoding: .utf8)
+        let rejected = requestBase("WebView").validationError()
+        check(rejected != nil && rejected!.contains("already exists there and contains other files"), "validation still rejects a folder with real user files (got \(rejected ?? "nil"))")
+        // Cleanup semantics: a failed create removes the prepared folder, not a real one.
+        try FileManager.default.removeItem(at: prepared.appendingPathComponent("notes.txt"))
+        try FileManager.default.removeItem(at: prepared.appendingPathComponent("WebView.iosproject"))
+        check(NewProjectRequest.meaningfulContents(of: prepared).isEmpty, "prepared folder is cleanable after removing user files")
+        // Other frameworks share the same validation (no framework-specific exemption needed).
+        let capRequest = NewProjectRequest(name: "CapApp", organization: "com.example", minimum: "18.0", devices: .phone, destination: root, frameworkPluginID: "capacitor")
+        try FileManager.default.createDirectory(at: root.appendingPathComponent("CapApp/.iosbuildassistant", isDirectory: true), withIntermediateDirectories: true)
+        check(capRequest.validationError() == nil, "validation allows a prepared folder for Capacitor too")
+        let tauriRequest = NewProjectRequest(name: "TauriApp", organization: "com.example", minimum: "18.0", devices: .phone, destination: root, frameworkPluginID: "tauri")
+        try FileManager.default.createDirectory(at: root.appendingPathComponent("TauriApp/.iosbuildassistant-backups"), withIntermediateDirectories: true)
+        check(tauriRequest.validationError() == nil, "validation allows a prepared folder for Tauri too")
+        try? FileManager.default.removeItem(at: root)
+    } catch {
+        check(false, "existing-folder validation tests failed: \(error.localizedDescription)")
+    }
+
     print("\nAll profile, model cache and settings tests passed.")
 }
 
