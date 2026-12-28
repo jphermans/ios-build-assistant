@@ -302,8 +302,9 @@ enum AgentTerminalVerification {
             || lower.contains("unable to find utility xcodebuild") || lower.contains("xcodebuild not found") {
             return "Xcode or xcodebuild is not available"
         }
-        if (lower.contains("does not exist") && (lower.contains("project") || lower.contains("workspace")))
-            || ((lower.contains("project") || lower.contains("workspace")) && lower.contains("cannot be opened"))
+        let mentionsContainer = lower.contains("xcodeproj") || lower.contains("xcworkspace") || lower.contains("project") || lower.contains("workspace")
+        if (lower.contains("does not exist") && mentionsContainer)
+            || (mentionsContainer && lower.contains("cannot be opened"))
             || lower.contains("failed to load project") {
             return "the Xcode project or workspace could not be opened"
         }

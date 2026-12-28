@@ -11,6 +11,12 @@ order: 22
 
 The Complete Help PDF includes a hand-drawn Excalidraw-style visual guide page before this topic (and before every other diagrammed topic). It shows recent improvements on one page. Press **Save Complete Help as PDF…** in the Help sidebar or footer to get it.
 
+## Kanban verification runs inside the project folder (1.10.2)
+
+- **Fixed `xcodebuild: error: 'WebView.xcodeproj' does not exist`** after a Kanban card finished (reported on a WebView Vanilla project, but the same applied to every framework): the verification build now runs with `cd '<project folder>'` and the shell's working directory set to the project folder, so the relative `-project` argument always resolves.
+- **No pointless auto-fix for setup problems:** when xcodebuild could not run at all (missing project/workspace, unknown scheme, no Simulator destination) the card stops with “Verification build could not run — …” instead of asking the AI to repair source code. Real compiler errors still go through Auto-fix. Version 1.10.2 (174).
+
+
 ## Create with AI reuses the folder it prepared (1.10.1)
 
 - **Fixed a false “folder already exists” error.** Create with AI (Native SwiftUI, WebView Vanilla, Capacitor and Tauri) briefly prepares the new project folder for the Agent Terminal before writing the app. Files in `.iosbuildassistant/` (transcript, approvals) and `.DS_Store` no longer count as “other files”, so **Create** succeeds and the `.iosbuildassistant/` history is kept in the new project.

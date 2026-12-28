@@ -6929,6 +6929,22 @@ func runTests() async {
         check(false, "existing-folder validation tests failed: \(error.localizedDescription)")
     }
 
+    // MARK: - Kanban verification build command (runs inside the project folder)
+
+    do {
+        let folder = URL(fileURLWithPath: "/Users/example/My App's WebView", isDirectory: true)
+        let wrapped = KanbanQueueRunner.verificationShellCommand("xcodebuild -project 'WebView.xcodeproj' -scheme WebView build", folder: folder)
+        check(wrapped.hasPrefix("cd '/Users/example/My App'\\''s WebView' && xcodebuild"), "Kanban verification command cds into the project folder and quotes apostrophes (got \(wrapped))")
+        let missingProject = "xcodebuild: error: 'WebView.xcodeproj' does not exist.\n2026-12-28 19:00:52.430 xcodebuild[60754:123]"
+        let infraOutcome = KanbanQueueRunner.failureOutcome(output: missingProject, folder: folder)
+        check(!infraOutcome.passed && infraOutcome.isInfrastructure, "a missing .xcodeproj verification failure is classified as infrastructure")
+        check(infraOutcome.message.contains("could not run") && infraOutcome.message.contains("project or workspace"), "infrastructure verification message explains the project could not be opened (got \(infraOutcome.message))")
+        let compilerOutput = "/tmp/WebView/ContentView.swift:12:5: error: cannot find 'foo' in scope\nxcodebuild: error: The following build commands failed:\n    SwiftCompile normal arm64 Compiling ContentView.swift\n"
+        let compilerOutcome = KanbanQueueRunner.failureOutcome(output: compilerOutput, folder: URL(fileURLWithPath: "/tmp/WebView", isDirectory: true))
+        check(!compilerOutcome.passed && !compilerOutcome.isInfrastructure, "compiler errors stay fixable by the AI auto-fix loop")
+        check(compilerOutcome.message.contains("ContentView.swift:12") && compilerOutcome.message.contains("cannot find 'foo'"), "compiler verification failure reports the first Swift error (got \(compilerOutcome.message))")
+    }
+
     print("\nAll profile, model cache and settings tests passed.")
 }
 

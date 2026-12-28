@@ -74,6 +74,13 @@ That is macOS quarantine, not a corrupted app. After dragging **iOS Build Assist
 
 ## 🆕 What's New
 
+### 🆕 Version 1.10.2 — Kanban verification build runs inside the project folder (fix for "'WebView.xcodeproj' does not exist")
+
+- **Fixed:** after a Kanban card finished, the verification build could fail with `xcodebuild: error: 'WebView.xcodeproj' does not exist` (seen on a WebView Vanilla project). The verification command was launched without changing directory, so the relative `-project App.xcodeproj` argument was resolved against the app's working directory (for example `/`) instead of the project folder.
+- `KanbanQueueRunner` now wraps the verification command with `cd '<project folder>' && …` (single-quote safe) and also sets the process `currentDirectoryURL`, so every framework — Native SwiftUI, WebView Vanilla, Capacitor and Tauri — verifies from its own folder. The live log line also shows `(in <folder>)`.
+- **Infrastructure failures are no longer sent to the AI:** a verification failure that xcodebuild could not actually run (missing project/workspace, bad scheme, no Simulator destination) is reported as “Verification build could not run — …” and ends the card immediately instead of spending auto-fix attempts asking the model to repair source code. Compiler errors still trigger Auto-fix as before.
+- Tests: shell command wrapping/quoting, infrastructure classification for the missing `.xcodeproj` output, and compiler-error classification with the first Swift error. Version 1.10.2 (174).
+
 ### 🆕 Version 1.10.1 — Create with AI no longer rejects the folder it prepared for the Agent Terminal
 
 - **Fixed "A folder named … already exists there and contains other files. Choose another name or location."** when creating an app with **Create with AI** (all frameworks: Native SwiftUI, WebView Vanilla, Capacitor, Tauri). Create with AI prepares the new project folder for the Agent Terminal before scaffolding, and the transcript/approval files in `.iosbuildassistant/` (plus `.DS_Store`) made the final validation think the folder was a foreign existing folder.
@@ -574,7 +581,7 @@ The built app is at `.build/Build/Products/Release/iOS Build Assistant.app`. You
 The script regenerates the project, builds an Apple Silicon (arm64) Release app (`ARCHS=arm64`, verified arm64-only with `lipo`), ad-hoc signs and verifies the app, stages it with an Applications symlink and volume icon, and creates and verifies:
 
 ```text
-dist/iOS-Build-Assistant-1.10.1.dmg
+dist/iOS-Build-Assistant-1.10.2.dmg
 ```
 
 For a Gatekeeper-clean release, sign with your **Developer ID Application** certificate and notarize the DMG (first store a notarytool profile once with `xcrun notarytool store-credentials AC_PASSWORD`):

@@ -540,6 +540,10 @@ struct KanbanAgentResolution {
                 append("Verification build passed.")
                 return VerificationResult(passed: true, message: "Verification build passed.")
             }
+            if outcome.isInfrastructure {
+                append(outcome.message)
+                return VerificationResult(passed: false, message: outcome.message)
+            }
             append("Verification build failed: \(outcome.message)")
             guard attempt < autoFixAttempts else {
                 return VerificationResult(passed: false, message: outcome.message)
@@ -627,6 +631,34 @@ struct KanbanAgentResolution {
         let passed: Bool
         let output: String
         let message: String
+        /// True when xcodebuild did not actually build (missing project,
+        /// bad scheme, no simulator destination…) — such failures must never be
+        /// sent to the AI as source-code fixes.
+        var isInfrastructure: Bool = false
+    }
+
+    /// Wraps the verification command with `cd <folder>` so relative
+    /// `-project App.xcodeproj` arguments resolve inside the project folder even
+    /// when the app itself was launched from Finder (cwd `/`).
+    nonisolated static func verificationShellCommand(_ command: String, folder: URL) -> String {
+        let path = folder.standardizedFileURL.path
+        let quoted = "'" + path.replacingOccurrences(of: "'", with: "'\\''") + "'"
+        return "cd \(quoted) && \(command)"
+    }
+
+    /// Classifies a failed xcodebuild run: infrastructure problems (for example
+    /// a project that could not be opened) are reported clearly and skipped by
+    /// the auto-fix loop; compiler errors keep the existing summary.
+    nonisolated static func failureOutcome(output: String, folder: URL) -> VerificationOutcome {
+        if let reason = AgentTerminalVerification.infrastructureReason(in: output) {
+            return VerificationOutcome(
+                passed: false,
+                output: output,
+                message: "Verification build could not run — \(reason). Check the project in Xcode or repair it from Build & Install, then run the card again.",
+                isInfrastructure: true
+            )
+        }
+        return VerificationOutcome(passed: false, output: output, message: buildFailureMessage(output: output, folder: folder))
     }
 
     /// Fast Simulator Debug build check via the shared Verify DerivedData
@@ -641,11 +673,14 @@ struct KanbanAgentResolution {
         let cancellation = BuildCancellation()
         buildCancellation = cancellation
         defer { buildCancellation = nil }
-        append("$ \(command.command)")
+        append("$ \(command.command)  (in \(folder.path))")
+        let shellCommand = Self.verificationShellCommand(command.command, folder: folder)
         let result = try await Task.detached(priority: .userInitiated) { () -> (status: Int32, output: String) in
             let process = Process()
             process.executableURL = URL(fileURLWithPath: "/bin/zsh")
-            process.arguments = ["-lc", command.command]
+            process.arguments = ["-lc", shellCommand]
+            // Belt and braces: run the shell inside the project folder as well.
+            process.currentDirectoryURL = folder
             let pipe = Pipe()
             process.standardOutput = pipe
             process.standardError = pipe
@@ -664,7 +699,7 @@ struct KanbanAgentResolution {
         }.value
         try Task.checkCancellation()
         if result.status != 0 {
-            return VerificationOutcome(passed: false, output: result.output, message: Self.buildFailureMessage(output: result.output, folder: folder))
+            return Self.failureOutcome(output: result.output, folder: folder)
         }
         return VerificationOutcome(passed: true, output: result.output, message: "Verification build passed.")
     }

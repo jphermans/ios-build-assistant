@@ -138,3 +138,8 @@ Cards are stored in the `kanban_tasks` table of `settings.sqlite3` (columns: `id
 
 - **WIP limits:** press **WIP** in the Kanban header to set a maximum number of cards per column (0 = no limit; Done is never limited). Column headers show `count/limit` (orange when full) and dropping a card into a full column is blocked with a notice. The limits are stored in `kanban.wipLimits.v1` and enforced by `KanbanStore.move`.
 - **Per-card model override:** the task editor has an optional *Model override for this card* field. When the AI Queue runs that card it uses this model while keeping the project's provider and key; the log shows `model: <override> (card override)`.
+
+
+## Verification build location (1.10.2)
+
+After a card finishes, the verification build runs with its working directory set to the project folder (`cd '<project folder>' && xcodebuild …`), so the relative `-project` argument resolves for every framework including WebView Vanilla, Capacitor and Tauri. If xcodebuild cannot start at all — missing `.xcodeproj`, unknown scheme or no Simulator destination — the card stops with **“Verification build could not run — …”** and the error is not sent to the AI; only real compiler errors go through Auto-fix.
