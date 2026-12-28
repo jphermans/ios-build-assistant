@@ -176,6 +176,8 @@ import UniformTypeIdentifiers
 
     @State var buildWasStopped = false
 
+    @State var kanbanReadyCount = 0
+
     @StateObject var terminalTranscript = AgentTerminalTranscript()
 
     @State var loadingSchemes = false
@@ -357,6 +359,27 @@ import UniformTypeIdentifiers
                 .fixedSize(horizontal: true, vertical: false)
                 .help(pushButtonHelp)
                 .disabled(busy || materializingProjectFile)
+            if experiencePolicy.showsKanban {
+                Button { AppWindows.showKanban(projectURL: project) } label: {
+                    HStack(spacing: 5) {
+                        Label("Kanban", systemImage: "rectangle.3.group")
+                        if kanbanReadyCount > 0 {
+                            Text("\(kanbanReadyCount)")
+                                .font(.system(size: 10 * appFontScale, weight: .heavy, design: .rounded))
+                                .foregroundStyle(.white)
+                                .padding(.horizontal, 5)
+                                .padding(.vertical, 1)
+                                .background(appAccent, in: Capsule())
+                        }
+                    }
+                }
+                .fixedSize(horizontal: true, vertical: false)
+                .disabled(busy || materializingProjectFile)
+                .help(kanbanReadyCount > 0
+                      ? "Open this project's Kanban board — \(kanbanReadyCount) card\(kanbanReadyCount == 1 ? "" : "s") Ready for AI (Advanced)."
+                      : "Open this project's Kanban board: organize tasks, run single cards or the Autonomous AI Queue (Advanced).")
+                .accessibilityLabel(kanbanReadyCount > 0 ? "Kanban board, \(kanbanReadyCount) ready for AI" : "Kanban board")
+            }
         }
     }
 
@@ -482,6 +505,7 @@ import UniformTypeIdentifiers
                 refreshBackupState()
                 refreshLocalGitState()
                 refreshRecentProjects()
+                refreshKanbanReadyCount()
                 if experience.mode == .easy {
                     if target == .phone { target = .simulator }
                     configuration = target == .simulator ? "Debug" : "Release"
@@ -638,6 +662,10 @@ import UniformTypeIdentifiers
                 refreshRecentProjects()
                 refreshFixAgentChoices(preferProjectPrompt: true)
                 refreshFrameworkPreflight()
+                refreshKanbanReadyCount()
+            }
+            .onReceive(NotificationCenter.default.publisher(for: .kanbanTasksChanged)) { _ in
+                refreshKanbanReadyCount()
             }
             .onChange(of: minimum) { _, _ in
                 refreshFrameworkPreflight()

@@ -1,0 +1,650 @@
+import SwiftUI
+import UniformTypeIdentifiers
+
+/// Drag payload for Kanban cards. Stays in-process (custom exported UTType) so
+/// Finder text drops never land on the board.
+struct KanbanTaskTransfer: Codable, Transferable {
+    let taskID: String
+    let columnRaw: String
+
+    static var transferRepresentation: some TransferRepresentation {
+        CodableRepresentation(contentType: .iosbaKanbanTask)
+    }
+}
+
+extension UTType {
+    static let iosbaKanbanTask = UTType(exportedAs: "io.jphsystems.IOSBuildAssistant.kanban-task")
+}
+
+/// Per-project Kanban board with the Autonomous AI Queue — Advanced mode only.
+/// Four compact columns fit inside the single 1220pt window without horizontal
+/// scrolling. Drag cards between columns / reorder within a column (disabled
+/// while the queue runs), run one card with Run Now, revert a card's snapshot,
+/// or run every Ready for AI card in board order with Run Queue.
+@MainActor struct KanbanBoardView: View {
+    @Environment(\.colorScheme) private var appearance
+    @Environment(\.appTheme) private var appTheme
+    @Environment(\.appAccent) private var appAccent
+    @Environment(\.appFontScale) private var appFontScale
+
+    let project: URL
+    let onClose: () -> Void
+
+    @StateObject private var store: KanbanStore
+    @StateObject private var runner: KanbanQueueRunner
+
+    @State private var editingTask: KanbanTask?
+    @State private var showingNewTask = false
+    @State private var newTaskColumn: KanbanColumn = .backlog
+    @State private var dropTargetColumn: KanbanColumn?
+    @State private var notice: String?
+
+    init(project: URL, onClose: @escaping () -> Void) {
+        self.project = project
+        self.onClose = onClose
+        let folder = project.deletingLastPathComponent()
+        let projectID = KanbanStore.projectID(for: folder)
+        let store = KanbanStore(projectId: projectID)
+        _store = StateObject(wrappedValue: store)
+        _runner = StateObject(wrappedValue: KanbanQueueRunner(store: store, projectFolder: folder))
+    }
+
+    var projectFolder: URL { project.deletingLastPathComponent() }
+
+    var projectName: String {
+        let yml = (try? String(contentsOf: projectFolder.appendingPathComponent("project.yml"), encoding: .utf8)) ?? ""
+        return UnitTestSupport.projectName(inProjectYML: yml) ?? projectFolder.lastPathComponent
+    }
+
+    var lastPlanText: String {
+        let plan = AgentPlanStore.load(folder: projectFolder)
+        guard !plan.isEmpty else { return "" }
+        return plan.map { "- [ ] \($0)" }.joined(separator: "\n")
+    }
+
+    var canvas: Color { appTheme.canvas(for: appearance) }
+
+    var body: some View {
+        VStack(spacing: 0) {
+            header
+            Divider()
+            controls
+            Divider()
+            board
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .background(canvas)
+        .sheet(item: $editingTask) { task in
+            KanbanTaskEditorView(existing: task, defaultColumn: task.column) { title, prompt, column, priority in
+                var updated = task
+                updated.title = title
+                updated.prompt = prompt
+                let columnChanged = updated.column != column
+                updated.column = column
+                updated.priority = priority
+                if columnChanged {
+                    updated.sortOrder = (store.tasks(in: column).map(\.sortOrder).max() ?? -1) + 1
+                }
+                _ = store.update(updated)
+            }
+        }
+        .sheet(isPresented: $showingNewTask) {
+            KanbanTaskEditorView(existing: nil, defaultColumn: newTaskColumn) { title, prompt, column, priority in
+                if store.add(title: title, prompt: prompt, column: column, priority: priority) != nil {
+                    notice = "Added “\(title)” to \(column.title)."
+                }
+            }
+        }
+    }
+
+    // MARK: - Header
+
+    private var header: some View {
+        HStack(spacing: 10) {
+            Label("Kanban", systemImage: "rectangle.3.group")
+                .appFont(.title3, weight: .bold)
+                .foregroundStyle(appAccent)
+                .fixedSize(horizontal: true, vertical: false)
+            Text(projectName)
+                .appFont(.callout, weight: .semibold)
+                .foregroundStyle(.secondary)
+                .lineLimit(1)
+                .truncationMode(.middle)
+            countChip(.backlog, value: store.tasks(in: .backlog).count)
+            countChip(.readyForAI, value: store.tasks(in: .readyForAI).count)
+            countChip(.inProgress, value: store.tasks(in: .inProgress).count)
+            countChip(.done, value: store.tasks(in: .done).count)
+            Spacer(minLength: 8)
+            Button {
+                newTaskColumn = .backlog
+                showingNewTask = true
+            } label: {
+                Label("New Task", systemImage: "plus")
+            }
+            .buttonStyle(.bordered)
+            .tint(appAccent)
+            .help("Add a card to the Backlog with a title and an AI prompt.")
+            .accessibilityLabel("New Kanban task")
+            Button {
+                let imported = store.importFromPlan(lastPlanText)
+                notice = imported > 0
+                    ? "Imported \(imported) card\(imported == 1 ? "" : "s") from the last AI plan into Backlog."
+                    : "All items from the last AI plan are already on the board."
+            } label: {
+                Label("Import from Last AI Plan", systemImage: "doc.on.clipboard")
+            }
+            .buttonStyle(.bordered)
+            .fixedSize(horizontal: true, vertical: false)
+            .disabled(lastPlanText.isEmpty || runner.isRunningQueue)
+            .help(lastPlanText.isEmpty
+                  ? "No <plan> yet — run Edit with AI once and the plan checklist can be imported as Backlog cards."
+                  : "Import the checklist items from the last AI <plan> as Backlog cards (duplicates are skipped).")
+            .accessibilityLabel("Import plan checklist into Kanban")
+            Button {
+                onClose()
+            } label: {
+                Label("Close", systemImage: "xmark.circle")
+            }
+            .buttonStyle(.bordered)
+            .disabled(runner.isRunningQueue)
+            .help(runner.isRunningQueue ? "Stop the queue before closing the board." : "Return to Build & Install.")
+            .keyboardShortcut(.cancelAction)
+            .accessibilityLabel("Close Kanban board")
+        }
+        .padding(.horizontal, 18)
+        .padding(.vertical, 12)
+        .background(appAccent.opacity(0.07))
+    }
+
+    private func countChip(_ column: KanbanColumn, value: Int) -> some View {
+        HStack(spacing: 4) {
+            Image(systemName: column.icon)
+                .font(.system(size: 9 * appFontScale, weight: .semibold))
+            Text("\(column.title) \(value)")
+                .appFont(.caption2, weight: .semibold)
+                .lineLimit(1)
+        }
+        .foregroundStyle(columnTint(column))
+        .padding(.horizontal, 6)
+        .padding(.vertical, 3)
+        .background(columnTint(column).opacity(0.10), in: Capsule())
+        .overlay(Capsule().strokeBorder(columnTint(column).opacity(0.24)))
+        .fixedSize(horizontal: true, vertical: false)
+    }
+
+    // MARK: - Queue controls
+
+    private var controls: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack(spacing: 10) {
+                let ready = store.readyCount
+                Button { runner.runQueue() } label: {
+                    Label("Run Queue (\(ready) ready)", systemImage: "play.circle.fill")
+                }
+                .buttonStyle(.borderedProminent)
+                .tint(appAccent)
+                .controlSize(.small)
+                .disabled(ready == 0 || runner.isRunningQueue)
+                .help(ready == 0
+                      ? "Move cards to Ready for AI to enable the queue (drag them or use the card menu)."
+                      : "Run the \(ready) Ready for AI card\(ready == 1 ? "" : "s") one by one in board order with build verification between tasks.")
+                .accessibilityLabel("Run AI queue, \(ready) ready")
+
+                Toggle("Verify build after each task", isOn: Binding(
+                    get: { runner.verifyBuildAfterEachTask },
+                    set: { runner.setVerifyBuildAfterEachTask($0) }
+                ))
+                .toggleStyle(.checkbox)
+                .controlSize(.small)
+                .disabled(runner.isRunningQueue)
+                .help("Run a Simulator Debug xcodebuild check after every applied card. A failing verification returns the card to Ready for AI with the error and halts the queue.")
+                .accessibilityLabel("Verify build after each task")
+
+                Spacer(minLength: 8)
+
+                if runner.isRunningQueue {
+                    HStack(spacing: 8) {
+                        ProgressView().controlSize(.small)
+                        VStack(alignment: .leading, spacing: 1) {
+                            Text(queueProgressText)
+                                .appFont(.caption, weight: .semibold)
+                                .lineLimit(1)
+                            Text(runner.activePhase ?? "Working…")
+                                .appFont(.caption2)
+                                .foregroundStyle(.secondary)
+                                .lineLimit(1)
+                        }
+                        Button { runner.stopQueue() } label: {
+                            Label("Stop Queue", systemImage: "stop.fill")
+                        }
+                        .buttonStyle(.borderedProminent)
+                        .tint(.red)
+                        .controlSize(.small)
+                        .keyboardShortcut(".", modifiers: [.command])
+                        .help("Cancel the active AI request and terminate xcodebuild (SIGTERM, then SIGKILL). The active card returns to Ready for AI and the queue halts.")
+                        .accessibilityLabel("Stop AI queue")
+                    }
+                } else if let message = runner.lastQueueMessage ?? notice {
+                    HStack(spacing: 6) {
+                        Image(systemName: message.localizedCaseInsensitiveContains("halt") || message.localizedCaseInsensitiveContains("fail") ? "exclamationmark.triangle.fill" : "checkmark.circle.fill")
+                            .foregroundStyle(message.localizedCaseInsensitiveContains("halt") || message.localizedCaseInsensitiveContains("fail") ? Color.orange : Color.green)
+                            .font(.system(size: 11 * appFontScale))
+                        Text(message)
+                            .appFont(.caption)
+                            .foregroundStyle(.secondary)
+                            .lineLimit(2)
+                            .truncationMode(.tail)
+                    }
+                    .help(message)
+                }
+                Button {
+                    runner.isLogExpanded.toggle()
+                } label: {
+                    Label(runner.isLogExpanded ? "Hide Log" : "Live Log", systemImage: "terminal")
+                }
+                .controlSize(.small)
+                .disabled(runner.logLines.isEmpty)
+                .help("Show or hide the live log stream of the queue runner (AI output, apply steps, verification build).")
+            }
+            if runner.isLogExpanded {
+                ScrollViewReader { proxy in
+                    ScrollView {
+                        VStack(alignment: .leading, spacing: 2) {
+                            ForEach(Array(runner.logLines.enumerated()), id: \.offset) { index, line in
+                                Text(line)
+                                    .font(.system(size: 10 * appFontScale, design: .monospaced))
+                                    .foregroundStyle(line.localizedCaseInsensitiveContains("fail") || line.localizedCaseInsensitiveContains("error") ? Color.red : Color.primary.opacity(0.85))
+                                    .frame(maxWidth: .infinity, alignment: .leading)
+                                    .id(index)
+                            }
+                        }
+                        .padding(8)
+                    }
+                    .frame(height: 104)
+                    .background(Color.primary.opacity(0.045), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+                    .overlay(RoundedRectangle(cornerRadius: 8, style: .continuous).strokeBorder(.primary.opacity(0.10)))
+                    .onChange(of: runner.logLines.count) { _, count in
+                        guard count > 0 else { return }
+                        withAnimation(.linear(duration: 0.08)) { proxy.scrollTo(count - 1, anchor: .bottom) }
+                    }
+                }
+                .help("Live output of the active card: AI agent output, file apply summary, backup snapshot and the verification build result.")
+            }
+        }
+        .padding(.horizontal, 18)
+        .padding(.vertical, 10)
+    }
+
+    private var queueProgressText: String {
+        let total = max(runner.totalQueueCount, 1)
+        let current = min(runner.completedCount + 1, total)
+        let title = runner.currentTaskTitle ?? "…"
+        return "Running task \(current) of \(total): \(title)…"
+    }
+
+    // MARK: - Board
+
+    private var board: some View {
+        HStack(alignment: .top, spacing: 10) {
+            ForEach(KanbanColumn.allCases) { column in
+                columnView(column)
+            }
+        }
+        .padding(.horizontal, 14)
+        .padding(.vertical, 12)
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+    }
+
+    private func columnView(_ column: KanbanColumn) -> some View {
+        let items = store.tasks(in: column)
+        let tint = columnTint(column)
+        let targeted = dropTargetColumn == column
+        return VStack(alignment: .leading, spacing: 6) {
+            HStack(spacing: 6) {
+                Image(systemName: column.icon)
+                    .font(.system(size: 11 * appFontScale, weight: .semibold))
+                    .foregroundStyle(tint)
+                Text(column.title)
+                    .appFont(.subheadline, weight: .semibold)
+                    .lineLimit(1)
+                Spacer(minLength: 4)
+                Text("\(items.count)")
+                    .font(.system(size: 10 * appFontScale, weight: .bold, design: .rounded))
+                    .foregroundStyle(tint)
+                    .padding(.horizontal, 6)
+                    .padding(.vertical, 1)
+                    .background(tint.opacity(0.14), in: Capsule())
+                Button {
+                    newTaskColumn = column
+                    showingNewTask = true
+                } label: {
+                    Image(systemName: "plus")
+                        .font(.system(size: 10 * appFontScale, weight: .bold))
+                }
+                .buttonStyle(.borderless)
+                .help("Add a card to \(column.title)")
+                .accessibilityLabel("Add card to \(column.title)")
+            }
+            .padding(.horizontal, 4)
+
+            ScrollView(.vertical, showsIndicators: true) {
+                VStack(spacing: 8) {
+                    ForEach(items) { task in
+                        cardView(task)
+                    }
+                    if items.isEmpty {
+                        Text(column == .readyForAI ? "Drag cards here to queue them for the AI." : "No cards in \(column.title).")
+                            .appFont(.caption)
+                            .foregroundStyle(.secondary)
+                            .multilineTextAlignment(.center)
+                            .padding(.horizontal, 10)
+                            .padding(.vertical, 16)
+                            .frame(maxWidth: .infinity)
+                    }
+                }
+                .padding(.horizontal, 6)
+                .padding(.vertical, 6)
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .background(tint.opacity(targeted ? 0.14 : 0.05), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+            .overlay(
+                RoundedRectangle(cornerRadius: 12, style: .continuous)
+                    .strokeBorder(targeted ? tint.opacity(0.75) : tint.opacity(0.20), lineWidth: targeted ? 1.6 : 1)
+            )
+            .dropDestination(for: KanbanTaskTransfer.self) { items, _ in
+                handleDrop(items, into: column, before: nil)
+            } isTargeted: { isTargeted in
+                if runner.isRunningQueue { return }
+                if isTargeted {
+                    dropTargetColumn = column
+                } else if dropTargetColumn == column {
+                    dropTargetColumn = nil
+                }
+            }
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel("\(column.title) column, \(items.count) card\(items.count == 1 ? "" : "s")")
+    }
+
+    private func handleDrop(_ items: [KanbanTaskTransfer], into column: KanbanColumn, before beforeTaskID: String? = nil) -> Bool {
+        guard !runner.isRunningQueue else { return false }
+        var moved = false
+        for item in items {
+            if store.move(taskID: item.taskID, to: column, before: beforeTaskID) {
+                moved = true
+            }
+        }
+        if moved {
+            dropTargetColumn = nil
+            notice = nil
+        }
+        return moved
+    }
+
+    // MARK: - Card
+
+    @ViewBuilder
+    private func cardView(_ task: KanbanTask) -> some View {
+        if runner.isRunningQueue {
+            cardBody(task)
+        } else {
+            cardBody(task)
+                .draggable(KanbanTaskTransfer(taskID: task.id, columnRaw: task.column.rawValue)) {
+                    cardBody(task).frame(width: 220)
+                }
+                .dropDestination(for: KanbanTaskTransfer.self) { items, _ in
+                    handleDrop(items, into: task.column, before: task.id)
+                }
+        }
+    }
+
+    private func cardBody(_ task: KanbanTask) -> some View {
+        let isActive = runner.isRunningQueue && (runner.currentTaskId == task.id)
+        return VStack(alignment: .leading, spacing: 5) {
+            HStack(spacing: 6) {
+                priorityBadge(task.priority)
+                Spacer(minLength: 2)
+                if isActive {
+                    Text("Working…")
+                        .appFont(.caption2, weight: .semibold)
+                        .foregroundStyle(appAccent)
+                }
+            }
+            Text(task.title)
+                .appFont(.callout, weight: .semibold)
+                .multilineTextAlignment(.leading)
+                .lineLimit(2)
+                .fixedSize(horizontal: false, vertical: true)
+                .frame(maxWidth: .infinity, alignment: .leading)
+            if !task.promptPreview.isEmpty {
+                Text(task.promptPreview)
+                    .appFont(.caption2)
+                    .foregroundStyle(.secondary)
+                    .lineLimit(2)
+                    .truncationMode(.tail)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+            }
+            if let error = task.lastError, !error.isEmpty {
+                HStack(alignment: .top, spacing: 4) {
+                    Image(systemName: "exclamationmark.triangle.fill")
+                        .font(.system(size: 9 * appFontScale))
+                        .foregroundStyle(.red)
+                    Text(error)
+                        .appFont(.caption2)
+                        .foregroundStyle(.red)
+                        .lineLimit(3)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                .padding(5)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .background(Color.red.opacity(0.10), in: RoundedRectangle(cornerRadius: 6, style: .continuous))
+                .help(task.lastError ?? "")
+            }
+            HStack(spacing: 6) {
+                if task.column == .backlog || task.column == .readyForAI {
+                    Button {
+                        runner.runSingle(taskID: task.id)
+                    } label: {
+                        Label("Run Now", systemImage: "play.fill")
+                    }
+                    .controlSize(.mini)
+                    .disabled(runner.isRunningQueue)
+                    .help("Run this card now with the project's AI provider/model, then verify the build (if enabled).")
+                    .accessibilityLabel("Run \(task.title) now")
+                }
+                if let timestamp = task.backupTimestamp, !timestamp.isEmpty {
+                    Button {
+                        revert(task)
+                    } label: {
+                        Label("Revert", systemImage: "arrow.uturn.backward")
+                    }
+                    .controlSize(.mini)
+                    .disabled(runner.isRunningQueue)
+                    .help("Restore the files this card changed from its ProjectBackupStore snapshot and return the card to Ready for AI.")
+                    .accessibilityLabel("Revert changes of \(task.title)")
+                }
+                Spacer(minLength: 0)
+            }
+        }
+        .padding(8)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(cardSurface, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+        .overlay(
+            RoundedRectangle(cornerRadius: 10, style: .continuous)
+                .strokeBorder(isActive ? appAccent.opacity(0.65) : Color.primary.opacity(0.10), lineWidth: isActive ? 1.4 : 1)
+        )
+        .contentShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+        .contextMenu {
+            Button("Edit…") { editingTask = task }
+            if task.column != .backlog {
+                Button("Move to Backlog") { _ = store.setColumn(id: task.id, to: .backlog) }
+            }
+            if task.column != .readyForAI {
+                Button("Move to Ready for AI") { _ = store.setColumn(id: task.id, to: .readyForAI) }
+            }
+            if task.column != .done {
+                Button("Move to Done") { _ = store.setColumn(id: task.id, to: .done) }
+            }
+            Divider()
+            Button("Delete", role: .destructive) { store.delete(id: task.id) }
+        }
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel("\(task.title), \(task.priority.title), \(task.column.title)")
+    }
+
+    private var cardSurface: Color {
+        appearance == .dark ? Color.white.opacity(0.075) : Color.white.opacity(0.92)
+    }
+
+    private func priorityBadge(_ priority: TaskPriority) -> some View {
+        let tint = priorityTint(priority)
+        return HStack(spacing: 3) {
+            Image(systemName: priority.icon)
+                .font(.system(size: 8 * appFontScale, weight: .bold))
+            Text(priority.title.uppercased())
+                .font(.system(size: 8.5 * appFontScale, weight: .heavy, design: .rounded))
+        }
+        .foregroundStyle(tint)
+        .padding(.horizontal, 5)
+        .padding(.vertical, 2)
+        .background(tint.opacity(0.14), in: Capsule())
+    }
+
+    private func priorityTint(_ priority: TaskPriority) -> Color {
+        switch priority {
+        case .low: return .secondary
+        case .normal: return appAccent
+        case .high: return .orange
+        case .bug: return .red
+        }
+    }
+
+    private func columnTint(_ column: KanbanColumn) -> Color {
+        switch column {
+        case .backlog: return .secondary
+        case .readyForAI: return appAccent
+        case .inProgress: return .orange
+        case .done: return .green
+        }
+    }
+
+    // MARK: - Revert
+
+    private func revert(_ task: KanbanTask) {
+        guard let timestamp = task.backupTimestamp, !timestamp.isEmpty else { return }
+        let folder = projectFolder
+        notice = "Reverting “\(task.title)”…"
+        Task {
+            let outcome = await Task.detached(priority: .userInitiated) { () -> Result<ProjectBackupRevertResult, Error> in
+                Result {
+                    guard let backup = ProjectBackupStore.backup(forID: timestamp, projectFolder: folder) else {
+                        throw ProjectBackupError.noBackup
+                    }
+                    return try ProjectBackupStore.revertBackup(manifest: backup.manifest, dir: backup.dir, projectFolder: folder)
+                }
+            }.value
+            switch outcome {
+            case .success(let result):
+                store.setBackupTimestamp(id: task.id, timestamp: nil)
+                store.setLastError(id: task.id, message: nil)
+                _ = store.setColumn(id: task.id, to: .readyForAI)
+                notice = "Reverted “\(task.title)” — restored \(result.restoredFiles.count) file\(result.restoredFiles.count == 1 ? "" : "s"), removed \(result.removedFiles.count) created file\(result.removedFiles.count == 1 ? "" : "s"). Card is back in Ready for AI."
+                NotificationCenter.default.post(name: .aiEditApplied, object: nil)
+            case .failure(let error):
+                store.setLastError(id: task.id, message: "Revert failed: \(error.localizedDescription)")
+                notice = "Revert failed: \(error.localizedDescription)"
+            }
+        }
+    }
+}
+
+/// Sheet for creating or editing a Kanban card.
+@MainActor struct KanbanTaskEditorView: View {
+    @Environment(\.dismiss) private var dismiss
+    @Environment(\.colorScheme) private var appearance
+    @Environment(\.appTheme) private var appTheme
+    @Environment(\.appAccent) private var appAccent
+    @Environment(\.appFontScale) private var appFontScale
+
+    let existing: KanbanTask?
+    let defaultColumn: KanbanColumn
+    let onSave: (String, String, KanbanColumn, TaskPriority) -> Void
+
+    @State private var title: String
+    @State private var prompt: String
+    @State private var column: KanbanColumn
+    @State private var priority: TaskPriority
+
+    init(existing: KanbanTask?, defaultColumn: KanbanColumn, onSave: @escaping (String, String, KanbanColumn, TaskPriority) -> Void) {
+        self.existing = existing
+        self.defaultColumn = defaultColumn
+        self.onSave = onSave
+        _title = State(initialValue: existing?.title ?? "")
+        _prompt = State(initialValue: existing?.prompt ?? "")
+        _column = State(initialValue: existing?.column ?? defaultColumn)
+        _priority = State(initialValue: existing?.priority ?? .normal)
+    }
+
+    private var trimmedTitle: String {
+        title.trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Label(existing == nil ? "New Kanban task" : "Edit Kanban task", systemImage: "rectangle.3.group")
+                .appFont(.headline, weight: .semibold)
+                .foregroundStyle(appAccent)
+            VStack(alignment: .leading, spacing: 4) {
+                Text("Title").appFont(.caption, weight: .semibold).foregroundStyle(.secondary)
+                TextField("Short task title", text: $title)
+                    .textFieldStyle(.roundedBorder)
+                    .font(.system(size: 13 * appFontScale))
+            }
+            VStack(alignment: .leading, spacing: 4) {
+                Text("Prompt for the AI agent").appFont(.caption, weight: .semibold).foregroundStyle(.secondary)
+                TextEditor(text: $prompt)
+                    .font(.system(size: 12 * appFontScale))
+                    .frame(height: 150)
+                    .overlay(RoundedRectangle(cornerRadius: 6).strokeBorder(.primary.opacity(0.18)))
+                    .background(Color.primary.opacity(0.035), in: RoundedRectangle(cornerRadius: 6))
+                Text("Sent to the project's remembered provider/model in Edit with AI when the card runs. Files are backed up by ProjectBackupStore before changes are applied.")
+                    .appFont(.caption2)
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            HStack(spacing: 14) {
+                Picker("Column", selection: $column) {
+                    ForEach(KanbanColumn.allCases) { item in
+                        Text(item.title).tag(item)
+                    }
+                }
+                .frame(maxWidth: 190)
+                Picker("Priority", selection: $priority) {
+                    ForEach(TaskPriority.allCases) { item in
+                        Text(item.title).tag(item)
+                    }
+                }
+                .frame(maxWidth: 190)
+                Spacer()
+            }
+            HStack(spacing: 10) {
+                Spacer()
+                Button("Cancel") { dismiss() }
+                    .keyboardShortcut(.cancelAction)
+                Button(existing == nil ? "Add Task" : "Save") {
+                    onSave(trimmedTitle, prompt, column, priority)
+                    dismiss()
+                }
+                .buttonStyle(.borderedProminent)
+                .tint(appAccent)
+                .disabled(trimmedTitle.isEmpty)
+                .keyboardShortcut("s", modifiers: .command)
+                .help(trimmedTitle.isEmpty ? "Enter a title first." : "Save this card to the Kanban board (settings.sqlite3).")
+            }
+        }
+        .padding(20)
+        .frame(width: 540)
+        .background(appTheme.canvas(for: appearance))
+    }
+}

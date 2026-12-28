@@ -17,7 +17,10 @@ private let settingsSQLiteTransient = unsafeBitCast(-1, to: sqlite3_destructor_t
 /// - `saved_icons` table: reusable app icons stored as PNG BLOBs;
 /// - `external_agents` table: External Agent connection profiles (CLI/ACP
 ///   commands, HTTP endpoints, arguments/headers, model overrides); tokens
-///   stay in the `tokens` table under `agent.<id>`.
+///   stay in the `tokens` table under `agent.<id>`;
+/// - `kanban_tasks` table: per-project Kanban cards for the Advanced Kanban
+///   board and Autonomous AI Queue (column, priority, sort order, backup
+///   timestamp and last error).
 ///
 /// The database file lives at
 /// `~/Library/Application Support/iOS Build Assistant/settings.sqlite3`
@@ -108,6 +111,8 @@ enum SettingsDatabase {
         exec(db, "CREATE TABLE IF NOT EXISTS saved_icons (id TEXT PRIMARY KEY NOT NULL, app_name TEXT NOT NULL DEFAULT '', description TEXT NOT NULL DEFAULT '', variation INTEGER NOT NULL DEFAULT 0, png BLOB NOT NULL, saved_at REAL NOT NULL, updated_at REAL NOT NULL);")
         exec(db, "CREATE TABLE IF NOT EXISTS project_usage (project TEXT PRIMARY KEY NOT NULL, requests INTEGER NOT NULL DEFAULT 0, input_tokens INTEGER NOT NULL DEFAULT 0, output_tokens INTEGER NOT NULL DEFAULT 0, cost_usd REAL NOT NULL DEFAULT 0, updated_at REAL NOT NULL);")
         exec(db, "CREATE TABLE IF NOT EXISTS external_agents (id TEXT PRIMARY KEY NOT NULL, name TEXT NOT NULL, transport TEXT NOT NULL, executable_or_url TEXT NOT NULL, arguments_json TEXT NOT NULL, model_override TEXT, working_dir_mode TEXT NOT NULL, enabled INTEGER NOT NULL DEFAULT 1, built_in INTEGER NOT NULL DEFAULT 0, updated_at REAL NOT NULL);")
+        exec(db, "CREATE TABLE IF NOT EXISTS kanban_tasks (id TEXT PRIMARY KEY NOT NULL, project_id TEXT NOT NULL, title TEXT NOT NULL, prompt TEXT NOT NULL DEFAULT '', column_name TEXT NOT NULL DEFAULT 'backlog', priority TEXT NOT NULL DEFAULT 'normal', sort_order INTEGER NOT NULL DEFAULT 0, backup_timestamp TEXT, last_error TEXT, created_at REAL NOT NULL, updated_at REAL NOT NULL);")
+        exec(db, "CREATE INDEX IF NOT EXISTS idx_kanban_tasks_project ON kanban_tasks(project_id, column_name, sort_order);")
         if !isIsolatedTestProcess {
             try? fm.setAttributes([.posixPermissions: 0o600], ofItemAtPath: path)
         } else {
@@ -756,6 +761,13 @@ enum SettingsDatabase {
             sqlite3_bind_text(statement, 1, id, -1, settingsSQLiteTransient)
             return stepWrite(statement)
         }()
+        _ = { () -> Bool in
+            var statement: OpaquePointer?
+            guard sqlite3_prepare_v2(db, "DELETE FROM kanban_tasks WHERE project_id = ?;", -1, &statement, nil) == SQLITE_OK, let statement else { return false }
+            defer { sqlite3_finalize(statement) }
+            sqlite3_bind_text(statement, 1, id, -1, settingsSQLiteTransient)
+            return stepWrite(statement)
+        }()
         let ok2 = { () -> Bool in
             var statement: OpaquePointer?
             guard sqlite3_prepare_v2(db, "DELETE FROM projects WHERE id = ?;", -1, &statement, nil) == SQLITE_OK, let statement else { return false }
@@ -1101,6 +1113,152 @@ enum SettingsDatabase {
         return sqlite3_step(statement) == SQLITE_ROW ? Int(sqlite3_column_int(statement, 0)) : 0
     }
 
+    // MARK: - Kanban tasks (per-project Advanced Kanban board)
+
+    private static let kanbanSelectColumns = "id, project_id, title, prompt, column_name, priority, sort_order, backup_timestamp, last_error, created_at, updated_at"
+
+    private static func kanbanTask(from statement: OpaquePointer) -> KanbanTask {
+        let backup = sqlite3_column_type(statement, 7) == SQLITE_NULL ? nil : columnText(statement, 7)
+        let error = sqlite3_column_type(statement, 8) == SQLITE_NULL ? nil : columnText(statement, 8)
+        return KanbanTask(
+            id: columnText(statement, 0),
+            projectId: columnText(statement, 1),
+            title: columnText(statement, 2),
+            prompt: columnText(statement, 3),
+            column: KanbanColumn(rawValue: columnText(statement, 4)) ?? .backlog,
+            priority: TaskPriority(rawValue: columnText(statement, 5)) ?? .normal,
+            sortOrder: Int(sqlite3_column_int(statement, 6)),
+            backupTimestamp: backup,
+            lastError: error,
+            createdAt: Date(timeIntervalSince1970: sqlite3_column_double(statement, 9)),
+            updatedAt: Date(timeIntervalSince1970: sqlite3_column_double(statement, 10))
+        )
+    }
+
+    /// Every card of a project, ordered by board order (sort_order, then creation).
+    static func kanbanTasks(projectID: String) -> [KanbanTask] {
+        lock.lock(); defer { lock.unlock() }
+        guard let db = openIfNeeded() else { return [] }
+        let sql = "SELECT \(kanbanSelectColumns) FROM kanban_tasks WHERE project_id = ? ORDER BY sort_order ASC, created_at ASC, id ASC;"
+        var statement: OpaquePointer?
+        guard sqlite3_prepare_v2(db, sql, -1, &statement, nil) == SQLITE_OK, let statement else { return [] }
+        defer { sqlite3_finalize(statement) }
+        sqlite3_bind_text(statement, 1, projectID, -1, settingsSQLiteTransient)
+        var rows: [KanbanTask] = []
+        while sqlite3_step(statement) == SQLITE_ROW {
+            rows.append(kanbanTask(from: statement))
+        }
+        return rows
+    }
+
+    static func kanbanTasks(projectID: String, column: KanbanColumn) -> [KanbanTask] {
+        lock.lock(); defer { lock.unlock() }
+        guard let db = openIfNeeded() else { return [] }
+        let sql = "SELECT \(kanbanSelectColumns) FROM kanban_tasks WHERE project_id = ? AND column_name = ? ORDER BY sort_order ASC, created_at ASC, id ASC;"
+        var statement: OpaquePointer?
+        guard sqlite3_prepare_v2(db, sql, -1, &statement, nil) == SQLITE_OK, let statement else { return [] }
+        defer { sqlite3_finalize(statement) }
+        sqlite3_bind_text(statement, 1, projectID, -1, settingsSQLiteTransient)
+        sqlite3_bind_text(statement, 2, column.rawValue, -1, settingsSQLiteTransient)
+        var rows: [KanbanTask] = []
+        while sqlite3_step(statement) == SQLITE_ROW {
+            rows.append(kanbanTask(from: statement))
+        }
+        return rows
+    }
+
+    @discardableResult
+    static func kanbanUpsertTask(_ task: KanbanTask) -> Bool {
+        lock.lock(); defer { lock.unlock() }
+        guard let db = openIfNeeded() else { return false }
+        let sql = "INSERT INTO kanban_tasks (\(kanbanSelectColumns)) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT(id) DO UPDATE SET project_id = excluded.project_id, title = excluded.title, prompt = excluded.prompt, column_name = excluded.column_name, priority = excluded.priority, sort_order = excluded.sort_order, backup_timestamp = excluded.backup_timestamp, last_error = excluded.last_error, updated_at = excluded.updated_at;"
+        var statement: OpaquePointer?
+        guard sqlite3_prepare_v2(db, sql, -1, &statement, nil) == SQLITE_OK, let statement else { return false }
+        defer { sqlite3_finalize(statement) }
+        sqlite3_bind_text(statement, 1, task.id, -1, settingsSQLiteTransient)
+        sqlite3_bind_text(statement, 2, task.projectId, -1, settingsSQLiteTransient)
+        sqlite3_bind_text(statement, 3, task.title, -1, settingsSQLiteTransient)
+        sqlite3_bind_text(statement, 4, task.prompt, -1, settingsSQLiteTransient)
+        sqlite3_bind_text(statement, 5, task.column.rawValue, -1, settingsSQLiteTransient)
+        sqlite3_bind_text(statement, 6, task.priority.rawValue, -1, settingsSQLiteTransient)
+        sqlite3_bind_int(statement, 7, Int32(task.sortOrder))
+        if let backup = task.backupTimestamp {
+            sqlite3_bind_text(statement, 8, backup, -1, settingsSQLiteTransient)
+        } else {
+            sqlite3_bind_null(statement, 8)
+        }
+        if let lastError = task.lastError {
+            sqlite3_bind_text(statement, 9, lastError, -1, settingsSQLiteTransient)
+        } else {
+            sqlite3_bind_null(statement, 9)
+        }
+        sqlite3_bind_double(statement, 10, task.createdAt.timeIntervalSince1970)
+        sqlite3_bind_double(statement, 11, task.updatedAt.timeIntervalSince1970)
+        return stepWrite(statement)
+    }
+
+    @discardableResult
+    static func kanbanDeleteTask(id: String) -> Bool {
+        lock.lock(); defer { lock.unlock() }
+        guard let db = openIfNeeded() else { return false }
+        var statement: OpaquePointer?
+        guard sqlite3_prepare_v2(db, "DELETE FROM kanban_tasks WHERE id = ?;", -1, &statement, nil) == SQLITE_OK, let statement else { return false }
+        defer { sqlite3_finalize(statement) }
+        sqlite3_bind_text(statement, 1, id, -1, settingsSQLiteTransient)
+        return stepWrite(statement)
+    }
+
+    @discardableResult
+    static func kanbanDeleteTasks(projectID: String) -> Bool {
+        lock.lock(); defer { lock.unlock() }
+        guard let db = openIfNeeded() else { return false }
+        var statement: OpaquePointer?
+        guard sqlite3_prepare_v2(db, "DELETE FROM kanban_tasks WHERE project_id = ?;", -1, &statement, nil) == SQLITE_OK, let statement else { return false }
+        defer { sqlite3_finalize(statement) }
+        sqlite3_bind_text(statement, 1, projectID, -1, settingsSQLiteTransient)
+        return stepWrite(statement)
+    }
+
+    static func kanbanTaskCount(projectID: String, column: KanbanColumn) -> Int {
+        lock.lock(); defer { lock.unlock() }
+        guard let db = openIfNeeded() else { return 0 }
+        let sql = "SELECT COUNT(*) FROM kanban_tasks WHERE project_id = ? AND column_name = ?;"
+        var statement: OpaquePointer?
+        guard sqlite3_prepare_v2(db, sql, -1, &statement, nil) == SQLITE_OK, let statement else { return 0 }
+        defer { sqlite3_finalize(statement) }
+        sqlite3_bind_text(statement, 1, projectID, -1, settingsSQLiteTransient)
+        sqlite3_bind_text(statement, 2, column.rawValue, -1, settingsSQLiteTransient)
+        return sqlite3_step(statement) == SQLITE_ROW ? Int(sqlite3_column_int(statement, 0)) : 0
+    }
+
+    /// Moves every card of a column in one transaction so drag-and-drop
+    /// reordering never leaves the board half-written.
+    @discardableResult
+    static func kanbanUpdateSortOrders(_ updates: [(id: String, column: KanbanColumn, sortOrder: Int)]) -> Bool {
+        guard !updates.isEmpty else { return true }
+        lock.lock(); defer { lock.unlock() }
+        guard let db = openIfNeeded() else { return false }
+        guard execRetrying(db, "BEGIN IMMEDIATE;") else { return false }
+        var ok = true
+        for update in updates {
+            var statement: OpaquePointer?
+            let sql = "UPDATE kanban_tasks SET column_name = ?, sort_order = ?, updated_at = strftime('%s','now') WHERE id = ?;"
+            guard sqlite3_prepare_v2(db, sql, -1, &statement, nil) == SQLITE_OK, let statement else { ok = false; break }
+            sqlite3_bind_text(statement, 1, update.column.rawValue, -1, settingsSQLiteTransient)
+            sqlite3_bind_int(statement, 2, Int32(update.sortOrder))
+            sqlite3_bind_text(statement, 3, update.id, -1, settingsSQLiteTransient)
+            let written = stepWrite(statement)
+            sqlite3_finalize(statement)
+            if !written { ok = false; break }
+        }
+        if ok {
+            exec(db, "COMMIT;")
+            return true
+        }
+        exec(db, "ROLLBACK;")
+        return false
+    }
+
     // MARK: - Low-level helpers
 
     private static func readData(_ db: OpaquePointer, key: String) -> Data? {
@@ -1199,6 +1357,7 @@ enum SettingsDatabase {
         sqlite3_exec(db, "DELETE FROM projects;", nil, nil, nil)
         sqlite3_exec(db, "DELETE FROM saved_icons;", nil, nil, nil)
         sqlite3_exec(db, "DELETE FROM external_agents;", nil, nil, nil)
+        sqlite3_exec(db, "DELETE FROM kanban_tasks;", nil, nil, nil)
     }
 
     static func destroyFile() {

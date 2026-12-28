@@ -146,6 +146,9 @@ struct AppExperiencePolicy: Equatable {
     var showsBuilderOutputCustomization: Bool { isAdvanced }
     var showsBuilderSigningSummary: Bool { isAdvanced }
 
+    /// Per-project Kanban board and Autonomous AI Queue are Advanced-only.
+    var showsKanban: Bool { isAdvanced }
+
     /// Easy uses safe defaults regardless of previously saved advanced choices.
     var effectiveIncludeTests: Bool { isAdvanced }
     var effectiveConfigurationForSimulator: String { isAdvanced ? "" : "Debug" }

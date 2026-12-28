@@ -67,6 +67,58 @@ extension BuilderView {
         return tools
     }
 
+    /// Ready for AI count shown on the Builder header Kanban badge.
+    func refreshKanbanReadyCount() {
+        guard experiencePolicy.showsKanban, let folder = projectFolderForFramework else {
+            kanbanReadyCount = 0
+            return
+        }
+        kanbanReadyCount = KanbanStore.readyCount(projectID: KanbanStore.projectID(for: folder))
+    }
+
+    /// Add to Kanban (Advanced): turns a failed build into a high-priority bug
+    /// card in Ready for AI, pre-populated with the parsed Swift compiler
+    /// diagnostics (or the failure excerpt when no Swift errors were parsed).
+    func addBuildFailureToKanban() {
+        guard let project, experiencePolicy.showsKanban else { return }
+        let folder = project.deletingLastPathComponent()
+        let store = KanbanStore(projectId: KanbanStore.projectID(for: folder), load: false)
+        let appName = project.deletingPathExtension().lastPathComponent
+        let diagnostics: String
+        if !buildErrors.isEmpty {
+            diagnostics = buildErrors.prefix(20)
+                .map { "- \($0.locationLabel): \($0.message)" }
+                .joined(separator: "\n")
+        } else if !buildFailureExcerpt.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            diagnostics = buildFailureExcerpt.trimmingCharacters(in: .whitespacesAndNewlines)
+        } else {
+            diagnostics = buildFailureSummary
+        }
+        let head: String
+        if let first = buildErrors.first {
+            head = "\(first.locationLabel): \(first.message)"
+        } else if !buildFailureSummary.isEmpty {
+            head = buildFailureSummary
+        } else {
+            head = "build failure"
+        }
+        let short = head.count > 84 ? String(head.prefix(84)) + "…" : head
+        let prompt = """
+        Fix the failing build of \(appName).
+
+        Compiler / build diagnostics:
+        \(diagnostics.isEmpty ? "(no diagnostics captured — inspect the build log)" : diagnostics)
+
+        Find the root cause, fix only the files that need changing, keep every existing feature and make the Simulator Debug build pass.
+        """
+        if let task = store.add(title: "Fix build: \(short)", prompt: prompt, column: .readyForAI, priority: .bug) {
+            kanbanReadyCount = KanbanStore.readyCount(projectID: store.projectId)
+            status = "Added the build failure to the Kanban board — “\(task.title)” is Ready for AI"
+        } else {
+            status = "Could not add the build failure to the Kanban board"
+        }
+    }
+
     /// Returns from a stopped build to the build setup wizard so the user can
     /// change choices and start a new build.
     func returnFromStoppedBuild() {

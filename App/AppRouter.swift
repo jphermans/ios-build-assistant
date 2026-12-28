@@ -11,6 +11,7 @@ enum AppPage: Equatable {
     case help
     case about
     case devices
+    case kanban
 }
 
 /// Single-window router: every helper page (New Project, App/AI Settings, Help and
@@ -36,6 +37,8 @@ enum AppPage: Equatable {
     /// Loaded project details handed to Devices & Simulators for pre-selection.
     @Published var devicesPreferredBundleID: String?
     @Published var devicesPreferredSimulatorUDID: String?
+    /// Loaded project handed to the per-project Kanban board (Advanced mode).
+    @Published var kanbanProjectURL: URL?
 
     private init() {}
 
@@ -90,6 +93,13 @@ enum AppPage: Equatable {
         settingsReturnPage = nil
     }
 
+    /// Opens the per-project Kanban board over the Builder window (Advanced only).
+    func showKanban(projectURL: URL) {
+        kanbanProjectURL = projectURL
+        page = .kanban
+        settingsReturnPage = nil
+    }
+
     /// Closes any overlay page and asks Build & Install to unload the current
     /// project so the Start Here hub is shown again. Project files in SQLite
     /// and on disk are untouched.
@@ -111,6 +121,7 @@ enum AppPage: Equatable {
         case .help: close("help")
         case .about: close("about")
         case .devices: close("devices")
+        case .kanban: close("kanban")
         case nil: break
         }
     }
@@ -138,6 +149,9 @@ enum AppPage: Equatable {
             if page == .about { page = nil }
         case "devices":
             if page == .devices { page = nil }
+        case "kanban":
+            kanbanProjectURL = nil
+            if page == .kanban { page = nil }
         default:
             page = nil
         }
@@ -190,6 +204,12 @@ enum AppPage: Equatable {
                     preferredBundleID: router.devicesPreferredBundleID,
                     preferredSimulatorUDID: router.devicesPreferredSimulatorUDID
                 )
+            }
+
+            if router.page == .kanban, let kanbanURL = router.kanbanProjectURL {
+                KanbanBoardView(project: kanbanURL) {
+                    AppRouter.shared.close("kanban")
+                }
             }
         }
         .frame(width: AppWindowMetrics.width, height: AppWindowMetrics.height)

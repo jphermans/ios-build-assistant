@@ -569,6 +569,15 @@ extension BuilderView {
                             .controlSize(.small)
                             .help("Automatically start a new build right after the AI fix has been applied.")
                     }
+                    if experiencePolicy.showsKanban, failure {
+                        Button { addBuildFailureToKanban() } label: {
+                            Label("Add to Kanban", systemImage: "rectangle.3.group")
+                        }
+                        .controlSize(.small)
+                        .disabled(fixingWithAI)
+                        .help("Create a high-priority bug card in Ready for AI on this project's Kanban board, pre-filled with the parsed Swift compiler errors.")
+                        .accessibilityLabel("Add build failure to Kanban board")
+                    }
                     if fixingWithAI {
                         HStack(spacing: 7) {
                             ProgressView().controlSize(.small)

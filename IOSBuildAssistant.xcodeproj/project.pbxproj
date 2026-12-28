@@ -31,6 +31,7 @@
 		2475AEA5BB40BBE87099F7A0 /* DefaultAppIcon.png in Resources */ = {isa = PBXBuildFile; fileRef = CFAC82557BC6EFED120AC2F9 /* DefaultAppIcon.png */; };
 		25409068130CAB66150EF992 /* AgentVerificationPreferences.swift in Sources */ = {isa = PBXBuildFile; fileRef = 774B2153701350A352EC1B91 /* AgentVerificationPreferences.swift */; };
 		258AFC9F2678C7C30E37D226 /* XcodeSigning.swift in Sources */ = {isa = PBXBuildFile; fileRef = AFC6835996234DEEC91F9ACD /* XcodeSigning.swift */; };
+		26C394A8C81377F5CD2B746F /* 29-kanban.md in Resources */ = {isa = PBXBuildFile; fileRef = A1599030DDE2B2051DD3BC30 /* 29-kanban.md */; };
 		2ECDEC6EE99262294BAF523B /* LegacySettingsMigration.swift in Sources */ = {isa = PBXBuildFile; fileRef = A8D53BD1105DE0A03709B7D9 /* LegacySettingsMigration.swift */; };
 		308F71AEB435933472405FAC /* AgentSessionMemory.swift in Sources */ = {isa = PBXBuildFile; fileRef = FCEA3DF6611053A90854308A /* AgentSessionMemory.swift */; };
 		3170A81EA99C6958B60F2051 /* GitHubPullSheet.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8B2BB9AF108B3F1DF88F1640 /* GitHubPullSheet.swift */; };
@@ -135,12 +136,14 @@
 		97891F5A0CA73621D0B475DD /* MenuBarAgentIcon.swift in Sources */ = {isa = PBXBuildFile; fileRef = C9D8BA1416353210BEAF5F73 /* MenuBarAgentIcon.swift */; };
 		985DB697D2D9E9A7A3A993FB /* OpenAICompatibleProvidersView.swift in Sources */ = {isa = PBXBuildFile; fileRef = EA2DDCC73C6593703CCB670C /* OpenAICompatibleProvidersView.swift */; };
 		994952D20634D7492B2202FC /* help-app-settings.png in Resources */ = {isa = PBXBuildFile; fileRef = B204E73B12E70719A96C785C /* help-app-settings.png */; };
+		99C57C407E972F5DE2B5BD68 /* KanbanStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = D57F3DB44F2839CF4208C3BC /* KanbanStore.swift */; };
 		9A348C4F76B1021F68036C8C /* FrameworkInstallCenter.swift in Sources */ = {isa = PBXBuildFile; fileRef = FBDD9E7C6CA9524ED51D7F53 /* FrameworkInstallCenter.swift */; };
 		9AD51E01DEC9FD767188C8CB /* AppleFoundationModelsProvider.swift in Sources */ = {isa = PBXBuildFile; fileRef = C22900C0D9EDDE39C73F90B6 /* AppleFoundationModelsProvider.swift */; };
 		9ED2CF947BFBE70052283FEE /* HelpDiagrams.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1E4AD51DDB96A2D587761D4 /* HelpDiagrams.swift */; };
 		9FD6A1D54F81C8F93DD3680A /* help-load-prompt.png in Resources */ = {isa = PBXBuildFile; fileRef = DE4C52B6DF48F5BEF6DA82FD /* help-load-prompt.png */; };
 		9FE19C33B79B29B06E804027 /* help-new-ai.png in Resources */ = {isa = PBXBuildFile; fileRef = 4B5EDC1DD277E4847134659D /* help-new-ai.png */; };
 		A091545BFEC1BCBC986805DA /* AgentVerificationWorkflow.swift in Sources */ = {isa = PBXBuildFile; fileRef = F00543624A55C22DB8811F43 /* AgentVerificationWorkflow.swift */; };
+		A519208C5AE675AA773D27EA /* KanbanQueueRunner.swift in Sources */ = {isa = PBXBuildFile; fileRef = 00DCCFCE631A5256A6E81B4A /* KanbanQueueRunner.swift */; };
 		A6BD29341F806830BDE630A2 /* ProjectLibraryStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = 070B90FC6B6BD2A712B6059A /* ProjectLibraryStore.swift */; };
 		A8DA2FC4A64A10B887D0AED4 /* help-saved-icons.png in Resources */ = {isa = PBXBuildFile; fileRef = 5B6E33951E98A0C43C16DEDB /* help-saved-icons.png */; };
 		AB81FB198FD52DCB9C3F5312 /* 05-fix-ai.md in Resources */ = {isa = PBXBuildFile; fileRef = C0EC6DEDE3314AF31E9C17E0 /* 05-fix-ai.md */; };
@@ -222,11 +225,13 @@
 		FA972EBA9D999E459585D5A2 /* SettingsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2C3210FA7BA7E7E81442FBB1 /* SettingsView.swift */; };
 		FB4BE93ECD4FAE3FDB05665F /* AppExperience.swift in Sources */ = {isa = PBXBuildFile; fileRef = AC448EB5AA234DFA93D23E10 /* AppExperience.swift */; };
 		FBD6E4110BACC51FD976F4DE /* AIProfiles.swift in Sources */ = {isa = PBXBuildFile; fileRef = BD4CF935310072899DDD8600 /* AIProfiles.swift */; };
+		FBFB0F4F99CB94BCEC04D830 /* KanbanBoardView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1FCDB750F43BE7CB953A5779 /* KanbanBoardView.swift */; };
 		FDC2CA772770CA355D361865 /* AgentEditBackup.swift in Sources */ = {isa = PBXBuildFile; fileRef = 75DEA29AD193CDA2314BEC69 /* AgentEditBackup.swift */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXFileReference section */
 		009FDC8401C449AEC94FC644 /* CodingAgent.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CodingAgent.swift; sourceTree = "<group>"; };
+		00DCCFCE631A5256A6E81B4A /* KanbanQueueRunner.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = KanbanQueueRunner.swift; sourceTree = "<group>"; };
 		01AAE65CB767E2AA2555319C /* 02-build-install.md */ = {isa = PBXFileReference; lastKnownFileType = net.daringfireball.markdown; path = "02-build-install.md"; sourceTree = "<group>"; };
 		01BE04528A46F10F124F28A1 /* SwiftSourcePruner.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SwiftSourcePruner.swift; sourceTree = "<group>"; };
 		051821B2501B7AFC961BAA68 /* AppIdentityStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppIdentityStore.swift; sourceTree = "<group>"; };
@@ -248,6 +253,7 @@
 		1C63B0C3C131D9274F9BBFF9 /* UnitTestSupport.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = UnitTestSupport.swift; sourceTree = "<group>"; };
 		1E3F2B69BB19DB74BE692D55 /* SkillsStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SkillsStore.swift; sourceTree = "<group>"; };
 		1E43F94D4356C130082BC962 /* AutomationSettingsView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AutomationSettingsView.swift; sourceTree = "<group>"; };
+		1FCDB750F43BE7CB953A5779 /* KanbanBoardView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = KanbanBoardView.swift; sourceTree = "<group>"; };
 		219EAF48042EC12EAFCE45F6 /* AgentWorkingStatusView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AgentWorkingStatusView.swift; sourceTree = "<group>"; };
 		221DF22CA9CD1ACEA7440DEB /* DeveloperIdentityStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DeveloperIdentityStore.swift; sourceTree = "<group>"; };
 		225EB3CB65619779747BF77C /* help-live-agent.png */ = {isa = PBXFileReference; lastKnownFileType = image.png; path = "help-live-agent.png"; sourceTree = "<group>"; };
@@ -359,6 +365,7 @@
 		9ED5E6C78E6E09F4B42FA1D1 /* ProjectBackupStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ProjectBackupStore.swift; sourceTree = "<group>"; };
 		9F6B07897F581D7126966CE9 /* help-project-mcp-skills.png */ = {isa = PBXFileReference; lastKnownFileType = image.png; path = "help-project-mcp-skills.png"; sourceTree = "<group>"; };
 		9FA4529B22752A949F03DF7E /* TauriPluginCatalog.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TauriPluginCatalog.swift; sourceTree = "<group>"; };
+		A1599030DDE2B2051DD3BC30 /* 29-kanban.md */ = {isa = PBXFileReference; lastKnownFileType = net.daringfireball.markdown; path = "29-kanban.md"; sourceTree = "<group>"; };
 		A1ADF3E9789F77BFFBACC0B4 /* AppPermissions.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppPermissions.swift; sourceTree = "<group>"; };
 		A1E4AD51DDB96A2D587761D4 /* HelpDiagrams.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HelpDiagrams.swift; sourceTree = "<group>"; };
 		A2958F2163EAE0CE0240EAAD /* SecretRedactor.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SecretRedactor.swift; sourceTree = "<group>"; };
@@ -408,6 +415,7 @@
 		CFAC82557BC6EFED120AC2F9 /* DefaultAppIcon.png */ = {isa = PBXFileReference; lastKnownFileType = image.png; path = DefaultAppIcon.png; sourceTree = "<group>"; };
 		D49B9BE3538313351A133DEA /* SimulatorEventSheet.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SimulatorEventSheet.swift; sourceTree = "<group>"; };
 		D52534FA780A517B443501F0 /* help-publish-upload.png */ = {isa = PBXFileReference; lastKnownFileType = image.png; path = "help-publish-upload.png"; sourceTree = "<group>"; };
+		D57F3DB44F2839CF4208C3BC /* KanbanStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = KanbanStore.swift; sourceTree = "<group>"; };
 		D81449EB5AD2D52909A5C7AD /* help-edit-ai.png */ = {isa = PBXFileReference; lastKnownFileType = image.png; path = "help-edit-ai.png"; sourceTree = "<group>"; };
 		D86692E525134FE531815473 /* ProjectFileLoader.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ProjectFileLoader.swift; sourceTree = "<group>"; };
 		DA7BB974B9B7553CB419D3A7 /* CodexOAuth.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CodexOAuth.swift; sourceTree = "<group>"; };
@@ -550,6 +558,9 @@
 				2BEB2604A3E6AC7280C4D8E6 /* HelpView.swift */,
 				B636ECF8DDB31688E172B87A /* HelpWindowController.swift */,
 				60BFF3E8716949253EB7138A /* InteractiveTerminalSheet.swift */,
+				1FCDB750F43BE7CB953A5779 /* KanbanBoardView.swift */,
+				00DCCFCE631A5256A6E81B4A /* KanbanQueueRunner.swift */,
+				D57F3DB44F2839CF4208C3BC /* KanbanStore.swift */,
 				A8D53BD1105DE0A03709B7D9 /* LegacySettingsMigration.swift */,
 				77EEDECA0396BB5ECA262493 /* LocalGitHistory.swift */,
 				8CC9DFCAE406C2BDFAD78BA7 /* LottiePreviewSheet.swift */,
@@ -660,6 +671,7 @@
 				3F37E8C98EC3E94516A887D0 /* 26-easy-and-advanced.md */,
 				EADC1D1AFE2746FAAF8B680C /* 27-backup-and-sync.md */,
 				332806477C5BEFCE377DCF4D /* 28-frameworks.md */,
+				A1599030DDE2B2051DD3BC30 /* 29-kanban.md */,
 			);
 			path = HelpDocs;
 			sourceTree = "<group>";
@@ -794,6 +806,7 @@
 				763A146E65E244EC813E385A /* 26-easy-and-advanced.md in Resources */,
 				E16CD0E56822622BD343F339 /* 27-backup-and-sync.md in Resources */,
 				F1188CB842F54DC17B3163CB /* 28-frameworks.md in Resources */,
+				26C394A8C81377F5CD2B746F /* 29-kanban.md in Resources */,
 				C2110C76C9DAB3DE74F731D1 /* AboutHero.png in Resources */,
 				74B8CEB053880EB3C786471D /* Assets.xcassets in Resources */,
 				2475AEA5BB40BBE87099F7A0 /* DefaultAppIcon.png in Resources */,
@@ -927,6 +940,9 @@
 				8E98593AE01E037C6FE98480 /* HelpView.swift in Sources */,
 				06AE65D75569EF313FECB06D /* HelpWindowController.swift in Sources */,
 				440CBD8CA2D9CCEC58FC1BA1 /* InteractiveTerminalSheet.swift in Sources */,
+				FBFB0F4F99CB94BCEC04D830 /* KanbanBoardView.swift in Sources */,
+				A519208C5AE675AA773D27EA /* KanbanQueueRunner.swift in Sources */,
+				99C57C407E972F5DE2B5BD68 /* KanbanStore.swift in Sources */,
 				2ECDEC6EE99262294BAF523B /* LegacySettingsMigration.swift in Sources */,
 				4F1106714CE265E81FA25246 /* LocalGitHistory.swift in Sources */,
 				BAF960BAF7AA8E757FFA6B10 /* LottiePreviewSheet.swift in Sources */,
@@ -1004,7 +1020,7 @@
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
 				ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME = AccentColor;
 				COMBINE_HIDPI_IMAGES = YES;
-				CURRENT_PROJECT_VERSION = 166;
+				CURRENT_PROJECT_VERSION = 167;
 				ENABLE_APP_INTENTS_METADATA = NO;
 				ENABLE_APP_SANDBOX = NO;
 				GENERATE_INFOPLIST_FILE = YES;
@@ -1016,7 +1032,7 @@
 					"$(inherited)",
 					"@executable_path/../Frameworks",
 				);
-				MARKETING_VERSION = 1.7.0;
+				MARKETING_VERSION = 1.8.0;
 				OTHER_LDFLAGS = "-lsqlite3";
 				PRODUCT_BUNDLE_IDENTIFIER = io.jphsystems.IOSBuildAssistant;
 				PRODUCT_NAME = "iOS Build Assistant";
@@ -1095,7 +1111,7 @@
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
 				ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME = AccentColor;
 				COMBINE_HIDPI_IMAGES = YES;
-				CURRENT_PROJECT_VERSION = 166;
+				CURRENT_PROJECT_VERSION = 167;
 				ENABLE_APP_INTENTS_METADATA = NO;
 				ENABLE_APP_SANDBOX = NO;
 				GENERATE_INFOPLIST_FILE = YES;
@@ -1107,7 +1123,7 @@
 					"$(inherited)",
 					"@executable_path/../Frameworks",
 				);
-				MARKETING_VERSION = 1.7.0;
+				MARKETING_VERSION = 1.8.0;
 				OTHER_LDFLAGS = "-lsqlite3";
 				PRODUCT_BUNDLE_IDENTIFIER = io.jphsystems.IOSBuildAssistant;
 				PRODUCT_NAME = "iOS Build Assistant";

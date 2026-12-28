@@ -11,6 +11,18 @@ order: 22
 
 The Complete Help PDF includes a hand-drawn Excalidraw-style visual guide page before this topic (and before every other diagrammed topic). It shows recent improvements on one page. Press **Save Complete Help as PDF…** in the Help sidebar or footer to get it.
 
+## Kanban board and Autonomous AI Queue (1.8.0)
+
+- **Open Kanban from the Build & Install header (Advanced mode):** load a project, switch to **Advanced mode** and press **Kanban** — the badge shows how many cards are Ready for AI. Easy mode hides the board completely. Four columns — **Backlog**, **Ready for AI**, **In Progress**, **Done** — fit the window without horizontal scrolling.
+- **Cards:** **+ New Task** (or the **+** in a column header) adds a card with a title, a prompt for the AI agent, a column and a priority (Low, Normal, High, Bug). Drag cards between columns or reorder them inside a column; while the queue runs drag-and-drop is disabled. Right-click a card for **Edit…**, **Move to …** and **Delete**. Cards are stored in `settings.sqlite3` (`kanban_tasks` table), so Backup & Sync includes them.
+- **Run one card:** **Run Now** on a Backlog or Ready for AI card runs just that card: the project's remembered provider/model implements the prompt in Edit with AI, the changes are applied with a `ProjectBackupStore` snapshot, and the card moves to Done (or back to Ready for AI with an error badge).
+- **Run the queue:** **Run Queue (N ready)** runs every Ready for AI card one after another in board order. With **Verify build after each task** on (the default) a Simulator Debug build check runs after each card; a card only reaches Done when it passes. A banner shows **Running task X of Y**, the **Live Log** shows the AI output and build result, and the screen stays awake.
+- **Stop Queue (⌘.):** cancels the active AI request and stops xcodebuild (SIGTERM, then SIGKILL), returning the active card to Ready for AI unchanged. A failed task halts the queue and returns its card to Ready for AI with the error so the next card never builds on broken code.
+- **Revert:** a card that ran has a **Revert** button; it restores the files from that card's backup snapshot, clears the error and puts the card back in Ready for AI.
+- **Import from Last AI Plan:** turns the checklist of the last AI `<plan>` into Backlog cards (duplicates are skipped).
+- **Add to Kanban on a failed build:** in the Build Log header next to **Fix with AI**, **Add to Kanban** (Advanced only) creates a **bug** card in Ready for AI pre-filled with the parsed Swift compiler errors, ready for the queue to fix.
+
+
 ## Stop a build and keep the window responsive (1.7.0)
 
 - **Stop Build:** while a build runs, the bottom bar shows **Stop Build** (⌘.). It terminates xcodebuild, cargo, npm/npx and the other build tools — plus the shell-script build phases xcodebuild starts — with SIGTERM, then SIGKILL one second later for anything still alive. The run ends with **Build stopped**, a cancelled background session and a Build History entry, and the Build Log shows a **Build stopped** card with a **Back to Setup** button (⌘B) that returns to the build settings. Quitting the app cancels every tracked build so no orphaned xcodebuild keeps running.

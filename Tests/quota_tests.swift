@@ -5963,6 +5963,211 @@ func runTests() async {
         }
     }
 
+
+    // Kanban board + Autonomous AI Queue (Advanced mode)
+    do {
+        // Pure plan parser
+        let planText = """
+        <plan>
+        - [ ] Add login screen
+        - [x] Fix crash in Store
+        * Polish onboarding
+        1. Write tests for the store
+        </plan>
+        """
+        let parsed = KanbanPlanParser.titles(from: planText)
+        check(parsed == ["Add login screen", "Fix crash in Store", "Polish onboarding", "Write tests for the store"], "KanbanPlanParser parses <plan> checklist items in order (got \(parsed))")
+        let plainChecklist = "## Plan\n\n- [ ] Alpha\n- [ ] Beta\n- [ ] Alpha\n\nSome prose\n- [x] Gamma"
+        check(KanbanPlanParser.titles(from: plainChecklist) == ["Alpha", "Beta", "Gamma"], "KanbanPlanParser accepts a plain markdown checklist and skips headings/duplicates")
+        check(KanbanPlanParser.titles(from: "Just a sentence").isEmpty, "KanbanPlanParser ignores lines without list bullets")
+    }
+
+    // Kanban SQLite CRUD, ordering, import and WAL safety run on the main actor (KanbanStore is @MainActor).
+    let kanbanCRUD = await Task { @MainActor () -> (Bool, Bool, Bool, Bool, Bool, Bool, Bool, Bool) in
+        let pid = "kanban-crud-\(UUID().uuidString)"
+        let store = KanbanStore(projectId: pid)
+        guard let first = store.add(title: "Card A", prompt: "Do A", priority: .normal),
+              let second = store.add(title: "Card B", prompt: "Do B", priority: .high) else {
+            return (false, false, false, false, false, false, false, false)
+        }
+        let persisted = SettingsDatabase.kanbanTasks(projectID: pid)
+        let fieldsOK = persisted.count == 2
+            && persisted.contains { $0.id == first.id && $0.title == "Card A" && $0.prompt == "Do A" && $0.column == .backlog && $0.priority == .normal }
+            && persisted.contains { $0.id == second.id && $0.priority == .high }
+
+        // Move to Ready for AI, then reorder within the column.
+        _ = store.setColumn(id: first.id, to: .readyForAI)
+        _ = store.setColumn(id: second.id, to: .readyForAI)
+        let readyOrderBefore = store.tasks(in: .readyForAI).map(\.title)
+        _ = store.move(taskID: second.id, to: .readyForAI, before: first.id)
+        let readyOrderAfter = store.tasks(in: .readyForAI).map(\.title)
+        let moveOK = readyOrderBefore == ["Card A", "Card B"] && readyOrderAfter == ["Card B", "Card A"]
+            && SettingsDatabase.kanbanTasks(projectID: pid, column: .readyForAI).map(\.title) == ["Card B", "Card A"]
+            && KanbanStore.readyCount(projectID: pid) == 2
+
+        // Update, error/backup fields, delete.
+        var updated = store.task(id: first.id)!
+        updated.title = "Card A edited"
+        updated.priority = .bug
+        let updateOK = store.update(updated)
+            && store.task(id: first.id)?.title == "Card A edited"
+            && store.task(id: first.id)?.priority == .bug
+        store.setLastError(id: first.id, message: "AI error")
+        store.setBackupTimestamp(id: first.id, timestamp: "20261227-101010-000")
+        let fieldsRoundTrip = store.task(id: first.id)?.lastError == "AI error"
+            && store.task(id: first.id)?.backupTimestamp == "20261227-101010-000"
+            && SettingsDatabase.kanbanTasks(projectID: pid).first { $0.id == first.id }?.backupTimestamp == "20261227-101010-000"
+
+        // Import from plan into Backlog, dedupe on second import.
+        let imported = store.importFromPlan("<plan>\n- [ ] Imported one\n- [ ] Imported two\n</plan>")
+        let deduped = store.importFromPlan("<plan>\n- [ ] Imported one\n- [ ] Imported two\n</plan>")
+        let backlogTitles = store.tasks(in: .backlog).map(\.title)
+        let importOK = imported == 2 && deduped == 0 && backlogTitles == ["Imported one", "Imported two"]
+
+        // WAL safety: journal mode stays WAL and the other project's cards are untouched.
+        let walOK = SettingsDatabase.journalMode()?.lowercased() == "wal"
+        let isolated = SettingsDatabase.kanbanTasks(projectID: "kanban-other-\(UUID().uuidString)").isEmpty
+
+        store.delete(id: second.id)
+        let deleteOK = !store.tasks.contains { $0.id == second.id } && !SettingsDatabase.kanbanTasks(projectID: pid).contains { $0.id == second.id }
+        _ = SettingsDatabase.kanbanDeleteTasks(projectID: pid)
+        return (fieldsOK, moveOK, updateOK, fieldsRoundTrip, importOK, walOK, isolated, deleteOK)
+    }.value
+    check(kanbanCRUD.0, "kanban_tasks SQLite upsert stores id, project_id, title, prompt, column and priority")
+    check(kanbanCRUD.1, "KanbanStore move reorders cards within a column in one transaction")
+    check(kanbanCRUD.2, "KanbanStore update persists edited title and priority")
+    check(kanbanCRUD.3, "kanban_tasks stores backupTimestamp and lastError and reads them back")
+    check(kanbanCRUD.4, "KanbanStore importFromPlan creates Backlog cards and skips duplicates")
+    check(kanbanCRUD.5, "settings database still runs in WAL mode after kanban writes")
+    check(kanbanCRUD.6, "kanban_tasks rows are scoped to their project")
+    check(kanbanCRUD.7, "kanban_tasks delete removes the card")
+
+    // Sequential queue order, halt-on-error and cancellation cleanup with an injected executor.
+    let queueOrder = await Task { @MainActor () -> (Bool, Bool, Bool, Bool, Bool, Bool) in
+        let pid = "kanban-queue-\(UUID().uuidString)"
+        let store = KanbanStore(projectId: pid)
+        let a = store.add(title: "Task A", prompt: "Do A")!
+        let b = store.add(title: "Task B", prompt: "Do B")!
+        _ = store.setColumn(id: a.id, to: .readyForAI)
+        _ = store.setColumn(id: b.id, to: .readyForAI)
+        let runner = KanbanQueueRunner(store: store, projectFolder: URL(fileURLWithPath: "/tmp/kanban-queue-unused"), holdScreenAwake: false)
+        var executed: [String] = []
+        var logged = 0
+        runner.executor = { task, log in
+            executed.append(task.title)
+            logged += 1
+            log("executing \(task.title)")
+            return KanbanRunOutcome(backupTimestamp: "backup-\(task.title)", changedFiles: ["App/ContentView.swift"], summary: "1 source file")
+        }
+        runner.runQueue()
+        var spins = 0
+        while runner.isRunningQueue && spins < 4000 {
+            try? await Task.sleep(nanoseconds: 5_000_000)
+            spins += 1
+        }
+        let done = store.tasks(in: .done).map(\.title)
+        let orderOK = executed == ["Task A", "Task B"] && done == ["Task A", "Task B"]
+        let totalsOK = runner.completedCount == 2 && runner.totalQueueCount == 2
+        let messageOK = (runner.lastQueueMessage ?? "").contains("Queue finished: 2 of 2")
+        let backupOK = store.tasks(in: .done).allSatisfy { ($0.backupTimestamp ?? "").hasPrefix("backup-") && $0.lastError == nil }
+        let logOK = logged == 2 && runner.logLines.contains { $0.contains("executing Task A") }
+
+        // Halt on error: third task must never run.
+        let pid2 = "kanban-halt-\(UUID().uuidString)"
+        let store2 = KanbanStore(projectId: pid2)
+        let t1 = store2.add(title: "First", prompt: "1")!
+        let t2 = store2.add(title: "Broken", prompt: "2")!
+        let t3 = store2.add(title: "Third", prompt: "3")!
+        for task in [t1, t2, t3] { _ = store2.setColumn(id: task.id, to: .readyForAI) }
+        let runner2 = KanbanQueueRunner(store: store2, projectFolder: URL(fileURLWithPath: "/tmp/kanban-queue-unused"), holdScreenAwake: false)
+        var executed2: [String] = []
+        runner2.executor = { task, _ in
+            executed2.append(task.title)
+            if task.title == "Broken" { throw KanbanRunError.failed("simulated AI error") }
+            return KanbanRunOutcome(backupTimestamp: nil, changedFiles: [], summary: "ok")
+        }
+        runner2.runQueue()
+        var spins2 = 0
+        while runner2.isRunningQueue && spins2 < 4000 {
+            try? await Task.sleep(nanoseconds: 5_000_000)
+            spins2 += 1
+        }
+        let broken = store2.task(id: t2.id)
+        let haltOK = executed2 == ["First", "Broken"]
+            && store2.tasks(in: .done).map(\.title) == ["First"]
+            && Set(store2.tasks(in: .readyForAI).map(\.title)) == ["Broken", "Third"]
+            && store2.tasks(in: .readyForAI).map(\.title).last == "Broken"
+            && broken?.lastError?.contains("simulated AI error") == true
+            && broken?.column == .readyForAI
+            && (runner2.lastQueueMessage ?? "").contains("halted")
+            && runner2.completedCount == 1
+            && !runner2.isRunningQueue
+        _ = (messageOK, backupOK, logOK)
+        let cancelOK = await Task { @MainActor () -> Bool in
+            let pid3 = "kanban-cancel-\(UUID().uuidString)"
+            let store3 = KanbanStore(projectId: pid3)
+            let slow = store3.add(title: "Slow", prompt: "Slow task")!
+            let other = store3.add(title: "Queued", prompt: "Queued task")!
+            _ = store3.setColumn(id: slow.id, to: .readyForAI)
+            _ = store3.setColumn(id: other.id, to: .readyForAI)
+            let runner3 = KanbanQueueRunner(store: store3, projectFolder: URL(fileURLWithPath: "/tmp/kanban-queue-unused"), holdScreenAwake: false)
+            runner3.executor = { _, _ in
+                for _ in 0..<600 {
+                    try Task.checkCancellation()
+                    try? await Task.sleep(nanoseconds: 10_000_000)
+                }
+                return KanbanRunOutcome(backupTimestamp: nil, changedFiles: [], summary: "never")
+            }
+            runner3.runQueue()
+            var spins3 = 0
+            while store3.tasks(in: .inProgress).isEmpty && spins3 < 2000 {
+                try? await Task.sleep(nanoseconds: 5_000_000)
+                spins3 += 1
+            }
+            let started = !store3.tasks(in: .inProgress).isEmpty
+            runner3.stopQueue()
+            var spins4 = 0
+            while runner3.isRunningQueue && spins4 < 4000 {
+                try? await Task.sleep(nanoseconds: 5_000_000)
+                spins4 += 1
+            }
+            let returned = store3.task(id: slow.id)
+            let stoppedMessage = (runner3.lastQueueMessage ?? "").lowercased().contains("stopped")
+            return started
+                && !runner3.isRunningQueue
+                && store3.tasks(in: .inProgress).isEmpty
+                && store3.tasks(in: .done).isEmpty
+                && returned?.column == .readyForAI
+                && returned?.lastError == nil
+                && store3.tasks(in: .readyForAI).map(\.title) == ["Queued", "Slow"]
+                && stoppedMessage
+        }.value
+        return (orderOK, totalsOK, messageOK, backupOK, haltOK, cancelOK && logOK)
+    }.value
+    check(queueOrder.0, "queue runs Ready for AI cards sequentially in board order")
+    check(queueOrder.1, "queue tracks completedCount and totalQueueCount")
+    check(queueOrder.2, "queue reports a finished summary message")
+    check(queueOrder.3, "done cards store the backupTimestamp and clear lastError")
+    check(queueOrder.4, "queue halts on the first failure, returns the card to Ready for AI with lastError and skips later cards")
+    check(queueOrder.5, "Stop Queue cancels the active card, returns it to Ready for AI with no error and leaves no In Progress card")
+
+    // Verification build failure summarises the first parsed Swift compiler error.
+    do {
+        let root = URL(fileURLWithPath: "/tmp/kanban-buildtest", isDirectory: true)
+        let swiftPath = root.appendingPathComponent("MyApp/ContentView.swift").path
+        let failingOutput = "\(swiftPath):12:5: error: cannot find 'foo' in scope\n** BUILD FAILED **"
+        let message = KanbanQueueRunner.buildFailureMessage(output: failingOutput, folder: root)
+        check(message.contains("Verification build failed") && message.contains("MyApp/ContentView.swift:12:5") && message.contains("cannot find 'foo' in scope"), "buildFailureMessage reports the first compiler error (got \(message))")
+        let emptyMessage = KanbanQueueRunner.buildFailureMessage(output: "** BUILD FAILED **", folder: root)
+        check(emptyMessage.contains("Verification build failed"), "buildFailureMessage falls back when no compiler errors were parsed")
+    }
+
+    do {
+        let easy = AppExperiencePolicy(.easy)
+        let advanced = AppExperiencePolicy(.advanced)
+        check(!easy.showsKanban && advanced.showsKanban, "Kanban board and AI queue are Advanced-only (hidden in Easy mode)")
+    }
+
     print("\nAll profile, model cache and settings tests passed.")
 }
 
