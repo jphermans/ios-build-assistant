@@ -381,12 +381,18 @@ struct KanbanAgentResolution {
             devicePluginIDs: loaded.selectedDevicePluginIDs,
             iphoneDuo: loaded.iphoneDuo
         )
+        var runSettings = resolution.settings
+        var runModelLabel = resolution.modelLabel
+        if resolution.externalAgent == nil, let override = task.modelOverride?.trimmingCharacters(in: .whitespacesAndNewlines), !override.isEmpty {
+            runSettings.model = override
+            runModelLabel = "\(override) (card override)"
+        }
         activePhase = "Asking \(resolution.providerLabel) to implement “\(task.title)”…"
-        append("Provider: \(resolution.providerLabel) · model: \(resolution.modelLabel)")
+        append("Provider: \(resolution.providerLabel) · model: \(runModelLabel)")
         let agentResult = try await CodingAgent.generate(
             request: request,
             prompt: prompt,
-            settings: resolution.settings,
+            settings: runSettings,
             token: resolution.token,
             skills: nil,
             memoryNotes: AgentMemoryStore.notes,

@@ -1,5 +1,6 @@
 import SwiftUI
 import AppKit
+import UniformTypeIdentifiers
 
 /// Settings → Automation: plan approval gate, project instruction files, agent
 /// hooks, custom slash commands and the token/usage dashboard.
@@ -31,6 +32,14 @@ import AppKit
     @State private var autoAction: AgentAutomation.Action = .backlogCard
     @State private var autoFolder = ""
     @State private var autoProjectName = ""
+    @State private var budgetUSD = AgentUsageStore.budgetUSD
+    @State private var budgetStops = AgentUsageStore.budgetStopsRun
+    @State private var automationsPaused = AgentAutomationStore.isPaused
+    @State private var runHistory = AgentAutomationStore.history()
+    @State private var reviewChanges = AgentChangeReview.isEnabled
+    @State private var autoVerifyAfterEdit = ProjectQuickVerify.isEnabled
+    @State private var appNotifications = AppNotifications.isEnabled
+    @State private var usageMessage: String?
 
     private var totals: AgentUsageTotals { AgentUsageStore.totals(usage) }
     private var recentUsage: [AgentUsageRecord] { Array(usage.suffix(12).reversed()) }
@@ -418,6 +427,43 @@ import AppKit
                             }
                         }
                     }
+                    VStack(alignment: .leading, spacing: 6) {
+                        Text("Session budget").font(.system(size: 14 * appFontScale, weight: .semibold))
+                        HStack(spacing: 8) {
+                            TextField("USD per AI run (0 = off)", value: $budgetUSD, format: .number.precision(.fractionLength(2)))
+                                .textFieldStyle(.roundedBorder)
+                                .frame(width: 150)
+                                .onSubmit { saveBudget() }
+                            Button("Save Budget") { saveBudget() }.controlSize(.small)
+                            Toggle("Stop the run when the budget is reached", isOn: $budgetStops)
+                                .toggleStyle(.switch).controlSize(.small)
+                                .onChange(of: budgetStops) { _, value in
+                                    AgentUsageStore.budgetStopsRun = value
+                                    notice = value ? "Runs will stop when the session budget is reached." : "Runs only warn when the session budget is reached."
+                                }
+                        }
+                        if budgetUSD > 0 {
+                            let status = AgentUsageStore.budgetStatus(records: usage)
+                            Text(String(format: "Spent this run: $%.4f of $%.2f budget", status.spent, budgetUSD)
+                                 + (budgetStops ? " · stop mode" : " · warn only"))
+                                .font(.system(size: 12 * appFontScale)).foregroundStyle(.secondary)
+                        }
+                        Text("The budget applies to each AI run (Create, Edit, Fix, Kanban). A warning is logged at 80%; in stop mode the next provider call is refused until the run restarts or the budget is raised.")
+                            .font(.system(size: 12 * appFontScale)).foregroundStyle(.secondary)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                    .padding(9)
+                    .background(Color.primary.opacity(0.035), in: RoundedRectangle(cornerRadius: 9, style: .continuous))
+                    HStack(spacing: 8) {
+                        Button { exportUsageCSV() } label: { Label("Export Usage CSV…", systemImage: "tablecells") }
+                            .controlSize(.small)
+                        Text("Per-project totals are also shown above (\(AgentUsageStore.totalsByProject(usage).count) project\(AgentUsageStore.totalsByProject(usage).count == 1 ? "" : "s")).")
+                            .font(.system(size: 11.5 * appFontScale)).foregroundStyle(.secondary)
+                        Spacer()
+                    }
+                    if let usageMessage {
+                        Text(usageMessage).font(.system(size: 12 * appFontScale)).foregroundStyle(.secondary)
+                    }
                     Button(role: .destructive) {
                         AgentUsageStore.reset()
                         usage = []
@@ -431,6 +477,19 @@ import AppKit
                 Text("Add Kanban cards on a schedule while the app is open (5-field cron: minute hour day-of-month month day-of-week, e.g. 0 8 * * 1-5). Automations never call an AI provider by themselves — a Ready for AI card waits for your Run Queue.")
                     .font(.system(size: 13 * appFontScale)).foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
+                Toggle(isOn: $automationsPaused) {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("Pause all scheduled automations").font(.system(size: 15 * appFontScale, weight: .semibold))
+                        Text("While paused the 30-second scheduler does nothing; Run Now still works. Individual switches keep their state.")
+                            .font(.system(size: 13 * appFontScale)).foregroundStyle(.secondary)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                }
+                .toggleStyle(.switch)
+                .onChange(of: automationsPaused) { _, value in
+                    AgentAutomationStore.isPaused = value
+                    notice = value ? "All scheduled automations paused." : "Scheduled automations resumed."
+                }
                 if automations.isEmpty {
                     Text("No automations yet.").font(.system(size: 13 * appFontScale)).foregroundStyle(.secondary)
                 } else {
@@ -454,6 +513,11 @@ import AppKit
                                         .controlSize(.mini).accessibilityLabel("Delete automation")
                                 }
                                 Text(automation.summary).font(.system(size: 11 * appFontScale)).foregroundStyle(.secondary).lineLimit(2)
+                                let upcoming = AgentAutomationStore.nextRuns(for: automation, count: 3)
+                                if !upcoming.isEmpty {
+                                    Text("Next runs: " + upcoming.map { $0.formatted(date: .abbreviated, time: .shortened) }.joined(separator: ", "))
+                                        .font(.system(size: 11 * appFontScale)).foregroundStyle(.secondary).lineLimit(2)
+                                }
                                 if let outcome = automation.lastOutcome {
                                     Text("Last run: \(outcome)").font(.system(size: 11 * appFontScale)).foregroundStyle(.secondary).lineLimit(2)
                                 }
@@ -462,6 +526,22 @@ import AppKit
                             .background(Color.primary.opacity(0.05), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
                         }
                     }
+                }
+                if !runHistory.isEmpty {
+                    Divider().opacity(0.5)
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text("Run history (newest \(AgentAutomationStore.maxHistory))").font(.system(size: 14 * appFontScale, weight: .semibold))
+                        ForEach(runHistory.suffix(8).reversed()) { record in
+                            HStack(alignment: .top, spacing: 6) {
+                                Text(record.date.formatted(date: .abbreviated, time: .shortened))
+                                    .font(.system(size: 11 * appFontScale)).foregroundStyle(.secondary)
+                                    .frame(width: 120, alignment: .leading)
+                                Text(record.name + " — " + record.outcome)
+                                    .font(.system(size: 11.5 * appFontScale)).foregroundStyle(.secondary).lineLimit(2)
+                            }
+                        }
+                    }
+                    .onAppear { runHistory = AgentAutomationStore.history() }
                 }
                 Divider().opacity(0.5)
                 VStack(alignment: .leading, spacing: 6) {
@@ -487,6 +567,50 @@ import AppKit
                             .controlSize(.small)
                             .disabled(autoCron.trimmingCharacters(in: .whitespaces).isEmpty || autoCardTitle.trimmingCharacters(in: .whitespaces).isEmpty || autoFolder.isEmpty || AgentCronExpression(autoCron) == nil)
                     }
+                }
+            }
+
+            card("Change review, auto-verify & notifications", icon: "checkmark.shield.fill", tint: .teal, defaultExpanded: false) {
+                Toggle(isOn: $reviewChanges) {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("Review changes before applying AI edits").font(.system(size: 15 * appFontScale, weight: .semibold))
+                        Text("Before Edit with AI or Fix with AI writes files, show a diff sheet with per-file checkboxes: Apply Selected or Cancel. Kanban queue runs and automation cards apply directly.")
+                            .font(.system(size: 13 * appFontScale)).foregroundStyle(.secondary)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                }
+                .toggleStyle(.switch)
+                .onChange(of: reviewChanges) { _, value in
+                    SettingsDatabase.set(value, forKey: AgentChangeReview.settingKey)
+                    notice = value ? "Changes will be reviewed before applying." : "AI edits apply directly again."
+                }
+                Divider().opacity(0.4)
+                Toggle(isOn: $autoVerifyAfterEdit) {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("Auto-verify Swift syntax after each AI edit").font(.system(size: 15 * appFontScale, weight: .semibold))
+                        Text("Right after files are written, run swiftc -parse on the changed Swift files and log one result line (with up to three errors) in the live output; failures point to Fix with AI.")
+                            .font(.system(size: 13 * appFontScale)).foregroundStyle(.secondary)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                }
+                .toggleStyle(.switch)
+                .onChange(of: autoVerifyAfterEdit) { _, value in
+                    SettingsDatabase.set(value, forKey: ProjectQuickVerify.settingKey)
+                    notice = value ? "Auto-verify runs after every AI edit." : "Auto-verify skipped after AI edits."
+                }
+                Divider().opacity(0.4)
+                Toggle(isOn: $appNotifications) {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("Build, automation and update notifications").font(.system(size: 15 * appFontScale, weight: .semibold))
+                        Text("Send a macOS notification when a build finishes or fails, when an automation runs and when a newer release is found (checked at most once a day).")
+                            .font(.system(size: 13 * appFontScale)).foregroundStyle(.secondary)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                }
+                .toggleStyle(.switch)
+                .onChange(of: appNotifications) { _, value in
+                    SettingsDatabase.set(value, forKey: AppNotifications.enabledKey)
+                    notice = value ? "macOS notifications are on." : "macOS notifications are off."
                 }
             }
 
@@ -702,4 +826,28 @@ import AppKit
         AgentHooksStore.save(hooks)
         notice = "Added preset “\(preset.name)”."
     }
+
+    private func saveBudget() {
+        AgentUsageStore.budgetUSD = max(0, budgetUSD)
+        budgetUSD = AgentUsageStore.budgetUSD
+        notice = budgetUSD > 0
+            ? String(format: "Session budget set to $%.2f per AI run.", budgetUSD)
+            : "Session budget cleared (no limit)."
+    }
+
+    private func exportUsageCSV() {
+        let panel = NSSavePanel()
+        panel.title = "Export Usage CSV"
+        panel.prompt = "Export"
+        panel.nameFieldStringValue = "ios-build-assistant-usage.csv"
+        panel.allowedContentTypes = [.commaSeparatedText]
+        guard panel.runModal() == .OK, let url = panel.url else { return }
+        do {
+            try AgentUsageStore.csv(records: usage).write(to: url, atomically: true, encoding: .utf8)
+            usageMessage = "Exported \(usage.count) usage record\(usage.count == 1 ? "" : "s") to \(url.path)."
+        } catch {
+            usageMessage = "Could not export CSV: \(error.localizedDescription)"
+        }
+    }
+
 }

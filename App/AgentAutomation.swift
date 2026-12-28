@@ -144,6 +144,51 @@ struct AgentAutomation: Codable, Equatable, Identifiable {
 
 enum AgentAutomationStore {
     static let storageKey = "agent.automations.v1"
+    static let pausedKey = "agent.automations.paused.v1"
+    static let historyKey = "agent.automations.history.v1"
+    static let maxHistory = 60
+
+    /// Global pause switch: when true scheduled ticks do nothing (Run Now still works).
+    static var isPaused: Bool {
+        get { SettingsDatabase.bool(forKey: pausedKey, default: false) }
+        set { SettingsDatabase.set(newValue, forKey: pausedKey) }
+    }
+
+    struct RunRecord: Codable, Equatable, Identifiable {
+        let id: String
+        let automationID: String
+        let name: String
+        let date: Date
+        let outcome: String
+    }
+
+    static func history() -> [RunRecord] {
+        guard let data = SettingsDatabase.data(forKey: historyKey),
+              let decoded = try? JSONDecoder().decode([RunRecord].self, from: data) else { return [] }
+        return decoded
+    }
+
+    static func recordRun(automation: AgentAutomation, outcome: String, now: Date = Date()) {
+        var records = history()
+        records.append(RunRecord(id: UUID().uuidString.lowercased(), automationID: automation.id, name: automation.name.isEmpty ? automation.cardTitle : automation.name, date: now, outcome: outcome))
+        if records.count > maxHistory { records = Array(records.suffix(maxHistory)) }
+        if let data = try? JSONEncoder().encode(records) {
+            SettingsDatabase.set(data, forKey: historyKey)
+        }
+    }
+
+    /// Upcoming run times for a cron expression (previews the next 3).
+    static func nextRuns(for automation: AgentAutomation, count: Int = 3, after date: Date = Date()) -> [Date] {
+        guard let expression = AgentCronExpression(automation.cron) else { return [] }
+        var result: [Date] = []
+        var cursor = date
+        for _ in 0..<max(0, count) {
+            guard let next = expression.nextDate(after: cursor, timeZone: automation.timeZone) else { break }
+            result.append(next)
+            cursor = next.addingTimeInterval(60)
+        }
+        return result
+    }
 
     static func load() -> [AgentAutomation] {
         guard let data = SettingsDatabase.data(forKey: storageKey),
@@ -192,6 +237,7 @@ final class AgentAutomationScheduler: ObservableObject {
         lastTick = now
         let since = lastCheck
         lastCheck = now
+        guard !AgentAutomationStore.isPaused else { return }
         guard now.timeIntervalSince(since) < Self.tickInterval * 4 else { return }
         var automations = AgentAutomationStore.load()
         var changed = false
@@ -202,6 +248,8 @@ final class AgentAutomationScheduler: ObservableObject {
                 let outcome = execute(automations[index], now: now)
                 automations[index].lastRunAt = now
                 automations[index].lastOutcome = outcome
+                AgentAutomationStore.recordRun(automation: automations[index], outcome: outcome, now: now)
+                AppNotifications.notify(title: "Automation: \(automations[index].name.isEmpty ? automations[index].cardTitle : automations[index].name)", body: outcome, identifier: "automation-\(automations[index].id)-\(Int(now.timeIntervalSince1970))")
                 changed = true
             }
         }
@@ -217,6 +265,8 @@ final class AgentAutomationScheduler: ObservableObject {
         automations[index].lastRunAt = now
         automations[index].lastOutcome = outcome
         AgentAutomationStore.save(automations)
+        AgentAutomationStore.recordRun(automation: automations[index], outcome: outcome, now: now)
+        AppNotifications.notify(title: "Automation: \(automations[index].name.isEmpty ? automations[index].cardTitle : automations[index].name)", body: outcome, identifier: "automation-\(automations[index].id)-\(Int(now.timeIntervalSince1970))")
         return outcome
     }
 

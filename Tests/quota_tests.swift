@@ -6698,6 +6698,198 @@ func runTests() async {
     }
 
 
+    // MARK: - 1.10.0 improvements: review, verify, copies, portability, usage, Kanban, automation, terminal
+
+    do {
+        // AgentChangeReview
+        let reviewRoot = FileManager.default.temporaryDirectory.appendingPathComponent("iosba-review-\(UUID().uuidString)", isDirectory: true)
+        try? FileManager.default.createDirectory(at: reviewRoot.appendingPathComponent("App"), withIntermediateDirectories: true)
+        try? "let a = 1\nlet b = 2\n".write(to: reviewRoot.appendingPathComponent("App/View.swift"), atomically: true, encoding: .utf8)
+        let reviewItems = AgentChangeReview.items(files: [
+            AgentFile(path: "App/View.swift", contents: "let a = 1\nlet b = 3\n"),
+            AgentFile(path: "App/New.swift", contents: "import SwiftUI\n")
+        ], root: reviewRoot)
+        check(reviewItems.count == 2, "AgentChangeReview builds one item per proposed file")
+        check(reviewItems[0].isNewFile == false && reviewItems[0].added >= 1 && reviewItems[0].removed >= 1, "AgentChangeReview marks edits with added/removed counts")
+        check(reviewItems[1].isNewFile == true && reviewItems[1].oldText.isEmpty, "AgentChangeReview marks new files")
+        check(reviewItems[0].diffPreview.contains("let b = 3"), "AgentChangeReview diff preview includes the new line")
+        try? FileManager.default.removeItem(at: reviewRoot)
+
+        // ProjectQuickVerify
+        let verifyRoot = FileManager.default.temporaryDirectory.appendingPathComponent("iosba-verify-\(UUID().uuidString)", isDirectory: true)
+        try? FileManager.default.createDirectory(at: verifyRoot, withIntermediateDirectories: true)
+        let goodSwift = verifyRoot.appendingPathComponent("Good.swift")
+        try? "struct Good { let value: Int = 1 }\n".write(to: goodSwift, atomically: true, encoding: .utf8)
+        let goodOutcome = ProjectQuickVerify.runSwiftcParse(paths: [goodSwift])
+        check(goodOutcome.ok && goodOutcome.checked == 1, "ProjectQuickVerify passes valid Swift syntax (got \(goodOutcome.message))")
+        let badSwift = verifyRoot.appendingPathComponent("Bad.swift")
+        try? "struct Bad { func broken( { }\n".write(to: badSwift, atomically: true, encoding: .utf8)
+        let badOutcome = ProjectQuickVerify.runSwiftcParse(paths: [badSwift])
+        check(!badOutcome.ok && !badOutcome.errors.isEmpty, "ProjectQuickVerify reports Swift syntax errors")
+        check(ProjectQuickVerify.swiftFiles(root: verifyRoot).count == 2, "ProjectQuickVerify finds Swift files under a root")
+
+        // DataUsageReport
+        let usageRoot = FileManager.default.temporaryDirectory.appendingPathComponent("iosba-usage-\(UUID().uuidString)", isDirectory: true)
+        let backups = usageRoot.appendingPathComponent("Backups", isDirectory: true)
+        let frameworks = usageRoot.appendingPathComponent("Frameworks", isDirectory: true)
+        try? FileManager.default.createDirectory(at: backups, withIntermediateDirectories: true)
+        try? FileManager.default.createDirectory(at: frameworks, withIntermediateDirectories: true)
+        try? Data(repeating: 1, count: 300).write(to: backups.appendingPathComponent("a.bin"))
+        try? Data(repeating: 2, count: 500).write(to: frameworks.appendingPathComponent("b.bin"))
+        let derivedRoot = usageRoot.appendingPathComponent("Derived", isDirectory: true)
+        try? FileManager.default.createDirectory(at: derivedRoot, withIntermediateDirectories: true)
+        let usageItems = DataUsageReport.items(supportRoot: usageRoot, derivedDataRoot: derivedRoot)
+        let backupItem = usageItems.first(where: { $0.id == "support:Backups" })
+        let frameworkItem = usageItems.first(where: { $0.id == "support:Frameworks" })
+        check(backupItem?.bytes == 300 && backupItem?.cleanable == true, "DataUsageReport sizes cleanable folders")
+        check(frameworkItem?.bytes == 500 && frameworkItem?.cleanable == false, "DataUsageReport keeps managed Frameworks non-cleanable")
+        check(usageItems.contains(where: { $0.id == "settings.sqlite3" && !$0.cleanable }), "DataUsageReport always lists settings.sqlite3 as view-only")
+        if let backupItem {
+            let freed = DataUsageReport.clean(backupItem)
+            check(freed == 300 && !FileManager.default.fileExists(atPath: backups.path), "DataUsageReport.clean removes a cleanable folder")
+        }
+        check(FileManager.default.fileExists(atPath: frameworks.appendingPathComponent("b.bin").path), "DataUsageReport.clean leaves non-cleanable folders untouched")
+        try? FileManager.default.removeItem(at: usageRoot)
+
+        // ProjectBackupBrowser
+        let browserRoot = FileManager.default.temporaryDirectory.appendingPathComponent("iosba-browser-\(UUID().uuidString)", isDirectory: true)
+        let browserBackups = browserRoot.appendingPathComponent("Backups", isDirectory: true)
+        let browserProject = browserRoot.appendingPathComponent("Demo", isDirectory: true)
+        try? FileManager.default.createDirectory(at: browserProject.appendingPathComponent("App"), withIntermediateDirectories: true)
+        let browserFile = browserProject.appendingPathComponent("App/View.swift")
+        try? "let old = 1".write(to: browserFile, atomically: true, encoding: .utf8)
+        let browserDir = try ProjectBackupStore.beginBackup(projectFolder: browserProject, root: browserBackups, now: Date(timeIntervalSince1970: 1_800_000_500))
+        try ProjectBackupStore.backupFile(browserFile, projectFolder: browserProject, backupDir: browserDir)
+        let browserManifest = ProjectEditBackup(id: browserDir.lastPathComponent, projectFolder: browserProject.path, createdAt: "1800000500", changedFiles: ["App/View.swift"], createdFiles: [], overwrittenFiles: ["App/View.swift"], summary: "Edit")
+        try ProjectBackupStore.saveManifest(browserManifest, in: browserDir)
+        let snapshots = ProjectBackupBrowser.snapshots(root: browserBackups)
+        check(snapshots.count == 1 && snapshots[0].projectName == "Demo" && snapshots[0].fileCount == 1, "ProjectBackupBrowser lists snapshots across projects")
+        try "let old = 2".write(to: browserFile, atomically: true, encoding: .utf8)
+        if let snapshot = snapshots.first {
+            let restored = try ProjectBackupBrowser.restore(snapshot)
+            check(restored.restoredFiles == ["App/View.swift"] && (try? String(contentsOf: browserFile, encoding: .utf8)) == "let old = 1", "ProjectBackupBrowser restores a snapshot's files")
+            check(ProjectBackupBrowser.snapshots(root: browserBackups).first?.reverted == true, "ProjectBackupBrowser marks a restored snapshot")
+            try ProjectBackupBrowser.delete(snapshot)
+            check(ProjectBackupBrowser.snapshots(root: browserBackups).isEmpty, "ProjectBackupBrowser deletes a snapshot")
+        } else {
+            check(false, "ProjectBackupBrowser snapshot missing")
+        }
+        try? FileManager.default.removeItem(at: browserRoot)
+
+        // SettingsPortability
+        let portKey = "agent.automation.porttest.v1"
+        let portSkipKey = "ai.token.secret.porttest.v1"
+        SettingsDatabase.set(Data("hello-portable".utf8), forKey: portKey)
+        SettingsDatabase.set(Data("do-not-export".utf8), forKey: portSkipKey)
+        check(!SettingsPortability.portableKeys().contains(portSkipKey), "SettingsPortability excludes token/secret keys")
+        check(SettingsPortability.portableKeys().contains(portKey), "SettingsPortability includes automation keys")
+        let exported = SettingsPortability.exportData()
+        check(exported != nil, "SettingsPortability exports a JSON bundle")
+        SettingsDatabase.remove(forKey: portKey)
+        if let exported {
+            let result = try SettingsPortability.importData(exported)
+            check(result.imported >= 1, "SettingsPortability imports entries (got \(result.summary))")
+            check(SettingsDatabase.string(forKey: portKey) == "hello-portable", "SettingsPortability restores exported values")
+        }
+        SettingsDatabase.remove(forKey: portKey)
+        SettingsDatabase.remove(forKey: portSkipKey)
+
+        // SettingsDatabase copies + schema
+        check(SettingsDatabase.schemaVersion == SettingsDatabase.currentSchemaVersion && SettingsDatabase.currentSchemaVersion >= 1, "SettingsDatabase reports its schema version")
+        check(SettingsDatabase.integrityCheck(), "SettingsDatabase integrity check passes")
+        let copyKey = "test.settingscopy.roundtrip"
+        SettingsDatabase.set("one", forKey: copyKey)
+        if let copyURL = SettingsDatabase.createSettingsCopy(tag: "unittest"), let copy = SettingsDatabase.settingsCopies().first(where: { $0.path == copyURL.path }) {
+            check(true, "SettingsDatabase creates a settings copy")
+            check(FileManager.default.fileExists(atPath: copy.path), "SettingsDatabase copy exists on disk")
+            SettingsDatabase.set("two", forKey: copyKey)
+            _ = try SettingsDatabase.restoreSettingsCopy(from: copy)
+            check(SettingsDatabase.string(forKey: copyKey) == "one", "SettingsDatabase restores a settings copy")
+            try? FileManager.default.removeItem(at: copy)
+        } else {
+            check(false, "SettingsDatabase could not create a settings copy")
+        }
+        SettingsDatabase.remove(forKey: copyKey)
+
+        // AgentUsageStore budget, CSV, per-project totals
+        let oldBudget = AgentUsageStore.budgetUSD
+        let oldStop = AgentUsageStore.budgetStopsRun
+        AgentUsageStore.budgetUSD = 1.0
+        AgentUsageStore.budgetStopsRun = true
+        AgentUsageStore.beginBudgetWindow(at: Date().addingTimeInterval(-30))
+        let nowRec = Date()
+        let pricey = AgentUsageRecord(id: "r1", date: nowRec, project: "BudgetProj", provider: "openai", model: "gpt-4o", inputTokens: 1_000_000, outputTokens: 0, estimated: false, contextTokens: 1000)
+        let cheap = AgentUsageRecord(id: "r2", date: nowRec, project: "Other, Proj", provider: "openai", model: "gpt-4o-mini", inputTokens: 1000, outputTokens: 1000, estimated: false, contextTokens: 500)
+        check(AgentUsageStore.budgetStatus(records: [pricey]) == .exceeded(spent: 2.5), "AgentUsageStore detects an exceeded session budget")
+        check(AgentUsageStore.budgetStopReason(records: [pricey]) != nil, "AgentUsageStore stop mode reports a reason")
+        check(AgentUsageStore.budgetStatus(records: [cheap]) == .ok(spent: cheap.estimatedCostUSD), "AgentUsageStore reports ok under the budget")
+        let csv = AgentUsageStore.csv(records: [cheap])
+        check(csv.hasPrefix("date,project,provider,model,") && csv.contains("\"Other, Proj\""), "AgentUsageStore CSV quotes fields containing commas")
+        let byProject = AgentUsageStore.totalsByProject([pricey, cheap])
+        check(byProject.count == 2 && byProject[0].project == "BudgetProj", "AgentUsageStore groups totals per project by cost")
+        AgentUsageStore.budgetUSD = oldBudget
+        AgentUsageStore.budgetStopsRun = oldStop
+
+        // Automations: pause-all, next runs, run history
+        let oldPaused = AgentAutomationStore.isPaused
+        AgentAutomationStore.isPaused = true
+        check(AgentAutomationStore.isPaused, "AgentAutomationStore persists the pause-all switch")
+        AgentAutomationStore.isPaused = oldPaused
+        let auto = AgentAutomation(name: "Test auto", cron: "0 8 * * 1-5", timeZoneID: "UTC", projectFolder: "/tmp/demo", projectName: "Demo", cardTitle: "Card", prompt: "Prompt")
+        let runs = AgentAutomationStore.nextRuns(for: auto, count: 3, after: Date(timeIntervalSince1970: 1_767_232_800))
+        check(runs.count == 3 && runs[0] < runs[1] && runs[1] < runs[2], "AgentAutomationStore previews the next three run times")
+        let beforeHistory = AgentAutomationStore.history()
+        AgentAutomationStore.recordRun(automation: auto, outcome: "Added card at test")
+        check(AgentAutomationStore.history().count == beforeHistory.count + 1, "AgentAutomationStore records run history")
+        let historyData = try? JSONEncoder().encode(beforeHistory)
+        if let historyData { SettingsDatabase.set(historyData, forKey: AgentAutomationStore.historyKey) }
+
+        // Terminal environment parsing
+        let env = AgentTerminalSettings.environmentVariables(from: "FOO=bar\n# comment\nPATH=/hacked\nBAD KEY=x\nEMPTY=\nAPI_HOST=https://example.test\n")
+        check(env["FOO"] == "bar" && env["API_HOST"] == "https://example.test" && env["EMPTY"] == "", "AgentTerminalSettings parses extra environment variables")
+        check(env["PATH"] == nil && env["BAD KEY"] == nil, "AgentTerminalSettings ignores protected and malformed env keys")
+
+        // Diagnostics report
+        let diagnostics = DiagnosticsReport.text()
+        check(diagnostics.contains("iOS Build Assistant — diagnostics") && diagnostics.contains("Schema version:"), "DiagnosticsReport builds a plain-text report")
+        check(diagnostics.contains("Integrity: ok"), "DiagnosticsReport includes database integrity")
+
+    } catch {
+        check(false, "1.10.0 improvement tests failed: \(error.localizedDescription)")
+    }
+
+    // Kanban WIP limits, per-card model override and the settings filter state run on the main actor.
+    let kanbanExtras = await Task { @MainActor () -> (Bool, Bool, Bool, Bool, Bool) in
+        KanbanWIP.setLimit(2, for: .inProgress)
+        let limitStored = KanbanWIP.limit(for: .inProgress) == 2
+        let wipStore = KanbanStore(projectId: "wip-test-\(UUID().uuidString)")
+        let wipTask1 = wipStore.add(title: "WIP one", prompt: "one")
+        let wipTask2 = wipStore.add(title: "WIP two", prompt: "two")
+        KanbanWIP.setLimit(1, for: .readyForAI)
+        var belowOK = false
+        var blocked = false
+        var modelOK = false
+        if let wipTask1, let wipTask2 {
+            belowOK = wipStore.move(taskID: wipTask1.id, to: .readyForAI)
+            blocked = !wipStore.move(taskID: wipTask2.id, to: .readyForAI)
+            var modelTask = wipStore.task(id: wipTask2.id)
+            modelTask?.modelOverride = "gpt-5-mini"
+            if let modelTask { _ = wipStore.update(modelTask) }
+            modelOK = wipStore.task(id: wipTask2.id)?.modelOverride == "gpt-5-mini"
+        }
+        KanbanWIP.setLimit(0, for: .readyForAI)
+        KanbanWIP.setLimit(0, for: .inProgress)
+        let cleared = KanbanWIP.limit(for: .readyForAI) == nil && KanbanWIP.limit(for: .inProgress) == nil
+        let filterEmpty = SettingsFilterState.shared.query.isEmpty
+        return (limitStored, belowOK && blocked, modelOK, cleared, filterEmpty)
+    }.value
+    check(kanbanExtras.0, "KanbanWIP stores a per-column WIP limit")
+    check(kanbanExtras.1, "KanbanStore enforces WIP limits on moves")
+    check(kanbanExtras.2, "KanbanStore persists a per-card model override")
+    check(kanbanExtras.3, "KanbanWIP 0 clears a limit")
+    check(kanbanExtras.4, "SettingsFilterState starts with an empty filter")
+
+
     print("\nAll profile, model cache and settings tests passed.")
 }
 

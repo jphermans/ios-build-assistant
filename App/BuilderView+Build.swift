@@ -363,6 +363,7 @@ extension BuilderView {
                     )
                     status = request.installID == nil ? "Build completed" : "Build completed and installed"
                     BackgroundSessionCenter.shared.finish(id: sessionID, status: .completed, summary: status, outputTail: SecretRedactor.redactAppText(log))
+                    AppNotifications.notify(title: "Build completed", body: "\(request.project.deletingPathExtension().lastPathComponent) · \(request.configuration) · \(request.target.rawValue)", identifier: "build-\(sessionID)")
                     AgentLessonStore.captureBuild(projectFolder: buildRoot, projectName: buildAppName, scheme: request.scheme, configuration: request.configuration, target: request.target.rawValue, success: true)
                     _ = BuildHistoryStore.add(BuildHistoryEntry(
                         scheme: request.scheme,
@@ -446,6 +447,7 @@ extension BuilderView {
                         status = assessment.userMessage
                     } else {
                         status = "Build failed — \(error.localizedDescription). Use Fix with AI."
+                        AppNotifications.notify(title: "Build failed", body: "\(request.project.deletingPathExtension().lastPathComponent) — open iOS Build Assistant to use Fix with AI.", identifier: "build-\(sessionID)")
                     }
                     let sessionFailureSummary = assessment.isFixableWithAI
                         ? (buildFailureSummary.isEmpty ? status : buildFailureSummary)

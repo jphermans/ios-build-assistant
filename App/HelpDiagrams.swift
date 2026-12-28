@@ -122,6 +122,24 @@ enum HelpDiagramCatalog {
             ]
         ),
         HelpDiagramDefinition(
+            docID: "workflow-comforts",
+            title: "Review, verify, budget and restore — 1.10.0",
+            caption: "AI edits can be reviewed file by file and syntax-checked the moment they are written. Snapshots, automatic settings copies and diagnostics live in Backup & Sync; ⌘K jumps anywhere; a session budget warns or stops a run; Kanban gains WIP limits and per-card models; automations show next runs, pause globally and keep a run history.",
+            nodes: [
+                .init(id: "review", x: 0.03, y: 0.06, width: 0.30, height: 0.17, text: "Review changes\nper-file diff + checkboxes → Apply Selected", color: .blue, fontSize: 8.6),
+                .init(id: "verify", x: 0.36, y: 0.06, width: 0.28, height: 0.17, text: "Auto-verify\nswiftc -parse result line in live output", color: .green, fontSize: 8.8),
+                .init(id: "budget", x: 0.67, y: 0.06, width: 0.30, height: 0.17, text: "Session budget\nwarn at 80% · stop mode refuses next call", color: .orange, fontSize: 8.6),
+                .init(id: "backup", x: 0.03, y: 0.35, width: 0.30, height: 0.18, text: "Backup & Sync tools\nBrowse snapshots · settings copies · disk cleanup · diagnostics zip", color: .purple, fontSize: 8.4),
+                .init(id: "palette", x: 0.36, y: 0.35, width: 0.28, height: 0.18, text: "⌘K palette\npages, build/stop, settings tabs; ⌘R / ⌘.", color: .yellow, fontSize: 8.6),
+                .init(id: "board", x: 0.67, y: 0.35, width: 0.30, height: 0.18, text: "Kanban & automations\nWIP limits · per-card model · pause all · next runs · history", color: .blue, fontSize: 8.4),
+                .init(id: "ties", x: 0.03, y: 0.64, width: 0.94, height: 0.18, text: "Also new: settings filter + Expand/Collapse All + Reduce motion; terminal ↑/↓ history, read-only mode and extra env vars; compact live-log lines; build/automation/update notifications; menu bar status + Pause Automations; About links to @jphermans1966 on X; corrupt databases are moved aside and a schema version is tracked; Reset always keeps a safety copy.", color: .gray, shape: .note, fontSize: 8.6)
+            ],
+            arrows: [
+                .init(from: "review", to: "verify"), .init(from: "verify", to: "budget"),
+                .init(from: "budget", to: "palette"), .init(from: "palette", to: "board")
+            ]
+        ),
+        HelpDiagramDefinition(
             docID: "build-scheme-log",
             title: "Building a pulled repo: app scheme & build log",
             caption: "A pulled project with a local Swift package lists package products as schemes (for example A0Core) plus the real app scheme. Build & Install now reads the .xcscheme files, prefers the scheme that builds a .app (matching the project name), and rejects library/product schemes with a clear message. Save Build Log… is available in the Build Log header and bottom status bar and writes a redacted .log with project, scheme, status, failure and compiler errors.",

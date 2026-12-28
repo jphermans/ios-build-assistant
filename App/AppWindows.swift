@@ -12,8 +12,8 @@ enum AppWindowMetrics {
 }
 
 enum AppWindows {
-    static let marketingVersion = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "1.9.1"
-    static let buildNumber = Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? "171"
+    static let marketingVersion = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "1.10.0"
+    static let buildNumber = Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? "172"
 
     @MainActor private static func focusMainWindow() {
         NSApp.activate(ignoringOtherApps: true)
@@ -126,6 +126,8 @@ struct AboutView: View {
             VStack(spacing: 4) {
                 Text("JPHsystems").appFont(.headline)
                 Text("Made for developers who build from the terminal.").appFont(.callout).foregroundStyle(.secondary)
+                Link("@jphermans1966 on X", destination: URL(string: "https://x.com/jphermans1966")!)
+                    .appFont(.caption, weight: .semibold)
             }.accessibilityElement(children: .combine)
             HStack(spacing: 14) {
                 Text("© 2026 JPHsystems").appFont(.caption).foregroundStyle(.secondary)
@@ -136,6 +138,9 @@ struct AboutView: View {
                 Button("GitHub") { openAboutLink("https://github.com/jphermans/ios-build-assistant") }
                     .buttonStyle(.link)
                     .help("Open the source repository")
+                Button("X (Twitter)") { openAboutLink("https://x.com/jphermans1966") }
+                    .buttonStyle(.link)
+                    .help("Follow @jphermans1966 on X (x.com/jphermans1966)")
                 Button("Help") { AppWindows.showHelp() }
                     .buttonStyle(.link)
                     .help("Open the in-app Help Center")

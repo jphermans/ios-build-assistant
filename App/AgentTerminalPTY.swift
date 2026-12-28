@@ -77,7 +77,7 @@ final class AgentTerminalPTYSession {
         let common = "/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin"
         let existing = ProcessInfo.processInfo.environment["PATH"] ?? ""
         let path = [existing, common].filter { !$0.isEmpty }.joined(separator: ":")
-        return [
+        var env: [String: String] = [
             "PATH": path,
             "HOME": NSHomeDirectory(),
             "USER": NSUserName(),
@@ -89,6 +89,10 @@ final class AgentTerminalPTYSession {
             "TERM": "xterm-256color",
             "PS1": "iosba$ ",
         ]
+        for (key, value) in AgentTerminalSettings.environmentVariables() {
+            env[key] = value
+        }
+        return env
     }
 
     private static func cStringArray(_ strings: [String]) -> [UnsafeMutablePointer<CChar>?] {

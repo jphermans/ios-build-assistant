@@ -22,6 +22,8 @@ import AppKit
     @State private var verifyCacheBytes: Int64 = 0
     @State private var verifyCacheMessage: String?
     @State private var showingInteractivePTY = false
+    @State private var terminalEnvText = AgentTerminalSettings.environmentText
+    @State private var terminalReadOnly = AgentTerminalSettings.isReadOnly
 
     var body: some View {
         ScrollView {
@@ -123,6 +125,39 @@ import AppKit
                 .controlSize(.small)
                 .disabled(!enabled)
                 .help(enabled ? "Open an approval-gated interactive PTY shell in a trusted folder" : "Enable Agent Terminal first")
+                Toggle("Read-only mode (watch output, typing disabled)", isOn: Binding(
+                    get: { terminalReadOnly },
+                    set: { value in
+                        terminalReadOnly = value
+                        AgentTerminalSettings.isReadOnly = value
+                    }
+                ))
+                .toggleStyle(.switch)
+                .controlSize(.small)
+                VStack(alignment: .leading, spacing: 4) {
+                    Text("Extra environment variables (KEY=value per line)")
+                        .appFont(.caption, weight: .semibold)
+                        .foregroundStyle(.secondary)
+                    TextEditor(text: $terminalEnvText)
+                        .font(.system(size: 11 * appFontScale, design: .monospaced))
+                        .frame(height: 62)
+                        .overlay(RoundedRectangle(cornerRadius: 6).strokeBorder(.primary.opacity(0.18)))
+                        .background(Color.primary.opacity(0.03), in: RoundedRectangle(cornerRadius: 6))
+                        .accessibilityLabel("Extra terminal environment variables")
+                    HStack(spacing: 8) {
+                        Button("Save Environment") {
+                            AgentTerminalSettings.environmentText = terminalEnvText
+                            let count = AgentTerminalSettings.environmentVariables(from: terminalEnvText).count
+                            statusMessage = "Saved \(count) extra environment variable\(count == 1 ? "" : "s") for new shells."
+                            statusIsError = false
+                        }
+                        .controlSize(.small)
+                        Text("Protected keys (PATH, HOME, SHELL, …) are ignored. Values are stored in settings.sqlite3; keep secrets out.")
+                            .appFont(.caption2)
+                            .foregroundStyle(.secondary)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                }
             }
         }
     }

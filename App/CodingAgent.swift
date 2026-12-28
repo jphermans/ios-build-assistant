@@ -585,6 +585,7 @@ enum CodingAgent {
         allowsQuestions: Bool = true,
         onOutput: (@MainActor (String) -> Void)? = nil
     ) async throws -> AgentGenerationResult {
+        AgentUsageStore.beginBudgetWindow()
         ScreenAwake.begin(reason: "iOS Build Assistant is creating or editing an iOS app")
         defer { ScreenAwake.end() }
         let trimmedPrompt = ReferenceImageAttachment.resolvedPrompt(prompt, referenceImage: referenceImage, adapting: adaptContext != nil)
@@ -1335,6 +1336,7 @@ enum CodingAgent {
         steering: AgentSteeringQueue? = nil,
         onOutput: (@MainActor (String) -> Void)? = nil
     ) async throws -> [AgentFile] {
+        AgentUsageStore.beginBudgetWindow()
         let excerpt = buildFailureExcerpt.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !errors.isEmpty || !excerpt.isEmpty else {
             throw AgentError.invalidPrompt("There are no Swift compiler errors or build failure log to repair.")

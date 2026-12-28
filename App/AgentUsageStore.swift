@@ -187,4 +187,104 @@ enum AgentUsageStore {
         SettingsDatabase.remove(forKey: storageKey)
         SettingsDatabase.resetProjectUsage()
     }
+
+    // MARK: - Session budget
+
+    static let budgetKey = "agent.budgetUSD.v1"
+    static let budgetStopKey = "agent.budgetStop.v1"
+    private static let budgetLock = NSLock()
+    private static var budgetWindowStart: Date?
+
+    /// Optional per-run budget in US dollars (0 = off).
+    static var budgetUSD: Double {
+        get { Double(SettingsDatabase.string(forKey: budgetKey) ?? "") ?? 0 }
+        set { SettingsDatabase.set(newValue > 0 ? String(format: "%.2f", newValue) : "", forKey: budgetKey) }
+    }
+
+    /// When true the run stops once the budget is exceeded instead of only warning.
+    static var budgetStopsRun: Bool {
+        get { SettingsDatabase.bool(forKey: budgetStopKey, default: false) }
+        set { SettingsDatabase.set(newValue, forKey: budgetStopKey) }
+    }
+
+    enum BudgetStatus: Equatable {
+        case off
+        case ok(spent: Double)
+        case warning(spent: Double)
+        case exceeded(spent: Double)
+
+        var spent: Double {
+            switch self {
+            case .off: return 0
+            case .ok(let s), .warning(let s), .exceeded(let s): return s
+            }
+        }
+    }
+
+    /// Marks the start of a new AI run so the budget applies per run.
+    static func beginBudgetWindow(at date: Date = Date()) {
+        budgetLock.lock(); budgetWindowStart = date; budgetLock.unlock()
+    }
+
+    static func spentInBudgetWindow(records: [AgentUsageRecord] = load(), now: Date = Date()) -> Double {
+        budgetLock.lock(); let start = budgetWindowStart; budgetLock.unlock()
+        let windowStart = start ?? Calendar.current.startOfDay(for: now)
+        return records.filter { $0.date >= windowStart }.reduce(0.0) { $0 + $1.estimatedCostUSD }
+    }
+
+    static func budgetStatus(records: [AgentUsageRecord] = load()) -> BudgetStatus {
+        let budget = budgetUSD
+        guard budget > 0 else { return .off }
+        let spent = spentInBudgetWindow(records: records)
+        if spent >= budget { return .exceeded(spent: spent) }
+        if spent >= budget * 0.8 { return .warning(spent: spent) }
+        return .ok(spent: spent)
+    }
+
+    /// Non-nil when the run must stop because the budget is exceeded.
+    static func budgetStopReason(records: [AgentUsageRecord] = load()) -> String? {
+        guard budgetStopsRun else { return nil }
+        guard case .exceeded(let spent) = budgetStatus(records: records) else { return nil }
+        return String(format: "Session budget reached ($%.4f of $%.2f). Raise or clear the budget in Settings → Automation.", spent, budgetUSD)
+    }
+
+    /// Comma-separated export of the usage ledger for spreadsheets.
+    static func csv(records: [AgentUsageRecord] = load()) -> String {
+        let formatter = ISO8601DateFormatter()
+        var lines = ["date,project,provider,model,input_tokens,output_tokens,total_tokens,estimated_cost_usd,estimated_usage,context_tokens"]
+        for record in records {
+            let fields = [
+                formatter.string(from: record.date),
+                record.project,
+                record.provider,
+                record.model,
+                String(record.inputTokens),
+                String(record.outputTokens),
+                String(record.totalTokens),
+                String(format: "%.6f", record.estimatedCostUSD),
+                record.estimated ? "yes" : "no",
+                String(record.contextTokens)
+            ].map { field -> String in
+                let needsQuotes = field.contains(",") || field.contains("\"") || field.contains("\n")
+                return needsQuotes ? "\"" + field.replacingOccurrences(of: "\"", with: "\"\"") + "\"" : field
+            }
+            lines.append(fields.joined(separator: ","))
+        }
+        return lines.joined(separator: "\n") + "\n"
+    }
+
+    static func totalsByProject(_ records: [AgentUsageRecord] = load()) -> [(project: String, totals: AgentUsageTotals)] {
+        var grouped: [String: [AgentUsageRecord]] = [:]
+        for record in records {
+            let name = record.project.isEmpty ? "No project" : record.project
+            grouped[name, default: []].append(record)
+        }
+        return grouped.map { ($0.key, totals($0.value)) }.sorted { $0.totals.estimatedCostUSD > $1.totals.estimatedCostUSD }
+    }
+}
+
+/// Thrown by the provider client when a session budget in stop mode is reached.
+struct AgentBudgetExceededError: LocalizedError {
+    let reason: String
+    var errorDescription: String? { reason }
 }

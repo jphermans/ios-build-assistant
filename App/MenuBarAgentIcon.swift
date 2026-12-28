@@ -178,12 +178,25 @@ final class MenuBarAgentIconController: NSObject, NSMenuDelegate {
         guard let statusItem else { return }
         let menu = NSMenu()
         menu.delegate = self
+        let status = NSMenuItem(title: AppWorkState.shared.isWorking ? "Status: working…" : "Status: idle", action: nil, keyEquivalent: "")
+        status.isEnabled = false
+        menu.addItem(status)
         let show = NSMenuItem(title: "Show iOS Build Assistant", action: #selector(menuBringForward), keyEquivalent: "")
         show.target = self
         menu.addItem(show)
         let newProject = NSMenuItem(title: "New iOS Project…", action: #selector(menuNewProject), keyEquivalent: "")
         newProject.target = self
         menu.addItem(newProject)
+        let palette = NSMenuItem(title: "Command Palette…", action: #selector(menuCommandPalette), keyEquivalent: "k")
+        palette.target = self
+        menu.addItem(palette)
+        let kanban = NSMenuItem(title: "Open Kanban", action: #selector(menuOpenKanban), keyEquivalent: "")
+        kanban.target = self
+        menu.addItem(kanban)
+        let pause = NSMenuItem(title: "Pause Scheduled Automations", action: #selector(menuToggleAutomationsPaused), keyEquivalent: "")
+        pause.target = self
+        pause.state = AgentAutomationStore.isPaused ? .on : .off
+        menu.addItem(pause)
         menu.addItem(.separator())
         let choose = NSMenuItem(title: "Choose Agent Icon Image…", action: #selector(menuChooseIcon), keyEquivalent: "")
         choose.target = self
@@ -210,6 +223,20 @@ final class MenuBarAgentIconController: NSObject, NSMenuDelegate {
     @objc private func menuNewProject() {
         bringAppForward()
         AppWindows.showNewProject()
+    }
+
+    @objc private func menuCommandPalette() {
+        bringAppForward()
+        NotificationCenter.default.post(name: .toggleCommandPalette, object: nil)
+    }
+
+    @objc private func menuOpenKanban() {
+        bringAppForward()
+        NotificationCenter.default.post(name: .paletteAction, object: "kanban")
+    }
+
+    @objc private func menuToggleAutomationsPaused() {
+        AgentAutomationStore.isPaused.toggle()
     }
 
     @objc private func menuChooseIcon() {

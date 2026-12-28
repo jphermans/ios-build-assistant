@@ -90,6 +90,39 @@ enum AgentTerminalSettings {
         try? FileManager.default.removeItem(at: projectApprovalFileURL(for: folder))
     }
 
+    /// Optional extra environment variables for the interactive shell and the
+    /// persistent terminal tool ("KEY=value" per line; protected keys ignored).
+    static let environmentKey = "agent.terminal.env.v1"
+    /// Read-only mode disables typing commands into the interactive PTY sheet.
+    static let readOnlyKey = "agent.terminal.readOnly.v1"
+
+    static var isReadOnly: Bool {
+        get { SettingsDatabase.bool(forKey: readOnlyKey, default: false) }
+        set { SettingsDatabase.set(newValue, forKey: readOnlyKey) }
+    }
+
+    static var environmentText: String {
+        get { SettingsDatabase.string(forKey: environmentKey) ?? "" }
+        set { SettingsDatabase.set(newValue, forKey: environmentKey) }
+    }
+
+    private static let protectedEnvironmentKeys: Set<String> = ["PATH", "HOME", "USER", "LOGNAME", "SHELL", "TERM", "TMPDIR", "LANG", "LC_ALL", "PS1"]
+
+    static func environmentVariables(from text: String? = nil) -> [String: String] {
+        let raw = text ?? environmentText
+        var result: [String: String] = [:]
+        for line in raw.split(separator: "\n") {
+            let trimmed = line.trimmingCharacters(in: .whitespaces)
+            guard !trimmed.isEmpty, !trimmed.hasPrefix("#"), let eq = trimmed.firstIndex(of: "=") else { continue }
+            let key = String(trimmed[trimmed.startIndex..<eq]).trimmingCharacters(in: .whitespaces)
+            let value = String(trimmed[trimmed.index(after: eq)...]).trimmingCharacters(in: .whitespaces)
+            guard !key.isEmpty, !protectedEnvironmentKeys.contains(key) else { continue }
+            guard key.allSatisfy({ $0.isLetter || $0.isNumber || $0 == "_" }) else { continue }
+            result[key] = value
+        }
+        return result
+    }
+
     static func trustedFolders() -> [String] {
         var paths: [String] = []
         var seen = Set<String>()

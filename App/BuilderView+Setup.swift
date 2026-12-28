@@ -3,10 +3,37 @@ import AppKit
 import UniformTypeIdentifiers
 
 extension BuilderView {
-    func checkForUpdates() {
+    func handlePaletteAction(_ action: String?) {
+        switch action {
+        case "build":
+            if project == nil { AppWindows.showStartScreen() } else if !busy { startBuild() }
+        case "stop":
+            if busy { stopBuild() }
+        case "kanban":
+            if let project { AppWindows.showKanban(projectURL: project) }
+        case "doctor":
+            AppWindows.showSettings(tab: .tools)
+        default:
+            break
+        }
+    }
+
+    func checkForUpdates(force: Bool = false) {
+        guard force || UpdateChecker.autoCheckIsDue() else { return }
         Task {
-            if let info = try? await UpdateChecker.latestRelease(), info.isNewerThanCurrent {
+            guard let info = try? await UpdateChecker.latestRelease() else { return }
+            UpdateChecker.recordCheck()
+            if info.isNewerThanCurrent {
+                let wasShowing = availableUpdate?.version == info.version
                 availableUpdate = info
+                NotificationCenter.default.post(name: .openUpdateAvailable, object: nil)
+                if !wasShowing {
+                    AppNotifications.notify(
+                        title: "Update available — iOS Build Assistant \(info.version)",
+                        body: "You are on \(UpdateChecker.effectiveCurrentVersion). Use the Update button in the header to download it.",
+                        identifier: "update-\(info.version)"
+                    )
+                }
             }
         }
     }

@@ -1,7 +1,25 @@
 import SwiftUI
 
+/// Shared filter/expand state for settings pages: a search string that hides
+/// cards whose title does not match, plus Expand All / Collapse All broadcast
+/// through `.settingsFoldAll`.
+@MainActor final class SettingsFilterState: ObservableObject {
+    static let shared = SettingsFilterState()
+    @Published var query = ""
+    private init() {}
+}
+
 /// Persisted expand/collapse state for settings cards so a folded card stays
 /// folded across sessions (stored as "1"/"0" in settings.sqlite3).
+/// User preference for reduced animation (Settings → App → Reduce motion).
+enum AppMotion {
+    static let reduceKey = "ui.reduceMotion.v1"
+    static var isReduced: Bool {
+        get { SettingsDatabase.bool(forKey: reduceKey, default: false) }
+        set { SettingsDatabase.set(newValue, forKey: reduceKey) }
+    }
+}
+
 enum SettingsFold {
     static let keyPrefix = "settings.fold.v1."
 
@@ -82,13 +100,21 @@ struct SettingsFoldPanel<Content: View>: View {
         _expanded = State(initialValue: SettingsFold.isExpanded(foldID, default: defaultExpanded))
     }
 
+    @ViewBuilder
     var body: some View {
+        if matchesFilter {
+            cardBody
+        }
+    }
+
+    private var cardBody: some View {
         VStack(alignment: .leading, spacing: headerSpacing) {
             Button {
-                withAnimation(.easeInOut(duration: 0.15)) {
+                let apply = {
                     expanded.toggle()
                     SettingsFold.setExpanded(foldID, expanded)
                 }
+                if AppMotion.isReduced { apply() } else { withAnimation(.easeInOut(duration: 0.15), apply) }
             } label: {
                 HStack(spacing: 8) {
                     headerLabel
@@ -111,6 +137,19 @@ struct SettingsFoldPanel<Content: View>: View {
         .frame(maxWidth: .infinity, alignment: .leading)
         .background(Color.primary.opacity(surfaceOpacity), in: RoundedRectangle(cornerRadius: radius, style: .continuous))
         .overlay(RoundedRectangle(cornerRadius: radius, style: .continuous).strokeBorder(Color.primary.opacity(strokeOpacity)))
+        .onReceive(NotificationCenter.default.publisher(for: .settingsFoldAll)) { notification in
+            guard let expand = notification.object as? Bool else { return }
+            let apply = {
+                expanded = expand
+                SettingsFold.setExpanded(foldID, expand)
+            }
+            if AppMotion.isReduced { apply() } else { withAnimation(.easeInOut(duration: 0.15), apply) }
+        }
+        .onChange(of: filter.query) { _, newQuery in
+            if !newQuery.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty, matchesFilter, !expanded {
+                expanded = true
+            }
+        }
     }
 
     @ViewBuilder private var headerLabel: some View {
@@ -138,4 +177,12 @@ struct SettingsFoldPanel<Content: View>: View {
     }
 
     @Environment(\.appFontScale) private var appFontScale
+    @ObservedObject private var filter = SettingsFilterState.shared
+
+    private var matchesFilter: Bool {
+        let trimmed = filter.query.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        guard !trimmed.isEmpty else { return true }
+        let haystack = (title + " " + icon).lowercased()
+        return trimmed.split(separator: " ").map(String.init).allSatisfy { haystack.contains($0) }
+    }
 }

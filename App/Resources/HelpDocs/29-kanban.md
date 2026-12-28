@@ -132,3 +132,9 @@ In **Advanced** mode a failed build shows **Add to Kanban** next to **Fix with A
 ## Where the cards live
 
 Cards are stored in the `kanban_tasks` table of `settings.sqlite3` (columns: `id`, `project_id`, `title`, `prompt`, `column_name`, `priority`, `sort_order`, `backup_timestamp`, `last_error`, `branch`, `created_at`, `updated_at`; indexed on `project_id, column_name, sort_order`). The database runs in WAL mode with busy retries, so the board UI, the queue runner and background AI sessions never block each other. Because the table is inside `settings.sqlite3`, Backup & Sync snapshots carry the board to another Mac, and deleting a project also deletes its cards.
+
+
+## WIP limits and per-card models (1.10.0)
+
+- **WIP limits:** press **WIP** in the Kanban header to set a maximum number of cards per column (0 = no limit; Done is never limited). Column headers show `count/limit` (orange when full) and dropping a card into a full column is blocked with a notice. The limits are stored in `kanban.wipLimits.v1` and enforced by `KanbanStore.move`.
+- **Per-card model override:** the task editor has an optional *Model override for this card* field. When the AI Queue runs that card it uses this model while keeping the project's provider and key; the log shows `model: <override> (card override)`.

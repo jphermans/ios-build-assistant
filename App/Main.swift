@@ -889,6 +889,19 @@ struct IOSBuildAssistant: App {
                 CommandGroup(replacing: .newItem) {
                     Button("New iOS Project…") { AppWindows.showNewProject() }
                         .keyboardShortcut("n", modifiers: .command)
+                    Button("Command Palette…") {
+                        NotificationCenter.default.post(name: .toggleCommandPalette, object: nil)
+                    }
+                    .keyboardShortcut("k", modifiers: .command)
+                    Divider()
+                    Button("Run Build") {
+                        NotificationCenter.default.post(name: .paletteAction, object: "build")
+                    }
+                    .keyboardShortcut("r", modifiers: .command)
+                    Button("Stop Build") {
+                        NotificationCenter.default.post(name: .paletteAction, object: "stop")
+                    }
+                    .keyboardShortcut(".", modifiers: .command)
                 }
                 CommandGroup(replacing: .saveItem) {
                     Button("Close Page") { AppWindows.closeCurrentPage() }

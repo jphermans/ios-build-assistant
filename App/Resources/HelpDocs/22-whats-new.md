@@ -11,6 +11,23 @@ order: 22
 
 The Complete Help PDF includes a hand-drawn Excalidraw-style visual guide page before this topic (and before every other diagrammed topic). It shows recent improvements on one page. Press **Save Complete Help as PDF…** in the Help sidebar or footer to get it.
 
+## Review, verify, budget, palette and backups (1.10.0)
+
+Everything from the 1.10.0 improvement pass, in one place — see the **Review changes, budgets, palette and backups** topic for details:
+
+- **Review AI changes before applying:** Edit with AI and Fix with AI show a per-file diff sheet with checkboxes; Apply Selected writes only ticked files, Cancel writes nothing. Kanban/automation runs apply directly.
+- **Auto-verify after every AI edit:** `swiftc -parse` runs on changed Swift files and logs one result line (up to 3 errors).
+- **Backup & Sync tools:** browse/restore/delete any AI snapshot (not just the latest), manage automatic settings copies (Reset now saves one first), disk usage report with safe cleanup, **Export Diagnostics…** zip, and JSON **Export/Import Settings Bundle** (secrets excluded).
+- **Database resilience:** schema version in `schema_migrations` + `PRAGMA user_version`, quick integrity check on open, corrupt files moved to `settings.sqlite3.corrupt-<timestamp>` and a clean database started.
+- **⌘K Command Palette** for every page/action and settings tab, plus ⌘R Run Build and ⌘. Stop Build; menu bar shows working status, palette, Kanban and Pause Scheduled Automations.
+- **Budgets & cost:** per-run session budget in USD (warn 80%, optional stop mode that refuses the next provider call), **Export Usage CSV…**, per-project totals.
+- **Kanban:** per-column WIP limits (header WIP popover, blocks over-limit drops, `2/3` chips) and a per-card model override used by the AI Queue.
+- **Automations:** pause-all switch, next three run times, run history (newest 60) in SQLite.
+- **Live output & notifications:** compact-mode toggle for long lines; macOS notifications for build finish/fail, automation runs and updates (throttled daily check).
+- **Settings & accessibility:** filter bar on every Settings page (hides non-matching cards, auto-expands matches), Expand All / Collapse All, Reduce motion toggle; terminal interactive sheet gains ↑/↓ history, Read-only toggle and extra env vars; Help deep links to topics.
+- **About:** links to @jphermans1966 on X → https://x.com/jphermans1966. Version 1.10.0 (172).
+
+
 ## Trusted-folder cleanup and foldable settings cards (1.9.1)
 
 - **Trusted folders that no longer exist are removed automatically.** Settings → Terminal → Trusted folders prunes entries whose folder is gone from disk (deleted in Finder, moved, or removed with its project) and clears the saved Always-Allow commands for those folders. The cleaned list is saved to `settings.sqlite3`, and missing folders are never offered to Create with AI or Test Terminal.

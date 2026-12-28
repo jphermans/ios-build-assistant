@@ -39,8 +39,21 @@ enum AppPage: Equatable {
     @Published var devicesPreferredSimulatorUDID: String?
     /// Loaded project handed to the per-project Kanban board (Advanced mode).
     @Published var kanbanProjectURL: URL?
+    /// ⌘K command palette overlay.
+    @Published var showingCommandPalette = false
 
     private init() {}
+
+    func toggleCommandPalette() {
+        showingCommandPalette.toggle()
+    }
+
+    func openHelp(topic: String? = nil) {
+        showHelp()
+        if let topic {
+            NotificationCenter.default.post(name: .helpOpenTopic, object: topic)
+        }
+    }
 
     var showsNewProject: Bool {
         page == .newProject || (page == .settings && settingsReturnPage == .newProject)
@@ -233,6 +246,25 @@ enum AppPage: Equatable {
         }
         .sheet(item: $backgroundCenter.presentedSession) { session in
             BackgroundSessionResultSheet(session: session)
+        }
+        .overlay {
+            if router.showingCommandPalette {
+                ZStack {
+                    Color.black.opacity(0.28)
+                        .ignoresSafeArea()
+                        .onTapGesture { router.showingCommandPalette = false }
+                    CommandPaletteView(isPresented: $router.showingCommandPalette)
+                        .padding(.top, 90)
+                        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+                }
+                .transition(.opacity)
+            }
+        }
+        .onReceive(NotificationCenter.default.publisher(for: .toggleCommandPalette)) { _ in
+            router.toggleCommandPalette()
+        }
+        .onReceive(NotificationCenter.default.publisher(for: .openUpdateAvailable)) { _ in
+            // Update banner is rendered by BuilderView; nothing else to do here.
         }
     }
 }

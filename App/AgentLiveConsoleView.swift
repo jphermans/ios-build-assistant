@@ -19,6 +19,12 @@ struct AgentLiveConsoleView: View {
     /// Optional provider/model/project context shown under the title.
     var context: String? = nil
     @State private var isEnlarged = false
+    @State private var compactLines = false
+
+    private func displayLine(_ line: String) -> String {
+        guard compactLines, line.count > 200 else { return line }
+        return String(line.prefix(200)) + " … (\(line.count) chars — click the copy button for the full line)"
+    }
 
     private var errorCount: Int { lines.filter { Self.isErrorLine($0) }.count }
     private var warningCount: Int { lines.filter { Self.isWarningLine($0) && !Self.isErrorLine($0) }.count }
@@ -108,6 +114,12 @@ struct AgentLiveConsoleView: View {
                     Text("\(lines.count) event\(lines.count == 1 ? "" : "s")")
                         .font(.system(size: 9.5 * appFontScale, design: .monospaced))
                         .foregroundStyle(Color.white.opacity(0.66))
+                    Button { compactLines.toggle() } label: { Image(systemName: compactLines ? "text.alignleft" : "text.append") }
+                        .buttonStyle(.borderless)
+                        .controlSize(.mini)
+                        .foregroundStyle(Color.white.opacity(compactLines ? 0.95 : 0.72))
+                        .help(compactLines ? "Compact mode is on — long lines are shortened. Click to show full lines." : "Compact mode: shorten tool output longer than 200 characters")
+                        .accessibilityLabel(compactLines ? "Show full agent output lines" : "Compact agent output lines")
                     Button { copyOutput() } label: { Image(systemName: "doc.on.doc") }
                         .buttonStyle(.borderless)
                         .controlSize(.mini)
@@ -188,7 +200,7 @@ struct AgentLiveConsoleView: View {
                                     .font(.system(size: 9.5 * logFontScale, design: .monospaced))
                                     .foregroundStyle(Color.white.opacity(0.52))
                                     .frame(width: 18, alignment: .trailing)
-                                Text(line)
+                                Text(displayLine(line))
                                     .font(.system(size: 10.5 * logFontScale, design: .monospaced))
                                     .foregroundStyle(lineColor(line))
                                     .textSelection(.enabled)

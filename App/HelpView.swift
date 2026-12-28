@@ -307,6 +307,13 @@ struct HelpView: View {
                     selectedID = first.id
                 }
             }
+            .onReceive(NotificationCenter.default.publisher(for: .helpOpenTopic)) { notification in
+                guard let topic = notification.object as? String else { return }
+                if docs.contains(where: { $0.id == topic }) {
+                    searchText = ""
+                    selectedID = topic
+                }
+            }
         }
     }
 

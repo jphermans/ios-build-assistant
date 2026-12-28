@@ -124,3 +124,8 @@ Everything important stays on your Mac: settings, tokens, projects, backups, mem
 ## Easy or Advanced?
 
 On first launch choose **Easy** for a clutter-free beginner workflow or **Advanced** for every setting and build tweak. Switch anytime in Settings → App → Setup mode; projects, AI keys and saved settings are shared and nothing is deleted.
+
+
+## What is new in 1.10.0 (short version)
+
+When the AI wants to change your app's code, a **Review AI changes** window now lets you untick files before anything is written, and a quick syntax check runs automatically afterwards. In **Settings → Backup & Sync** you can browse older AI snapshots, keep/restore copies of your settings, see what uses disk space and export a diagnostics zip. Press **⌘K** to jump anywhere. A USD **session budget** can warn or stop an AI run. Kanban has **WIP limits** and per-card model overrides, automations can be paused all at once and show their next runs and history, and the terminal remembers your commands. The About screen now has a link to @jphermans1966 on X.

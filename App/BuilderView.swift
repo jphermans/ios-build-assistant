@@ -667,6 +667,9 @@ import UniformTypeIdentifiers
             .onReceive(NotificationCenter.default.publisher(for: .kanbanTasksChanged)) { _ in
                 refreshKanbanReadyCount()
             }
+            .onReceive(NotificationCenter.default.publisher(for: .paletteAction)) { notification in
+                handlePaletteAction(notification.object as? String)
+            }
             .onChange(of: minimum) { _, _ in
                 refreshFrameworkPreflight()
             }

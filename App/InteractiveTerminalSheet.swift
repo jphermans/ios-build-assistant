@@ -23,6 +23,9 @@ struct InteractiveTerminalSheet: View {
     @State private var errorMessage: String?
     @State private var infoMessage: String?
     @State private var shellRunning = false
+    @State private var history: [String] = []
+    @State private var historyIndex: Int?
+    @State private var readOnly = AgentTerminalSettings.isReadOnly
 
     private var selectedFolder: URL? {
         trustedFolders.first(where: { $0.path == selectedFolderPath })
@@ -116,17 +119,28 @@ struct InteractiveTerminalSheet: View {
                     }
                 }
                 HStack(spacing: 8) {
-                    TextField("Enter a command for the PTY shell", text: $input)
+                    TextField(readOnly ? "Read-only mode — typing disabled" : "Enter a command for the PTY shell", text: $input)
                         .textFieldStyle(.roundedBorder)
                         .font(.system(size: 12 * appFontScale, design: .monospaced))
-                        .disabled(!shellRunning)
+                        .disabled(!shellRunning || readOnly)
                         .onSubmit { submitInput() }
+                        .onKeyPress(.upArrow) { recallHistory(offset: -1); return .handled }
+                        .onKeyPress(.downArrow) { recallHistory(offset: 1); return .handled }
                         .accessibilityLabel("Interactive terminal command")
                     Button("Send") { submitInput() }
                         .buttonStyle(.borderedProminent)
                         .tint(appAccent)
                         .controlSize(.small)
-                        .disabled(!shellRunning || input.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                        .disabled(!shellRunning || readOnly || input.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                    Toggle(isOn: Binding(get: { readOnly }, set: { newValue in
+                        readOnly = newValue
+                        AgentTerminalSettings.isReadOnly = newValue
+                    })) {
+                        Label("Read-only", systemImage: "lock.fill")
+                    }
+                    .toggleStyle(.button)
+                    .controlSize(.small)
+                    .help("Watch output without sending new commands (also disables ↑/↓ history sending)")
                     Button("Clear") {
                         output = ""
                     }
@@ -216,9 +230,32 @@ struct InteractiveTerminalSheet: View {
         shellRunning = false
     }
 
+    private func recallHistory(offset: Int) {
+        guard shellRunning, !readOnly, !history.isEmpty else { return }
+        if let current = historyIndex {
+            let next = current + offset
+            if next < 0 || next >= history.count {
+                historyIndex = nil
+                input = ""
+            } else {
+                historyIndex = next
+                input = history[next]
+            }
+        } else if offset < 0 {
+            historyIndex = history.count - 1
+            input = history[history.count - 1]
+        }
+    }
+
     private func submitInput() {
         let command = input.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !readOnly else { return }
         guard !command.isEmpty, shellRunning else { return }
+        if history.last != command {
+            history.append(command)
+            if history.count > 100 { history.removeFirst(history.count - 100) }
+        }
+        historyIndex = nil
         guard let folder = selectedFolder else { return }
         if AgentTerminalSettings.isCommandAlwaysAllowed(command, folder: folder) || AgentTerminalPolicy.isSafeReadOnlyCommand(command) {
             sendApproved(command, folder: folder)

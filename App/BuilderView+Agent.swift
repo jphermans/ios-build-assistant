@@ -316,20 +316,39 @@ extension BuilderView {
                     }
                 )
                 try Task.checkCancellation()
-                fixActivity = "Validating and applying \(repaired.count) corrected Swift file\(repaired.count == 1 ? "" : "s")…"
+                let acceptedFixFiles: [AgentFile]
+                if let chosen = AgentChangeReview.prompt(files: repaired, root: loaded.sourceRoot, title: "Review the AI fix before applying") {
+                    acceptedFixFiles = chosen
+                } else {
+                    fixingWithAI = false
+                    fixTask = nil
+                    fixActivity = nil
+                    fixStartedAt = nil
+                    status = "Fix cancelled — no changes were applied."
+                    appendFixOutput("Review cancelled — no changes were written.")
+                    BackgroundSessionCenter.shared.finish(id: fixSessionID, status: .cancelled, summary: "Cancelled at change review.", outputTail: fixOutput.joined(separator: "\n"))
+                    return
+                }
+                if case .warning(let spent) = AgentUsageStore.budgetStatus() {
+                    appendFixOutput(String(format: "Budget warning: $%.4f spent of $%.2f this run.", spent, AgentUsageStore.budgetUSD))
+                }
+                fixActivity = "Validating and applying \(acceptedFixFiles.count) corrected Swift file\(acceptedFixFiles.count == 1 ? "" : "s")…"
                 let result = try await Task.detached(priority: .userInitiated) {
                     try ProjectAdapter(project: loaded, log: { line in Task { @MainActor in appendFixOutput(line) } })
-                        .apply(files: repaired, appIconPNG: nil, versionBump: .minor, commitMessage: "Fix with AI", checkpointPrompt: isCompilerFailure ? "Fix with AI — \(errors.count) Swift compiler error\(errors.count == 1 ? "" : "s") in \(loaded.name)" : "Fix with AI — build failure in \(loaded.name)", checkpointResponse: repaired.map(\.path).joined(separator: "\n"), checkpointProfile: "\(providerLabel) · \(modelLabel)")
+                        .apply(files: acceptedFixFiles, appIconPNG: nil, versionBump: .minor, commitMessage: "Fix with AI", checkpointPrompt: isCompilerFailure ? "Fix with AI — \(errors.count) Swift compiler error\(errors.count == 1 ? "" : "s") in \(loaded.name)" : "Fix with AI — build failure in \(loaded.name)", checkpointResponse: acceptedFixFiles.map(\.path).joined(separator: "\n"), checkpointProfile: "\(providerLabel) · \(modelLabel)")
                 }.value
                 AgentMemoryStore().add(
                     appName: loaded.name,
                     prompt: "Fix build failure: " + (errors.isEmpty ? String(failureExcerpt.prefix(400)) : errors.prefix(6).map { "\($0.locationLabel): \($0.message)" }.joined(separator: " | ")),
-                    files: repaired,
+                    files: acceptedFixFiles,
                     provider: providerLabel,
                     model: modelLabel
                 )
                 if let synced = try? ProjectFileStore.syncProject(folder: loaded.folder) {
                     appendFixOutput("Project database updated: \(synced.project.fileCount) files in settings.sqlite3 (\(synced.inserted) new, \(synced.updated) updated, \(synced.deleted) deleted).")
+                }
+                ProjectQuickVerify.verifyAndLog(root: loaded.sourceRoot, changed: result.changedFiles) { line in
+                    appendFixOutput(line)
                 }
                 fixingWithAI = false
                 fixTask = nil

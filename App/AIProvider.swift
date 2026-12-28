@@ -910,6 +910,9 @@ final class AgentClient {
 
     func complete(messages: [AgentMessage], settings: AISettings, token: String, maxOutputTokens: Int? = nil) async throws -> String {
         try Task.checkCancellation()
+        if let stop = AgentUsageStore.budgetStopReason() {
+            throw AgentBudgetExceededError(reason: stop)
+        }
         return try await performFallback(primarySettings: settings, primaryToken: token) { attemptSettings, attemptToken in
             try await self.rawComplete(messages: messages, settings: attemptSettings, token: attemptToken, maxOutputTokens: maxOutputTokens)
         }

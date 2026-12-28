@@ -40,6 +40,23 @@ enum UpdateChecker {
     static var effectiveCurrentVersion: String { simulatedVersion ?? currentVersion }
     static var effectiveCurrentBuild: String { simulatedVersion == nil ? currentBuild : "test" }
     static let repository = "jphermans/ios-build-assistant"
+    /// Timestamp of the last successful update check (throttles automatic checks).
+    static let lastCheckKey = "update.lastCheck.v1"
+    static let automaticCheckInterval: TimeInterval = 24 * 60 * 60
+
+    static var lastCheck: Date? {
+        guard let raw = SettingsDatabase.string(forKey: lastCheckKey), let interval = TimeInterval(raw) else { return nil }
+        return Date(timeIntervalSince1970: interval)
+    }
+
+    static func recordCheck(at date: Date = Date()) {
+        SettingsDatabase.set(String(date.timeIntervalSince1970), forKey: lastCheckKey)
+    }
+
+    static func autoCheckIsDue(now: Date = Date()) -> Bool {
+        guard let last = lastCheck else { return true }
+        return now.timeIntervalSince(last) >= automaticCheckInterval
+    }
     static let latestReleaseAPI = URL(string: "https://api.github.com/repos/\(repository)/releases/latest")!
 
     /// Compares dotted numeric marketing versions (0.17.0 > 0.16.2). Missing

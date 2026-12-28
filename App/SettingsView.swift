@@ -28,6 +28,8 @@ enum SettingsTab: String, CaseIterable, Identifiable {
     @Environment(\.appAccent) private var appAccent
     @Environment(\.appFontScale) private var appFontScale
     @Environment(\.appExperienceMode) private var experienceMode
+    @ObservedObject private var filterState = SettingsFilterState.shared
+    @State private var reduceMotion = AppMotion.isReduced
     @ObservedObject private var experience = AppExperienceModel.shared
     @ObservedObject private var preferences = AppPreferencesModel.shared
     @ObservedObject private var themeModel = AppThemeModel.shared
@@ -126,6 +128,7 @@ enum SettingsTab: String, CaseIterable, Identifiable {
             Divider()
             ScrollView {
                 VStack(alignment: .leading, spacing: 14) {
+                    settingsFilterBar
                     if selectedTab == .app { appSettingsGuide }
                     if selectedTab == .ai { aiSettingsGuide }
                     if selectedTab == .app {
@@ -222,6 +225,35 @@ enum SettingsTab: String, CaseIterable, Identifiable {
             guard !modelsLoadedOnce, !loadingModels else { return }
             loadModels(settings: currentSettings, token: trimmedKey, current: model)
         }
+    }
+
+    private var settingsFilterBar: some View {
+        HStack(spacing: 8) {
+            Image(systemName: "line.3.horizontal.decrease.circle")
+                .foregroundStyle(.secondary)
+            TextField("Filter cards on this page…", text: $filterState.query)
+                .textFieldStyle(.plain)
+                .font(.system(size: 12.5 * appFontScale))
+                .frame(maxWidth: 280)
+            if !filterState.query.isEmpty {
+                Button("Clear") { filterState.query = "" }
+                    .controlSize(.small)
+            }
+            Spacer(minLength: 6)
+            Button("Expand All") {
+                NotificationCenter.default.post(name: .settingsFoldAll, object: true)
+            }
+            .controlSize(.small)
+            .help("Expand every settings card on this page (state is remembered)")
+            Button("Collapse All") {
+                NotificationCenter.default.post(name: .settingsFoldAll, object: false)
+            }
+            .controlSize(.small)
+            .help("Collapse every settings card on this page (state is remembered)")
+        }
+        .padding(.horizontal, 10).padding(.vertical, 7)
+        .background(Color.primary.opacity(0.035), in: RoundedRectangle(cornerRadius: 9, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: 9, style: .continuous).strokeBorder(Color.primary.opacity(0.08)))
     }
 
     private var appSettingsGuide: some View {
@@ -830,6 +862,7 @@ enum SettingsTab: String, CaseIterable, Identifiable {
 
     private var appearancePanel: some View {
         panel("Appearance", icon: "circle.lefthalf.filled") {
+            VStack(alignment: .leading, spacing: 8) {
             HStack(alignment: .center, spacing: 14) {
                 Picker("Appearance", selection: appearanceBinding) {
                     ForEach(AppAppearance.allCases) { mode in
@@ -845,6 +878,20 @@ enum SettingsTab: String, CaseIterable, Identifiable {
                     .foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
                 Spacer(minLength: 0)
+            }
+            Toggle(isOn: $reduceMotion) {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("Reduce motion").appFont(.caption, weight: .semibold)
+                    Text("Turn off card, palette and sheet animations across the app (saved in settings.sqlite3).").appFont(.caption2).foregroundStyle(.secondary)
+                }
+            }
+            .toggleStyle(.switch)
+            .controlSize(.small)
+            .onChange(of: reduceMotion) { _, value in
+                AppMotion.isReduced = value
+                status = SettingsStatus(message: value ? "Reduce motion is on." : "Reduce motion is off.", isError: false)
+            }
+            .accessibilityLabel("Reduce motion")
             }
         }
     }

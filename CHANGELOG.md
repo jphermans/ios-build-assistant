@@ -2,6 +2,28 @@
 
 Complete release history for **iOS Build Assistant**. The latest releases are highlighted in the [README](README.md#-whats-new); the older release notes below are preserved verbatim from the README, newest first.
 
+### 🆕 Version 1.10.0 — Review AI changes, auto-verify, snapshots, ⌘K palette, budgets, WIP limits and backups
+
+- **Review AI changes before writing:** Edit with AI and Fix with AI show a per-file diff sheet (checkbox list + unified diff preview + +/− counts); **Apply Selected** writes only ticked files, **Cancel** writes nothing. Toggle in Settings → Automation → *Change review, auto-verify & notifications* (`agent.reviewChanges.v1`, on by default). Kanban queue runs and automation cards apply directly.
+- **Auto-verify after every AI edit:** `ProjectQuickVerify` runs `swiftc -parse` on the changed Swift files right after apply and logs one line (up to 3 errors) with a nudge to Fix with AI; result stored in `agent.lastAutoVerify.v1` (`agent.autoVerifyAfterEdit.v1`, on by default).
+- **Backup & Sync tools** (new *Snapshots, storage & diagnostics* card):
+  - **Browse AI Snapshots…** — every snapshot across projects, Restore any one or Delete (`ProjectBackupBrowser`), not just the latest.
+  - **Settings Copies…** — automatic timestamped copies of `settings.sqlite3` (made before Reset and by Save Copy Now) with Restore, plus **Save Copy Now**.
+  - **Disk Usage & Cleanup…** — per-folder sizes with safe cleanup for backups/copies/caches/DerivedData; `settings.sqlite3` and managed toolchains are never deleted.
+  - **Export Diagnostics…** — zip with `diagnostics.txt` (versions, DB health, schema, counts, last verify/maintenance) + database copy.
+  - **Export/Import Settings Bundle…** — portable JSON of AI settings, profiles, MCP servers, hooks, slash commands, permission rules, automations, budgets and layout; tokens/API keys are never exported.
+- **Database resilience:** schema version (`schema_migrations` + `PRAGMA user_version`), `PRAGMA quick_check` on open; a corrupt file is quarantined as `settings.sqlite3.corrupt-<timestamp>` and a clean database starts; Reset App Settings writes a safety copy first (`SettingsCopies/`, `db.lastResetBackup.v1`).
+- **⌘K Command Palette** (File → Command Palette…, also in the menu bar menu): search every page, action and settings tab; ⌘R Run Build, ⌘. Stop Build. Menu bar right-click now shows working status, palette, Kanban and Pause Scheduled Automations.
+- **Budgets & cost:** per-run USD session budget with an 80% warning and an optional stop mode that refuses the next provider call; **Export Usage CSV…** and per-project totals in Settings → Automation.
+- **Kanban:** per-column **WIP limits** (header WIP popover, `count/limit` chips, over-limit drops blocked, stored in `kanban.wipLimits.v1`) and a **per-card model override** used by the AI Queue (`kanban_tasks.model_override`).
+- **Automations:** **Pause all** switch, next-three-runs preview, run history (newest 60, SQLite) with macOS notifications on each run.
+- **AI run notifications:** builds, automation runs and once-daily update checks send macOS notifications (`ui.notifications.enabled.v1`), toast toggled in Automation.
+- **Live output:** compact-mode button shortens lines over 200 characters; copy still returns full text.
+- **Settings & accessibility:** filter bar on every Settings page (hides non-matching cards, auto-expands matches), Expand All / Collapse All (`settings.fold.v1.*`), **Reduce motion** toggle (`ui.reduceMotion.v1`).
+- **Agent terminal:** ↑/↓ history recall, Read-only toggle and extra `KEY=value` environment variables for new shells (`agent.terminal.env.v1`, protected keys ignored).
+- **Help:** new *Review changes, budgets, palette and backups — 1.10.0* topic (order 31) with an Excalidraw-style visual guide page; Help Center deep links to topics.
+- **About:** links to **@jphermans1966 on X** — https://x.com/jphermans1966.
+
 ### 🆕 Version 1.9.1 — Trusted-folder cleanup and foldable settings cards
 
 - **Missing trusted folders are removed automatically:** Settings → Terminal → Trusted folders prunes entries whose folder no longer exists on disk (deleted in Finder, moved, or removed with a project) and clears their saved Always-Allow command lists; the cleaned list is persisted to `settings.sqlite3`. `trustedFolders()` never returns folders that are gone, so Create with AI and Test Terminal always use an existing folder.

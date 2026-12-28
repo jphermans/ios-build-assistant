@@ -22,6 +22,13 @@ import UniformTypeIdentifiers
     @State private var maintenanceBusy = false
     @State private var maintenanceMessage: String?
     @State private var maintenanceIsError = false
+    @State private var showingSnapshots = false
+    @State private var showingStorage = false
+    @State private var showingCopies = false
+    @State private var snapshots: [BackupSnapshot] = []
+    @State private var storageItems: [DataUsageItem] = []
+    @State private var settingsCopies: [URL] = []
+    @State private var toolsMessage: String?
 
     private var canvas: Color { appTheme.canvas(for: appearance) }
 
@@ -48,6 +55,7 @@ import UniformTypeIdentifiers
                 }
                 localDatabasePanel
                 databaseMaintenancePanel
+                toolsPanel
                 backupOptionsPanel
                 backupActionsPanel
                 iCloudPanel
@@ -59,6 +67,262 @@ import UniformTypeIdentifiers
         }
         .background(canvas)
         .task { refreshICloudStatus() }
+        .sheet(isPresented: $showingSnapshots) {
+            snapshotBrowserSheet
+        }
+        .sheet(isPresented: $showingStorage) {
+            storageCleanupSheet
+        }
+        .sheet(isPresented: $showingCopies) {
+            settingsCopiesSheet
+        }
+    }
+
+    private var toolsPanel: some View {
+        panel("Snapshots, storage & diagnostics", icon: "shippingbox.fill") {
+            VStack(alignment: .leading, spacing: 9) {
+                Text("Restore any AI-edit snapshot (not just the latest), manage automatic settings copies, see what uses disk space, save a diagnostics bundle for bug reports, or move AI/MCP/automation preferences between Macs as a JSON settings bundle (no tokens or API keys).")
+                    .appFont(.caption)
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+                HStack(spacing: 8) {
+                    Button {
+                        snapshots = ProjectBackupBrowser.snapshots()
+                        showingSnapshots = true
+                    } label: { Label("Browse AI Snapshots…", systemImage: "clock.arrow.circlepath") }
+                        .controlSize(.small)
+                    Button {
+                        settingsCopies = SettingsDatabase.settingsCopies()
+                        showingCopies = true
+                    } label: { Label("Settings Copies…", systemImage: "doc.on.doc") }
+                        .controlSize(.small)
+                    Button {
+                        storageItems = DataUsageReport.items()
+                        showingStorage = true
+                    } label: { Label("Disk Usage & Cleanup…", systemImage: "internaldrive") }
+                        .controlSize(.small)
+                }
+                HStack(spacing: 8) {
+                    Button { exportDiagnostics() } label: { Label("Export Diagnostics…", systemImage: "stethoscope") }
+                        .controlSize(.small)
+                        .help("Save a zip with diagnostics.txt and a copy of settings.sqlite3 (never contains tokens or API keys in the text report)")
+                    Button { exportSettingsBundle() } label: { Label("Export Settings Bundle…", systemImage: "square.and.arrow.up") }
+                        .controlSize(.small)
+                        .help("Portable JSON: AI preferences, profiles, MCP servers, hooks, slash commands, permission rules, automations, budgets and foldable-card layout — secrets excluded")
+                    Button { importSettingsBundle() } label: { Label("Import Settings Bundle…", systemImage: "square.and.arrow.down") }
+                        .controlSize(.small)
+                    Spacer(minLength: 0)
+                }
+                if let toolsMessage {
+                    Text(toolsMessage)
+                        .appFont(.caption2)
+                        .foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .textSelection(.enabled)
+                }
+                Text("Bundle summary: \(SettingsPortability.summaryText())")
+                    .appFont(.caption2)
+                    .foregroundStyle(.secondary)
+            }
+        }
+    }
+
+    private var snapshotBrowserSheet: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            HStack {
+                Label("AI edit snapshots", systemImage: "clock.arrow.circlepath").appFont(.headline)
+                Spacer()
+                Button("Close") { showingSnapshots = false }.controlSize(.small)
+            }
+            Text("Newest first. Restore copies the snapshot's files back into the project folder and marks the snapshot restored; delete removes the snapshot from disk.")
+                .appFont(.caption2).foregroundStyle(.secondary)
+            if snapshots.isEmpty {
+                Text("No AI edit snapshots yet.").appFont(.caption).foregroundStyle(.secondary).padding(.vertical, 20)
+            } else {
+                ScrollView {
+                    VStack(alignment: .leading, spacing: 6) {
+                        ForEach(snapshots) { snapshot in
+                            HStack(alignment: .top, spacing: 8) {
+                                VStack(alignment: .leading, spacing: 2) {
+                                    Text(snapshot.label).appFont(.caption, weight: .semibold)
+                                    Text(snapshot.manifest.summary).appFont(.caption2).foregroundStyle(.secondary).lineLimit(2)
+                                    Text(snapshot.manifest.projectFolder).appFont(.caption2, design: .monospaced).foregroundStyle(.tertiary).lineLimit(1).truncationMode(.middle)
+                                }
+                                Spacer(minLength: 4)
+                                Button("Restore") {
+                                    do {
+                                        let result = try ProjectBackupBrowser.restore(snapshot)
+                                        toolsMessage = "Restored \(result.restoredFiles.count) file\(result.restoredFiles.count == 1 ? "" : "s") and removed \(result.removedFiles.count) from \(snapshot.projectName)."
+                                        snapshots = ProjectBackupBrowser.snapshots()
+                                    } catch {
+                                        toolsMessage = "Restore failed: \(error.localizedDescription)"
+                                    }
+                                }
+                                .controlSize(.small)
+                                Button(role: .destructive) {
+                                    do {
+                                        try ProjectBackupBrowser.delete(snapshot)
+                                        snapshots = ProjectBackupBrowser.snapshots()
+                                        toolsMessage = "Deleted snapshot \(snapshot.id)."
+                                    } catch {
+                                        toolsMessage = "Delete failed: \(error.localizedDescription)"
+                                    }
+                                } label: { Image(systemName: "trash") }
+                                .controlSize(.small)
+                            }
+                            .padding(8)
+                            .background(Color.primary.opacity(0.04), in: RoundedRectangle(cornerRadius: 8))
+                        }
+                    }
+                }
+                .frame(height: 340)
+            }
+            if let toolsMessage { Text(toolsMessage).appFont(.caption2).foregroundStyle(.secondary) }
+        }
+        .padding(18).frame(width: 640)
+    }
+
+    private var storageCleanupSheet: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            HStack {
+                Label("Disk usage & cleanup", systemImage: "internaldrive").appFont(.headline)
+                Spacer()
+                Button("Close") { showingStorage = false }.controlSize(.small)
+            }
+            Text("Total shown: \(ByteCountFormatter.string(fromByteCount: DataUsageReport.totalBytes(storageItems), countStyle: .file)). Only cache/backup folders are cleanable; settings.sqlite3 and managed toolchains are never touched.")
+                .appFont(.caption2).foregroundStyle(.secondary)
+            ScrollView {
+                VStack(alignment: .leading, spacing: 6) {
+                    ForEach(storageItems) { item in
+                        HStack(alignment: .top, spacing: 8) {
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text("\(item.title) — \(item.sizeText)").appFont(.caption, weight: .semibold)
+                                Text(item.detail).appFont(.caption2).foregroundStyle(.secondary).lineLimit(2)
+                                Text(item.url.path).appFont(.caption2, design: .monospaced).foregroundStyle(.tertiary).lineLimit(1).truncationMode(.middle)
+                            }
+                            Spacer(minLength: 4)
+                            if item.cleanable {
+                                Button("Clean") {
+                                    let freed = DataUsageReport.clean(item)
+                                    toolsMessage = "Freed \(ByteCountFormatter.string(fromByteCount: freed, countStyle: .file)) from \(item.title)."
+                                    storageItems = DataUsageReport.items()
+                                }
+                                .controlSize(.small)
+                                .help(item.cleanHint)
+                            } else {
+                                Text("keep").appFont(.caption2).foregroundStyle(.tertiary)
+                            }
+                        }
+                        .padding(8)
+                        .background(Color.primary.opacity(0.04), in: RoundedRectangle(cornerRadius: 8))
+                    }
+                }
+            }
+            .frame(height: 330)
+            if let toolsMessage { Text(toolsMessage).appFont(.caption2).foregroundStyle(.secondary) }
+        }
+        .padding(18).frame(width: 660)
+    }
+
+    private var settingsCopiesSheet: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            HStack {
+                Label("Automatic settings copies", systemImage: "doc.on.doc").appFont(.headline)
+                Spacer()
+                Button("Close") { showingCopies = false }.controlSize(.small)
+            }
+            Text("Copies are made automatically before Reset App Settings and whenever you press Save Copy. Restoring replaces the live database (a safety copy of the current database is made first) — restart the app afterwards.")
+                .appFont(.caption2).foregroundStyle(.secondary)
+            HStack {
+                Button {
+                    if let url = SettingsDatabase.createSettingsCopy(tag: "manual") {
+                        toolsMessage = "Saved settings copy: \(url.lastPathComponent)."
+                    }
+                    settingsCopies = SettingsDatabase.settingsCopies()
+                } label: { Label("Save Copy Now", systemImage: "plus") }
+                    .controlSize(.small)
+                Spacer()
+            }
+            if settingsCopies.isEmpty {
+                Text("No settings copies yet.").appFont(.caption).foregroundStyle(.secondary).padding(.vertical, 18)
+            } else {
+                ScrollView {
+                    VStack(alignment: .leading, spacing: 6) {
+                        ForEach(settingsCopies, id: \.path) { url in
+                            HStack(spacing: 8) {
+                                Text(url.lastPathComponent).appFont(.caption, design: .monospaced).lineLimit(1).truncationMode(.middle)
+                                Spacer()
+                                Text(ByteCountFormatter.string(fromByteCount: DataUsageReport.directorySize(url), countStyle: .file))
+                                    .appFont(.caption2).foregroundStyle(.secondary)
+                                Button("Restore") {
+                                    do {
+                                        _ = try SettingsDatabase.restoreSettingsCopy(from: url)
+                                        toolsMessage = "Restored \(url.lastPathComponent). Restart the app to load it."
+                                    } catch {
+                                        toolsMessage = "Restore failed: \(error.localizedDescription)"
+                                    }
+                                }
+                                .controlSize(.small)
+                            }
+                            .padding(7)
+                            .background(Color.primary.opacity(0.04), in: RoundedRectangle(cornerRadius: 8))
+                        }
+                    }
+                }
+                .frame(height: 260)
+            }
+            if let toolsMessage { Text(toolsMessage).appFont(.caption2).foregroundStyle(.secondary) }
+        }
+        .padding(18).frame(width: 600)
+    }
+
+    private func exportDiagnostics() {
+        let panel = NSSavePanel()
+        panel.title = "Export Diagnostics"
+        panel.prompt = "Export"
+        panel.nameFieldStringValue = "ios-build-assistant-diagnostics.zip"
+        panel.allowedContentTypes = [.zip]
+        guard panel.runModal() == .OK, let url = panel.url else { return }
+        if let written = DiagnosticsReport.exportZip(to: url) {
+            toolsMessage = "Diagnostics saved to \(written.path)."
+            setStatus("Diagnostics saved to \(written.path).")
+        } else {
+            toolsMessage = "Could not save diagnostics zip."
+        }
+    }
+
+    private func exportSettingsBundle() {
+        guard let data = SettingsPortability.exportData() else {
+            toolsMessage = "Could not build the settings bundle."
+            return
+        }
+        let panel = NSSavePanel()
+        panel.title = "Export Settings Bundle"
+        panel.prompt = "Export"
+        panel.nameFieldStringValue = "ios-build-assistant-settings.json"
+        panel.allowedContentTypes = [.json]
+        guard panel.runModal() == .OK, let url = panel.url else { return }
+        do {
+            try data.write(to: url, options: .atomic)
+            toolsMessage = "Settings bundle saved to \(url.path) (\(SettingsPortability.summaryText())). Tokens and API keys are never included."
+        } catch {
+            toolsMessage = "Could not save bundle: \(error.localizedDescription)"
+        }
+    }
+
+    private func importSettingsBundle() {
+        let panel = NSOpenPanel()
+        panel.title = "Import Settings Bundle"
+        panel.prompt = "Import"
+        panel.allowedContentTypes = [.json]
+        guard panel.runModal() == .OK, let url = panel.url, let data = try? Data(contentsOf: url) else { return }
+        do {
+            let result = try SettingsPortability.importData(data)
+            toolsMessage = result.summary
+            setStatus(result.summary + " Restart the app to apply everything.")
+        } catch {
+            toolsMessage = "Import failed: \(error.localizedDescription)"
+        }
     }
 
     private var guide: some View {

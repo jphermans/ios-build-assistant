@@ -72,12 +72,14 @@ enum SettingsDatabase {
 
     // MARK: - Connection
 
-    private static func openIfNeeded() -> OpaquePointer? {
+    private static func openIfNeeded(allowRecovery: Bool = true) -> OpaquePointer? {
         let path = fileURL.path
         if let handle, openedPath == path { return handle }
         if let handle { sqlite3_close(handle); self.handle = nil }
         openedPath = nil
         didMigrate = false
+        let existedBeforeOpen = FileManager.default.fileExists(atPath: path)
+            && ((try? FileManager.default.attributesOfItem(atPath: path)[.size] as? NSNumber)?.int64Value ?? 0) > 0
         let fm = FileManager.default
         let directory = fileURL.deletingLastPathComponent()
         do {
@@ -95,6 +97,28 @@ enum SettingsDatabase {
             return nil
         }
         sqlite3_busy_timeout(db, 3000)
+        if existedBeforeOpen && allowRecovery {
+            // Refuse to keep writing into a damaged database: move it aside
+            // (settings.sqlite3.corrupt-<timestamp>) and start a clean one so
+            // the app still launches; the user can restore a settings copy.
+            let quick = pragmaText(db, "PRAGMA quick_check;") ?? ""
+            if quick.lowercased() != "ok" {
+                sqlite3_close(db)
+                self.handle = nil
+                let stamp = Int(Date().timeIntervalSince1970)
+                let quarantined = path + ".corrupt-\(stamp)"
+                try? fm.moveItem(atPath: path, toPath: quarantined)
+                for suffix in ["-wal", "-shm", "-journal"] {
+                    try? fm.moveItem(atPath: path + suffix, toPath: quarantined + suffix)
+                    try? fm.removeItem(atPath: path + suffix)
+                }
+                if let fresh = openIfNeeded(allowRecovery: false) {
+                    _ = writeData(fresh, key: "db.recoveredFromCorrupt.v1", data: Data(quarantined.utf8))
+                    return fresh
+                }
+                return nil
+            }
+        }
         // WAL lets the UI, the agent transcript writer and the build history
         // read and write concurrently without blocking each other.
         exec(db, "PRAGMA journal_mode=WAL;")
@@ -113,8 +137,12 @@ enum SettingsDatabase {
         exec(db, "CREATE TABLE IF NOT EXISTS external_agents (id TEXT PRIMARY KEY NOT NULL, name TEXT NOT NULL, transport TEXT NOT NULL, executable_or_url TEXT NOT NULL, arguments_json TEXT NOT NULL, model_override TEXT, working_dir_mode TEXT NOT NULL, enabled INTEGER NOT NULL DEFAULT 1, built_in INTEGER NOT NULL DEFAULT 0, updated_at REAL NOT NULL);")
         exec(db, "CREATE TABLE IF NOT EXISTS kanban_tasks (id TEXT PRIMARY KEY NOT NULL, project_id TEXT NOT NULL, title TEXT NOT NULL, prompt TEXT NOT NULL DEFAULT '', column_name TEXT NOT NULL DEFAULT 'backlog', priority TEXT NOT NULL DEFAULT 'normal', sort_order INTEGER NOT NULL DEFAULT 0, backup_timestamp TEXT, last_error TEXT, branch TEXT, created_at REAL NOT NULL, updated_at REAL NOT NULL);")
         exec(db, "ALTER TABLE kanban_tasks ADD COLUMN branch TEXT;")
+        exec(db, "ALTER TABLE kanban_tasks ADD COLUMN model_override TEXT;")
         exec(db, "CREATE INDEX IF NOT EXISTS idx_kanban_tasks_project ON kanban_tasks(project_id, column_name, sort_order);")
         exec(db, "CREATE VIRTUAL TABLE IF NOT EXISTS agent_history_fts USING fts5(kind, source_id UNINDEXED, title, body, updated UNINDEXED, tokenize='porter unicode61');")
+        exec(db, "CREATE TABLE IF NOT EXISTS schema_migrations (version INTEGER PRIMARY KEY NOT NULL, applied_at REAL NOT NULL);")
+        exec(db, "INSERT OR IGNORE INTO schema_migrations (version, applied_at) VALUES (\(currentSchemaVersion), strftime('%s','now'));")
+        exec(db, "PRAGMA user_version = \(currentSchemaVersion);")
         if !isIsolatedTestProcess {
             try? fm.setAttributes([.posixPermissions: 0o600], ofItemAtPath: path)
         } else {
@@ -1184,12 +1212,13 @@ enum SettingsDatabase {
         return sqlite3_step(statement) == SQLITE_ROW ? Int(sqlite3_column_int(statement, 0)) : 0
     }
 
-    private static let kanbanSelectColumns = "id, project_id, title, prompt, column_name, priority, sort_order, backup_timestamp, last_error, branch, created_at, updated_at"
+    private static let kanbanSelectColumns = "id, project_id, title, prompt, column_name, priority, sort_order, backup_timestamp, last_error, branch, model_override, created_at, updated_at"
 
     private static func kanbanTask(from statement: OpaquePointer) -> KanbanTask {
         let backup = sqlite3_column_type(statement, 7) == SQLITE_NULL ? nil : columnText(statement, 7)
         let error = sqlite3_column_type(statement, 8) == SQLITE_NULL ? nil : columnText(statement, 8)
         let branch = sqlite3_column_type(statement, 9) == SQLITE_NULL ? nil : columnText(statement, 9)
+        let modelOverride = sqlite3_column_type(statement, 10) == SQLITE_NULL ? nil : columnText(statement, 10)
         return KanbanTask(
             id: columnText(statement, 0),
             projectId: columnText(statement, 1),
@@ -1201,8 +1230,9 @@ enum SettingsDatabase {
             backupTimestamp: backup,
             lastError: error,
             branch: branch,
-            createdAt: Date(timeIntervalSince1970: sqlite3_column_double(statement, 10)),
-            updatedAt: Date(timeIntervalSince1970: sqlite3_column_double(statement, 11))
+            modelOverride: modelOverride,
+            createdAt: Date(timeIntervalSince1970: sqlite3_column_double(statement, 11)),
+            updatedAt: Date(timeIntervalSince1970: sqlite3_column_double(statement, 12))
         )
     }
 
@@ -1242,7 +1272,7 @@ enum SettingsDatabase {
     static func kanbanUpsertTask(_ task: KanbanTask) -> Bool {
         lock.lock(); defer { lock.unlock() }
         guard let db = openIfNeeded() else { return false }
-        let sql = "INSERT INTO kanban_tasks (\(kanbanSelectColumns)) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT(id) DO UPDATE SET project_id = excluded.project_id, title = excluded.title, prompt = excluded.prompt, column_name = excluded.column_name, priority = excluded.priority, sort_order = excluded.sort_order, backup_timestamp = excluded.backup_timestamp, last_error = excluded.last_error, branch = excluded.branch, updated_at = excluded.updated_at;"
+        let sql = "INSERT INTO kanban_tasks (\(kanbanSelectColumns)) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT(id) DO UPDATE SET project_id = excluded.project_id, title = excluded.title, prompt = excluded.prompt, column_name = excluded.column_name, priority = excluded.priority, sort_order = excluded.sort_order, backup_timestamp = excluded.backup_timestamp, last_error = excluded.last_error, branch = excluded.branch, model_override = excluded.model_override, updated_at = excluded.updated_at;"
         var statement: OpaquePointer?
         guard sqlite3_prepare_v2(db, sql, -1, &statement, nil) == SQLITE_OK, let statement else { return false }
         defer { sqlite3_finalize(statement) }
@@ -1268,8 +1298,13 @@ enum SettingsDatabase {
         } else {
             sqlite3_bind_null(statement, 10)
         }
-        sqlite3_bind_double(statement, 11, task.createdAt.timeIntervalSince1970)
-        sqlite3_bind_double(statement, 12, task.updatedAt.timeIntervalSince1970)
+        if let model = task.modelOverride?.trimmingCharacters(in: .whitespacesAndNewlines), !model.isEmpty {
+            sqlite3_bind_text(statement, 11, model, -1, settingsSQLiteTransient)
+        } else {
+            sqlite3_bind_null(statement, 11)
+        }
+        sqlite3_bind_double(statement, 12, task.createdAt.timeIntervalSince1970)
+        sqlite3_bind_double(statement, 13, task.updatedAt.timeIntervalSince1970)
         return stepWrite(statement)
     }
 
@@ -1423,8 +1458,86 @@ enum SettingsDatabase {
 
     // MARK: - Maintenance / tests
 
+    /// Schema version stored in `schema_migrations` and PRAGMA user_version.
+    static let currentSchemaVersion = 1
+
+    static var schemaVersion: Int {
+        lock.lock(); defer { lock.unlock() }
+        guard let db = openIfNeeded() else { return 0 }
+        return pragmaInt(db, "PRAGMA user_version;")
+    }
+
+    /// Runs SQLite's quick integrity check on the live database.
+    static func integrityCheck() -> Bool {
+        lock.lock(); defer { lock.unlock() }
+        guard let db = openIfNeeded(), let quick = pragmaText(db, "PRAGMA quick_check;") else { return false }
+        return quick.lowercased() == "ok"
+    }
+
+    // MARK: - Automatic settings copies
+
+    static var settingsCopiesDirectory: URL {
+        fileURL.deletingLastPathComponent().appendingPathComponent("SettingsCopies", isDirectory: true)
+    }
+
+    /// Writes a consistent timestamped copy of settings.sqlite3 under
+    /// `SettingsCopies/` (kept: newest 8).
+    @discardableResult
+    static func createSettingsCopy(tag: String = "manual") -> URL? {
+        let fm = FileManager.default
+        let directory = settingsCopiesDirectory
+        let safeTag = tag.lowercased().filter { $0.isLetter || $0.isNumber || $0 == "-" }
+        let formatter = DateFormatter()
+        formatter.locale = Locale(identifier: "en_US_POSIX")
+        formatter.dateFormat = "yyyyMMdd-HHmmss"
+        let url = directory.appendingPathComponent("settings-\(safeTag.isEmpty ? "copy" : safeTag)-\(formatter.string(from: Date())).sqlite3")
+        do {
+            try fm.createDirectory(at: directory, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
+            try? fm.removeItem(at: url)
+            try snapshotDatabase(to: url)
+        } catch {
+            return nil
+        }
+        for suffix in ["-wal", "-shm", "-journal"] {
+            try? fm.removeItem(atPath: url.path + suffix)
+        }
+        pruneSettingsCopies(keeping: 8)
+        return url.resolvingSymlinksInPath()
+    }
+
+    static func settingsCopies() -> [URL] {
+        let fm = FileManager.default
+        let urls = (try? fm.contentsOfDirectory(at: settingsCopiesDirectory, includingPropertiesForKeys: [.contentModificationDateKey], options: [.skipsHiddenFiles])) ?? []
+        return urls
+            .filter { $0.pathExtension == "sqlite3" }
+            .map { $0.resolvingSymlinksInPath() }
+            .sorted { lhs, rhs in
+                let l = (try? lhs.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate) ?? .distantPast
+                let r = (try? rhs.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate) ?? .distantPast
+                return l > r
+            }
+    }
+
+    private static func pruneSettingsCopies(keeping: Int) {
+        let copies = settingsCopies()
+        guard copies.count > keeping else { return }
+        for url in copies.dropFirst(keeping) {
+            try? FileManager.default.removeItem(at: url)
+        }
+    }
+
+    /// Restores a settings copy over the live database. Returns the path of the
+    /// safety copy made from the current database (restart the app afterwards).
+    @discardableResult
+    static func restoreSettingsCopy(from copy: URL) throws -> URL {
+        try replaceWithSnapshot(from: copy)
+    }
+
     static func resetAll() {
         lock.lock(); defer { lock.unlock() }
+        // Keep an automatic safety copy before wiping settings so a Reset can
+        // still be undone from Backup & Sync → Settings copies.
+        let safety = createSettingsCopy(tag: "before-reset")
         guard let db = openIfNeeded() else { return }
         sqlite3_exec(db, "DELETE FROM settings;", nil, nil, nil)
         sqlite3_exec(db, "DELETE FROM tokens;", nil, nil, nil)
@@ -1434,6 +1547,10 @@ enum SettingsDatabase {
         sqlite3_exec(db, "DELETE FROM saved_icons;", nil, nil, nil)
         sqlite3_exec(db, "DELETE FROM external_agents;", nil, nil, nil)
         sqlite3_exec(db, "DELETE FROM kanban_tasks;", nil, nil, nil)
+        sqlite3_exec(db, "DELETE FROM project_usage;", nil, nil, nil)
+        if let safety {
+            _ = writeData(db, key: "db.lastResetBackup.v1", data: Data(safety.path.utf8))
+        }
     }
 
     static func destroyFile() {

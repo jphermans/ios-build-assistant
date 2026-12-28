@@ -38,6 +38,8 @@ extension UTType {
     @State private var newTaskColumn: KanbanColumn = .backlog
     @State private var dropTargetColumn: KanbanColumn?
     @State private var notice: String?
+    @State private var showingWIP = false
+    @State private var wipLimits: [KanbanColumn: Int] = [:]
 
     init(project: URL, onClose: @escaping () -> Void) {
         self.project = project
@@ -75,13 +77,14 @@ extension UTType {
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background(canvas)
         .sheet(item: $editingTask) { task in
-            KanbanTaskEditorView(existing: task, defaultColumn: task.column) { title, prompt, column, priority in
+            KanbanTaskEditorView(existing: task, defaultColumn: task.column) { title, prompt, column, priority, modelOverride in
                 var updated = task
                 updated.title = title
                 updated.prompt = prompt
                 let columnChanged = updated.column != column
                 updated.column = column
                 updated.priority = priority
+                updated.modelOverride = modelOverride
                 if columnChanged {
                     updated.sortOrder = (store.tasks(in: column).map(\.sortOrder).max() ?? -1) + 1
                 }
@@ -89,8 +92,10 @@ extension UTType {
             }
         }
         .sheet(isPresented: $showingNewTask) {
-            KanbanTaskEditorView(existing: nil, defaultColumn: newTaskColumn) { title, prompt, column, priority in
-                if store.add(title: title, prompt: prompt, column: column, priority: priority) != nil {
+            KanbanTaskEditorView(existing: nil, defaultColumn: newTaskColumn) { title, prompt, column, priority, modelOverride in
+                if var created = store.add(title: title, prompt: prompt, column: column, priority: priority) {
+                    created.modelOverride = modelOverride
+                    _ = store.update(created)
                     notice = "Added “\(title)” to \(column.title)."
                 }
             }
@@ -115,6 +120,39 @@ extension UTType {
             countChip(.inProgress, value: store.tasks(in: .inProgress).count)
             countChip(.done, value: store.tasks(in: .done).count)
             Spacer(minLength: 8)
+            Button {
+                wipLimits = Dictionary(uniqueKeysWithValues: KanbanColumn.allCases.map { ($0, KanbanWIP.limit(for: $0) ?? 0) })
+                showingWIP = true
+            } label: {
+                Label("WIP", systemImage: "slider.horizontal.3")
+            }
+            .buttonStyle(.bordered)
+            .controlSize(.small)
+            .help("Work-in-progress limits per column (0 = no limit); moves into a full column are blocked.")
+            .accessibilityLabel("Work in progress limits")
+            .popover(isPresented: $showingWIP) {
+                VStack(alignment: .leading, spacing: 10) {
+                    Text("WIP limits").appFont(.callout, weight: .semibold)
+                    Text("Maximum cards per column. 0 means no limit; Done is never limited.")
+                        .appFont(.caption2).foregroundStyle(.secondary)
+                    ForEach(KanbanColumn.allCases.filter { $0 != .done }) { column in
+                        Stepper(value: Binding(
+                            get: { wipLimits[column] ?? 0 },
+                            set: { newValue in
+                                wipLimits[column] = newValue
+                                KanbanWIP.setLimit(newValue, for: column)
+                            }
+                        ), in: 0...20) {
+                            Text("\(column.title): \((wipLimits[column] ?? 0) == 0 ? "no limit" : "max \(wipLimits[column] ?? 0)")")
+                                .appFont(.caption)
+                        }
+                    }
+                    Button("Close") { showingWIP = false }
+                        .controlSize(.small)
+                }
+                .padding(14)
+                .frame(width: 280)
+            }
             Button {
                 newTaskColumn = .backlog
                 showingNewTask = true
@@ -331,9 +369,9 @@ extension UTType {
                     .appFont(.subheadline, weight: .semibold)
                     .lineLimit(1)
                 Spacer(minLength: 4)
-                Text("\(items.count)")
+                Text(KanbanWIP.limit(for: column).map { "\(items.count)/\($0)" } ?? "\(items.count)")
                     .font(.system(size: 10 * appFontScale, weight: .bold, design: .rounded))
-                    .foregroundStyle(tint)
+                    .foregroundStyle(KanbanWIP.limit(for: column).map { items.count >= $0 ? Color.orange : tint } ?? tint)
                     .padding(.horizontal, 6)
                     .padding(.vertical, 1)
                     .background(tint.opacity(0.14), in: Capsule())
@@ -392,6 +430,14 @@ extension UTType {
 
     private func handleDrop(_ items: [KanbanTaskTransfer], into column: KanbanColumn, before beforeTaskID: String? = nil) -> Bool {
         guard !runner.isRunningQueue else { return false }
+        if let limit = KanbanWIP.limit(for: column), column != .done {
+            let incoming = items.filter { store.task(id: $0.taskID)?.column != column }.count
+            let existing = store.tasks(in: column).count
+            if incoming > 0 && existing + incoming > limit {
+                notice = "WIP limit reached for \(column.title) (max \(limit)). Move a card out first."
+                return false
+            }
+        }
         var moved = false
         for item in items {
             if store.move(taskID: item.taskID, to: column, before: beforeTaskID) {
@@ -621,14 +667,15 @@ extension UTType {
 
     let existing: KanbanTask?
     let defaultColumn: KanbanColumn
-    let onSave: (String, String, KanbanColumn, TaskPriority) -> Void
+    let onSave: (String, String, KanbanColumn, TaskPriority, String?) -> Void
 
     @State private var title: String
     @State private var prompt: String
     @State private var column: KanbanColumn
     @State private var priority: TaskPriority
+    @State private var modelOverride: String
 
-    init(existing: KanbanTask?, defaultColumn: KanbanColumn, onSave: @escaping (String, String, KanbanColumn, TaskPriority) -> Void) {
+    init(existing: KanbanTask?, defaultColumn: KanbanColumn, onSave: @escaping (String, String, KanbanColumn, TaskPriority, String?) -> Void) {
         self.existing = existing
         self.defaultColumn = defaultColumn
         self.onSave = onSave
@@ -636,6 +683,7 @@ extension UTType {
         _prompt = State(initialValue: existing?.prompt ?? "")
         _column = State(initialValue: existing?.column ?? defaultColumn)
         _priority = State(initialValue: existing?.priority ?? .normal)
+        _modelOverride = State(initialValue: existing?.modelOverride ?? "")
     }
 
     private var trimmedTitle: String {
@@ -665,6 +713,16 @@ extension UTType {
                     .foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
             }
+            VStack(alignment: .leading, spacing: 4) {
+                Text("Model override for this card (optional)").appFont(.caption, weight: .semibold).foregroundStyle(.secondary)
+                TextField("Leave empty to use the project's model, e.g. gpt-5-mini", text: $modelOverride)
+                    .textFieldStyle(.roundedBorder)
+                    .font(.system(size: 12 * appFontScale))
+                Text("Used only when this card runs in the AI Queue; the provider and key still come from the project's remembered profile.")
+                    .appFont(.caption2)
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
             HStack(spacing: 14) {
                 Picker("Column", selection: $column) {
                     ForEach(KanbanColumn.allCases) { item in
@@ -685,7 +743,7 @@ extension UTType {
                 Button("Cancel") { dismiss() }
                     .keyboardShortcut(.cancelAction)
                 Button(existing == nil ? "Add Task" : "Save") {
-                    onSave(trimmedTitle, prompt, column, priority)
+                    onSave(trimmedTitle, prompt, column, priority, modelOverride.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? nil : modelOverride.trimmingCharacters(in: .whitespacesAndNewlines))
                     dismiss()
                 }
                 .buttonStyle(.borderedProminent)

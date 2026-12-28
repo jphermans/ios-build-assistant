@@ -77,6 +77,8 @@ struct KanbanTask: Identifiable, Codable, Equatable {
     /// Optional git branch created for this card when "Git branch per task" is
     /// enabled (Done keeps it until Merge).
     var branch: String? = nil
+    /// Optional model override for this card only (empty/nil = project model).
+    var modelOverride: String? = nil
     var createdAt: Date = Date()
     var updatedAt: Date = Date()
 
@@ -281,6 +283,10 @@ enum KanbanPlanParser {
     /// to the end). Both columns are renumbered 0…n in one SQLite transaction.
     @discardableResult
     func move(taskID: String, to column: KanbanColumn, before beforeTaskID: String? = nil) -> Bool {
+        if let task = self.task(id: taskID), task.column != column, let limit = KanbanWIP.limit(for: column), column != .done {
+            let count = tasks(in: column).filter { $0.id != taskID }.count
+            if count >= limit { return false }
+        }
         guard let moving = task(id: taskID) else { return false }
         if beforeTaskID == taskID { return true }
         let sourceColumn = moving.column
@@ -395,5 +401,35 @@ enum KanbanPlanParser {
 
     private func postChanged() {
         NotificationCenter.default.post(name: .kanbanTasksChanged, object: projectId)
+    }
+}
+
+
+/// Work-in-progress limits per Kanban column (0 = no limit). Stored in SQLite
+/// under `kanban.wipLimits.v1`.
+enum KanbanWIP {
+    static let storageKey = "kanban.wipLimits.v1"
+
+    static func limits() -> [String: Int] {
+        guard let data = SettingsDatabase.data(forKey: storageKey),
+              let decoded = try? JSONDecoder().decode([String: Int].self, from: data) else { return [:] }
+        return decoded
+    }
+
+    static func limit(for column: KanbanColumn) -> Int? {
+        guard let value = limits()[column.rawValue], value > 0 else { return nil }
+        return value
+    }
+
+    static func setLimit(_ value: Int, for column: KanbanColumn) {
+        var current = limits()
+        if value <= 0 {
+            current.removeValue(forKey: column.rawValue)
+        } else {
+            current[column.rawValue] = min(value, 99)
+        }
+        if let data = try? JSONEncoder().encode(current) {
+            SettingsDatabase.set(data, forKey: storageKey)
+        }
     }
 }

@@ -107,3 +107,10 @@ After the folder is trusted, that project is approved: terminal commands run wit
 - The tool runs in the trusted folder; use a folder you are comfortable letting the agent inspect or modify after approval. Always review mutating commands before approving them.
 - Trusted folders, enabled state, always-allowed commands and the latest saved Agent Terminal transcript per project live in the SQLite settings database (`settings.sqlite3`). In addition, each approved project stores its own `.iosbuildassistant/terminal-approvals.json` file inside the project folder; that file is read back on every run and is what makes a new project require new approvals. Transcript history sits under `agent.terminal.transcript.<folder-hash>` and keeps at most 80 recent events with clipped long fields; events are secret-redacted before display, storage, copy and export. Retention keeps only the 20 most recently used project transcripts and prunes any transcript not updated for 30 days; **Settings → Terminal → Saved terminal transcripts** shows the count and provides **Clear All Saved Transcripts**.
 - The terminal is not a security sandbox for code you explicitly approve — it is a guardrail against unreviewed automatic commands. Deny commands you do not understand.
+
+
+## Terminal extras (1.10.0)
+
+- **History recall:** press ↑ / ↓ in the Interactive PTY command field to step through the commands you already sent this session (up to 100).
+- **Read-only mode:** the Read-only toggle in the PTY sheet (and Settings → Terminal → Interactive PTY terminal) disables typing and sending while output keeps streaming.
+- **Extra environment variables:** Settings → Terminal → Interactive PTY terminal → *Extra environment variables* accepts `KEY=value` per line. They are merged into new interactive shells and persistent terminal sessions; protected keys (PATH, HOME, USER, LOGNAME, SHELL, TERM, TMPDIR, LANG, LC_ALL, PS1) and malformed keys are ignored. Values live in `settings.sqlite3` (`agent.terminal.env.v1`) — do not store secrets there.

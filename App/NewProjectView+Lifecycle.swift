@@ -1271,10 +1271,29 @@ extension NewProjectView {
                 if generatedTests && !includeTests { includeTests = true }
                 let packages = FrameworkSupport.isWebFramework(runContext.frameworkPluginID) ? [] : SwiftPackageDependency.merged(selectedPackages + agentResult.packages)
                 try Task.checkCancellation()
-                activity = "Applying \(files.count) file change\(files.count == 1 ? "" : "s") to \(adapted.name)…"
+                let reviewedFiles: [AgentFile]
+                if AgentChangeReview.isEnabled, !files.isEmpty {
+                    if let chosen = AgentChangeReview.prompt(files: files, root: adapted.sourceRoot, title: "Review the AI changes before applying") {
+                        reviewedFiles = chosen
+                    } else {
+                        agentTask = nil
+                        busy = false
+                        activity = nil
+                        agentStartedAt = nil
+                        appendAgentOutput("Review cancelled — nothing was written.")
+                        BackgroundSessionCenter.shared.finish(id: editSessionID, status: .cancelled, summary: "Cancelled at change review.", outputTail: agentOutput.joined(separator: "\n"))
+                        return
+                    }
+                } else {
+                    reviewedFiles = files
+                }
+                if case .warning(let spent) = AgentUsageStore.budgetStatus() {
+                    appendAgentOutput(String(format: "Budget warning: $%.4f spent of $%.2f this run.", spent, AgentUsageStore.budgetUSD))
+                }
+                activity = "Applying \(reviewedFiles.count) file change\(reviewedFiles.count == 1 ? "" : "s") to \(adapted.name)…"
                 let checkpointProfile = selectedAgent.map { "External Agent · \($0.trimmedName)" } ?? "\(settings.provider.rawValue) · \(settings.trimmedModel)"
                 let checkpointPrompt = idea
-                let checkpointResponse = files.map(\.path).joined(separator: "\n")
+                let checkpointResponse = reviewedFiles.map(\.path).joined(separator: "\n")
                 let adaptFrameworkID = runContext.frameworkPluginID
                 let adaptDevicePlugins = runContext.selectedDevicePluginIDs
                 let adaptIPhoneDuo = runContext.iphoneDuo
@@ -1296,8 +1315,11 @@ extension NewProjectView {
                 }
                 let result = try await Task.detached(priority: .userInitiated) {
                     try ProjectAdapter(project: adapted, log: { line in Task { @MainActor in appendAgentOutput(line) } })
-                        .apply(files: files, appIconPNG: iconPNG, versionBump: versionBump, permissions: adaptPermissions, capabilities: adaptCapabilities, packages: packages, includeTests: shouldIncludeTests, commitMessage: LocalGitHistory.editPromptSummary(idea), checkpointPrompt: checkpointPrompt, checkpointResponse: checkpointResponse, checkpointProfile: checkpointProfile)
+                        .apply(files: reviewedFiles, appIconPNG: iconPNG, versionBump: versionBump, permissions: adaptPermissions, capabilities: adaptCapabilities, packages: packages, includeTests: shouldIncludeTests, commitMessage: LocalGitHistory.editPromptSummary(idea), checkpointPrompt: checkpointPrompt, checkpointResponse: checkpointResponse, checkpointProfile: checkpointProfile)
                 }.value
+                ProjectQuickVerify.verifyAndLog(root: adapted.sourceRoot, changed: result.changedFiles) { line in
+                    appendAgentOutput(line)
+                }
                 let agentProvider = selectedAgent.map { "External Agent · \($0.trimmedName)" } ?? settings.provider.rawValue
                 let agentModel = selectedAgent?.trimmedModelOverride ?? settings.trimmedModel
                 AgentMemoryStore().add(appName: adapted.name, prompt: idea, files: files, provider: agentProvider, model: agentModel)
