@@ -2,6 +2,13 @@
 
 Complete release history for **iOS Build Assistant**. The latest releases are highlighted in the [README](README.md#-whats-new); the older release notes below are preserved verbatim from the README, newest first.
 
+### 🆕 Version 1.8.1 — Wider window (1400pt), Notes app Kanban walkthrough and Kanban screenshots
+
+- **Wider window so everything fits:** the single window is now **1400pt** wide (was 1220pt; height unchanged at 880pt). Every page still shares the one fixed size, and the Build & Install header now fits **New Project…, Start, Pull from GitHub…, Edit with AI…, Verify with Terminal, Push to GitHub…** and **Kanban** on one row, while the Kanban board's four columns (Backlog, Ready for AI, In Progress, Done) show full card titles, prompts and Run Now / Revert buttons without truncation or horizontal scrolling.
+- **Worked example — build a Notes app with the Kanban board:** Help topic **Kanban board and Autonomous AI Queue** now walks a notes app from the AI prompt to verified Done cards: the Notes prompt to paste into New Project, the `<plan>` checklist to import, the two cards to drag into Ready for AI (Add search to the notes list, Pin notes to the top), Run Queue with Verify build after each task, Revert, halt on error and Stop Queue — illustrated with a screenshot of the Kanban header button with its Ready for AI badge and a screenshot of the Notes board (Backlog 3, Ready for AI 2, Done 2).
+- **Docs and website:** `docs/screenshots/kanban-board.png` and `kanban-entry.png` are new; the website screenshot gallery gains the Kanban board; README and Help What's New updated.
+- **Tests: 1509 tests pass.** Version 1.8.1 (168).
+
 ### 🆕 Version 1.8.0 — Per-project Kanban board and Autonomous AI Queue (Advanced mode)
 
 - **Kanban board per project (Advanced only):** the Build & Install header now has a **Kanban** button (with a badge showing the cards Ready for AI) when a project is loaded in Advanced mode; Easy mode hides it completely. The board has four compact columns — **Backlog**, **Ready for AI**, **In Progress** and **Done** — that fit the window without horizontal scrolling. Cards show a title, a priority or bug badge, a prompt preview and any error from the previous run. Drag cards between columns or reorder them inside a column (disabled while the queue runs), edit / move / delete from the context menu, close with **Close** (Esc) to return to Build & Install. **+ New Task** and the small **+** on each column open an editor with title, prompt for the AI agent, column and priority. Cards are stored in the new `kanban_tasks` table of `settings.sqlite3` (indexed on `project_id`, written through the WAL retry helpers), so Backup & Sync snapshots include the board and deleting a project removes its cards.

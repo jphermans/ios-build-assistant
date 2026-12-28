@@ -17,7 +17,7 @@ extension UTType {
 }
 
 /// Per-project Kanban board with the Autonomous AI Queue — Advanced mode only.
-/// Four compact columns fit inside the single 1220pt window without horizontal
+/// Four compact columns fit inside the single 1400pt window without horizontal
 /// scrolling. Drag cards between columns / reorder within a column (disabled
 /// while the queue runs), run one card with Run Now, revert a card's snapshot,
 /// or run every Ready for AI card in board order with Run Queue.

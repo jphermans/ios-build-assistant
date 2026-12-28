@@ -11,6 +11,12 @@ order: 22
 
 The Complete Help PDF includes a hand-drawn Excalidraw-style visual guide page before this topic (and before every other diagrammed topic). It shows recent improvements on one page. Press **Save Complete Help as PDF…** in the Help sidebar or footer to get it.
 
+## Wider window and a Notes app Kanban walkthrough (1.8.1)
+
+- **1400pt wide window:** the single window is wider now, so the Build & Install header buttons (including **Kanban**) fit on one row and the four Kanban columns show complete card titles, prompts and buttons without truncating or scrolling sideways.
+- **Notes app example:** topic **Kanban board and Autonomous AI Queue** now includes a complete worked example — create a Notes app with AI, open its Kanban board, import the plan checklist, move Add search to the notes list and Pin notes to the top to **Ready for AI**, run the queue with build verification and watch the cards finish in **Done**, with screenshots of the header badge and the notes board.
+
+
 ## Kanban board and Autonomous AI Queue (1.8.0)
 
 - **Open Kanban from the Build & Install header (Advanced mode):** load a project, switch to **Advanced mode** and press **Kanban** — the badge shows how many cards are Ready for AI. Easy mode hides the board completely. Four columns — **Backlog**, **Ready for AI**, **In Progress**, **Done** — fit the window without horizontal scrolling.

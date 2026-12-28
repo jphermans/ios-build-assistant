@@ -17,6 +17,61 @@ Every project has its own Kanban board in **Advanced** mode. It keeps the next i
 2. Press **Kanban** in the project header row. The badge next to the button shows how many cards are **Ready for AI**.
 3. Press **Close** (or Esc) to return to Build & Install. Closing is disabled while the queue is running — press **Stop Queue** first.
 
+## Worked example — build a Notes app with the Kanban board
+
+Here is a complete run from an idea to verified cards using a small Notes app. Everything happens in Advanced mode.
+
+### Step 1 — create the Notes app with AI
+
+1. Press **New Project…** in the Build & Install header.
+2. Describe the app in the prompt — for example:
+
+   ```text
+   Create a SwiftUI notes app. A list of notes with a compose button, an editor with
+   title and body, swipe-to-delete with confirmation, and notes saved to a JSON file
+   in Application Support so they survive relaunch. Use @Observable state, NavigationStack
+   and a clean empty state when there are no notes yet.
+   ```
+
+3. Let the AI create the project (the plan it returns is saved as the project's last `<plan>`).
+
+### Step 2 — open the project's Kanban board
+
+Load the Notes project in **Build & Install**. In the header row the **Kanban** button shows a badge with the number of cards that are Ready for AI (here **2**). Press it.
+
+![Build & Install header for the Notes project: the Kanban button with a Ready for AI badge sits next to Push to GitHub in the Advanced project header row.](help-kanban-entry)
+
+### Step 3 — fill the board with notes tasks
+
+Press **Import from Last AI Plan** to turn the plan checklist into Backlog cards, or add cards yourself with **+ New Task**. A notes backlog can look like this:
+
+```text
+- [ ] Add tags to notes
+- [ ] Sort notes by date or title
+- [ ] Share a note as text
+```
+
+Then drag the two cards you want the AI to do next into **Ready for AI** and give them clear prompts, for example:
+
+- **Add search to the notes list** (High) — "Add a search field at the top of the notes list that filters notes by title and body text, case-insensitive, with a clear button and an empty-results message."
+- **Pin notes to the top** (Normal) — "Let the user pin notes so they stay at the top of the list: add a Pin/Unpin swipe action, show a pin icon on pinned notes and persist the pinned state."
+
+A finished board for the notes app looks like this — **Backlog** 3, **Ready for AI** 2, **In Progress** 0, **Done** 2:
+
+![Notes project Kanban board: Backlog with Add tags to notes, Sort notes by date or title and Share a note as text; Ready for AI with Add search to the notes list and Pin notes to the top; Done with Create a notes list with add and delete and Save notes to local storage, each with a Revert button.](help-kanban-board)
+
+### Step 4 — run the queue
+
+1. Keep **Verify build after each task** ticked so every card must pass a Simulator Debug build before it reaches Done.
+2. Press **Run Queue (2 ready)**. The banner shows **Running task 1 of 2: Add search to the notes list…**, the card moves to **In Progress**, and **Live Log** can be expanded to follow the AI output, the backup snapshot and the verification build.
+3. When the first card passes it moves to **Done** and the queue continues with **Pin notes to the top**. **Done** cards keep their snapshot, so **Revert** can undo a card's files and send it back to **Ready for AI**.
+4. If a card fails (AI error, rejected reply or a red verification build), the queue **halts** at that card: it returns to **Ready for AI** with an error badge and the later card is never started. Fix the cause — or press **Revert** — and press **Run Queue** again.
+5. Press **Stop Queue** (⌘.) at any time to cancel the active request and terminate xcodebuild; the active card returns to **Ready for AI** unchanged.
+
+### Why this workflow helps on a notes app
+
+Each card is small enough for one reliable AI edit, the backup snapshot makes every card reversible, and the build check between cards keeps the Notes project compiling the whole way — you end up with search, pinning, tags, sorting and sharing done one verified step at a time.
+
 ## Columns and cards
 
 | Column | Meaning |
