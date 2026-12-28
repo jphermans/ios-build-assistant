@@ -32,6 +32,8 @@
 
 > **Requirements:** Apple Silicon Mac (arm64 — releases are Apple Silicon only), macOS 14+ and full **Xcode 16+** selected with `xcode-select`. The standalone Command Line Tools do not include the iOS SDK.
 
+> **Release retention:** the Releases page keeps the **latest 5 releases** plus **every 10th release** counted in version order from `v0.1.1` (#10 `v0.6.0`, #20 `v0.13.0`, … #140 `v1.0.2`). All git tags stay in the repository. Run `python3 scripts/prune_releases.py` for a dry run (add `--apply` to delete) after publishing a batch of releases.
+
 ---
 
 ## 🚧 If macOS blocks the app (not signed / not notarized)
