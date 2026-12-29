@@ -268,6 +268,77 @@ enum GodotProjectFiles {
         """
     }
 
+    /// Repairs settings the iOS export preset requires in `project.godot`.
+    /// AI-generated Godot projects can omit ETC2/ASTC compression (fatal:
+    /// "ETC2/ASTC texture compression is required for iOS export") or place
+    /// `emulate_touch_from_mouse` in the `[input]` action section (Godot warns
+    /// "Attempted to load invalid input action from setting at
+    /// input/emulate_touch_from_mouse"). The canonical keys are
+    /// `rendering/textures/vram_compression/import_etc2_astc=true` and
+    /// `input_devices/pointing/emulate_touch_from_mouse=true`.
+    static func enforcedIOSProjectSettings(_ text: String) -> String {
+        var lines = text.components(separatedBy: "\n")
+
+        func sectionName(_ line: String) -> String? {
+            let trimmed = line.trimmingCharacters(in: .whitespaces)
+            guard trimmed.hasPrefix("["), trimmed.hasSuffix("]"), trimmed.count > 2 else { return nil }
+            return String(trimmed.dropFirst().dropLast())
+        }
+
+        func keyName(_ line: String) -> String? {
+            guard let eq = line.firstIndex(of: "=") else { return nil }
+            let key = line[..<eq].trimmingCharacters(in: .whitespaces)
+            return key.isEmpty ? nil : key
+        }
+
+        // Remove the invalid [input]/emulate_* lines (they belong in [input_devices]).
+        var currentSection = ""
+        var index = 0
+        while index < lines.count {
+            if let name = sectionName(lines[index]) {
+                currentSection = name
+                index += 1
+                continue
+            }
+            if currentSection == "input", let key = keyName(lines[index]), key == "emulate_touch_from_mouse" || key == "emulate_mouse_from_touch" {
+                lines.remove(at: index)
+                continue
+            }
+            index += 1
+        }
+        // Drop an [input] section that became empty after removing those lines.
+        if let headerIndex = lines.firstIndex(where: { sectionName($0) == "input" }) {
+            var end = headerIndex + 1
+            while end < lines.count, sectionName(lines[end]) == nil { end += 1 }
+            let hasContent = lines[(headerIndex + 1)..<end].contains { !$0.trimmingCharacters(in: .whitespaces).isEmpty }
+            if !hasContent { lines.removeSubrange(headerIndex..<end) }
+        }
+
+        func setKey(_ key: String, to value: String, in section: String) {
+            guard let headerIndex = lines.firstIndex(where: { sectionName($0) == section }) else {
+                if lines.last?.isEmpty == false { lines.append("") }
+                lines.append("[\(section)]")
+                lines.append("")
+                lines.append("\(key)=\(value)")
+                return
+            }
+            var end = headerIndex + 1
+            while end < lines.count, sectionName(lines[end]) == nil { end += 1 }
+            if let existing = (headerIndex + 1..<end).first(where: { keyName(lines[$0]) == key }) {
+                lines[existing] = "\(key)=\(value)"
+                return
+            }
+            // Insert after the last non-empty line in the section, before blanks/next header.
+            var insertAt = end
+            while insertAt > headerIndex + 1, lines[insertAt - 1].trimmingCharacters(in: .whitespaces).isEmpty { insertAt -= 1 }
+            lines.insert("\(key)=\(value)", at: insertAt)
+        }
+
+        setKey("textures/vram_compression/import_etc2_astc", to: "true", in: "rendering")
+        setKey("pointing/emulate_touch_from_mouse", to: "true", in: "input_devices")
+        return lines.joined(separator: "\n")
+    }
+
     static func exportPresetsCFG(appName: String, bundleID: String, version: String, buildNumber: String, minimumIOS: String, devicePluginIDs: [String]) -> String {
         let selected = selectedPlugins(devicePluginIDs)
         var options: [String] = []
@@ -501,7 +572,7 @@ enum GodotPrompts {
     static func section(appName: String, devicePluginIDs: [String]) -> String {
         """
         FRAMEWORK PLUGIN — Godot 4 (ACTIVE, iOS ONLY):
-        This project is always an iOS app (iPhone/iPad) built with the single iOS export preset in godot/export_presets.cfg — never add Android, web, macOS, Windows or Linux export presets, other-platform project settings or platform-specific plugins. It is a Godot 4 project, NOT a native SwiftUI app and NOT a web app. Build ALL screens, gameplay, navigation, state, styling and data handling in Godot 4 using GDScript 2.0 (.gd), scenes (.tscn), resources (.tres) and project settings (.godot / .cfg) inside the godot/ folder. The entry scene is res://scenes/Main.tscn with script res://scripts/Main.gd; godot/project.godot is already configured for mobile rendering (renderer/rendering_method="mobile", portrait 393×852 viewport, stretch/mode="canvas_items", stretch/aspect="expand", touch emulation).
+        This project is always an iOS app (iPhone/iPad) built with the single iOS export preset in godot/export_presets.cfg — never add Android, web, macOS, Windows or Linux export presets, other-platform project settings or platform-specific plugins. It is a Godot 4 project, NOT a native SwiftUI app and NOT a web app. Build ALL screens, gameplay, navigation, state, styling and data handling in Godot 4 using GDScript 2.0 (.gd), scenes (.tscn), resources (.tres) and project settings (.godot / .cfg) inside the godot/ folder. The entry scene is res://scenes/Main.tscn with script res://scripts/Main.gd; godot/project.godot is already configured for mobile rendering (renderer/rendering_method="mobile", portrait 393×852 viewport, stretch/mode="canvas_items", stretch/aspect="expand", touch emulation; it must keep rendering/textures/vram_compression/import_etc2_astc=true under [rendering] (required for iOS export) and pointing/emulate_touch_from_mouse=true under [input_devices] — never emulate_touch_from_mouse under [input]).
 
         Use clean Godot 4.x GDScript 2.0:
         - `extends Node2D` / `extends Control`, `@onready`, `@export`, `signal`, typed variables, `await get_tree().create_timer(...).timeout`, `Callable`/`Tween` APIs. Never use removed Godot 3 APIs (yield, KinematicBody2D, Spatial, instance(), .new() singletons, PoolStringArray).
@@ -546,7 +617,7 @@ enum GodotPrompts {
         ===END FILE===
 
         Structure:
-        - Keep res://scenes/Main.tscn as the main scene and res://scripts/Main.gd (or a script it references) as the entry script. You may return godot/project.godot to update settings (keep renderer/rendering_method="mobile", portrait viewport 393×852, stretch/mode="canvas_items", stretch/aspect="expand" and touch emulation).
+        - Keep res://scenes/Main.tscn as the main scene and res://scripts/Main.gd (or a script it references) as the entry script. You may return godot/project.godot to update settings (keep renderer/rendering_method="mobile", portrait viewport 393×852, stretch/mode="canvas_items", stretch/aspect="expand" and touch emulation via [input_devices] pointing/emulate_touch_from_mouse=true — never emulate_touch_from_mouse under [input] — plus [rendering] textures/vram_compression/import_etc2_astc=true required for iOS export).
         - Add scenes in godot/scenes/*.tscn, scripts in godot/scripts/*.gd (subfolders allowed), resources/autoloads as needed. Use res:// paths for all resource/scene references inside project files.
         - Make a genuinely useful, polished mobile app/game: clear hierarchy, generous touch targets, readable font sizes, empty states and safe-area aware layout (DisplayServer.get_display_safe_area()).
         - Persist data with ConfigFile or FileAccess under user:// (no external network/CDN calls unless the user asks).
@@ -599,7 +670,7 @@ enum GodotPrompts {
         - This project is always a Godot 4 **iOS-only** app (iPhone/iPad) using the single iOS export preset in godot/export_presets.cfg. Never add Android, web, macOS, Windows or Linux export presets/settings or platform-specific plugins. It is NOT a native SwiftUI app and NOT an HTML/CSS/JS web app. Every screen, control, gameplay rule, state store, model and style lives in godot/ as GDScript 2.0 (.gd), scenes (.tscn), resources (.tres) and project settings (.godot/.cfg). The iOS export preset, Xcode export project, Info.plist privacy keys and app icon wiring are already generated by the app.
         - Return ONLY complete ===FILE: godot/...=== … ===END FILE=== blocks (allowed extensions: .gd, .tscn, .tres, .godot, .cfg, .json, .svg, .png). Never return App/\(appName)App.swift, any @main entry point, Swift/SwiftUI files, HTML/CSS/JS web files, project.yml, Info.plist, Xcode project files, assets or Markdown fences.
         - Ignore any earlier SwiftUI, Swift, @Observable, NavigationStack, HTML/CSS/JS, WKWebView, Capacitor, Tauri, WidgetKit, Live Activities, App Intents, Swift Package Manager, Lottie, Swift Testing, AVFoundation, PhotosUI or CoreLocation code instructions — including skills, memory and MCP context — because they do not apply to this Godot 4 project. Native device features use ONLY the checked Godot device plugins/engine APIs; the privacy keys are already in the iOS export preset.
-        - Use Godot 4.x GDScript 2.0 only (no Godot 3 APIs such as yield, KinematicBody2D, Spatial or instance()). Respect touch input, 44pt touch targets and safe areas via DisplayServer.get_display_safe_area(); keep the adaptive portrait layout (stretch/mode="canvas_items", stretch/aspect="expand").
+        - Use Godot 4.x GDScript 2.0 only (no Godot 3 APIs such as yield, KinematicBody2D, Spatial or instance()). Respect touch input, 44pt touch targets and safe areas via DisplayServer.get_display_safe_area(); keep the adaptive portrait layout (stretch/mode="canvas_items", stretch/aspect="expand"). Keep project.godot export-ready: [rendering] textures/vram_compression/import_etc2_astc=true and [input_devices] pointing/emulate_touch_from_mouse=true (never emulate_touch_from_mouse under [input]).
         - Checked native device plugins for this app: \(pluginLine). Integrate every checked plugin meaningfully; do not use unselected plugins or browser getUserMedia fallbacks.
         - Final answer format: a short <plan> block, then ===FILE: godot/...=== … ===END FILE=== blocks with complete file contents. No commentary after the file blocks.
         """
@@ -644,6 +715,6 @@ enum GodotExample {
     static let name = "OrbTap"
     static let iconDescription = "A bright cyan glowing orb on a deep navy gradient with tiny star dots, flat modern app icon, no text"
     static let prompt = """
-    Build a polished, complete Godot 4 tap game for iOS called OrbTap in GDScript 2.0 inside godot/ (iPhone portrait; the iOS export preset is the only preset — no Android, web or desktop exports) (scenes/Main.tscn + scripts/Main.gd, drawn with Control/Node2D primitives — no external assets). Glowing orbs appear at random positions; the player taps them before they fade. Each tap scores 10 points plus a combo bonus; consecutive taps build the combo, an empty tap resets it. An expired orb costs one of three hearts; the round lasts 30 seconds and ends when the timer runs out or all hearts are gone. Include a start screen ("ORBTAP", short instructions, TAP TO START), an in-game HUD with score, combo, countdown timer and hearts, a game-over screen with final score, best score (persisted with ConfigFile under user://), best combo and TAP TO PLAY AGAIN. Use a dark navy gradient background with subtle stars and colorful blue/purple/green/amber/pink glowing orbs with a shrinking lifetime ring. Handle touch input (InputEventScreenTouch + mouse click for Simulator) with large 44pt+ hit targets, keep the layout portrait 393×852 and safe-area aware using DisplayServer.get_display_safe_area(), and request no network or extra files. Return the complete godot/ files (project.godot, scenes/Main.tscn, scripts/Main.gd, icon.svg) in ===FILE: ...=== blocks; keep the project iOS-only.
+    Build a polished, complete Godot 4 tap game for iOS called OrbTap in GDScript 2.0 inside godot/ (iPhone portrait; the iOS export preset is the only preset — no Android, web or desktop exports) (scenes/Main.tscn + scripts/Main.gd, drawn with Control/Node2D primitives — no external assets). Glowing orbs appear at random positions; the player taps them before they fade. Each tap scores 10 points plus a combo bonus; consecutive taps build the combo, an empty tap resets it. An expired orb costs one of three hearts; the round lasts 30 seconds and ends when the timer runs out or all hearts are gone. Include a start screen ("ORBTAP", short instructions, TAP TO START), an in-game HUD with score, combo, countdown timer and hearts, a game-over screen with final score, best score (persisted with ConfigFile under user://), best combo and TAP TO PLAY AGAIN. Use a dark navy gradient background with subtle stars and colorful blue/purple/green/amber/pink glowing orbs with a shrinking lifetime ring. Handle touch input (InputEventScreenTouch + mouse click for Simulator) with large 44pt+ hit targets, keep the layout portrait 393×852 and safe-area aware using DisplayServer.get_display_safe_area(), and request no network or extra files. Keep project.godot iOS-export ready: under [rendering] set textures/vram_compression/import_etc2_astc=true, and put pointing/emulate_touch_from_mouse=true under [input_devices] (never emulate_touch_from_mouse under [input]). Return the complete godot/ files (project.godot, scenes/Main.tscn, scripts/Main.gd, icon.svg) in ===FILE: ...=== blocks; keep the project iOS-only.
     """
 }

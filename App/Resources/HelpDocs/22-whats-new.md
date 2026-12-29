@@ -11,6 +11,13 @@ order: 22
 
 The Complete Help PDF includes a hand-drawn Excalidraw-style visual guide page before this topic (and before every other diagrammed topic). It shows recent improvements on one page. Press **Save Complete Help as PDF…** in the Help sidebar or footer to get it.
 
+## Godot iOS export repair: ETC2/ASTC and touch-emulation settings (1.14.4)
+
+- Godot 4.8 requires `rendering/textures/vram_compression/import_etc2_astc=true` in `project.godot` for iOS export. The Build pipeline now repairs `godot/project.godot` before every Godot export: it adds or enables `textures/vram_compression/import_etc2_astc=true` under `[rendering]` (and logs the repair), fixing “ETC2/ASTC texture compression is required for iOS export”.
+- Invalid `emulate_touch_from_mouse` / `emulate_mouse_from_touch` lines under `[input]` (the source of Godot’s “Attempted to load invalid input action” warning) are removed; an empty `[input]` section is dropped, real input actions are kept, and `[input_devices]` gets `pointing/emulate_touch_from_mouse=true`.
+- The Godot framework prompt and the OrbTap quick-start prompt now request those canonical settings in new projects, and the Godot export error text mentions ETC2/ASTC. Existing Godot projects are repaired automatically at build time. Version 1.14.4 (182).
+
+
 ## Working Codex fallback when DeepSeek returns 500 (1.14.3)
 
 - A saved Codex CLI / Codex OAuth fallback profile now actually runs inside the AI fallback chain: Codex OAuth uses the Responses API (native or text tool protocol), local Codex CLI runs `codex exec` with the workspace conversation (including earlier tool calls and results), and the workspace tool loop continues after the switch. Previously `AIProvider` posted to `codex-cli://local` for a Codex fallback, failed immediately, and re-threw the primary error.

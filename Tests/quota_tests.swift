@@ -7218,6 +7218,43 @@ func runTests() async {
             let systemPrompt = CodingAgent.systemPromptForTesting(request, frameworkPluginID: "godot4", devicePluginIDs: ["haptics"])
             check(systemPrompt.contains("Godot 4") && systemPrompt.contains("GDScript 2.0") && systemPrompt.contains("godot/") && systemPrompt.contains("DisplayServer.get_display_safe_area()"), "Godot system prompt asks for GDScript 2.0 in godot/ with safe-area handling")
             check(systemPrompt.contains("iOS only") || systemPrompt.contains("iOS-only"), "Godot system prompt states the project is always iOS-only with a single iOS export preset")
+            check(systemPrompt.contains("import_etc2_astc=true") && systemPrompt.contains("pointing/emulate_touch_from_mouse=true"), "Godot system prompt requires ETC2/ASTC compression and correctly placed touch emulation settings")
+            // AI-generated project.godot can omit ETC2/ASTC (fatal export error) or put emulate_touch_from_mouse under [input] (warning).
+            let aiProject = """
+            ; Engine configuration file.
+            config_version=5
+
+            [application]
+            config/name="OrbTap"
+            run/main_scene="res://scenes/Main.tscn"
+            config/features=PackedStringArray("4.2", "GL Compatibility")
+
+            [rendering]
+            renderer/rendering_method="mobile"
+            renderer/rendering_method.mobile="mobile"
+            environment/defaults/default_clear_color=Color(0.025, 0.035, 0.09, 1)
+
+            [input]
+            emulate_touch_from_mouse=true
+            emulate_mouse_from_touch=false
+            """
+            let repaired = GodotProjectFiles.enforcedIOSProjectSettings(aiProject)
+            check(repaired.contains("textures/vram_compression/import_etc2_astc=true"), "iOS export repair adds missing ETC2/ASTC compression to project.godot")
+            check(repaired.contains("[input_devices]") && repaired.contains("pointing/emulate_touch_from_mouse=true"), "iOS export repair moves touch emulation to [input_devices]/pointing/emulate_touch_from_mouse")
+            check(!repaired.contains("[input]") && !repaired.contains("input\nemulate_touch_from_mouse") && !repaired.contains("emulate_mouse_from_touch"), "iOS export repair removes invalid [input] emulate settings that trigger Godot warnings")
+            check(repaired.components(separatedBy: "textures/vram_compression/import_etc2_astc=true").count == 2, "iOS export repair adds ETC2/ASTC once")
+            let disabled = "[rendering]\ntextures/vram_compression/import_etc2_astc=false\n\n[input_devices]\npointing/emulate_touch_from_mouse=false\n"
+            let repairedDisabled = GodotProjectFiles.enforcedIOSProjectSettings(disabled)
+            check(repairedDisabled.contains("textures/vram_compression/import_etc2_astc=true") && repairedDisabled.contains("pointing/emulate_touch_from_mouse=true") && !repairedDisabled.contains("=false"), "iOS export repair forces disabled ETC2/ASTC and touch emulation settings on")
+            let withActions = """
+            [input]
+            my_action={"deadzone": 0.5}
+            emulate_touch_from_mouse=true
+            """
+            let repairedWithActions = GodotProjectFiles.enforcedIOSProjectSettings(withActions)
+            check(repairedWithActions.contains("my_action=") && !repairedWithActions.contains("emulate_touch_from_mouse=true\nemulate"), "iOS export repair keeps real input actions while removing invalid emulation lines")
+            let alreadyGood = GodotProjectFiles.projectGodot(appName: "OrbTap", devicePluginIDs: [])
+            check(GodotProjectFiles.enforcedIOSProjectSettings(alreadyGood) == alreadyGood, "iOS export repair is idempotent on the generated Godot project template")
         } catch {
             check(false, "Godot scaffold test failed: \(error.localizedDescription)")
         }

@@ -74,6 +74,14 @@ That is macOS quarantine, not a corrupted app. After dragging **iOS Build Assist
 
 ## 🆕 What's New
 
+### 🆕 Version 1.14.4 — Godot iOS export repair: ETC2/ASTC compression and valid touch-emulation settings
+
+- **ETC2/ASTC fix (fatal iOS export error):** AI-generated Godot `project.godot` files could omit `rendering/textures/vram_compression/import_etc2_astc=true`, causing Godot 4.8 to fail with “ETC2/ASTC texture compression is required for iOS export”. Before running the Godot iOS export, `Pipeline.prepareGodotExport` now repairs `godot/project.godot` (`GodotProjectFiles.enforcedIOSProjectSettings`): it ensures `textures/vram_compression/import_etc2_astc=true` under `[rendering]`, replacing `false` or inserting the key/section when missing, and logs the repair in the Build Log.
+- **Invalid `[input]/emulate_touch_from_mouse` warning fixed:** AI projects that put `emulate_touch_from_mouse` / `emulate_mouse_from_touch` under `[input]` triggered Godot’s “Attempted to load invalid input action from setting at input/emulate_touch_from_mouse” warning. The export repair removes those invalid lines (dropping an empty `[input]` section but keeping real input actions) and ensures `[input_devices]` has `pointing/emulate_touch_from_mouse=true`.
+- **Guidance for new Godot projects:** the Godot framework prompt and the OrbTap quick-start prompt now explicitly require `import_etc2_astc=true` under `[rendering]` and `pointing/emulate_touch_from_mouse=true` under `[input_devices]`, so fresh AI projects are export-ready even before the pipeline repair; the Godot export error message mentions ETC2/ASTC too.
+- **Existing projects:** the repair runs on every Godot build (and only rewrites `project.godot` when a key changes), so existing OrbTap/Godot projects export without manual project-setting edits. Verified on the reported OrbTap project: Godot 4.8 `--export-debug "iOS"` succeeds and writes `ios-export/OrbTap.xcodeproj` with no ETC2/input warnings.
+- **Version 1.14.4 (182).**
+
 ### 🆕 Version 1.14.3 — Working Codex fallback when DeepSeek returns 500; retry primary if fallback is unusable
 
 - **Real Codex CLI/OAuth fallback while DeepSeek is primary:** the AI fallback chain could switch from DeepSeek to a saved Codex CLI profile (e.g. Codex CLI (local) · codex-auto-review), but `AIProvider` only knew HTTP endpoints and tried to POST to `codex-cli://local`, which failed instantly and re-threw the DeepSeek 500. `AIProvider` now executes `.codex` fallback attempts itself: Codex OAuth uses the Responses API (native tools) or the text tool protocol, local Codex CLI runs `codex exec` with a transcript that includes prior workspace tool calls and tool results, and the text tool protocol `<tool_call>` blocks keep the workspace tool loop running after the switch.
@@ -638,7 +646,7 @@ The built app is at `.build/Build/Products/Release/iOS Build Assistant.app`. You
 The script regenerates the project, builds an Apple Silicon (arm64) Release app (`ARCHS=arm64`, verified arm64-only with `lipo`), ad-hoc signs and verifies the app, stages it with an Applications symlink and volume icon, and creates and verifies:
 
 ```text
-dist/iOS-Build-Assistant-1.14.3.dmg
+dist/iOS-Build-Assistant-1.14.4.dmg
 ```
 
 For a Gatekeeper-clean release, sign with your **Developer ID Application** certificate and notarize the DMG (first store a notarytool profile once with `xcrun notarytool store-credentials AC_PASSWORD`):

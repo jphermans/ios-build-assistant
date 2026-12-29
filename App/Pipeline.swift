@@ -453,6 +453,14 @@ struct BuildTools: @unchecked Sendable {
         guard GodotToolchain.hasIOSExportTemplates(version: version) else {
             throw BuildError("Godot iOS export templates are missing for \(version.map { "Godot \($0)" } ?? "this Godot version"). Open Godot → Editor → Manage Export Templates → Download and Install (expected ~/Library/Application Support/Godot/export_templates/<version>.stable/ios.zip), then build again.")
         }
+        let projectSettingsURL = godotDir.appendingPathComponent("project.godot")
+        if let settingsText = try? String(contentsOf: projectSettingsURL, encoding: .utf8) {
+            let repaired = GodotProjectFiles.enforcedIOSProjectSettings(settingsText)
+            if repaired != settingsText {
+                try? repaired.write(to: projectSettingsURL, atomically: true, encoding: .utf8)
+                log("Godot: enabled ETC2/ASTC texture compression (rendering/textures/vram_compression/import_etc2_astc=true) and repaired touch-emulation settings in project.godot for iOS export.\n")
+            }
+        }
         let presetURL = godotDir.appendingPathComponent("export_presets.cfg")
         let presetText = (try? String(contentsOf: presetURL, encoding: .utf8)) ?? ""
         guard fm.fileExists(atPath: presetURL.path), presetText.contains("name=\"iOS\"") else {
@@ -492,7 +500,7 @@ struct BuildTools: @unchecked Sendable {
         do {
             try run(binary, ["--headless", "--path", godotDir.path, mode, "iOS", exportPath.path], stage: "Godot iOS export", at: godotDir)
         } catch {
-            throw BuildError("Godot iOS export failed: \(error.localizedDescription) Check that Godot 4.3+, the iOS export templates and the iOS preset in godot/export_presets.cfg are installed, then build again.")
+            throw BuildError("Godot iOS export failed: \(error.localizedDescription) Check that Godot 4.3+, the iOS export templates and the iOS preset in godot/export_presets.cfg are installed, and that project.godot enables ETC2/ASTC compression (Rendering → Textures → VRAM Compression → Import ETC2 ASTC), then build again.")
         }
         guard fm.fileExists(atPath: exportPath.path) else {
             throw BuildError("Godot finished exporting but \(appName).xcodeproj was not created at \(exportPath.path). Check the iOS export preset and templates, then build again.")
