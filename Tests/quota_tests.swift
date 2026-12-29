@@ -7253,6 +7253,20 @@ func runTests() async {
             """
             let repairedWithActions = GodotProjectFiles.enforcedIOSProjectSettings(withActions)
             check(repairedWithActions.contains("my_action=") && !repairedWithActions.contains("emulate_touch_from_mouse=true\nemulate"), "iOS export repair keeps real input actions while removing invalid emulation lines")
+            let godotPbx = """
+                CODE_SIGN_ENTITLEMENTS = "OrbTap/OrbTap.entitlements";
+                CODE_SIGN_IDENTITY = "Apple Development";
+                CODE_SIGN_STYLE = "Automatic";
+                DEVELOPMENT_TEAM = XXXXXXXXXX;
+                PRODUCT_BUNDLE_IDENTIFIER = io.jphsystems.OrbTap;
+                CODE_SIGN_IDENTITY = "Apple Distribution";
+                DEVELOPMENT_TEAM = ABCDE12345;
+                """
+            let repairedPbx = GodotProjectFiles.repairedExportedXcodeProjectSettings(godotPbx)
+            check(!repairedPbx.contains("CODE_SIGN_IDENTITY"), "Godot exported project repair removes hardcoded Apple Development/Distribution identities that conflict with automatic signing")
+            check(!repairedPbx.contains("XXXXXXXXXX"), "Godot exported project repair removes the placeholder DEVELOPMENT_TEAM")
+            check(repairedPbx.contains("CODE_SIGN_STYLE = \"Automatic\"") && repairedPbx.contains("DEVELOPMENT_TEAM = ABCDE12345;") && repairedPbx.contains("CODE_SIGN_ENTITLEMENTS = \"OrbTap/OrbTap.entitlements\""), "Godot exported project repair keeps real team IDs, entitlements and automatic style")
+            check(GodotProjectFiles.repairedExportedXcodeProjectSettings(repairedPbx) == repairedPbx, "Godot exported project repair is idempotent")
             let alreadyGood = GodotProjectFiles.projectGodot(appName: "OrbTap", devicePluginIDs: [])
             check(GodotProjectFiles.enforcedIOSProjectSettings(alreadyGood) == alreadyGood, "iOS export repair is idempotent on the generated Godot project template")
         } catch {

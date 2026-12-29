@@ -11,6 +11,12 @@ order: 22
 
 The Complete Help PDF includes a hand-drawn Excalidraw-style visual guide page before this topic (and before every other diagrammed topic). It shows recent improvements on one page. Press **Save Complete Help as PDF…** in the Help sidebar or footer to get it.
 
+## Godot exported Xcode signing conflict fixed (1.14.5)
+
+- Godot’s iOS export writes hardcoded `CODE_SIGN_IDENTITY = "Apple Distribution"` (Release), `"Apple Development"` (Debug) and `DEVELOPMENT_TEAM = XXXXXXXXXX` into the generated Xcode project. Archiving with automatic signing and your real team then fails with “conflicting provisioning settings … automatically signed for development, but a conflicting code signing identity Apple Distribution has been manually specified”.
+- After the Godot export, the pipeline now removes those hardcoded identity lines and the placeholder team from `ios-export/<AppName>.xcodeproj/project.pbxproj` (keeping `CODE_SIGN_STYLE`, entitlements, real team IDs and all other settings) and logs the repair. Automatic signing uses your team/profile; manual signing uses its profile specifier — matching SwiftUI projects. Verified archive succeeds on the reported OrbTap project. Version 1.14.5 (183).
+
+
 ## Godot iOS export repair: ETC2/ASTC and touch-emulation settings (1.14.4)
 
 - Godot 4.8 requires `rendering/textures/vram_compression/import_etc2_astc=true` in `project.godot` for iOS export. The Build pipeline now repairs `godot/project.godot` before every Godot export: it adds or enables `textures/vram_compression/import_etc2_astc=true` under `[rendering]` (and logs the repair), fixing “ETC2/ASTC texture compression is required for iOS export”.

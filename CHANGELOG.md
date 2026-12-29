@@ -2,6 +2,13 @@
 
 Complete release history for **iOS Build Assistant**. The latest releases are highlighted in the [README](README.md#-whats-new); the older release notes below are preserved verbatim from the README, newest first.
 
+### 🆕 Version 1.14.5 — Godot exported Xcode signing conflict fixed (automatic signing archive succeeds)
+
+- **Conflicting provisioning settings fixed:** Godot’s iOS export template writes hardcoded signing settings into the generated Xcode project — `CODE_SIGN_IDENTITY = "Apple Distribution"` in Release, `"Apple Development"` in Debug, and `DEVELOPMENT_TEAM = XXXXXXXXXX`. Archiving that project with `CODE_SIGN_STYLE=Automatic` and the real team produced “OrbTap has conflicting provisioning settings. OrbTap is automatically signed for development, but a conflicting code signing identity Apple Distribution has been manually specified.”
+- **Exported project repair:** after Godot exports the Xcode project, `Pipeline.prepareGodotExport` now runs `GodotProjectFiles.repairedExportedXcodeProjectSettings` on `ios-export/<AppName>.xcodeproj/project.pbxproj`: it removes the hardcoded `CODE_SIGN_IDENTITY` lines and the placeholder `DEVELOPMENT_TEAM = XXXXXXXXXX` (keeping real team IDs, `CODE_SIGN_STYLE`, entitlements and other settings), logs the repair, and leaves signing to `xcodebuild` automatic/manual settings with the user’s team and profile — exactly like normal SwiftUI projects. This only rewrites the project when it changes, and Godot re-exports the project on every build before the repair runs.
+- **Verified on the reported OrbTap project:** after removing those lines, `xcodebuild -configuration Release -destination generic/platform=iOS archive CODE_SIGN_STYLE=Automatic DEVELOPMENT_TEAM=8E97UZ2JBF` succeeded (`** ARCHIVE SUCCEEDED **`, development provisioning profile applied). The local exported project was repaired the same way.
+- **Version 1.14.5 (183).**
+
 ### 🆕 Version 1.14.4 — Godot iOS export repair: ETC2/ASTC compression and valid touch-emulation settings
 
 - **ETC2/ASTC fix (fatal iOS export error):** AI-generated Godot `project.godot` files could omit `rendering/textures/vram_compression/import_etc2_astc=true`, causing Godot 4.8 to fail with “ETC2/ASTC texture compression is required for iOS export”. Before running the Godot iOS export, `Pipeline.prepareGodotExport` now repairs `godot/project.godot` (`GodotProjectFiles.enforcedIOSProjectSettings`): it ensures `textures/vram_compression/import_etc2_astc=true` under `[rendering]`, replacing `false` or inserting the key/section when missing, and logs the repair in the Build Log.

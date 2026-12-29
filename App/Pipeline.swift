@@ -505,6 +505,14 @@ struct BuildTools: @unchecked Sendable {
         guard fm.fileExists(atPath: exportPath.path) else {
             throw BuildError("Godot finished exporting but \(appName).xcodeproj was not created at \(exportPath.path). Check the iOS export preset and templates, then build again.")
         }
+        let exportedPbxURL = exportPath.appendingPathComponent("project.pbxproj")
+        if let pbx = try? String(contentsOf: exportedPbxURL, encoding: .utf8) {
+            let cleaned = GodotProjectFiles.repairedExportedXcodeProjectSettings(pbx)
+            if cleaned != pbx {
+                try? cleaned.write(to: exportedPbxURL, atomically: true, encoding: .utf8)
+                log("Godot: cleared hardcoded CODE_SIGN_IDENTITY and placeholder DEVELOPMENT_TEAM from the exported Xcode project so automatic/manual signing uses your team and profile.\n")
+            }
+        }
         if destination == .simulator, !GodotToolchain.simulatorLibrarySupportsAppleSilicon(exportFolder: exportDir, appName: appName) {
             log("Godot export templates: the simulator libgodot.a has no arm64 slice (x86_64-only), so an Apple Silicon Simulator build cannot link.\n")
             throw BuildError("Godot iOS export templates are missing arm64 Simulator support: the template's simulator libgodot.a is x86_64-only, so Simulator builds cannot link on Apple Silicon. Install Godot iOS export templates with arm64 Simulator support (or run Godot on an Intel Mac), or build for a real Device instead. This is a Godot export-template setup issue, not a Swift error.")

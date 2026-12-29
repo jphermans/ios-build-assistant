@@ -339,6 +339,29 @@ enum GodotProjectFiles {
         return lines.joined(separator: "\n")
     }
 
+    /// Godot's iOS export template writes hardcoded signing settings into the
+    /// generated Xcode project: `CODE_SIGN_IDENTITY = "Apple Distribution"` in
+    /// Release (and "Apple Development" in Debug) plus
+    /// `DEVELOPMENT_TEAM = XXXXXXXXXX`. With our `CODE_SIGN_STYLE=Automatic`
+    /// archive this causes "conflicting provisioning settings: automatically
+    /// signed for development, but Apple Distribution manually specified".
+    /// Removing the hardcoded identity lines and the placeholder team lets
+    /// xcodebuild automatic signing use the real team/profile (and manual
+    /// signing use its profile specifier), matching normal SwiftUI projects.
+    static func repairedExportedXcodeProjectSettings(_ text: String) -> String {
+        text.components(separatedBy: "\n").filter { line in
+            let trimmed = line.trimmingCharacters(in: .whitespaces)
+            if trimmed.hasPrefix("CODE_SIGN_IDENTITY = "), trimmed.hasSuffix(";") { return false }
+            if trimmed.hasPrefix("DEVELOPMENT_TEAM = "), trimmed.hasSuffix(";") {
+                var value = String(trimmed.dropFirst("DEVELOPMENT_TEAM = ".count).dropLast())
+                value = value.trimmingCharacters(in: .whitespaces)
+                value = value.trimmingCharacters(in: CharacterSet(charactersIn: "\""))
+                if value.isEmpty || value == "XXXXXXXXXX" { return false }
+            }
+            return true
+        }.joined(separator: "\n")
+    }
+
     static func exportPresetsCFG(appName: String, bundleID: String, version: String, buildNumber: String, minimumIOS: String, devicePluginIDs: [String]) -> String {
         let selected = selectedPlugins(devicePluginIDs)
         var options: [String] = []
