@@ -2,6 +2,14 @@
 
 Complete release history for **iOS Build Assistant**. The latest releases are highlighted in the [README](README.md#-whats-new); the older release notes below are preserved verbatim from the README, newest first.
 
+### 🆕 Version 1.12.0 — Kanban resilience and control: continue on failure, stuck-card recovery, Clear Done and card timestamps
+
+- **Continue on failure** (new checkbox in the Kanban queue controls, persisted, off by default so the classic halt behaviour is unchanged): when on, a failing card returns to **Ready for AI** with its error badge and Revert button and the queue carries on with the next card. The final banner reports e.g. `Queue finished: 2 of 3 tasks done, 1 failed (left in Ready for AI with the error).`
+- **Stuck In Progress cards recover automatically.** If the app quit or crashed while a card was running, the card used to stay in **In Progress** forever. Opening the board now moves orphaned cards back to **Ready for AI** with the note “Moved back to Ready for AI — the app quit before this card finished.” and shows how many were recovered.
+- **Clear Done:** the Done column header has a trash button (with confirmation) that removes finished cards from the board. Their AI snapshots stay under **Backup & Sync → Browse AI Snapshots** and git branches are not deleted.
+- **Card timestamps:** every card shows when it was last touched (time for today, date for earlier days, year when different) with a full-date tooltip.
+- Tests: continue-on-failure queue run (failed card kept with error, next card runs, summary counts), orphan recovery on runner start, `clearDone` scoping, and compact timestamp formats. Version 1.12.0 (176).
+
 ### 🆕 Version 1.11.0 — Kanban drag & drop works, model dropdown on cards, clearer columns
 
 - **Fixed dragging cards in Kanban.** The custom drag type (`io.jphsystems.IOSBuildAssistant.kanban-task`) was not declared in the app's Info.plist (`UTExportedTypeDeclarations`), so macOS never delivered drops and cards could not be dragged between columns or reordered. The generated `Support/Info.plist` now declares the exported type, and cards also get a full-card `contentShape`. Verified by dragging a Backlog card into Ready for AI.

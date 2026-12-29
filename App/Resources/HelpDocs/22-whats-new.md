@@ -11,6 +11,15 @@ order: 22
 
 The Complete Help PDF includes a hand-drawn Excalidraw-style visual guide page before this topic (and before every other diagrammed topic). It shows recent improvements on one page. Press **Save Complete Help as PDF…** in the Help sidebar or footer to get it.
 
+## Kanban resilience and control (1.12.0)
+
+- **Continue on failure:** a new queue checkbox lets Run Queue keep going when one card fails — the failed card stays in Ready for AI with its error and Revert button, later cards still run, and the summary reports how many failed. Off by default (the queue halts on the first failure).
+- **Stuck-card recovery:** cards left In Progress by a quit or crash are moved back to Ready for AI with a note when the board opens, so a card can never stay trapped In Progress.
+- **Clear Done:** trash button in the Done column header (asks first) removes finished cards from the board; their snapshots remain under Backup & Sync → Browse AI Snapshots and branches are kept.
+- **Card timestamps:** each card shows its last update time/date, with a full timestamp on hover.
+- **Model dropdown reminder:** the task editor's Model picker (1.11.0) offers Standard (project model), saved provider/profile models and cached model catalogs. Version 1.12.0 (176).
+
+
 ## Kanban drag & drop, model dropdown and column meanings (1.11.0)
 
 - **Drag and drop works:** cards can be dragged between columns and reordered within a column again. The exported drag type is now declared in `Support/Info.plist` (`UTExportedTypeDeclarations`), which macOS requires for drops to arrive. Dragging is disabled while the AI Queue runs.

@@ -39,6 +39,8 @@ extension UTType {
     @State private var dropTargetColumn: KanbanColumn?
     @State private var notice: String?
     @State private var showingWIP = false
+    @State private var showingClearDone = false
+    @State private var clearDoneCount = 0
     @State private var wipLimits: [KanbanColumn: Int] = [:]
 
     init(project: URL, onClose: @escaping () -> Void) {
@@ -251,6 +253,16 @@ extension UTType {
                 .help("When the verification build fails, ask the AI to fix the compiler errors this many times before halting the queue (0 = halt immediately). Each fix is backed up separately; Revert restores the pre-card state.")
                 .accessibilityLabel("Auto-fix attempts after a failed verification build")
 
+                Toggle("Continue on failure", isOn: Binding(
+                    get: { runner.continueOnFailure },
+                    set: { runner.setContinueOnFailure($0) }
+                ))
+                .toggleStyle(.checkbox)
+                .controlSize(.small)
+                .disabled(runner.isRunningQueue)
+                .help("Off (default): the queue halts at the first failing card. On: the failed card stays in Ready for AI with its error badge and Revert button, and the queue continues with the next card.")
+                .accessibilityLabel("Continue with the next card when one fails")
+
                 Toggle("Git branch per task", isOn: Binding(
                     get: { runner.gitBranchPerTask },
                     set: { runner.setGitBranchPerTask($0) }
@@ -354,6 +366,19 @@ extension UTType {
         .padding(.horizontal, 14)
         .padding(.vertical, 12)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+        .confirmationDialog(
+            clearDoneCount == 1 ? "Clear 1 Done card?" : "Clear \(clearDoneCount) Done cards?",
+            isPresented: $showingClearDone,
+            titleVisibility: .visible
+        ) {
+            Button("Clear Done", role: .destructive) {
+                let cleared = store.clearDone()
+                notice = cleared == 1 ? "Cleared 1 Done card from the board." : "Cleared \(cleared) Done cards from the board."
+            }
+            Button("Cancel", role: .cancel) {}
+        } message: {
+            Text("The cards are removed from the board. Their AI snapshots stay available under Backup & Sync → Browse AI Snapshots, and git branches are not deleted.")
+        }
     }
 
     private func columnView(_ column: KanbanColumn) -> some View {
@@ -376,6 +401,19 @@ extension UTType {
                     .padding(.horizontal, 6)
                     .padding(.vertical, 1)
                     .background(tint.opacity(0.14), in: Capsule())
+                if column == .done && !items.isEmpty {
+                    Button {
+                        clearDoneCount = items.count
+                        showingClearDone = true
+                    } label: {
+                        Image(systemName: "trash")
+                            .font(.system(size: 10 * appFontScale, weight: .semibold))
+                    }
+                    .buttonStyle(.borderless)
+                    .disabled(runner.isRunningQueue)
+                    .help("Clear all Done cards from the board. Their AI snapshots stay under Backup & Sync → Browse AI Snapshots.")
+                    .accessibilityLabel("Clear Done cards")
+                }
                 Button {
                     newTaskColumn = column
                     showingNewTask = true
@@ -489,6 +527,12 @@ extension UTType {
                     Text("Working…")
                         .appFont(.caption2, weight: .semibold)
                         .foregroundStyle(appAccent)
+                } else {
+                    Text(KanbanStore.compactTimestamp(task.updatedAt))
+                        .appFont(.caption2)
+                        .foregroundStyle(.tertiary)
+                        .help("Last updated \(task.updatedAt)")
+                        .accessibilityLabel("Last updated \(KanbanStore.compactTimestamp(task.updatedAt))")
                 }
             }
             Text(task.title)

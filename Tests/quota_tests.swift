@@ -6151,6 +6151,92 @@ func runTests() async {
     check(queueOrder.4, "queue halts on the first failure, returns the card to Ready for AI with lastError and skips later cards")
     check(queueOrder.5, "Stop Queue cancels the active card, returns it to Ready for AI with no error and leaves no In Progress card")
 
+    // Continue-on-failure, orphan recovery, Clear Done and card timestamps.
+    let kanbanComforts = await Task { @MainActor () -> (Bool, Bool, Bool, Bool) in
+        let pid = "kanban-continue-\(UUID().uuidString)"
+        let store = KanbanStore(projectId: pid)
+        let t1 = store.add(title: "One", prompt: "1")!
+        let t2 = store.add(title: "Two", prompt: "2")!
+        let t3 = store.add(title: "Three", prompt: "3")!
+        for task in [t1, t2, t3] { _ = store.setColumn(id: task.id, to: .readyForAI) }
+        let runner = KanbanQueueRunner(store: store, projectFolder: URL(fileURLWithPath: "/tmp/kanban-continue-unused"), holdScreenAwake: false)
+        runner.setContinueOnFailure(true)
+        var executed: [String] = []
+        runner.executor = { task, _ in
+            executed.append(task.title)
+            if task.title == "Two" { throw KanbanRunError.failed("simulated failure") }
+            return KanbanRunOutcome(backupTimestamp: "backup-\(task.title)", changedFiles: [], summary: "ok")
+        }
+        runner.runQueue()
+        var spins = 0
+        while runner.isRunningQueue && spins < 4000 {
+            try? await Task.sleep(nanoseconds: 5_000_000)
+            spins += 1
+        }
+        let two = store.task(id: t2.id)
+        let continueOK = executed == ["One", "Two", "Three"]
+            && store.tasks(in: .done).map(\.title) == ["One", "Three"]
+            && two?.column == .readyForAI
+            && two?.lastError?.contains("simulated failure") == true
+            && runner.failedCount == 1
+            && runner.completedCount == 2
+            && (runner.lastQueueMessage ?? "").contains("2 of 3")
+            && (runner.lastQueueMessage ?? "").contains("1 failed")
+        runner.setContinueOnFailure(false)
+        let flagReset = !KanbanQueueRunner(store: store, projectFolder: URL(fileURLWithPath: "/tmp/kanban-continue-unused"), holdScreenAwake: false).continueOnFailure
+
+        // Orphan In Progress card is recovered when a fresh runner opens the board.
+        let pid2 = "kanban-orphan-\(UUID().uuidString)"
+        let store2 = KanbanStore(projectId: pid2)
+        let orphan = store2.add(title: "Stuck", prompt: "was running", column: .inProgress)!
+        let runner2 = KanbanQueueRunner(store: store2, projectFolder: URL(fileURLWithPath: "/tmp/kanban-orphan-unused"), holdScreenAwake: false)
+        let recovered = store2.task(id: orphan.id)
+        let orphanOK = store2.tasks(in: .inProgress).isEmpty
+            && recovered?.column == .readyForAI
+            && recovered?.lastError?.contains("app quit") == true
+            && (runner2.lastQueueMessage ?? "").contains("Recovered 1 card")
+
+        // Clear Done removes only Done cards.
+        let pid3 = "kanban-cleardone-\(UUID().uuidString)"
+        let store3 = KanbanStore(projectId: pid3)
+        _ = store3.add(title: "Kept", prompt: "backlog")
+        let doneA = store3.add(title: "Done A", prompt: "", column: .done)!
+        _ = store3.add(title: "Done B", prompt: "", column: .done)
+        _ = store3.add(title: "Queued", prompt: "", column: .readyForAI)
+        let cleared = store3.clearDone()
+        let clearOK = cleared == 2
+            && store3.task(id: doneA.id) == nil
+            && store3.tasks(in: .done).isEmpty
+            && store3.tasks(in: .backlog).map(\.title) == ["Kept"]
+            && store3.tasks(in: .readyForAI).map(\.title) == ["Queued"]
+            && store3.clearDone() == 0
+
+        // Compact timestamps: time for today, date for earlier days, year when different.
+        let now = Date()
+        let cal = Calendar.current
+        let laterToday = cal.date(byAdding: .hour, value: -1, to: now) ?? now
+        let earlier = cal.date(byAdding: .day, value: -3, to: now) ?? now
+        let lastYear = cal.date(byAdding: .year, value: -1, to: now) ?? now
+        let todayText = KanbanStore.compactTimestamp(laterToday, now: now, calendar: cal)
+        let sameDay = cal.isDate(laterToday, inSameDayAs: now)
+        let earlierText = KanbanStore.compactTimestamp(earlier, now: now, calendar: cal)
+        let lastYearText = KanbanStore.compactTimestamp(lastYear, now: now, calendar: cal)
+        let timeOK: Bool
+        if sameDay {
+            timeOK = todayText.contains(":") && todayText.count == 5
+        } else {
+            timeOK = todayText.count >= 3
+        }
+        let timestampOK = timeOK
+            && earlierText.count >= 4 && !earlierText.contains(":")
+            && lastYearText.count >= 8
+        return (continueOK && flagReset, orphanOK, clearOK, timestampOK)
+    }.value
+    check(kanbanComforts.0, "Continue on failure keeps the failed card in Ready for AI with its error and runs the next card")
+    check(kanbanComforts.1, "Opening the board recovers cards left In Progress after the app quit")
+    check(kanbanComforts.2, "Clear Done removes only Done cards")
+    check(kanbanComforts.3, "Kanban card timestamps show time today and dates earlier")
+
     // Verification build failure summarises the first parsed Swift compiler error.
     do {
         let root = URL(fileURLWithPath: "/tmp/kanban-buildtest", isDirectory: true)

@@ -153,3 +153,11 @@ After a card finishes, the verification build runs with its working directory se
 - **Done:** finished cards (Revert restores the card's snapshot; Merge applies its git branch).
 - **Drag and drop:** drag a card onto another column or onto another card to move/reorder it (blocked while the queue runs or when a WIP limit would be exceeded). This requires the app's exported drag type (`io.jphsystems.IOSBuildAssistant.kanban-task`) in `Support/Info.plist`; 1.11.0 added it, fixing drags that previously did nothing on macOS.
 - **Model dropdown:** the task editor's **Model** picker lists **Standard (project model)**, the project's saved model, saved AI profiles' models and the cached model catalog for those providers (refresh in Settings → AI). The override applies to that card only; provider, endpoint and API key stay the project's remembered profile.
+
+
+## Resilience: Continue on failure, recovery, Clear Done (1.12.0)
+
+- **Continue on failure** (queue controls checkbox, off by default): a failed card returns to **Ready for AI** with its error badge and Revert button, and the queue continues with the next card. The finish banner reports how many cards failed. With it off, the queue halts at the first failure and leaves later Ready cards untouched. Stop Queue always halts.
+- **Stuck In Progress cards:** when the board opens, any card left in **In Progress** by a quit or crash is moved back to **Ready for AI** with the note “Moved back to Ready for AI — the app quit before this card finished.” — nothing stays trapped in In Progress.
+- **Clear Done:** the trash icon in the Done column header (with confirmation) deletes all Done cards from the board. Snapshots stay available under **Backup & Sync → Browse AI Snapshots**; git branches are not deleted.
+- **Timestamps:** cards show when they were last updated (HH:mm today, MMM d earlier, with the year when different); hover for the full date and time.

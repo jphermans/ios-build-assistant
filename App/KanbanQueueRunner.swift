@@ -74,6 +74,7 @@ struct KanbanAgentResolution {
 @MainActor final class KanbanQueueRunner: ObservableObject {
     static let verifyBuildKey = "kanban.verifyBuildAfterEachTask.v1"
     static let autoFixAttemptsKey = "kanban.autoFixAttempts.v1"
+    static let continueOnFailureKey = "kanban.continueAfterFailure.v1"
     static let defaultAutoFixAttempts = 1
     static let maximumAutoFixAttempts = 3
 
@@ -89,6 +90,8 @@ struct KanbanAgentResolution {
     @Published private(set) var currentTaskTitle: String?
     @Published private(set) var completedCount = 0
     @Published private(set) var totalQueueCount = 0
+    /// Number of cards that failed during the current/last queue run.
+    @Published private(set) var failedCount = 0
     @Published private(set) var logLines: [String] = []
     @Published var isLogExpanded = false
     @Published private(set) var lastQueueMessage: String?
@@ -97,6 +100,9 @@ struct KanbanAgentResolution {
     /// How many AI correction turns run when the verification build fails
     /// before the queue halts (0 = halt immediately, default 1, max 3).
     @Published private(set) var autoFixAttempts: Int
+    /// When true a failing card is left in Ready for AI with its error badge
+    /// and the queue continues with the next card instead of halting.
+    @Published private(set) var continueOnFailure: Bool
     /// Opt-in git isolation: each card runs on its own branch (Done keeps the
     /// branch until Merge; a failure or Stop deletes it and returns to base).
     @Published private(set) var gitBranchPerTask: Bool
@@ -127,7 +133,14 @@ struct KanbanAgentResolution {
         }
         let storedAutoFix = SettingsDatabase.string(forKey: Self.autoFixAttemptsKey).flatMap { Int($0) } ?? Self.defaultAutoFixAttempts
         autoFixAttempts = Self.clampedAutoFixAttempts(storedAutoFix)
+        continueOnFailure = SettingsDatabase.bool(forKey: Self.continueOnFailureKey, default: false)
         gitBranchPerTask = ProjectGitIsolation.isEnabled
+        // A card that was running when the app last quit would otherwise stay
+        // In Progress forever — put it back in Ready for AI with a note.
+        let recovered = store.recoverOrphanedInProgress()
+        if recovered > 0 {
+            lastQueueMessage = "Recovered \(recovered) card\(recovered == 1 ? "" : "s") that \(recovered == 1 ? "was" : "were") In Progress when the app quit — moved back to Ready for AI."
+        }
     }
 
     func setGitBranchPerTask(_ enabled: Bool) {
@@ -144,6 +157,11 @@ struct KanbanAgentResolution {
         let clamped = Self.clampedAutoFixAttempts(attempts)
         autoFixAttempts = clamped
         SettingsDatabase.set(String(clamped), forKey: Self.autoFixAttemptsKey)
+    }
+
+    func setContinueOnFailure(_ enabled: Bool) {
+        continueOnFailure = enabled
+        SettingsDatabase.set(enabled ? "1" : "0", forKey: Self.continueOnFailureKey)
     }
 
     // MARK: - Public control
@@ -188,6 +206,7 @@ struct KanbanAgentResolution {
     private func launch(tasks: [KanbanTask], isQueue: Bool) {
         stopRequested = false
         isRunningQueue = true
+        failedCount = 0
         logLines = []
         activePhase = nil
         if holdsScreenAwake {
@@ -260,6 +279,15 @@ struct KanbanAgentResolution {
                 }
                 _ = SettingsDatabase.kanbanUpsertTask(returned)
                 store.reload()
+                let hasMoreCards = index + 1 < tasks.count
+                if !cancelled, continueOnFailure, isQueue, hasMoreCards {
+                    failedCount += 1
+                    halted = false
+                    append("Continuing with the next card — “\(fresh.title)” stays in Ready for AI with its error.")
+                    currentTaskId = nil
+                    currentTaskTitle = nil
+                    continue
+                }
                 halted = true
                 currentTaskId = nil
                 currentTaskTitle = nil
@@ -270,7 +298,8 @@ struct KanbanAgentResolution {
         }
         if !halted {
             if isQueue {
-                message = "Queue finished: \(completed) of \(tasks.count) task\(tasks.count == 1 ? "" : "s") done."
+                let failedNote = failedCount > 0 ? ", \(failedCount) failed (left in Ready for AI with the error)" : ""
+                message = "Queue finished: \(completed) of \(tasks.count) task\(tasks.count == 1 ? "" : "s") done\(failedNote)."
             } else {
                 message = completed == 1
                     ? "Done: “\(tasks.first?.title ?? "task")”."

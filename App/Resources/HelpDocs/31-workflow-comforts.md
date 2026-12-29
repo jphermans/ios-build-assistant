@@ -40,7 +40,7 @@ Settings → Automation → **Token usage & context** gains a **Session budget**
 ## Kanban and automations
 
 - **WIP limits:** the Kanban header has a **WIP** button with per-column limits (0 = no limit; Done is never limited). Column headers show `2/3` (orange at the limit) and drops that would exceed the limit are blocked with a notice.
-- **Per-card model override:** the task editor has an optional model field; the AI Queue uses it for that card only while keeping the project's provider and key.
+- **Per-card model override:** the task editor has a **Model** dropdown — Standard (project model) by default, plus the project's saved model, saved AI profiles and cached provider catalogs (1.11.0). The AI Queue uses the chosen model for that card only while keeping the project's provider, endpoint and key.
 - **Pause all automations:** a switch in Settings → Automation stops the scheduler without touching individual switches; Run Now still works.
 - **Next runs preview:** each automation shows its next three run times.
 - **Run history:** the newest 60 automation runs (time, name, outcome) are stored in SQLite and listed in the card.

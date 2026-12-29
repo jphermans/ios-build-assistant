@@ -360,6 +360,59 @@ enum KanbanPlanParser {
         }
     }
 
+    /// Moves cards left In Progress by a previous session (the app quit or
+    /// crashed while a card was running) back to Ready for AI with a note so
+    /// the board never shows a permanently "In Progress" card.
+    @discardableResult
+    func recoverOrphanedInProgress(note: String = "Moved back to Ready for AI — the app quit before this card finished.") -> Int {
+        let orphans = tasks(in: .inProgress)
+        guard !orphans.isEmpty else { return 0 }
+        var order = nextSortOrder(in: .readyForAI)
+        let now = Date()
+        for var task in orphans {
+            task.column = .readyForAI
+            task.lastError = note
+            task.sortOrder = order
+            task.updatedAt = now
+            _ = SettingsDatabase.kanbanUpsertTask(task)
+            order += 1
+        }
+        reload()
+        postChanged()
+        return orphans.count
+    }
+
+    /// Deletes every Done card from the board (their AI snapshots stay in
+    /// ProjectBackupStore and remain restorable from Backup & Sync).
+    @discardableResult
+    func clearDone() -> Int {
+        let finished = tasks(in: .done)
+        guard !finished.isEmpty else { return 0 }
+        var deleted = 0
+        for task in finished where SettingsDatabase.kanbanDeleteTask(id: task.id) {
+            deleted += 1
+        }
+        reload()
+        postChanged()
+        return deleted
+    }
+
+    /// Compact card timestamp: HH:mm for today, "MMM d" for earlier days
+    /// (includes the year when it differs from `now`).
+    static func compactTimestamp(_ date: Date, now: Date = Date(), calendar: Calendar = .current) -> String {
+        let time = DateFormatter()
+        time.locale = Locale(identifier: "en_US_POSIX")
+        time.dateFormat = "HH:mm"
+        if calendar.isDate(date, inSameDayAs: now) {
+            return time.string(from: date)
+        }
+        let day = DateFormatter()
+        day.locale = Locale(identifier: "en_US_POSIX")
+        let sameYear = calendar.component(.year, from: date) == calendar.component(.year, from: now)
+        day.dateFormat = sameYear ? "MMM d" : "MMM d yyyy"
+        return day.string(from: date)
+    }
+
     /// Imports checklist items from a `<plan>` (or markdown checklist) into
     /// Backlog as `normal` cards. Items whose title already exists on the
     /// board are skipped so importing the same plan twice is safe.
