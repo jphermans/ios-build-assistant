@@ -92,3 +92,14 @@ External Agents let you run a different CLI or agent backend from the same New P
 From the External Agents card in AI Settings you can add, edit, test and remove agents, then pick one where you would normally pick a provider. Output still has to arrive as `===FILE: path===` blocks, so validation, syntax checks, backup, revert, local Git commits and database sync work exactly the same way as with built-in providers.
 
 This is handy when your team already standardizes on a particular local coding agent or wraps a model behind an internal endpoint. The app stays the place where projects, builds, signing and GitHub live.
+
+
+## Built-in Godot MCP server
+
+Every installation seeds a built-in **Godot MCP** local stdio server (id `godot`), **off by default**:
+
+- **Command:** `npx -y @coding-solo/godot-mcp`
+- **Environment:** `GODOT_PATH` is resolved automatically to the detected Godot 4 binary (`godot4`/`godot` in PATH, `/Applications/Godot.app/Contents/MacOS/Godot` or Homebrew), falling back to `/Applications/Godot.app/Contents/MacOS/Godot` (or `godot` when absent). It refreshes when Godot is installed later; a custom value you set is kept.
+- **Defaults:** Enable **off**, Allow agent to call tools **off** (safe). Existing databases receive the row once without overwriting customizations.
+- **Using it:** enable the switch in Settings → MCP (Advanced) and optionally **Allow agent to call Godot MCP tools**, then mention `@mcp:godot` in a Create/Edit prompt for a one-run opt-in — the prompt bar shows a suggested **Add @mcp:godot** button when a Godot 4 project is selected. Press **Test** to run MCP `initialize` + `tools/list` and see its tools (the process starts on demand and stops immediately).
+- **Requirements:** Node.js/`npx` to launch the server and Godot 4 for the server to work. The card shows the resolved `GODOT_PATH` and warns when the binary is missing. iOS export templates are only needed for building, not for the MCP server. Godot MCP is context/reference and project automation; actual app exports still use the Godot framework build pipeline.

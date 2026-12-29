@@ -34,7 +34,7 @@ struct NewProjectRequest {
         self.extraSigning = extraSigning
         self.teamID = teamID.trimmingCharacters(in: .whitespacesAndNewlines)
         self.includeTests = includeTests
-        self.frameworkPluginID = FrameworkSupport.isWebFramework(frameworkPluginID) ? frameworkPluginID : nil
+        self.frameworkPluginID = FrameworkCatalog.plugin(id: frameworkPluginID) != nil ? frameworkPluginID : nil
         self.devicePluginIDs = FrameworkSupport.normalizedDevicePluginIDs(devicePluginIDs, frameworkID: self.frameworkPluginID)
         self.iphoneDuo = self.frameworkPluginID == FrameworkSupport.capacitorID && iphoneDuo
     }
@@ -107,7 +107,7 @@ struct ProjectCreator {
     func create(_ request: NewProjectRequest, generatedFiles: [AgentFile]? = nil, appIconPNG: Data? = nil, allowExistingFolder: Bool = false, permissions: [AppPermission] = [], capabilities: [AppleCapability] = [], packages: [SwiftPackageDependency] = [], lottieFiles: [LottieAnimationUpload] = [], developerIdentity: DeveloperIdentity? = nil, frameworkPluginID: String? = nil, devicePluginIDs: [String]? = nil, iphoneDuo: Bool? = nil) throws -> CreatedProject {
         let fm = FileManager.default
         if let issue = request.validationError(fileManager: fm, allowExistingFolder: allowExistingFolder) { throw BuildError(issue) }
-        let frameworkID = FrameworkSupport.isWebFramework(frameworkPluginID) ? frameworkPluginID : request.frameworkPluginID
+        let frameworkID = frameworkPluginID.flatMap { FrameworkCatalog.plugin(id: $0) != nil ? $0 : nil } ?? request.frameworkPluginID
         let selectedDevicePlugins = FrameworkSupport.normalizedDevicePluginIDs(devicePluginIDs ?? request.devicePluginIDs, frameworkID: frameworkID)
         let iphoneDuoEnabled = (iphoneDuo ?? request.iphoneDuo) && frameworkID == FrameworkSupport.capacitorID
         if let frameworkID {
@@ -218,7 +218,9 @@ struct ProjectCreator {
                 ? gitignore + "\n# Node / Capacitor\nnode_modules/\nios/App/CapApp-SPM/symlinks/\nios/App/CapApp-SPM/.swiftpm/\nios/App/App/public/\n"
                 : (frameworkID == FrameworkSupport.tauriID
                     ? gitignore + "\n# Tauri\nsrc-tauri/target/\nRustLib/\n"
-                    : gitignore)
+                    : (frameworkID == FrameworkSupport.godotID
+                        ? gitignore + "\n# Godot 4\ngodot/.godot/\nios-export/\n"
+                        : gitignore))
             try write(gitignoreText, to: folder.appendingPathComponent(".gitignore"))
             let webStarter = frameworkID.map { FrameworkScaffold.starterWebFiles(appName: request.name, frameworkID: $0, iphoneDuo: iphoneDuoEnabled) } ?? []
             if let frameworkID {
@@ -238,6 +240,9 @@ struct ProjectCreator {
                 }
                 if frameworkID == FrameworkSupport.tauriID {
                     try FrameworkScaffold.writeTauriProjectFiles(appFolder: appFolder, request: request, devicePluginIDs: selectedDevicePlugins, webFiles: webStarter, iconPNG: usableIcon, log: log)
+                }
+                if frameworkID == FrameworkSupport.godotID {
+                    try FrameworkScaffold.writeGodotProjectFiles(appFolder: appFolder, request: request, devicePluginIDs: selectedDevicePlugins, log: log)
                 }
                 let webRootFolder = appFolder.appendingPathComponent(FrameworkSupport.webRoot(for: frameworkID), isDirectory: true)
                 if let developerIdentity, developerIdentity.isAvailable {
@@ -1388,6 +1393,10 @@ struct ProjectCreator {
             if frameworkID == FrameworkSupport.tauriID {
                 lines.append("          - dist")
                 lines.append("          - src-tauri")
+            }
+            if frameworkID == FrameworkSupport.godotID {
+                lines.append("          - godot")
+                lines.append("          - ios-export")
             }
             if hasEntitlements { lines.append("          - \(appEntitlementsFile)") }
         } else if hasEntitlements {

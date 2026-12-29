@@ -347,7 +347,7 @@ extension BuilderView {
                 if let synced = try? ProjectFileStore.syncProject(folder: loaded.folder) {
                     appendFixOutput("Project database updated: \(synced.project.fileCount) files in settings.sqlite3 (\(synced.inserted) new, \(synced.updated) updated, \(synced.deleted) deleted).")
                 }
-                ProjectQuickVerify.verifyAndLog(root: loaded.sourceRoot, changed: result.changedFiles) { line in
+                ProjectQuickVerify.verifyAndLog(root: loaded.sourceRoot, changed: result.changedFiles, frameworkID: loaded.frameworkPluginID) { line in
                     appendFixOutput(line)
                 }
                 fixingWithAI = false

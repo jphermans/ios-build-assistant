@@ -322,6 +322,10 @@ extension BuilderView {
             })
         case .openNodeDownload:
             openExternal("https://nodejs.org/en/download")
+        case .openGodotDownload:
+            openExternal(GodotToolchain.downloadURL)
+        case .openGodotTemplates:
+            openExternal(GodotToolchain.exportTemplateGuideURL)
         }
     }
 

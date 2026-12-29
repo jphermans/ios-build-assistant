@@ -346,6 +346,32 @@ import AppKit
                     .appFont(.caption)
                     .foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
+            } else if server.isGodot {
+                let godotPath = server.environment["GODOT_PATH"] ?? MCPStore.resolvedGodotPath()
+                let godotExists = FileManager.default.isExecutableFile(atPath: godotPath)
+                VStack(alignment: .leading, spacing: 4) {
+                    Text("Godot MCP runs the @coding-solo/godot-mcp server on demand through npx (`npx -y @coding-solo/godot-mcp`) for Godot 4 Editor/documentation tools and project automation. It is off by default (opt-in); enable it and switch on Allow agent to call tools for Godot projects, or mention @mcp:godot in a prompt for one run. Press Test to run initialize + tools/list; the process is stopped immediately afterwards.")
+                        .appFont(.caption)
+                        .foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                    Label("GODOT_PATH: \(godotPath)", systemImage: godotExists ? "checkmark.seal.fill" : "exclamationmark.triangle.fill")
+                        .appFont(.caption, weight: .semibold)
+                        .foregroundStyle(godotExists ? Color.green : Color.orange)
+                        .textSelection(.enabled)
+                        .fixedSize(horizontal: false, vertical: true)
+                    if !godotExists {
+                        Text("Godot 4 was not found at the configured GODOT_PATH. Install Godot 4.3+ (Standard edition) into /Applications/Godot.app or with `brew install --cask godot`, then reopen Settings → MCP so the path refreshes automatically. Node.js/npx is required for the npx command.")
+                            .appFont(.caption2)
+                            .foregroundStyle(.orange)
+                            .fixedSize(horizontal: false, vertical: true)
+                    } else {
+                        Text("Node.js/npx is required to launch @coding-solo/godot-mcp. iOS export templates are only needed for building — the MCP server itself works without them.")
+                            .appFont(.caption2)
+                            .foregroundStyle(.secondary)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                }
+                .padding(.leading, 2)
             }
             if let result = testResults[server.id] {
                 Label(result.text, systemImage: result.isError ? "exclamationmark.triangle.fill" : "checkmark.seal.fill")
@@ -537,7 +563,7 @@ import AppKit
                 bullet("The local process is launched only for Test or one context query, with a 20-second per-request timeout, and is terminated immediately afterwards (including when you press Stop). stderr is captured only for error diagnostics; environment values are never logged and secret-looking environment keys are omitted from project drafts and autosave.")
                 bullet("Other remote servers are queried through the first search/docs/context/query tool that accepts a prompt; servers without such a tool are initialized and listed but not called automatically.")
                 bullet("MCP context is added to the system prompt as untrusted reference documentation within the shared 9,000-character budget. Failures are logged in Agent output and never block generation; tokens are sent only to the server they belong to. GitHub without a saved PAT is skipped with a short note; DeepWiki/GitHub without relevant context are skipped quietly.")
-                bullet("Use Test to verify a server and see its tool list — for stdio servers Test starts the command, runs initialize + tools/list, shows the tools and stops the process. Remove custom servers with the trash button and edit custom HTTP/stdio servers with the pencil button. The built-in Context7, DeepWiki, GitHub and Sequential Thinking entries can each be enabled or disabled but not removed. Sequential Thinking runs the official npx package on demand only.")
+                bullet("Use Test to verify a server and see its tool list — for stdio servers Test starts the command, runs initialize + tools/list, shows the tools and stops the process. Remove custom servers with the trash button and edit custom HTTP/stdio servers with the pencil button. The built-in Context7, DeepWiki, GitHub, Sequential Thinking and Godot MCP entries can each be enabled or disabled but not removed. Sequential Thinking runs the official npx package on demand only; Godot MCP runs @coding-solo/godot-mcp through npx with GODOT_PATH resolved to the detected Godot binary.")
             }
         }
     }

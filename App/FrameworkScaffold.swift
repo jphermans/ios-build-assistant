@@ -12,6 +12,7 @@ enum FrameworkScaffold {
     // MARK: Starter web files
 
     static func starterWebFiles(appName: String, frameworkID: String, iphoneDuo: Bool = false) -> [StarterFile] {
+        if frameworkID == FrameworkSupport.godotID { return [] }
         let safeName = htmlEscaped(appName)
         let duoEnabled = iphoneDuo && frameworkID == FrameworkSupport.capacitorID
         let root = FrameworkSupport.webRoot(for: frameworkID)
@@ -202,6 +203,14 @@ enum FrameworkScaffold {
                 StarterFile(path: "App/\(request.name)App.swift", contents: tauriAppSource(request: request)),
                 StarterFile(path: "App/ContentView.swift", contents: tauriContentViewSource()),
                 StarterFile(path: "App/TauriBridgeView.swift", contents: tauriBridgeViewSource())
+            ]
+        case FrameworkSupport.godotID:
+            // Godot exports its own Xcode project into ios-export/; the root
+            // SwiftUI files are only a placeholder so the library project.yml
+            // stays valid (the AI never edits them for a Godot project).
+            return [
+                StarterFile(path: "App/\(request.name)App.swift", contents: godotPlaceholderAppSource(request: request)),
+                StarterFile(path: "App/ContentView.swift", contents: godotPlaceholderContentViewSource())
             ]
         default:
             return []
@@ -597,6 +606,72 @@ enum FrameworkScaffold {
         }
         """
         + "\n"
+    }
+
+    private static func godotPlaceholderAppSource(request: NewProjectRequest) -> String {
+        """
+        import SwiftUI
+
+        @main
+        struct \(request.name)App: App {
+            var body: some Scene {
+                WindowGroup {
+                    ContentView()
+                }
+            }
+        }
+        """
+    }
+
+    private static func godotPlaceholderContentViewSource() -> String {
+        """
+        import SwiftUI
+
+        /// Placeholder host view. The real app is the Godot 4 project in
+        /// godot/ and builds from ios-export/<AppName>.xcodeproj after
+        /// `godot --headless --export-release "iOS"`.
+        struct ContentView: View {
+            var body: some View {
+                VStack(spacing: 12) {
+                    Image(systemName: "gamecontroller.fill")
+                        .font(.system(size: 44))
+                    Text("Godot 4 project")
+                        .font(.headline)
+                    Text("Edit the Godot project in godot/ (scenes/Main.tscn, scripts/Main.gd). Builds export it with Godot before xcodebuild runs.")
+                        .font(.footnote)
+                        .multilineTextAlignment(.center)
+                        .foregroundStyle(.secondary)
+                        .padding(.horizontal, 24)
+                }
+                .padding()
+            }
+        }
+        """
+    }
+
+    /// Writes the Godot 4 project layout inside `<AppName>/godot/`:
+    /// project.godot (mobile renderer, portrait 393×852, touch emulation),
+    /// export_presets.cfg with the "iOS" preset pointing at
+    /// `../ios-export/<AppName>.xcodeproj`, starter scenes/Main.tscn and
+    /// scripts/Main.gd plus icon.svg. Selected device plugins add their
+    /// privacy usage descriptions and export flags automatically.
+    static func writeGodotProjectFiles(appFolder: URL, request: NewProjectRequest, devicePluginIDs: [String], log: (String) -> Void = { _ in }) throws {
+        let fm = FileManager.default
+        func write(_ text: String, to url: URL) throws {
+            try fm.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+            try text.write(to: url, atomically: true, encoding: .utf8)
+        }
+        let godotDir = appFolder.appendingPathComponent(FrameworkSupport.godotRoot, isDirectory: true)
+        try write(GodotProjectFiles.projectGodot(appName: request.name, devicePluginIDs: devicePluginIDs), to: godotDir.appendingPathComponent("project.godot"))
+        try write(GodotProjectFiles.exportPresetsCFG(appName: request.name, bundleID: request.bundleID, version: request.version, buildNumber: "1", minimumIOS: request.minimum, devicePluginIDs: devicePluginIDs), to: godotDir.appendingPathComponent("export_presets.cfg"))
+        try write(GodotProjectFiles.mainScene(appName: request.name), to: godotDir.appendingPathComponent("scenes/Main.tscn"))
+        try write(GodotProjectFiles.mainScript(appName: request.name), to: godotDir.appendingPathComponent("scripts/Main.gd"))
+        try write(GodotProjectFiles.iconSVG(), to: godotDir.appendingPathComponent("icon.svg"))
+        // Keep the export folder out of the library Xcode target and ready.
+        let exportDir = FrameworkSupport.godotExportDir(appFolder: appFolder)
+        try fm.createDirectory(at: exportDir, withIntermediateDirectories: true)
+        let selected = FrameworkSupport.normalizedDevicePluginIDs(devicePluginIDs, frameworkID: FrameworkSupport.godotID)
+        log("Godot 4: wrote godot/ (project.godot, export_presets.cfg iOS preset → ../ios-export/\(request.name).xcodeproj, scenes/Main.tscn, scripts/Main.gd) and ios-export/\(selected.isEmpty ? "" : " with device plugins: \(selected.joined(separator: ", "))").\n")
     }
 
     /// Writes the Tauri v2 project layout: the Rust core in `src-tauri/`

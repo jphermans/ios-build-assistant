@@ -342,6 +342,14 @@ extension NewProjectView {
                         .controlSize(.small)
                         .disabled(busy)
                         .help("Load a prompt from a .txt or Markdown (.md) file instead of typing it. Markdown formatting is removed before the prompt is used.")
+                        if FrameworkSupport.isGodot(effectiveFrameworkID), !trimmedPrompt.lowercased().contains("@mcp:godot") {
+                            Button { insertMention("@mcp:godot") } label: {
+                                Label("Add @mcp:godot", systemImage: "gamecontroller.fill")
+                            }
+                            .controlSize(.small)
+                            .disabled(busy)
+                            .help("Godot 4 project detected — mention the built-in Godot MCP server (@mcp:godot) in this prompt to suggest enabling it for this run. Enable it in Settings → MCP first (opt-in, off by default).")
+                        }
                     if experiencePolicy.showsAISlashAndMentionMenus {
                     Menu {
                         Section("Skills for this run") {
@@ -366,7 +374,7 @@ extension NewProjectView {
                                     Button {
                                         insertMention("@mcp:\(server.id)")
                                     } label: {
-                                        Label("\(server.name) (@mcp:\(server.id))", systemImage: server.enabled ? (server.isStdio ? "terminal" : "network") : (server.isStdio ? "terminal.fill" : "network.slash"))
+                                        Label(FrameworkSupport.isGodot(effectiveFrameworkID) && server.isGodot ? "Suggested · \(server.name) (@mcp:\(server.id))" : "\(server.name) (@mcp:\(server.id))", systemImage: server.enabled ? (server.isStdio ? "terminal" : "network") : (server.isStdio ? "terminal.fill" : "network.slash"))
                                     }
                                 }
                             }

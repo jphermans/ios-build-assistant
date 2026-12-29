@@ -98,9 +98,9 @@ import SwiftUI
                 .frame(width: 30, height: 30)
                 .background(appAccent.opacity(0.12), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
             VStack(alignment: .leading, spacing: 3) {
-                Text("Other frameworks — plugins for web apps in a native shell")
+                Text("Other frameworks — web shells (WebView, Capacitor, Tauri) and Godot 4")
                     .appFont(.callout, weight: .semibold)
-                Text("Framework plugins let Advanced users create HTML/CSS/JavaScript apps with a thin native Swift bridge. Both built-in plugins are off by default. When one is enabled, New Project shows a Framework selector (SwiftUI native is the default) and a per-app Native Device Plugins checklist. Requirements are checked when a framework is chosen, when a project is opened or built, and in Doctor diagnostics. These settings are only available in Advanced mode.")
+                Text("Framework plugins let Advanced users create HTML/CSS/JavaScript apps with a thin native Swift bridge (Vanilla WebView, Capacitor 9, Tauri v2) or Godot 4 apps with GDScript and scenes in godot/. All plugins are off by default. When one is enabled, New Project shows a Framework selector (SwiftUI native is the default) and a per-app Native Device Plugins checklist. Requirements are checked when a framework is chosen, when a project is opened or built, and in Doctor diagnostics. Godot 4 needs the Godot 4.3+ binary (godot/godot4, /Applications/Godot.app/Contents/MacOS/Godot or Homebrew) and the iOS export templates in ~/Library/Application Support/Godot/export_templates/<version>.stable/ios.zip (install once via Godot → Editor → Manage Export Templates). These settings are only available in Advanced mode.")
                     .appFont(.caption)
                     .foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
@@ -163,7 +163,7 @@ import SwiftUI
                     Label("Recheck", systemImage: "arrow.clockwise")
                 }
                 .controlSize(.small)
-                .help("Re-run the framework requirement checks (Node, npm, Xcode, minimum iOS).")
+                .help("Re-run the framework requirement checks (Node, npm, Rust, Godot binary, Godot iOS export templates, Xcode, minimum iOS).")
             }
             if reportsLoading && requirementReports[plugin.id] == nil {
                 HStack(alignment: .center, spacing: 6) {
@@ -280,7 +280,7 @@ import SwiftUI
                                 .foregroundStyle(appAccent)
                                 .appFont(.caption2)
                             VStack(alignment: .leading, spacing: 1) {
-                                Text(device.name + (device.rustCrate.map { "  ·  \($0)" } ?? (device.npmPackage.map { "  ·  \($0)" } ?? "  ·  built-in Swift handler")))
+                                Text(device.name + (device.rustCrate.map { "  ·  \($0)" } ?? (device.npmPackage.map { "  ·  \($0)" } ?? (FrameworkSupport.isGodot(plugin.id) ? "  ·  Godot iOS plugin / export flag" : "  ·  built-in Swift handler"))))
                                     .appFont(.caption2, weight: .semibold)
                                 Text(device.summary)
                                     .appFont(.caption2)
@@ -355,7 +355,7 @@ import SwiftUI
             Image(systemName: "stethoscope").foregroundStyle(appAccent).appFont(.caption)
             VStack(alignment: .leading, spacing: 2) {
                 Text("Doctor diagnostics").appFont(.caption, weight: .semibold)
-                Text("Settings → Tools → Doctor & diagnostics now reports Node.js, npm, Xcode and enabled framework plugins. The command line equivalent is `iOS Build Assistant --doctor` (or `--framework-check capacitor`).")
+                Text("Settings → Tools → Doctor & diagnostics reports Node.js, npm, Rust, the Godot 4 binary, Godot iOS export templates, Xcode and enabled framework plugins. The command line equivalents are `iOS Build Assistant --doctor godot`, `--doctor`, or `--framework-check godot4`.")
                     .appFont(.caption2)
                     .foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)

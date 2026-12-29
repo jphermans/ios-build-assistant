@@ -24,6 +24,8 @@ struct SetupItem: Identifiable {
         case installNode(String)
         case openNodeDownload
         case openHomebrew
+        case openGodotDownload
+        case openGodotTemplates
 
         var buttonTitle: String {
             switch self {
@@ -35,6 +37,8 @@ struct SetupItem: Identifiable {
             case .installNode: return "Install"
             case .openNodeDownload: return "Get Node.js"
             case .openHomebrew: return "Get Homebrew"
+            case .openGodotDownload: return "Get Godot 4"
+            case .openGodotTemplates: return "Export Templates Guide"
             }
         }
     }
@@ -165,7 +169,8 @@ enum SetupChecker {
 
     /// Framework plugin prerequisites (only enabled plugins appear). WebView
     /// requires no tools; Capacitor checks Node.js 24+, npm and Xcode 27+;
-    /// Tauri v2 checks Rust, Cargo, the iOS targets and tauri-cli.
+    /// Tauri v2 checks Rust, Cargo, the iOS targets and tauri-cli; Godot 4
+    /// checks the godot binary and the iOS export templates.
     static func frameworkSetupItems() -> [SetupItem] {
         let brewPath = homebrewExecutable()
         return FrameworkPluginStore.enabledPlugins().map { plugin in
@@ -178,8 +183,14 @@ enum SetupChecker {
                       case .installManagedNode = firstMissing.remedy {
                 action = .installNode(brewPath ?? "")
             } else if let firstMissing = report.missing.first,
-                      case .openURL = firstMissing.remedy {
-                action = .openNodeDownload
+                      case .openURL(let url) = firstMissing.remedy {
+                if url == GodotToolchain.downloadURL {
+                    action = .openGodotDownload
+                } else if url == GodotToolchain.exportTemplateGuideURL {
+                    action = .openGodotTemplates
+                } else {
+                    action = .openNodeDownload
+                }
             } else {
                 action = nil
             }

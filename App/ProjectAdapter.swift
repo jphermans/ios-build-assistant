@@ -1028,12 +1028,20 @@ struct ProjectAdapter {
         let fm = FileManager.default
         let rootPrefix = root.standardizedFileURL.path + "/"
         let includeWeb = FrameworkSupport.isWebFramework(frameworkPluginID)
+        let includeGodot = FrameworkSupport.isGodot(frameworkPluginID)
         guard let enumerator = fm.enumerator(at: root, includingPropertiesForKeys: [.isRegularFileKey], options: [.skipsHiddenFiles]) else { return [] }
         var urls: [URL] = []
         for case let url as URL in enumerator {
-            if skippedDirectories.contains(url.lastPathComponent) { enumerator.skipDescendants(); continue }
+            if skippedDirectories.contains(url.lastPathComponent) || url.path.contains("/.godot/") || url.path.contains("/ios-export/") {
+                if url.hasDirectoryPath || url.path.contains("/.godot") || url.path.contains("/ios-export") { enumerator.skipDescendants() }
+                continue
+            }
             if url.pathExtension.lowercased() == "swift" {
                 urls.append(url)
+            } else if includeGodot {
+                let standardized = url.standardizedFileURL
+                let relative = standardized.path.hasPrefix(rootPrefix) ? String(standardized.path.dropFirst(rootPrefix.count)) : ""
+                if FrameworkSupport.isGodotFilePath(relative, frameworkID: frameworkPluginID) { urls.append(url) }
             } else if includeWeb {
                 let standardized = url.standardizedFileURL
                 let relative = standardized.path.hasPrefix(rootPrefix) ? String(standardized.path.dropFirst(rootPrefix.count)) : ""

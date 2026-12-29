@@ -278,6 +278,7 @@ extension BuilderView {
         let minimumText = request.minimum
         DispatchQueue.global(qos: .userInitiated).async {
             var request = request
+            var detectedFrameworkID: String?
             // The framework pre-flight and the Swift source check run in the
             // background so pressing Build never blocks the window.
             if let folder = frameworkFolder {
@@ -285,6 +286,7 @@ extension BuilderView {
                 let appName = UnitTestSupport.projectName(inProjectYML: yml) ?? folder.lastPathComponent
                 let stored = ProjectFileStore.project(folder: folder)
                 let frameworkID = stored?.frameworkPluginID ?? FrameworkSupport.detectFramework(in: folder, appName: appName)
+                detectedFrameworkID = frameworkID
                 if let frameworkID {
                     request.frameworkPluginID = frameworkID
                     let report = FrameworkRequirements.check(frameworkID: frameworkID, minimumIOS: minimumText)
@@ -318,7 +320,8 @@ extension BuilderView {
                 }
             }
             var prunedUnusedFiles: [String] = []
-            if FileManager.default.fileExists(atPath: buildRoot.appendingPathComponent("project.yml").path),
+            if detectedFrameworkID != FrameworkSupport.godotID,
+               FileManager.default.fileExists(atPath: buildRoot.appendingPathComponent("project.yml").path),
                SetupChecker.xcodegenVersion() != nil {
                 let sourceRoot = ProjectAdapter.findSourceRoot(in: buildRoot, appName: buildAppName) ?? buildRoot.appendingPathComponent(buildAppName, isDirectory: true)
                 var pruneMessages = ""

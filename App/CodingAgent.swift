@@ -628,7 +628,7 @@ enum CodingAgent {
             frameworkID: frameworkID
         )
         let iphoneDuoEnabled = frameworkID == FrameworkSupport.capacitorID && (adaptContext?.frameworkPluginID != nil ? (adaptContext?.iphoneDuo ?? false) : iphoneDuo)
-        let webFramework = frameworkID.map(FrameworkSupport.isWebFramework) ?? false
+        let webFramework = frameworkID.map(FrameworkSupport.isFrameworkProject) ?? false
         let developerIdentityName = developerIdentityName.trimmingCharacters(in: .whitespacesAndNewlines)
         let selectedCapabilityList = AppleCapability.effective(selected: Set(selectedCapabilities), permissions: selectedPermissionList)
         let selectedPackageList = SwiftPackageDependency.merged(selectedPackages)
@@ -676,7 +676,8 @@ enum CodingAgent {
             }
         } else {
             if let frameworkID, let plugin = FrameworkCatalog.plugin(id: frameworkID) {
-                await onOutput?("Prompt: \(effectivePrompt.count) characters — requesting a \(plugin.name) app (thin Swift bridge + HTML/CSS/JS in \(FrameworkSupport.webRoot(for: frameworkID))/)…")
+                let frameworkLayout = FrameworkSupport.isGodot(frameworkID) ? "Godot 4 project in godot/ (GDScript 2.0, scenes, export preset)" : "thin Swift bridge + HTML/CSS/JS in \(FrameworkSupport.webRoot(for: frameworkID))/"
+                await onOutput?("Prompt: \(effectivePrompt.count) characters — requesting a \(plugin.name) app (\(frameworkLayout))…")
                 await onOutput?("Framework plugin: \(plugin.name) · device plugins: \(devicePluginIDs.isEmpty ? "none" : devicePluginIDs.joined(separator: ", "))")
             } else {
                 await onOutput?("Prompt: \(effectivePrompt.count) characters — requesting a multi-file SwiftUI app…")
@@ -733,7 +734,9 @@ enum CodingAgent {
         let referenceText = (referenceAnalysisContext ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
         var referenceSection = ""
         if !referenceText.isEmpty {
-            if let frameworkID, FrameworkSupport.isWebFramework(frameworkID) {
+            if let frameworkID, FrameworkSupport.isGodot(frameworkID) {
+                referenceSection = "\n\n=== REFERENCE BINARY ANALYSIS — FUNCTIONAL REFERENCE ONLY ===\nUse the analyzed reference architecture, screens, data models and API structure as a functional reference to build a clean, original Godot 4 app in godot/ (GDScript 2.0 + scenes) for your \(FrameworkCatalog.plugin(id: frameworkID)?.name ?? frameworkID) project. Do not copy protected assets, branding, credentials or literal source code from the reference; write fresh Godot scenes and GDScript that fit the requested app.\n\(referenceText)"
+            } else if let frameworkID, FrameworkSupport.isWebFramework(frameworkID) {
                 referenceSection = "\n\n=== REFERENCE BINARY ANALYSIS — FUNCTIONAL REFERENCE ONLY ===\nUse the analyzed reference architecture, screens, data models and API structure as a functional reference to build a clean, original web app in \(FrameworkSupport.webRoot(for: frameworkID))/ for your \(FrameworkCatalog.plugin(id: frameworkID)?.name ?? frameworkID) project. Do not copy protected assets, branding, credentials or literal source code from the reference; write fresh HTML/CSS/JS code that fits the requested app.\n\(referenceText)"
             } else {
                 referenceSection = "\n\n=== REFERENCE BINARY ANALYSIS — FUNCTIONAL REFERENCE ONLY ===\nUse the analyzed reference architecture, screens, data models and API structure as a functional reference to build a clean, original iOS 18 SwiftUI app using @Observable, NavigationStack and iPhone Duo adaptive layout. Do not copy protected assets, branding, credentials or literal source code from the reference; write fresh code that fits the requested app.\n\(referenceText)"
@@ -1190,17 +1193,27 @@ enum CodingAgent {
                 if !autoRepair.repairs.isEmpty {
                     await onOutput?("Developer auto-fix: repaired Swift syntax formatting before parsing — " + autoRepair.repairs.joined(separator: "; ") + ".")
                 }
-                if let syntaxIssue = await swiftSyntaxIssue(for: files) {
+                if FrameworkSupport.isGodot(frameworkID) {
+                    if let godotIssue = await Task.detached(priority: .utility, operation: {
+                        GodotToolchain.syntaxIssue(projectFolder: projectFolder, appName: appName, files: files)
+                    }).value {
+                        await onOutput?("Godot syntax check failed: \(godotIssue)")
+                        throw AgentError.invalidResponse("Godot syntax check failed: \(godotIssue)")
+                    }
+                    await onOutput?("Validation passed for \(files.count) Godot 4 files (GDScript 2.0, scenes, resources).\(GodotToolchain.binaryPath() == nil ? " Godot binary not found — headless syntax check skipped." : " Headless Godot check passed.")")
+                } else if let syntaxIssue = await swiftSyntaxIssue(for: files) {
                     await onOutput?("Swift syntax check failed: \(syntaxIssue)")
                     throw AgentError.invalidResponse("Swift syntax check failed: \(syntaxIssue)")
                 }
                 let swiftFileCount = files.filter { $0.path.lowercased().hasSuffix(".swift") }.count
-                if FrameworkSupport.isWebFramework(frameworkID) {
+                if FrameworkSupport.isGodot(frameworkID) {
+                    // logged above
+                } else if FrameworkSupport.isWebFramework(frameworkID) {
                     await onOutput?("Validation passed for \(files.count) framework files (\(swiftFileCount) Swift bridge file\(swiftFileCount == 1 ? "" : "s"), \(files.count - swiftFileCount) web file\(files.count - swiftFileCount == 1 ? "" : "s")).")
                 } else {
                     await onOutput?("Swift syntax check passed for \(files.count) files.")
                 }
-                await onOutput?(adaptContext == nil ? (FrameworkSupport.isWebFramework(frameworkID) ? "Validated \(files.count) framework files:" : "Validated \(files.count) Swift files using the scaffold folders:") : "Validated \(files.count) file change\(files.count == 1 ? "" : "s"):")
+                await onOutput?(adaptContext == nil ? (FrameworkSupport.isFrameworkProject(frameworkID) ? "Validated \(files.count) framework files:" : "Validated \(files.count) Swift files using the scaffold folders:") : "Validated \(files.count) file change\(files.count == 1 ? "" : "s"):")
                 for file in files {
                     let lines = file.contents.split(separator: "\n", omittingEmptySubsequences: false).count
                     await onOutput?("  • \(file.path) — \(lines) lines")
@@ -1477,7 +1490,7 @@ enum CodingAgent {
 
     static func systemPromptForTesting(_ request: NewProjectRequest, frameworkPluginID: String? = nil, devicePluginIDs: [String] = [], iphoneDuo: Bool = false) -> String {
         var prompt = systemPrompt(for: request, frameworkPluginID: frameworkPluginID, devicePluginIDs: devicePluginIDs, iphoneDuo: iphoneDuo || request.iphoneDuo)
-        if let frameworkPluginID, FrameworkSupport.isWebFramework(frameworkPluginID) {
+        if let frameworkPluginID, FrameworkSupport.isFrameworkProject(frameworkPluginID) {
             prompt += FrameworkSupport.webSystemOverride(frameworkID: frameworkPluginID, devicePluginIDs: devicePluginIDs, appName: request.name)
         }
         return prompt
@@ -1820,6 +1833,9 @@ enum CodingAgent {
     private static func isMarkdownSourcePath(_ candidate: String, frameworkPluginID: String?) -> Bool {
         guard candidate.contains("/") else { return false }
         if candidate.lowercased().hasSuffix(".swift") { return true }
+        if FrameworkSupport.isGodot(frameworkPluginID) {
+            return FrameworkSupport.isGodotFilePath(candidate, frameworkID: frameworkPluginID)
+        }
         return FrameworkSupport.isWebFramework(frameworkPluginID)
             && FrameworkSupport.isWebFilePath(FrameworkSupport.normalizedWebPath(candidate, frameworkID: frameworkPluginID), frameworkID: frameworkPluginID)
     }
@@ -1846,7 +1862,8 @@ enum CodingAgent {
         guard !line.isEmpty else { return nil }
         let hasSwift = line.contains(".swift")
         let hasWeb = FrameworkSupport.isWebFramework(frameworkPluginID) && (line.contains("www/") || line.contains("dist/"))
-        guard hasSwift || hasWeb else { return nil }
+        let hasGodot = FrameworkSupport.isGodot(frameworkPluginID) && line.contains("godot/")
+        guard hasSwift || hasWeb || hasGodot else { return nil }
         let swiftPatterns = [
             #"^\s*(?:#{1,6}\s*)?(?:[-*]\s+)?(?:file(?:name)?|path)\s*:\s*[`"'*_]*((?:[A-Za-z0-9_.+\-]+/)+[A-Za-z0-9_.+\-]+\.swift)[`"'*_]*"#,
             #"^\s*(?:#{1,6}\s*)?(?:[-*]\s+)?[`"'*_]*((?:[A-Za-z0-9_.+\-]+/)+[A-Za-z0-9_.+\-]+\.swift)[`"'*_]*(?:\s*(?:—|–|-|:).*)?$"#,
@@ -1858,7 +1875,11 @@ enum CodingAgent {
             #"^\s*(?:#{1,6}\s*)?(?:[-*]\s+)?(?:file(?:name)?|path)\s*:\s*[`"'*_]*(\#(webRootPattern)/[A-Za-z0-9_./+\-]+\.(?:html|css|js|ts|json|svg))[`"'*_]*"#,
             #"^\s*(?:#{1,6}\s*)?(?:[-*]\s+)?[`"'*_]*(\#(webRootPattern)/[A-Za-z0-9_./+\-]+\.(?:html|css|js|ts|json|svg))[`"'*_]*(?:\s*(?:—|–|-|:).*)?$"#,
         ]
-        let patterns = swiftPatterns + (FrameworkSupport.isWebFramework(frameworkPluginID) ? webPatterns : [])
+        let godotPatterns = FrameworkSupport.isGodot(frameworkPluginID) ? [
+            #"^\s*(?:#{1,6}\s*)?(?:[-*]\s+)?(?:file(?:name)?|path)\s*:\s*[`"'*_]*(godot/[A-Za-z0-9_./+\-]+\.(?:gd|tscn|tres|godot|cfg|json|svg|png))[`"'*_]*"#,
+            #"^\s*(?:#{1,6}\s*)?(?:[-*]\s+)?[`"'*_]*(godot/[A-Za-z0-9_./+\-]+\.(?:gd|tscn|tres|godot|cfg|json|svg|png))[`"'*_]*(?:\s*(?:—|–|-|:).*)?$"#
+        ] : []
+        let patterns = swiftPatterns + (FrameworkSupport.isWebFramework(frameworkPluginID) ? webPatterns : []) + godotPatterns
         for pattern in patterns {
             guard let regex = try? NSRegularExpression(pattern: pattern, options: [.caseInsensitive]) else { continue }
             let range = NSRange(line.startIndex..<line.endIndex, in: line)
@@ -2062,7 +2083,7 @@ enum CodingAgent {
         guard rawFiles.count <= maxFiles else {
             throw AgentError.invalidResponse("The model returned more than \(maxFiles) files.")
         }
-        if let frameworkPluginID, FrameworkSupport.isWebFramework(frameworkPluginID) {
+        if let frameworkPluginID, FrameworkSupport.isFrameworkProject(frameworkPluginID) {
             return try validateFrameworkFiles(rawFiles, appName: appName, adapting: adapting, frameworkPluginID: frameworkPluginID)
         }
         let minimumFiles = adapting ? 1 : 4
@@ -2136,6 +2157,9 @@ enum CodingAgent {
     }
 
     private static func validateFrameworkFiles(_ rawFiles: [AgentFile], appName: String, adapting: Bool, frameworkPluginID: String) throws -> [AgentFile] {
+        if FrameworkSupport.isGodot(frameworkPluginID) {
+            return try validateGodotFiles(rawFiles, appName: appName, adapting: adapting, frameworkPluginID: frameworkPluginID)
+        }
         var seen = Set<String>()
         var files: [AgentFile] = []
         var totalBytes = 0
@@ -2196,6 +2220,52 @@ enum CodingAgent {
         return files
     }
 
+    /// Godot 4 file validation: only `godot/` files with allowed Godot
+    /// extensions (`.gd`, `.tscn`, `.tres`, `.godot`, `.cfg`, `.json`, `.svg`,
+    /// `.png`), no traversal, no Swift files, no duplicates, non-empty UTF-8.
+    /// A new project must return at least one `.gd` script; export_presets.cfg
+    /// and project.godot are only accepted inside godot/.
+    private static func validateGodotFiles(_ rawFiles: [AgentFile], appName: String, adapting: Bool, frameworkPluginID: String) throws -> [AgentFile] {
+        var seen = Set<String>()
+        var files: [AgentFile] = []
+        var totalBytes = 0
+        var scriptCount = 0
+        for file in rawFiles {
+            let path = normalizedPath(file.path)
+            guard !path.isEmpty else { throw AgentError.invalidResponse("The model returned a file with an empty path.") }
+            guard !path.hasPrefix("/"), !path.hasPrefix("~"), !path.contains("\\") else {
+                throw AgentError.invalidResponse("The model returned an unsafe file path: \(path).")
+            }
+            let components = path.split(separator: "/", omittingEmptySubsequences: false).map(String.init)
+            guard components.count >= 2, components.count <= 8, components.allSatisfy({ !$0.isEmpty && $0 != "." && $0 != ".." }) else {
+                throw AgentError.invalidResponse("The model returned an unsafe file path: \(path).")
+            }
+            guard FrameworkSupport.isGodotFilePath(path, frameworkID: frameworkPluginID) else {
+                throw AgentError.invalidResponse("The model returned a file that is not allowed for the \(frameworkPluginID) framework: \(path). Use godot/ with .gd, .tscn, .tres, .godot, .cfg, .json, .svg or .png only (no Swift files).")
+            }
+            guard seen.insert(path).inserted else {
+                throw AgentError.invalidResponse("The model returned a duplicate file: \(path).")
+            }
+            let contents = file.contents
+            guard !contents.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+                throw AgentError.invalidResponse("The model returned an empty file: \(path).")
+            }
+            let ext = (path.lowercased() as NSString).pathExtension
+            if ext == "gd" || ext == "tscn" { scriptCount += 1 }
+            totalBytes += contents.utf8.count
+            guard totalBytes <= maxTotalBytes else { throw AgentError.invalidResponse("The generated source is too large.") }
+            files.append(AgentFile(path: path, contents: contents))
+        }
+        guard !files.isEmpty else { throw AgentError.invalidResponse("The model returned no files.") }
+        if !adapting {
+            guard files.contains(where: { $0.path.lowercased().hasSuffix(".gd") }) else {
+                throw AgentError.invalidResponse("The Godot response must include at least one GDScript (.gd) file under godot/ (for example godot/scripts/Main.gd).")
+            }
+        }
+        _ = scriptCount
+        return files
+    }
+
     private static func normalizedPath(_ raw: String) -> String {
         var path = raw.trimmingCharacters(in: .whitespacesAndNewlines)
         path = path.trimmingCharacters(in: CharacterSet(charactersIn: "`\"'"))
@@ -2223,6 +2293,10 @@ enum CodingAgent {
         let context = diagnosticContext(for: failure, files: failedFiles)
         let contextBlock = context.isEmpty ? "" : "\nSource context for the reported diagnostic:\n\(context)\n"
         let developerRule = "Act as a self-directed senior developer debugging the build: you are autonomous, so decide the fix yourself and do not stop at reporting the error or saying there is no solution. Reason about the diagnostic, locate the exact offending line in your previous code, fix the root cause (for a multiline string literal every content line must be indented at least as far as the closing triple quote), keep the rest of the app intact, and return complete corrected files."
+        if let frameworkID = frameworkPluginID, FrameworkSupport.isGodot(frameworkID) {
+            return GodotPrompts.correctionPrompt(failure: failure, appName: appName, adapting: adapting, devicePluginIDs: devicePluginIDs)
+                + "\n" + developerRule + "\n" + contextBlock
+        }
         if let frameworkID = frameworkPluginID, FrameworkSupport.isWebFramework(frameworkID) {
             let pluginName = FrameworkCatalog.plugin(id: frameworkID)?.name ?? frameworkID
             let pluginSection = FrameworkSupport.promptSection(frameworkID: frameworkID, devicePluginIDs: devicePluginIDs, appName: appName) ?? ""
@@ -2290,7 +2364,7 @@ enum CodingAgent {
     """
     private static func adaptSystemPrompt(for request: NewProjectRequest, context: ProjectAdaptContext, mcpContext: String = "", skills: [AgentSkill] = [], memoryNotes: String = "", projectMemory: [AgentMemoryEntry] = [], repair: ProjectRepairContext? = nil, userPrompt: String = "", selectedPermissions: [AppPermission] = [], selectedCapabilities: [AppleCapability] = [], includeTests: Bool = false, iphoneDuo: Bool = false) -> String {
         let base: String
-        if let frameworkID = context.frameworkPluginID, FrameworkSupport.isWebFramework(frameworkID) {
+        if let frameworkID = context.frameworkPluginID, FrameworkSupport.isFrameworkProject(frameworkID) {
             base = FrameworkSupport.adaptPromptBase(frameworkID: frameworkID, devicePluginIDs: context.selectedDevicePluginIDs, appName: context.appName, bundleID: context.bundleID, minimum: context.minimum, devices: context.devices, filePaths: context.includedFilePaths, iphoneDuo: iphoneDuo || context.iphoneDuo)
         } else {
         base = """
@@ -2329,7 +2403,7 @@ enum CodingAgent {
         - Keep modern iOS 18 SwiftUI and adaptive iPhone/iPad/iPhone Duo layout rules: no fixed screen sizes, UIScreen.main.bounds or hard-coded geometry; use @Observable, NavigationStack, size classes/geometry, safe areas and state that survives resizing/folding/rotation. Avoid deprecated ObservableObject/NavigationView and unavailable APIs.
         """
         }
-        let webFramework = context.frameworkPluginID.map(FrameworkSupport.isWebFramework) ?? false
+        let webFramework = context.frameworkPluginID.map(FrameworkSupport.isFrameworkProject) ?? false
         var combined = base + selfDirectedDeveloperSection
         if !webFramework {
             let permissions = AppPermission.allCases.filter { selectedPermissions.contains($0) || AppPermission.detect(in: userPrompt).contains($0) }
@@ -2437,7 +2511,7 @@ enum CodingAgent {
 
     private static func systemPrompt(for request: NewProjectRequest, mcpContext: String = "", skills: [AgentSkill] = [], memoryNotes: String = "", projectMemory: [AgentMemoryEntry] = [], userPrompt: String = "", selectedPermissions: [AppPermission] = [], selectedCapabilities: [AppleCapability] = [], developerIdentityName: String = "", developerIdentityHasLogo: Bool = false, includeTests: Bool = false, frameworkPluginID: String? = nil, devicePluginIDs: [String] = [], iphoneDuo: Bool = false) -> String {
         let base: String
-        if let frameworkID = frameworkPluginID, FrameworkSupport.isWebFramework(frameworkID) {
+        if let frameworkID = frameworkPluginID, FrameworkSupport.isFrameworkProject(frameworkID) {
             base = FrameworkSupport.createPromptBase(frameworkID: frameworkID, devicePluginIDs: devicePluginIDs, appName: request.name, bundleID: request.bundleID, minimum: request.minimum, devices: request.devices.rawValue, iphoneDuo: iphoneDuo || request.iphoneDuo)
         } else {
         base = """
@@ -2495,10 +2569,14 @@ enum CodingAgent {
         - Make the UI polished and genuinely useful: clear hierarchy, generous spacing, system colours/materials, rounded cards, accessible labels and sensible state.
         """
         }
-        let webFramework = frameworkPluginID.map(FrameworkSupport.isWebFramework) ?? false
+        let webFramework = frameworkPluginID.map(FrameworkSupport.isFrameworkProject) ?? false
         var combined = base + selfDirectedDeveloperSection
         if webFramework {
-            combined += webDeveloperIdentitySection(name: developerIdentityName, hasLogo: developerIdentityHasLogo, frameworkPluginID: frameworkPluginID)
+            if FrameworkSupport.isGodot(frameworkPluginID) {
+                combined += GodotPrompts.developerIdentity(name: developerIdentityName, hasLogo: developerIdentityHasLogo)
+            } else {
+                combined += webDeveloperIdentitySection(name: developerIdentityName, hasLogo: developerIdentityHasLogo, frameworkPluginID: frameworkPluginID)
+            }
         } else {
             combined += developerIdentitySection(name: developerIdentityName, hasLogo: developerIdentityHasLogo)
             let permissions = AppPermission.allCases.filter { selectedPermissions.contains($0) || AppPermission.detect(in: userPrompt).contains($0) }

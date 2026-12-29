@@ -1,0 +1,609 @@
+import Foundation
+
+/// Godot 4 toolchain discovery for iOS exports (binary, version, iOS export
+/// templates). No installation is performed by the app; missing tools are
+/// reported with links in Settings → Frameworks and Doctor.
+enum GodotToolchain {
+    static let downloadURL = "https://godotengine.org/download/macos/"
+    static let exportTemplateGuideURL = "https://docs.godotengine.org/en/stable/tutorials/export/exporting_projects.html"
+    static let appBundleBinary = "/Applications/Godot.app/Contents/MacOS/Godot"
+    static let fallbackBinaryName = "godot"
+
+    /// Candidate Godot binaries in priority order: explicit override, PATH
+    /// (`godot4`, `godot`), the macOS Godot.app bundle and Homebrew paths.
+    static func binaryCandidates() -> [String] {
+        var candidates: [String] = []
+        if let override = ProcessInfo.processInfo.environment["IOSBA_GODOT_PATH"]?.trimmingCharacters(in: .whitespacesAndNewlines), !override.isEmpty {
+            candidates.append(override)
+        }
+        for name in ["godot4", "godot"] {
+            if let resolved = FrameworkRequirements.resolveExecutable(name) {
+                candidates.append(resolved)
+            }
+        }
+        candidates.append(appBundleBinary)
+        candidates.append("/Applications/Godot.app/Contents/MacOS/godot")
+        candidates.append("/opt/homebrew/bin/godot")
+        candidates.append("/usr/local/bin/godot")
+        var seen = Set<String>()
+        return candidates.filter { seen.insert($0).inserted }
+    }
+
+    static func binaryPath() -> String? {
+        binaryCandidates().first { FileManager.default.isExecutableFile(atPath: $0) }
+    }
+
+    static func version(binary: String? = nil) -> String? {
+        guard let path = binary ?? binaryPath() else { return nil }
+        let result = FrameworkRequirements.commandOutput(executable: path, arguments: ["--version"], timeout: 10)
+        guard let raw = result?.trimmingCharacters(in: .whitespacesAndNewlines), !raw.isEmpty else { return nil }
+        // "4.3.stable.official.77dcf97d8" → "4.3"
+        let token = raw.split(whereSeparator: { $0.isWhitespace }).first.map(String.init) ?? raw
+        let parts = token.split(separator: ".").prefix(2).joined(separator: ".")
+        return parts.isEmpty ? token : parts
+    }
+
+    /// Export templates directory: `~/Library/Application Support/Godot/export_templates`.
+    static func exportTemplatesRoot(home: URL = FileManager.default.homeDirectoryForCurrentUser) -> URL {
+        home.appendingPathComponent("Library/Application Support/Godot/export_templates", isDirectory: true)
+    }
+
+    /// Returns the installed iOS template archive/folder for a Godot version
+    /// (`<version>.stable/ios.zip` or an `ios.xcframework`/`ios` directory), or
+    /// any version folder that contains iOS templates when the exact version
+    /// string is unknown.
+    static func iosExportTemplates(home: URL = FileManager.default.homeDirectoryForCurrentUser, version: String? = nil) -> URL? {
+        let fm = FileManager.default
+        let root = exportTemplatesRoot(home: home)
+        guard fm.fileExists(atPath: root.path) else { return nil }
+        let folders = ((try? fm.contentsOfDirectory(at: root, includingPropertiesForKeys: [.isDirectoryKey], options: [.skipsHiddenFiles])) ?? [])
+            .filter { (try? $0.resourceValues(forKeys: [.isDirectoryKey]).isDirectory) == true }
+            .sorted { $0.lastPathComponent.localizedStandardCompare($1.lastPathComponent) == .orderedDescending }
+        let preferred: URL?
+        if let version, !version.isEmpty {
+            let candidates = [version, "\(version).stable", "\(version).beta1"]
+            preferred = candidates.compactMap { name in folders.first { $0.lastPathComponent == name } }.first
+        } else {
+            preferred = folders.first
+        }
+        let ordered = (preferred.map { [$0] } ?? []) + folders.filter { $0 != preferred }
+        for folder in ordered {
+            for candidate in ["ios.zip", "ios.xcframework", "ios"] {
+                let url = folder.appendingPathComponent(candidate)
+                if fm.fileExists(atPath: url.path) { return url }
+            }
+        }
+        return nil
+    }
+
+    static func hasIOSExportTemplates(home: URL = FileManager.default.homeDirectoryForCurrentUser, version: String? = nil) -> Bool {
+        iosExportTemplates(home: home, version: version) != nil
+    }
+
+    /// True when the export failure output is a Godot setup/template problem
+    /// (missing export template, missing preset, not configured for export)
+    /// rather than a Swift compiler error.
+    static func isExportSetupFailure(_ output: String) -> Bool {
+        let lower = output.lowercased()
+        let markers = [
+            "export template", "export_template", "export_templates",
+            "no export template", "template not found", "missing export template",
+            "not configured for export", "export preset", "no preset named",
+            "failed to export", "error exporting", "export failed",
+            "can't open file 'res://", "could not find export template",
+            "godot: command not found"
+        ]
+        return markers.contains { lower.contains($0) }
+    }
+
+    /// Runs `godot --headless --path <godotDir> --quit` on an existing Godot
+    /// project and returns parse/script errors reported by Godot. Returns nil
+    /// when the Godot binary is missing or could not be started.
+    static func checkProject(godotDir: URL, timeout: TimeInterval = 35) -> (ok: Bool, errors: [String])? {
+        guard let binary = binaryPath() else { return nil }
+        let process = Process()
+        process.executableURL = URL(fileURLWithPath: binary)
+        process.arguments = ["--headless", "--path", godotDir.path, "--quit"]
+        process.standardInput = FileHandle.nullDevice
+        let pipe = Pipe()
+        process.standardOutput = pipe
+        process.standardError = pipe
+        do { try process.run() } catch { return nil }
+        let finish = DispatchSemaphore(value: 0)
+        process.terminationHandler = { _ in finish.signal() }
+        if finish.wait(timeout: .now() + timeout) == .timedOut {
+            process.terminate()
+            return nil
+        }
+        let data = pipe.fileHandleForReading.readDataToEndOfFile()
+        let output = String(decoding: data, as: UTF8.self)
+        let errors = output.components(separatedBy: .newlines).filter { line in
+            let lower = line.lowercased()
+            return lower.contains("script error") || lower.contains("parse error") || lower.contains("failed loading resource")
+                || (lower.contains("error:") && (lower.contains(".gd") || lower.contains(".tscn") || lower.contains(".tres")))
+        }
+        return (errors.isEmpty, Array(errors.prefix(6)))
+    }
+
+    /// Lightweight headless Godot check: writes the existing `godot/` folder
+    /// (plus the new/changed files) to a temp copy and runs
+    /// `godot --headless --path <tmp> --quit`, returning a short error summary
+    /// when Godot reports script/scene parse errors. Returns nil when the binary
+    /// is unavailable or the project loads cleanly.
+    static func syntaxIssue(projectFolder: URL?, appName: String, files: [AgentFile], timeout: TimeInterval = 35) -> String? {
+        guard let binary = binaryPath() else { return nil }
+        let fm = FileManager.default
+        let top = fm.temporaryDirectory.appendingPathComponent("iosba-godot-check-\(UUID().uuidString)", isDirectory: true)
+        defer { try? fm.removeItem(at: top) }
+        let godotDir = top.appendingPathComponent("godot", isDirectory: true)
+        do {
+            try fm.createDirectory(at: godotDir, withIntermediateDirectories: true)
+            // Copy the existing godot project files (skipping .godot cache).
+            if let projectFolder {
+                let roots = [projectFolder.appendingPathComponent("godot", isDirectory: true),
+                             projectFolder.appendingPathComponent(appName, isDirectory: true).appendingPathComponent("godot", isDirectory: true)]
+                if let existing = roots.first(where: { fm.fileExists(atPath: $0.path) }),
+                   let enumerator = fm.enumerator(at: existing, includingPropertiesForKeys: [.isRegularFileKey], options: [.skipsHiddenFiles]) {
+                    for case let url as URL in enumerator {
+                        if url.path.contains("/.godot/") { continue }
+                        guard (try? url.resourceValues(forKeys: [.isRegularFileKey]).isRegularFile) == true else { continue }
+                        let rel = String(url.path.dropFirst(existing.path.count)).trimmingCharacters(in: CharacterSet(charactersIn: "/"))
+                        guard !rel.isEmpty else { continue }
+                        let dest = godotDir.appendingPathComponent(rel)
+                        try fm.createDirectory(at: dest.deletingLastPathComponent(), withIntermediateDirectories: true)
+                        try? fm.copyItem(at: url, to: dest)
+                    }
+                }
+            }
+            for file in files where file.path.lowercased().hasPrefix("godot/") {
+                let rel = String(file.path.dropFirst("godot/".count))
+                let dest = godotDir.appendingPathComponent(rel)
+                try fm.createDirectory(at: dest.deletingLastPathComponent(), withIntermediateDirectories: true)
+                try file.contents.write(to: dest, atomically: true, encoding: .utf8)
+            }
+            // A project must have project.godot for --path checks.
+            if !fm.fileExists(atPath: godotDir.appendingPathComponent("project.godot").path) {
+                try GodotProjectFiles.projectGodot(appName: appName, devicePluginIDs: []).write(to: godotDir.appendingPathComponent("project.godot"), atomically: true, encoding: .utf8)
+            }
+        } catch {
+            return nil
+        }
+        let process = Process()
+        process.executableURL = URL(fileURLWithPath: binary)
+        process.arguments = ["--headless", "--path", godotDir.path, "--quit"]
+        process.standardInput = FileHandle.nullDevice
+        let pipe = Pipe()
+        process.standardOutput = pipe
+        process.standardError = pipe
+        do { try process.run() } catch { return nil }
+        let finish = DispatchSemaphore(value: 0)
+        process.terminationHandler = { _ in finish.signal() }
+        if finish.wait(timeout: .now() + timeout) == .timedOut {
+            process.terminate()
+            return nil
+        }
+        let data = pipe.fileHandleForReading.readDataToEndOfFile()
+        let output = String(decoding: data, as: UTF8.self)
+        let lines = output.components(separatedBy: .newlines)
+        let errors = lines.filter { line in
+            let lower = line.lowercased()
+            return lower.contains("script error") || lower.contains("parse error") || lower.contains("failed loading resource")
+                || (lower.contains("error:") && (lower.contains(".gd") || lower.contains(".tscn") || lower.contains(".tres")))
+        }.prefix(4)
+        guard !errors.isEmpty else { return nil }
+        return errors.joined(separator: " | ")
+    }
+}
+
+/// Generates the Godot 4 project files for a new `.godot4` project and keeps
+/// the export preset in sync with the selected native device plugins.
+enum GodotProjectFiles {
+    static let allowedExtensions: Set<String> = ["gd", "tscn", "tres", "godot", "cfg", "json", "svg", "png"]
+    static let root = "godot"
+
+    static func projectGodot(appName: String, devicePluginIDs: [String]) -> String {
+        let selected = selectedPlugins(devicePluginIDs)
+        let pluginList = selected.map(\.id).joined(separator: ",")
+        return """
+        ; Engine configuration file for \(appName) — generated by iOS Build Assistant.
+        config_version=5
+
+        [application]
+
+        config/name="\(appName)"
+        run/main_scene="res://scenes/Main.tscn"
+        config/features=PackedStringArray("4.3", "Mobile")
+        config/icon="res://icon.svg"
+        config/quit_on_go_back=false
+
+        [display]
+
+        window/size/viewport_width=393
+        window/size/viewport_height=852
+        window/size/window_width_override=393
+        window/size/window_height_override=852
+        window/stretch/mode="canvas_items"
+        window/stretch/aspect="expand"
+        window/handheld/orientation=1
+        window/size/resizable=true
+
+        [input_devices]
+
+        pointing/emulate_touch_from_mouse=true
+
+        [rendering]
+
+        renderer/rendering_method="mobile"
+        renderer/rendering_method.mobile="mobile"
+        textures/vram_compression/import_etc2_astc=true
+        environment/defaults/default_clear_color=Color(0.07, 0.09, 0.12, 1)
+
+        [iosba]
+
+        device_plugins="\(pluginList)"
+        """
+    }
+
+    static func exportPresetsCFG(appName: String, bundleID: String, version: String, buildNumber: String, minimumIOS: String, devicePluginIDs: [String]) -> String {
+        let selected = selectedPlugins(devicePluginIDs)
+        var options: [String] = []
+        options.append("custom_template/debug=\"\"")
+        options.append("custom_template/release=\"\"")
+        options.append("architectures/arm64=true")
+        options.append("application/bundle_identifier=\"\(bundleID)\"")
+        options.append("application/signature=\"\"")
+        options.append("application/short_version=\"\(version)\"")
+        options.append("application/version=\"\(buildNumber)\"")
+        options.append("application/min_ios_version=\"\(minimumIOS)\"")
+        options.append("application/is_share_extension=false")
+        options.append("application/export_project_only=false")
+        options.append("application/targeted_device_family=0")
+        options.append("application/export_angle=0")
+        options.append("application/icon_interpolation=4")
+        options.append("storyboard/use_launch_screen_storyboard=true")
+        options.append("storyboard/image_scale_mode=0")
+        // Privacy usage descriptions mirrored from the checked native plugins.
+        let permissions = FrameworkSupport.requiredPermissions(frameworkID: FrameworkSupport.godotID, devicePluginIDs: selected.map(\.id))
+        if permissions.contains(.camera) {
+            options.append("privacy/camera_usage_description=\"\(escape(AppPermission.camera.purpose(appName: appName)))\"")
+            options.append("iosba/camera=true")
+        }
+        if permissions.contains(.microphone) {
+            options.append("privacy/microphone_usage_description=\"\(escape(AppPermission.microphone.purpose(appName: appName)))\"")
+            options.append("iosba/microphone=true")
+        }
+        if permissions.contains(.photoLibrary) {
+            options.append("privacy/photos_usage_description=\"\(escape(AppPermission.photoLibrary.purpose(appName: appName)))\"")
+        }
+        if permissions.contains(.photoLibraryAdd) {
+            options.append("privacy/photos_add_usage_description=\"\(escape(AppPermission.photoLibraryAdd.purpose(appName: appName)))\"")
+        }
+        // Capability flags for the plugin checklist (recorded for the iOS
+        // export and the agent prompt; Godot's official iOS preset uses the
+        // privacy/* keys above and these iosba/* flags).
+        let ids = Set(selected.map(\.id))
+        if ids.contains("game-center") { options.append("iosba/game_center=true") }
+        if ids.contains("haptics") { options.append("iosba/haptics=true") }
+        if ids.contains("in-app-purchase") { options.append("iosba/in_app_purchase=true") }
+        if ids.contains("push-notifications") { options.append("iosba/push_notifications=true") }
+        let infoKeys = FrameworkSupport.requiredInfoPlistKeys(frameworkID: FrameworkSupport.godotID, devicePluginIDs: selected.map(\.id))
+        options.append("iosba/info_plist_keys=\"\(infoKeys.joined(separator: ","))\"")
+        return """
+        [preset.0]
+
+        name="iOS"
+        platform="iOS"
+        runnable=true
+        advanced_options=false
+        dedicated_server=false
+        custom_features=""
+        export_filter="all_resources"
+        include_filter=""
+        exclude_filter=""
+        export_path="../ios-export/\(appName).xcodeproj"
+        encryption_include_filters=""
+        encryption_exclude_filters=""
+        encrypt_pck=false
+        encrypt_directory=false
+        script_export_mode=2
+
+        [preset.0.options]
+
+        \(options.joined(separator: "\n"))
+
+        [iosba]
+
+        device_plugins="\(selected.map(\.id).joined(separator: ","))"
+        """
+    }
+
+    /// The Info.plist privacy keys required by the selected Godot plugins.
+    static func infoPlistPrivacyKeys(devicePluginIDs: [String]) -> [String] {
+        FrameworkSupport.requiredInfoPlistKeys(frameworkID: FrameworkSupport.godotID, devicePluginIDs: devicePluginIDs)
+    }
+
+    static func exportPresetFlags(devicePluginIDs: [String]) -> [String: Bool] {
+        let ids = Set(selectedPlugins(devicePluginIDs).map(\.id))
+        var flags: [String: Bool] = [:]
+        for id in ids { flags[id] = true }
+        flags["game_center"] = ids.contains("game-center")
+        flags["haptics"] = ids.contains("haptics")
+        flags["camera"] = ids.contains("camera")
+        flags["in_app_purchase"] = ids.contains("in-app-purchase")
+        flags["push_notifications"] = ids.contains("push-notifications")
+        flags["microphone"] = ids.contains("microphone")
+        return flags
+    }
+
+    static func mainScene(appName: String) -> String {
+        func escaped(_ value: String) -> String {
+            value.replacingOccurrences(of: "\\", with: "\\\\").replacingOccurrences(of: "\"", with: "\\\"")
+        }
+        return """
+        [gd_scene load_steps=2 format=3 uid="uid://iosbagodot4main"]
+
+        [ext_resource type="Script" path="res://scripts/Main.gd" id="1_main"]
+
+        [node name="Main" type="Control"]
+        layout_mode = 3
+        anchors_preset = 15
+        anchor_right = 1.0
+        anchor_bottom = 1.0
+        grow_horizontal = 2
+        grow_vertical = 2
+        script = ExtResource("1_main")
+
+        [node name="Layout" type="MarginContainer" parent="."]
+        layout_mode = 1
+        anchors_preset = 15
+        anchor_right = 1.0
+        anchor_bottom = 1.0
+        grow_horizontal = 2
+        grow_vertical = 2
+        theme_override_constants/margin_left = 24
+        theme_override_constants/margin_top = 64
+        theme_override_constants/margin_right = 24
+        theme_override_constants/margin_bottom = 48
+
+        [node name="VBox" type="VBoxContainer" parent="Layout"]
+        layout_mode = 2
+        alignment = 1
+
+        [node name="Title" type="Label" parent="Layout/VBox"]
+        layout_mode = 2
+        theme_override_font_sizes/font_size = 30
+        text = "\(escaped(appName))"
+        horizontal_alignment = 1
+
+        [node name="Subtitle" type="Label" parent="Layout/VBox"]
+        layout_mode = 2
+        theme_override_font_sizes/font_size = 16
+        text = "Built with Godot 4"
+        horizontal_alignment = 1
+        """
+    }
+
+    static func mainScript(appName: String) -> String {
+        func escaped(_ value: String) -> String {
+            value.replacingOccurrences(of: "\\", with: "\\\\").replacingOccurrences(of: "\"", with: "\\\"")
+        }
+        return """
+        extends Control
+        ## Starter screen for \(appName).
+        ## Godot 4 (GDScript 2.0). Layout is portrait-friendly and keeps the
+        ## content inside the iOS safe area; replace the nodes below with the
+        ## real app screens.
+
+        @onready var title_label: Label = get_node_or_null("Layout/VBox/Title")
+        @onready var subtitle_label: Label = get_node_or_null("Layout/VBox/Subtitle")
+
+        func _ready() -> void:
+            if title_label != null:
+                title_label.text = "\(escaped(appName))"
+            if subtitle_label != null:
+                subtitle_label.text = "Built with Godot 4"
+            _apply_safe_area()
+            get_viewport().size_changed.connect(_apply_safe_area)
+
+        func _apply_safe_area() -> void:
+            var layout := get_node_or_null("Layout") as MarginContainer
+            if layout == null:
+                return
+            var safe := DisplayServer.get_display_safe_area()
+            var window_size := DisplayServer.window_get_size()
+            if safe.size.x <= 0 or window_size.x <= 0 or window_size.y <= 0:
+                return
+            var scale := Vector2(window_size) / Vector2(393.0, 852.0)
+            var left := max(24.0, float(safe.position.x) / max(scale.x, 0.01))
+            var top := max(44.0, float(safe.position.y) / max(scale.y, 0.01))
+            var right_px := float(window_size.x - safe.position.x - safe.size.x)
+            var bottom_px := float(window_size.y - safe.position.y - safe.size.y)
+            var right := max(24.0, right_px / max(scale.x, 0.01))
+            var bottom := max(24.0, bottom_px / max(scale.y, 0.01))
+            layout.add_theme_constant_override("margin_left", int(left))
+            layout.add_theme_constant_override("margin_top", int(top))
+            layout.add_theme_constant_override("margin_right", int(right))
+            layout.add_theme_constant_override("margin_bottom", int(bottom))
+        """
+    }
+
+    static func iconSVG() -> String {
+        """
+        <svg xmlns="http://www.w3.org/2000/svg" width="128" height="128" viewBox="0 0 128 128">
+          <rect width="128" height="128" rx="28" fill="#1b2433"/>
+          <path d="M28 40h72v48H28z" fill="none" stroke="#5aa9e6" stroke-width="6" stroke-linejoin="round"/>
+          <circle cx="48" cy="58" r="6" fill="#5aa9e6" />
+          <path d="M64 76h24" stroke="#5aa9e6" stroke-width="6" stroke-linecap="round"/>
+        </svg>
+        """
+    }
+
+    static func selectedPlugins(_ ids: [String]) -> [FrameworkDevicePlugin] {
+        let normalized = FrameworkSupport.normalizedDevicePluginIDs(ids, frameworkID: FrameworkSupport.godotID)
+        return normalized.compactMap { FrameworkCatalog.devicePlugin(frameworkID: FrameworkSupport.godotID, devicePluginID: $0) }
+    }
+
+    private static func escape(_ text: String) -> String {
+        text.replacingOccurrences(of: "\\", with: "\\\\")
+            .replacingOccurrences(of: "\"", with: "\\\"")
+            .replacingOccurrences(of: "\n", with: " ")
+    }
+}
+
+/// Prompt text for Godot 4 framework projects: create/adapt bases, framework
+/// section, user reminder, highest-priority system override and developer
+/// identity rules. Kept separate from the web-framework prompts.
+enum GodotPrompts {
+    static func pluginLines(_ devicePluginIDs: [String]) -> String {
+        let selected = GodotProjectFiles.selectedPlugins(devicePluginIDs)
+        guard !selected.isEmpty else {
+            return "- Native device plugins selected: none. Use only standard Godot 4 APIs (Input, DisplayServer, OS, AudioStream) and degrade gracefully when a feature is unavailable."
+        }
+        var lines = "\n- Native device plugins selected for this app (their export preset flags and Info.plist privacy keys are already synced into godot/export_presets.cfg): " + selected.map(\.name).joined(separator: ", ") + "."
+        for plugin in selected {
+            let keys = plugin.requiredPermissions.flatMap(\.infoPlistKeys)
+            let keyNote = keys.isEmpty ? "no Info.plist usage key required" : "Info.plist keys: \(keys.joined(separator: ", "))"
+            lines += "\n  • \(plugin.name) (\(plugin.id)): \(plugin.summary) Example GDScript: \(plugin.jsExample) (\(keyNote))."
+        }
+        return lines
+    }
+
+    static func section(appName: String, devicePluginIDs: [String]) -> String {
+        """
+        FRAMEWORK PLUGIN — Godot 4 (ACTIVE):
+        This app is a Godot 4 project, NOT a native SwiftUI app and NOT a web app. Build ALL screens, gameplay, navigation, state, styling and data handling in Godot 4 using GDScript 2.0 (.gd), scenes (.tscn), resources (.tres) and project settings (.godot / .cfg) inside the godot/ folder. The entry scene is res://scenes/Main.tscn with script res://scripts/Main.gd; godot/project.godot is already configured for mobile rendering (renderer/rendering_method="mobile", portrait 393×852 viewport, stretch/mode="canvas_items", stretch/aspect="expand", touch emulation).
+
+        Use clean Godot 4.x GDScript 2.0:
+        - `extends Node2D` / `extends Control`, `@onready`, `@export`, `signal`, typed variables, `await get_tree().create_timer(...).timeout`, `Callable`/`Tween` APIs. Never use removed Godot 3 APIs (yield, KinematicBody2D, Spatial, instance(), .new() singletons, PoolStringArray).
+        - Build mobile/touch apps: one-thumb controls, TouchScreenButton or `_unhandled_input(event)` with InputEventScreenTouch/InputEventScreenDrag, minimum 44×44 pt touch targets, no tiny hover-only controls.
+        - Portrait/adaptive layout: use Control anchors and containers (VBoxContainer, HBoxContainer, MarginContainer, GridContainer, ScrollContainer) so the UI scales across every iPhone/iPad; respect safe areas with DisplayServer.get_display_safe_area() (see scripts/Main.gd) and avoid placing controls under the notch or home indicator.
+        - Keep state in scene scripts or autoload singletons declared in project.godot; save user data with FileAccess/ConfigFile under user://.
+        - Return complete files in ===FILE: godot/...=== ... ===END FILE=== blocks. Allowed paths: godot/ with extensions .gd, .tscn, .tres, .godot, .cfg, .json, .svg, .png. Never return Swift files, SwiftUI views/models, App/<AppName>App.swift, any @main entry point, project.yml, Info.plist or Markdown fences.
+        - Keep godot/export_presets.cfg's export_path, bundle identifier and preset name intact (only adjust it if the request explicitly needs a preset option). The scaffold already provides godot/project.godot, godot/export_presets.cfg, godot/scenes/Main.tscn and godot/scripts/Main.gd.
+        \(pluginLines(devicePluginIDs))
+        The iOS shell, Xcode export project and Info.plist privacy keys are generated by the app from the Godot iOS export preset. Do not create an Xcode project or Swift code.
+        """
+    }
+
+    static func createBase(appName: String, bundleID: String, minimum: String, devices: String, devicePluginIDs: [String]) -> String {
+        """
+        You are an expert Godot 4 mobile developer building a complete Godot 4 app for iOS. Return only Godot project source files under godot/; the Godot iOS export preset, Xcode export project and Info.plist privacy keys are supplied by the app.
+
+        Project:
+        - App name: \(appName)
+        - Bundle ID: \(bundleID)
+        - Minimum iOS: \(minimum)
+        - Device support: \(devices)
+        - Framework: Godot 4 (GDScript 2.0, mobile renderer)
+
+        Workflow (plan, then build):
+        - Start with a short <plan>...</plan> block containing 3-6 concise bullet lines: the screens/scenes, gameplay or state, data storage and the files you will write. It is shown in Agent output and is never saved as a file.
+        - Then write every complete app file in the exact ===FILE: godot/...=== … ===END FILE=== block format. Do not add commentary after the files.
+        - Only Godot script/scene files are used; .swift files are not allowed for this project. When the Godot binary is available the app runs a lightweight headless Godot check on the project; if it reports a script error, fix it in the next reply.
+
+        Return only plain-text file blocks after the plan, with no JSON, no Markdown fences and no commentary outside the blocks:
+        ===FILE: godot/project.godot===
+        ; Engine configuration file.
+        ...
+        ===END FILE===
+        ===FILE: godot/scenes/Main.tscn===
+        [gd_scene load_steps=2 format=3]
+        ...
+        ===END FILE===
+        ===FILE: godot/scripts/Main.gd===
+        extends Control
+        ...
+        ===END FILE===
+
+        Structure:
+        - Keep res://scenes/Main.tscn as the main scene and res://scripts/Main.gd (or a script it references) as the entry script. You may return godot/project.godot to update settings (keep renderer/rendering_method="mobile", portrait viewport 393×852, stretch/mode="canvas_items", stretch/aspect="expand" and touch emulation).
+        - Add scenes in godot/scenes/*.tscn, scripts in godot/scripts/*.gd (subfolders allowed), resources/autoloads as needed. Use res:// paths for all resource/scene references inside project files.
+        - Make a genuinely useful, polished mobile app/game: clear hierarchy, generous touch targets, readable font sizes, empty states and safe-area aware layout (DisplayServer.get_display_safe_area()).
+        - Persist data with ConfigFile or FileAccess under user:// (no external network/CDN calls unless the user asks).
+        - Return 1 to 16 files under godot/ using only .gd, .tscn, .tres, .godot, .cfg, .json, .svg or .png extensions. Never return App/<AppName>App.swift, any @main entry point, SwiftUI files, project.yml or Info.plist.
+        \(section(appName: appName, devicePluginIDs: devicePluginIDs))
+        """
+    }
+
+    static func adaptBase(appName: String, bundleID: String, minimum: String, devices: String, filePaths: [String], devicePluginIDs: [String]) -> String {
+        """
+        You are an expert Godot 4 mobile developer adapting an EXISTING Godot 4 project in place. The app already works and the user wants to add or change something without starting over. Preserve the original concept, visual identity, scenes, data and behaviour; make the smallest coherent set of changes that satisfies the request.
+
+        Project:
+        - App name: \(appName)
+        - Bundle ID: \(bundleID)
+        - Minimum iOS: \(minimum)
+        - Device support: \(devices)
+        - Framework: Godot 4 (GDScript 2.0, mobile renderer)
+        - Existing source files: \(filePaths.joined(separator: ", "))
+
+        Workflow (plan, then edit):
+        - Start with a short <plan>...</plan> block with 3-6 concise bullet lines: what you will add, which existing Godot files you will update, and the new files you will create. It is shown in Agent output and is never saved.
+        - Then return ONLY files that are new or changed in the exact ===FILE: godot/...=== … ===END FILE=== block format. Do not re-send unchanged files. Do not add commentary after the files.
+        - Each changed file must be returned in full (complete file contents, not a diff). The files you return replace the existing files at the same relative paths; new paths are created.
+        - Godot files are validated for allowed godot/ paths and non-empty UTF-8 content; .swift files are not allowed for this project. When the Godot binary is available the app runs a lightweight headless Godot check on the project; fix any script errors in the next reply.
+
+        Adaptation rules:
+        - Build all UI, gameplay, navigation, state and logic in Godot 4 inside godot/ using GDScript 2.0 and scenes (.tscn). Keep res://scenes/Main.tscn as the entry scene unless the request requires a different main scene.
+        - Do not add SwiftUI screens, Swift models, web HTML/CSS/JS or multi-screen SwiftUI layout rules; all app screens live in godot/.
+        - Never return App/<AppName>App.swift, any @main entry point, project.yml, Info.plist, Xcode project files or Markdown fences. Keep export_presets.cfg's preset name, export_path and bundle identifier intact.
+        - Some requests include a compact project-context digest and only the full contents of relevant existing files. Only edit files whose full contents are included, or new files. If you need an existing file whose full contents were omitted, reply with ONLY `NEED_FILES: path1, path2` — the app will include those files and retry automatically.
+        - Keep the existing app working exactly as before and keep its look and feel unless the user asks for a visual change.
+        \(section(appName: appName, devicePluginIDs: devicePluginIDs))
+        """
+    }
+
+    static func reminder(devicePluginIDs: [String]) -> String {
+        let names = GodotProjectFiles.selectedPlugins(devicePluginIDs).map(\.name)
+        let pluginLine = names.isEmpty ? "none — use only standard Godot 4 APIs" : names.joined(separator: ", ")
+        return "\n\nIMPORTANT — this is a Godot 4 project: build the whole app inside godot/ using GDScript 2.0 (.gd), scenes (.tscn), resources (.tres) and project.godot (mobile renderer, portrait 393×852, canvas_items stretch). Checked native device plugins: \(pluginLine). Use only those plugin/engine APIs; do not write SwiftUI screens, Swift models or Swift permission code."
+    }
+
+    static func systemOverride(appName: String, devicePluginIDs: [String]) -> String {
+        let names = GodotProjectFiles.selectedPlugins(devicePluginIDs).map(\.name)
+        let pluginLine = names.isEmpty ? "none selected — use only standard Godot 4 APIs" : names.joined(separator: ", ")
+        return """
+
+
+        === GODOT 4 FRAMEWORK RULES — HIGHEST PRIORITY (OVERRIDES ALL EARLIER SECTIONS) ===
+        - This project is a Godot 4 app, NOT a native SwiftUI app and NOT an HTML/CSS/JS web app. Every screen, control, gameplay rule, state store, model and style lives in godot/ as GDScript 2.0 (.gd), scenes (.tscn), resources (.tres) and project settings (.godot/.cfg). The iOS export preset, Xcode export project, Info.plist privacy keys and app icon wiring are already generated by the app.
+        - Return ONLY complete ===FILE: godot/...=== … ===END FILE=== blocks (allowed extensions: .gd, .tscn, .tres, .godot, .cfg, .json, .svg, .png). Never return App/\(appName)App.swift, any @main entry point, Swift/SwiftUI files, HTML/CSS/JS web files, project.yml, Info.plist, Xcode project files, assets or Markdown fences.
+        - Ignore any earlier SwiftUI, Swift, @Observable, NavigationStack, HTML/CSS/JS, WKWebView, Capacitor, Tauri, WidgetKit, Live Activities, App Intents, Swift Package Manager, Lottie, Swift Testing, AVFoundation, PhotosUI or CoreLocation code instructions — including skills, memory and MCP context — because they do not apply to this Godot 4 project. Native device features use ONLY the checked Godot device plugins/engine APIs; the privacy keys are already in the iOS export preset.
+        - Use Godot 4.x GDScript 2.0 only (no Godot 3 APIs such as yield, KinematicBody2D, Spatial or instance()). Respect touch input, 44pt touch targets and safe areas via DisplayServer.get_display_safe_area(); keep the adaptive portrait layout (stretch/mode="canvas_items", stretch/aspect="expand").
+        - Checked native device plugins for this app: \(pluginLine). Integrate every checked plugin meaningfully; do not use unselected plugins or browser getUserMedia fallbacks.
+        - Final answer format: a short <plan> block, then ===FILE: godot/...=== … ===END FILE=== blocks with complete file contents. No commentary after the file blocks.
+        """
+    }
+
+    static func developerIdentity(name: String, hasLogo: Bool) -> String {
+        let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty || hasLogo else { return "" }
+        var lines = ["", "", "DEVELOPER IDENTITY — REQUIRED FOR THIS GODOT APP:"]
+        if !trimmed.isEmpty {
+            lines.append("- Developer/studio name: \"\(trimmed)\". Use this exact spelling and capitalization in a Credits/About scene, footer or settings/about panel and in accessibility text on controls. Do not insert spaces between words or change capitalization.")
+        }
+        if hasLogo {
+            lines.append("- The developer logo is bundled at res://DeveloperLogo.png (godot/DeveloperLogo.png). Show it in the Credits/About scene with a TextureRect loading preload(\"res://DeveloperLogo.png\") and do not return or overwrite DeveloperLogo.png.")
+        }
+        lines.append("- Never credit a different developer, invent another spelling, or omit the About/credits entry. Build the About/credits view in GDScript/Godot scenes; do not use SwiftUI or Components/DeveloperAboutView.swift.")
+        return lines.joined(separator: "\n")
+    }
+
+    static func correctionPrompt(failure: String, appName: String, adapting: Bool, devicePluginIDs: [String]) -> String {
+        let action = adapting ? "new or changed" : ""
+        return """
+        That response could not be used: \(failure)
+        Reply again with ONLY the complete \(action) Godot 4 app files for this project, using this exact plain-text format (no JSON, no Markdown fences, no commentary outside blocks):
+        ===FILE: godot/scenes/Main.tscn===
+        [gd_scene load_steps=2 format=3]
+        ...complete scene...
+        ===END FILE===
+        ===FILE: godot/scripts/Main.gd===
+        extends Control
+        ...complete GDScript 2.0 source...
+        ===END FILE===
+        Put ALL screens, gameplay, navigation, state, styling and data logic in godot/ using GDScript 2.0 (.gd), scenes (.tscn) and resources (.tres). Return 1 to 16 files under godot/ using only .gd, .tscn, .tres, .godot, .cfg, .json, .svg or .png extensions. Keep res://scenes/Main.tscn as the main scene and res://scripts/Main.gd as the entry script, and keep godot/project.godot's mobile renderer, portrait 393×852 viewport and canvas_items/expand stretch intact. Do not return Swift/SwiftUI files, HTML/CSS/JS, App/\(appName)App.swift, any @main entry point, project.yml, Info.plist, Xcode project files or Markdown fences. Use only Godot 4.x APIs and the checked native device plugins.
+        \(section(appName: appName, devicePluginIDs: devicePluginIDs))
+        """
+    }
+}

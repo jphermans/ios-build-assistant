@@ -81,10 +81,29 @@ enum ProjectQuickVerify {
 
     /// Runs the syntax check (when enabled) and logs a compact result. The
     /// outcome is also stored under `agent.lastAutoVerify.v1` for diagnostics.
+    /// Resolves the Godot project folder inside an app source root
+    /// (`<root>/godot` or `<root>/<route>/<Name>/godot`).
+    static func godotProjectFolder(root: URL, appName: String? = nil) -> URL? {
+        let fm = FileManager.default
+        var candidates: [URL] = []
+        if let appName, !appName.isEmpty {
+            candidates.append(root.appendingPathComponent("godot", isDirectory: true))
+            candidates.append(root.appendingPathComponent(appName, isDirectory: true).appendingPathComponent("godot", isDirectory: true))
+        } else {
+            candidates.append(root.appendingPathComponent("godot", isDirectory: true))
+            candidates.append(root.deletingLastPathComponent().appendingPathComponent(root.lastPathComponent).appendingPathComponent("godot", isDirectory: true))
+        }
+        candidates.append(root.appendingPathComponent("godot", isDirectory: true))
+        return candidates.first { fm.fileExists(atPath: $0.appendingPathComponent("project.godot").path) }
+    }
+
     @discardableResult
-    static func verifyAndLog(root: URL, changed: [String], log: ((String) -> Void)? = nil) -> Outcome {
+    static func verifyAndLog(root: URL, changed: [String], frameworkID: String? = nil, log: ((String) -> Void)? = nil) -> Outcome {
         guard isEnabled else {
             return Outcome(ok: true, checked: 0, message: "Auto-verify skipped (disabled in Settings → Automation).", errors: [])
+        }
+        if FrameworkSupport.isGodot(frameworkID) {
+            return verifyGodotAndLog(root: root, changed: changed, log: log)
         }
         let files = swiftFiles(root: root, changed: changed)
         let outcome = runSwiftcParse(paths: files)
@@ -95,5 +114,38 @@ enum ProjectQuickVerify {
             SettingsDatabase.set(data, forKey: "agent.lastAutoVerifyErrors.v1")
         }
         return outcome
+    }
+
+    /// Godot 4 projects skip swiftc entirely: run the lightweight headless
+    /// Godot check when the binary is available.
+    @discardableResult
+    static func verifyGodotAndLog(root: URL, changed: [String], log: ((String) -> Void)? = nil) -> Outcome {
+        guard let godotDir = godotProjectFolder(root: root, appName: root.lastPathComponent) else {
+            return Outcome(ok: true, checked: 0, message: "Auto-verify: no godot/project.godot found — skipped.", errors: [])
+        }
+        guard GodotToolchain.binaryPath() != nil else {
+            let message = "Auto-verify: Godot binary not found — headless Godot check skipped (Godot files are still validated for paths/extensions)."
+            log?(message)
+            SettingsDatabase.set(ISO8601DateFormatter().string(from: Date()) + " · " + message, forKey: "agent.lastAutoVerify.v1")
+            return Outcome(ok: true, checked: 0, message: message, errors: [])
+        }
+        guard let result = GodotToolchain.checkProject(godotDir: godotDir) else {
+            return Outcome(ok: true, checked: 0, message: "Auto-verify: could not run the Godot headless check — skipped.", errors: [])
+        }
+        let changedGodot = changed.filter { $0.lowercased().hasPrefix("godot/") }.count
+        if result.ok {
+            let message = "Auto-verify: Godot headless check passed\(changedGodot > 0 ? " after \(changedGodot) Godot file change\(changedGodot == 1 ? "" : "s")" : "")."
+            log?(message)
+            SettingsDatabase.set(ISO8601DateFormatter().string(from: Date()) + " · " + message, forKey: "agent.lastAutoVerify.v1")
+            return Outcome(ok: true, checked: changedGodot, message: message, errors: [])
+        }
+        let message = "Auto-verify: Godot reported \(result.errors.count) script/scene issue\(result.errors.count == 1 ? "" : "s") after the edit — ask the agent to repair it."
+        log?(message)
+        for line in result.errors.prefix(3) { log?("  " + line) }
+        SettingsDatabase.set(ISO8601DateFormatter().string(from: Date()) + " · " + message, forKey: "agent.lastAutoVerify.v1")
+        if let data = try? JSONEncoder().encode(result.errors) {
+            SettingsDatabase.set(data, forKey: "agent.lastAutoVerifyErrors.v1")
+        }
+        return Outcome(ok: false, checked: changedGodot, message: message, errors: result.errors)
     }
 }

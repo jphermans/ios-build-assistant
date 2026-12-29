@@ -26,6 +26,7 @@ enum AgentDoctor {
         case webView
         case capacitor
         case tauri
+        case godot
 
         var id: String { rawValue }
 
@@ -35,6 +36,7 @@ enum AgentDoctor {
             case .webView: return "Vanilla WebView"
             case .capacitor: return "Capacitor 9"
             case .tauri: return "Tauri v2"
+            case .godot: return "Godot 4"
             }
         }
 
@@ -44,6 +46,7 @@ enum AgentDoctor {
             case .webView: return "HTML/CSS/JS inside WKWebView — no Node.js or Rust runtime"
             case .capacitor: return "Needs Node.js 24+, npm and Xcode 27+ (private Node.js runtime)"
             case .tauri: return "Needs Rust, Cargo, the iOS targets and tauri-cli (private Rust toolchain)"
+            case .godot: return "Needs Godot 4.3+ (godot binary) and the Godot iOS export templates"
             }
         }
 
@@ -53,6 +56,7 @@ enum AgentDoctor {
             case .webView: return FrameworkSupport.webviewID
             case .capacitor: return FrameworkSupport.capacitorID
             case .tauri: return FrameworkSupport.tauriID
+            case .godot: return FrameworkSupport.godotID
             }
         }
     }
@@ -140,6 +144,20 @@ enum AgentDoctor {
         checks.append(Check(id: "frameworks", title: "Framework plugins", status: "OK", detail: frameworkLines.joined(separator: " · ")))
         let wantsCapacitorToolchain = target == nil || target == .capacitor
         let wantsTauriToolchain = target == nil || target == .tauri
+        let wantsGodotToolchain = target == nil || target == .godot
+        if wantsGodotToolchain {
+            let godotBinary = GodotToolchain.binaryPath()
+            let godotVersion = godotBinary.flatMap { GodotToolchain.version(binary: $0) }
+            let godotTemplates = GodotToolchain.iosExportTemplates(version: godotVersion)
+            checks.append(Check(
+                id: "framework-toolchain-godot",
+                title: "Framework toolchain (Godot 4)",
+                status: godotBinary != nil && godotTemplates != nil ? "OK" : "Missing",
+                detail: "Godot \(godotVersion ?? "not found")\(godotBinary.map { " at \($0)" } ?? "") · iOS export templates \(godotTemplates.map { "at \($0.deletingLastPathComponent().path)" } ?? "missing — open Godot → Editor → Manage Export Templates → Download and Install")"
+            ))
+            if godotBinary == nil { warnings.append("Godot 4 was not found — install Godot 4.3+ (Standard edition) into /Applications/Godot.app or with brew install --cask godot.") }
+            if godotTemplates == nil { warnings.append("Godot iOS export templates are missing — open Godot → Editor → Manage Export Templates → Download and Install.") }
+        }
         if wantsCapacitorToolchain {
             let nodeVersion = FrameworkRequirements.nodeVersion()
             let npmVersion = FrameworkRequirements.npmVersion()

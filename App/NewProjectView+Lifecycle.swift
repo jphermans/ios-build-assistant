@@ -1271,7 +1271,7 @@ extension NewProjectView {
                 let generatedTests = files.contains { UnitTestSupport.isTestFilePath($0.path, appName: adapted.name) }
                 let shouldIncludeTests = includeTests || generatedTests
                 if generatedTests && !includeTests { includeTests = true }
-                let packages = FrameworkSupport.isWebFramework(runContext.frameworkPluginID) ? [] : SwiftPackageDependency.merged(selectedPackages + agentResult.packages)
+                let packages = FrameworkSupport.isFrameworkProject(runContext.frameworkPluginID) ? [] : SwiftPackageDependency.merged(selectedPackages + agentResult.packages)
                 try Task.checkCancellation()
                 let reviewedFiles: [AgentFile]
                 if AgentChangeReview.isEnabled, !files.isEmpty {
@@ -1315,11 +1315,16 @@ extension NewProjectView {
                         appendAgentOutput("Tauri Rust core updated for device plugins: \(adaptDevicePlugins.isEmpty ? "no native plugins" : adaptDevicePlugins.joined(separator: ", ")).")
                     }
                 }
+                if adaptFrameworkID == FrameworkSupport.godotID {
+                    if FrameworkSupport.updateGodotProjectFiles(in: adapted.folder, appName: adapted.name, devicePluginIDs: adaptDevicePlugins) {
+                        appendAgentOutput("Godot export preset updated for device plugins: \(adaptDevicePlugins.isEmpty ? "none" : adaptDevicePlugins.joined(separator: ", ")).")
+                    }
+                }
                 let result = try await Task.detached(priority: .userInitiated) {
                     try ProjectAdapter(project: adapted, log: { line in Task { @MainActor in appendAgentOutput(line) } })
                         .apply(files: reviewedFiles, appIconPNG: iconPNG, versionBump: versionBump, permissions: adaptPermissions, capabilities: adaptCapabilities, packages: packages, includeTests: shouldIncludeTests, commitMessage: LocalGitHistory.editPromptSummary(idea), checkpointPrompt: checkpointPrompt, checkpointResponse: checkpointResponse, checkpointProfile: checkpointProfile)
                 }.value
-                ProjectQuickVerify.verifyAndLog(root: adapted.sourceRoot, changed: result.changedFiles) { line in
+                ProjectQuickVerify.verifyAndLog(root: adapted.sourceRoot, changed: result.changedFiles, frameworkID: adapted.frameworkPluginID) { line in
                     appendAgentOutput(line)
                 }
                 let agentProvider = selectedAgent.map { "External Agent · \($0.trimmedName)" } ?? settings.provider.rawValue
@@ -1707,7 +1712,7 @@ extension NewProjectView {
         let baseIdea = generationBasePrompt
         let identity = developerIdentity
         let permissions = effectivePermissions
-        let webSelection = FrameworkSupport.isWebFramework(effectiveFrameworkID)
+        let webSelection = FrameworkSupport.isFrameworkProject(effectiveFrameworkID)
         let capabilities = webSelection ? [] : Array(selectedCapabilities)
         let initialPackages = webSelection ? [] : selectedPackages
         let initialLottieFiles = webSelection ? [] : activeLottieFiles

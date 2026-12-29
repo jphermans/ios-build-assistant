@@ -90,6 +90,7 @@ struct MCPServerConfig: Codable, Equatable, Identifiable {
     var isContext7: Bool { id == MCPStore.context7ID }
     var isDeepWiki: Bool { id == MCPStore.deepWikiID }
     var isGitHub: Bool { id == MCPStore.gitHubID }
+    var isGodot: Bool { id == MCPStore.godotID }
     var isStdio: Bool { transport == .stdio }
     var tokenAccount: String { "mcp.\(id)" }
 
@@ -237,6 +238,11 @@ enum MCPStore {
     static let gitHubURL = "https://api.githubcopilot.com/mcp/"
     static let sequentialThinkingID = "sequential-thinking"
     static let sequentialThinkingPackage = "@modelcontextprotocol/server-sequential-thinking"
+    static let godotID = "godot"
+    static let godotPackage = "@coding-solo/godot-mcp"
+    static let godotFallbackPath = "/Applications/Godot.app/Contents/MacOS/Godot"
+    /// One-time seeding marker for the built-in Godot MCP stdio server.
+    static let seededGodotMCPKey = "ai.mcpServers.seededGodot.v1"
     /// One-time seeding marker so existing installations receive the built-in
     /// GitHub preset without touching existing Context7, DeepWiki or custom
     /// server rows (and without touching any tokens).
@@ -262,12 +268,40 @@ enum MCPStore {
         )
     }
 
+    /// Built-in Godot MCP server (opt-in, off by default). GODOT_PATH is
+    /// resolved automatically to the detected Godot binary, falling back to
+    /// /Applications/Godot.app/Contents/MacOS/Godot (or `godot` when absent).
+    static var godotDefault: MCPServerConfig {
+        MCPServerConfig(
+            id: godotID,
+            name: "Godot MCP",
+            url: "",
+            enabled: false,
+            builtIn: true,
+            transport: .stdio,
+            command: "npx",
+            arguments: ["-y", godotPackage],
+            environment: ["GODOT_PATH": resolvedGodotPath()],
+            allowAgentTools: false
+        )
+    }
+
+    /// Detected Godot binary path with the documented fallback.
+    static func resolvedGodotPath() -> String {
+        var path = GodotToolchain.binaryPath() ?? godotFallbackPath
+        if path == GodotToolchain.appBundleBinary && !FileManager.default.isExecutableFile(atPath: path) {
+            path = GodotToolchain.fallbackBinaryName
+        }
+        return path
+    }
+
     static var defaultServers: [MCPServerConfig] {
         [
             MCPServerConfig(id: context7ID, name: "Context7", url: context7URL, enabled: false, builtIn: true),
             MCPServerConfig(id: deepWikiID, name: "DeepWiki", url: deepWikiURL, enabled: false, builtIn: true),
             gitHubDefault,
             sequentialThinkingDefault,
+            godotDefault,
         ]
     }
 
@@ -283,14 +317,47 @@ enum MCPStore {
     static func load() -> [MCPServerConfig] {
         seedGitHubIfNeeded()
         seedSequentialThinkingIfNeeded()
+        seedGodotMCPIfNeeded()
         var servers = storedServers()
-        if migrateLegacyGitHubURLIfNeeded(&servers) {
+        var dirty = migrateLegacyGitHubURLIfNeeded(&servers)
+        if refreshGodotPathIfNeeded(&servers) { dirty = true }
+        if dirty {
             save(servers)
         }
-        for (index, builtIn) in defaultServers.enumerated() where builtIn.id != gitHubID && builtIn.id != sequentialThinkingID && !servers.contains(where: { $0.id == builtIn.id }) {
+        for (index, builtIn) in defaultServers.enumerated() where builtIn.id != gitHubID && builtIn.id != sequentialThinkingID && builtIn.id != godotID && !servers.contains(where: { $0.id == builtIn.id }) {
             servers.insert(builtIn, at: min(index, servers.count))
         }
         return servers
+    }
+
+    /// Adds the built-in local stdio Godot MCP server once on existing
+    /// installations (after the other built-ins, before custom servers),
+    /// without touching existing customisations when the row already exists.
+    static func seedGodotMCPIfNeeded() {
+        guard !SettingsDatabase.bool(forKey: seededGodotMCPKey, default: false) else { return }
+        var servers = storedServers()
+        if !servers.contains(where: { $0.id == godotID }) {
+            let builtInIDs = [context7ID, deepWikiID, gitHubID, sequentialThinkingID]
+            let lastBuiltInIndex = servers.indices.filter { builtInIDs.contains(servers[$0].id) }.max()
+            let insertIndex = min((lastBuiltInIndex ?? -1) + 1, servers.count)
+            servers.insert(godotDefault, at: insertIndex)
+        }
+        save(servers)
+        SettingsDatabase.set(true, forKey: seededGodotMCPKey)
+    }
+
+    /// Keeps the built-in Godot MCP row's GODOT_PATH in step with the detected
+    /// Godot binary when the value is still the default/empty (user overrides
+    /// and enabled/allowAgentTools choices are never overwritten).
+    private static func refreshGodotPathIfNeeded(_ servers: inout [MCPServerConfig]) -> Bool {
+        guard let index = servers.firstIndex(where: { $0.id == godotID && $0.builtIn }) else { return false }
+        let current = servers[index].environment["GODOT_PATH"]?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        let defaultLike = current.isEmpty || current == godotFallbackPath || current == godotFallbackPath.lowercased() || current == "godot" || current == GodotToolchain.fallbackBinaryName
+        guard defaultLike else { return false }
+        let resolved = resolvedGodotPath()
+        guard current != resolved else { return false }
+        servers[index].environment["GODOT_PATH"] = resolved
+        return true
     }
 
     /// Adds the built-in local stdio Sequential Thinking server once on existing

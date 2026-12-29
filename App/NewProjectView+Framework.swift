@@ -31,9 +31,10 @@ extension NewProjectView {
         "\(effectiveFrameworkID ?? "native")|\(previewMinimum)|\(frameworkCheckRevision)"
     }
 
-    /// True while a framework plugin is selected (web projects hide SwiftUI-only options).
+    /// True while a framework plugin is selected (web and Godot projects hide
+    /// SwiftUI-only options such as capabilities, SPM packages and Swift tests).
     var selectedFrameworkIsWeb: Bool {
-        effectiveFrameworkID.map(FrameworkSupport.isWebFramework) ?? false
+        effectiveFrameworkID.map(FrameworkSupport.isFrameworkProject) ?? false
     }
 
     var frameworkReportIsCurrent: Bool {
@@ -115,7 +116,7 @@ extension NewProjectView {
         // their native permissions only from the per-project device plugin
         // checklist. SwiftUI prompt keyword detection and the hidden SwiftUI
         // permission picker must never add a capability the user did not pick.
-        if FrameworkSupport.isWebFramework(effectiveFrameworkID) {
+        if FrameworkSupport.isFrameworkProject(effectiveFrameworkID) {
             return FrameworkSupport.requiredPermissions(frameworkID: effectiveFrameworkID, devicePluginIDs: Array(selectedDevicePluginIDs))
         }
         let base = AppPermission.combined(selected: selectedPermissions, prompt: trimmedPrompt)
@@ -125,7 +126,7 @@ extension NewProjectView {
     var effectiveCapabilities: [AppleCapability] {
         // Framework projects use the device plugin checklist instead of Apple
         // capabilities; nothing from the hidden SwiftUI picker applies.
-        if FrameworkSupport.isWebFramework(effectiveFrameworkID) { return [] }
+        if FrameworkSupport.isFrameworkProject(effectiveFrameworkID) { return [] }
         return AppleCapability.effective(selected: selectedCapabilities, permissions: effectivePermissions)
     }
 
@@ -347,8 +348,8 @@ extension NewProjectView {
                                 selectedDevicePluginIDs = []
                                 frameworkAutoPermissions = []
                                 frameworkInstallLog = []
-                                if let picked, FrameworkSupport.isWebFramework(picked) {
-                                    // SwiftUI-only options do not apply to web framework apps.
+                                if let picked, FrameworkSupport.isFrameworkProject(picked) {
+                                    // SwiftUI-only options do not apply to framework apps.
                                     selectedCapabilities = []
                                     selectedPackages = []
                                     includeTests = false
@@ -484,6 +485,11 @@ extension NewProjectView {
                                 .appFont(.caption2)
                                 .foregroundStyle(.secondary)
                                 .fixedSize(horizontal: false, vertical: true)
+                        } else if FrameworkSupport.isGodot(plugin.id) {
+                            Label("The coding agent builds the app as a Godot 4 project in godot/ (GDScript 2.0, scenes, resources, project.godot). Builds export it to ios-export/<AppName>.xcodeproj with the Godot iOS templates before xcodebuild runs. Requires Godot 4.3+ and iOS export templates.", systemImage: "gamecontroller.fill")
+                                .appFont(.caption2)
+                                .foregroundStyle(.secondary)
+                                .fixedSize(horizontal: false, vertical: true)
                         }
 
                         // Native Device Plugins picker (styled like PermissionPickerView)
@@ -537,7 +543,7 @@ extension NewProjectView {
                                     .foregroundStyle(.secondary)
                                     .fixedSize(horizontal: false, vertical: true)
                             }
-                            Text(plugin.isWebFramework ? "The coding agent builds all UI in \(FrameworkSupport.webRoot(for: plugin.id))/ (index.html, styles.css, app.js) and uses only these native plugins. Checked plugins are saved per app in the project database and .iosproject draft." : "")
+                            Text(plugin.isWebFramework ? "The coding agent builds all UI in \(FrameworkSupport.webRoot(for: plugin.id))/ (index.html, styles.css, app.js) and uses only these native plugins. Checked plugins are saved per app in the project database and .iosproject draft." : (FrameworkSupport.isGodot(plugin.id) ? "Checked Godot plugins sync their privacy keys and export flags into godot/export_presets.cfg and are saved per app in the project database and .iosproject draft." : ""))
                                 .appFont(.caption2)
                                 .foregroundStyle(.secondary)
                                 .fixedSize(horizontal: false, vertical: true)

@@ -312,7 +312,7 @@ import AppKit
             let appName = UnitTestSupport.projectName(inProjectYML: yml) ?? folder.lastPathComponent
             let stored = ProjectFileStore.project(folder: folder)?.frameworkPluginID
             let frameworkID = stored ?? FrameworkSupport.detectFramework(in: folder, appName: appName)
-            guard let frameworkID, FrameworkSupport.isWebFramework(frameworkID) else {
+            guard let frameworkID else {
                 print("No framework project detected in \(folder.path).")
                 exit(1)
             }
@@ -330,9 +330,10 @@ import AppKit
             }
         }
         if args.count >= 2 && args[1] == "--framework-check" {
-            let raw = args.count >= 3 ? args[2] : ""
+            let rawInput = args.count >= 3 ? args[2] : ""
+            let raw = ["godot", "godot-4"].contains(rawInput.lowercased()) ? FrameworkSupport.godotID : rawInput
             guard let plugin = FrameworkCatalog.plugin(id: raw) else {
-                print("Usage: --framework-check <webview|capacitor|tauri>")
+                print("Usage: --framework-check <webview|capacitor|tauri|godot4> (godot is accepted as an alias for godot4)")
                 exit(64)
             }
             let report = FrameworkRequirements.check(frameworkID: plugin.id)
@@ -360,9 +361,10 @@ import AppKit
                 case "webview", "vanilla", "vanilla-webview": target = .webView
                 case "capacitor": target = .capacitor
                 case "tauri": target = .tauri
+                case "godot", "godot4", "godot-4": target = .godot
                 case "all": target = nil
                 default:
-                    print("Unknown doctor target: \(args[2]). Use swiftui, webview, capacitor, tauri or all.")
+                    print("Unknown doctor target: \(args[2]). Use swiftui, webview, capacitor, tauri, godot or all.")
                     exit(64)
                 }
             }
@@ -710,7 +712,7 @@ import AppKit
                 let raw: String
                 if token == "--framework" {
                     guard index + 1 < tokens.count, !tokens[index + 1].isEmpty else {
-                        print("--framework needs a framework id (webview, capacitor or tauri).")
+                        print("--framework needs a framework id (webview, capacitor, tauri or godot4).")
                         return nil
                     }
                     raw = tokens[index + 1]
@@ -740,7 +742,7 @@ import AppKit
                 }
                 if !devicePluginIDs.contains(raw) { devicePluginIDs.append(raw) }
             } else {
-                print("Unknown option: \(token). Supported options: --version <version>, --capability <id>, --package <url|version|product>, --include-tests, --framework <webview|capacitor|tauri>, --device-plugin <id>, --iphone-duo\(allowSkills ? ", --skill <id>, --reference-image <path>" : "").")
+                print("Unknown option: \(token). Supported options: --version <version>, --capability <id>, --package <url|version|product>, --include-tests, --framework <webview|capacitor|tauri|godot4>, --device-plugin <id>, --iphone-duo\(allowSkills ? ", --skill <id>, --reference-image <path>" : "").")
                 return nil
             }
         }
@@ -753,7 +755,7 @@ import AppKit
                 return nil
             }
         } else if !devicePluginIDs.isEmpty {
-            print("--device-plugin requires --framework <webview|capacitor|tauri>.")
+            print("--device-plugin requires --framework <webview|capacitor|tauri|godot4>.")
             return nil
         }
         if iphoneDuo && frameworkPluginID != FrameworkSupport.capacitorID {

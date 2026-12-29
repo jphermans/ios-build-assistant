@@ -11,6 +11,12 @@ order: 22
 
 The Complete Help PDF includes a hand-drawn Excalidraw-style visual guide page before this topic (and before every other diagrammed topic). It shows recent improvements on one page. Press **Save Complete Help as PDF…** in the Help sidebar or footer to get it.
 
+## Godot 4 framework plugin & Godot MCP (1.14.0)
+
+- **Godot 4 framework plugin:** create Godot 4 apps (GDScript 2.0, scenes, resources in `godot/`) with a mobile project.godot, iOS export preset, per-app device plugins (Game Center, Haptics, Camera, In-App Purchase, Push Notifications, Microphone), Godot-specific AI prompts/validation and a headless Godot syntax check. Builds export with `godot --headless --export-debug/--export-release "iOS"` into `ios-export/<AppName>.xcodeproj` before xcodebuild; missing Godot/templates are setup errors (never Fix with AI). Doctor: `--doctor godot`, `--framework-check godot`.
+- **Built-in Godot MCP server:** seeded once as **Godot MCP** (`npx -y @coding-solo/godot-mcp`, `GODOT_PATH` auto-detected), off by default with agent tool calls off; Test runs initialize + tools/list; Godot projects suggest `Add @mcp:godot` in the prompt bar. Version 1.14.0 (178) — feature branch.
+
+
 ## Empty-response retry, card outcomes and Duplicate (1.13.0)
 
 - **Automatic retry on empty replies:** when a provider answers with an empty assistant message or empty tool response, the app retries once with “You ended without a message — continue the task or say you're done.” instead of failing the run; the Live Log records the retry. Other errors are unchanged.

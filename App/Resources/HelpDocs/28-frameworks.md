@@ -1,7 +1,7 @@
 ---
 id: frameworks
-title: Framework Plugins — WebView, Capacitor & Tauri
-subtitle: Build web apps inside a native iOS shell with Vanilla WebView, Capacitor 9 or Tauri v2 — with a per-app device plugin picker, requirement Doctor and private tools that uninstall cleanly.
+title: Framework Plugins — WebView, Capacitor, Tauri & Godot 4
+subtitle: Build web or Godot 4 apps with Vanilla WebView, Capacitor 9, Tauri v2 or Godot 4 — with a per-app device plugin picker, requirement Doctor and private tools that uninstall cleanly.
 icon: puzzlepiece.extension.fill
 category: Getting started
 order: 28
@@ -11,11 +11,12 @@ order: 28
 
 Framework plugins let iOS Build Assistant create **web apps inside a native iOS app** instead of a pure SwiftUI app. The AI still plans, writes and verifies the project, but for a framework project it writes HTML, CSS and JavaScript into the app's web folder and keeps only a thin native Swift shell around it.
 
-Three built-in plugins ship with the app. All are **Off by default** and can be switched on in **Settings → Frameworks** (Advanced mode only — Easy mode keeps the simple SwiftUI flow). You can open it from the app menu (**iOS Build Assistant → Frameworks Settings…**) or from the **Settings & Help** menu in Build & Install, next to App Settings, AI Settings, Terminal Settings and Publish Settings:
+Four built-in plugins ship with the app. All are **Off by default** and can be switched on in **Settings → Frameworks** (Advanced mode only — Easy mode keeps the simple SwiftUI flow). You can open it from the app menu (**iOS Build Assistant → Frameworks Settings…**) or from the **Settings & Help** menu in Build & Install, next to App Settings, AI Settings, Terminal Settings and Publish Settings:
 
 - **Vanilla WebView — Zero Dependency:** Apple's built-in `WKWebView` with a lightweight `WKScriptMessageHandler` bridge (`App/WebViewBridge.swift`). It needs no external tools, npm packages or Swift packages, so it is ideal for fast smoke tests and simple offline pages.
 - **Capacitor — Web / HTML / JS:** Ionic Capacitor 9 (Swift Package Manager) with `CAPBridgeViewController` and **per-app selectable native device plugins**. This is the right choice when the web app needs the camera, location, haptics, files or other native features.
 - **Tauri v2 — Rust Core + Web UI:** Tauri v2 builds a **lightweight native iOS app from two halves** — a `WKWebView` frontend in `dist/` (plain HTML/CSS/JS, no bundler needed) and a **Rust core** in `src-tauri/` that Cargo compiles into a static library the app links. Choose it when you want Tauri's small native footprint and Rust-grade native logic.
+- **Godot 4 — GDScript & Scene Engine:** builds a **Godot 4 mobile app** whose whole project lives in `godot/` (`project.godot`, scenes `.tscn`, scripts `.gd`, resources `.tres`). Builds run `godot --headless --export-debug/--export-release "iOS"` into `ios-export/<AppName>.xcodeproj` and then xcodebuild. Requires **Godot 4.3+ (Standard edition)** and the **Godot iOS export templates**.
 
 ## Requirements (Doctor)
 
@@ -24,6 +25,7 @@ When you choose a framework — or at build time — the app checks its requirem
 - **Vanilla WebView:** nothing extra required. It uses the Xcode you already have.
 - **Capacitor 9:** **Node.js 24+**, **npm**, **Xcode 27+**, and **iOS 16.0 or newer** as the app's minimum iOS version. For iPhone Duo foldable support, Xcode 27.1+ is recommended for the full iPhone Duo display and vertical bars (fold state itself requires iOS 27.1 on the device/simulator).
 - **Tauri v2:** **Rust** and **Cargo** (from the app's private toolchain), the **iOS targets** `aarch64-apple-ios` and `aarch64-apple-ios-sim`, the private **tauri-cli**, the **llvm-tools** component, **Xcode 27+**, and **iOS 16.0 or newer** as the app's minimum iOS version. The `llvm-tools` component provides the `llvm-objcopy` that exports the Swift symbols of a device plugin with a Swift side (Camera); without it that plugin fails to link on Xcode 27 with an undefined `_init_plugin_…` symbol.
+- **Godot 4:** the **godot binary** (checked as `godot4`, `godot` in PATH, `/Applications/Godot.app/Contents/MacOS/Godot`, or Homebrew) and the **Godot iOS export templates** in `~/Library/Application Support/Godot/export_templates/<version>.stable/ios.zip` (or an `ios.xcframework`/`ios` folder), plus **Xcode 16+** and **iOS 15.0 or newer**. Install templates once in Godot via **Editor → Manage Export Templates → Download and Install**. Both settings → Frameworks and `--doctor godot` report exactly what is missing with a download/templates link.
 
 You can also run the check outside the app:
 
@@ -204,3 +206,13 @@ The Complete Help PDF includes a hand-drawn visual guide page for this topic bef
 ## Framework badges across the app
 
 Projects created with a framework plugin are labelled everywhere a project list appears — **Open Project from Database**, **Recent Projects**, project pickers and wizard summaries. Native projects show the SwiftUI badge; each `FrameworkPlugin` declares `badgeTitle` (short label such as Capacitor, Tauri or WebView) and `iconName` (SF Symbol, such as `square.stack.3d.up.fill`, `gearshape.2.fill` or `safari.fill`) in `FrameworkCatalog`. Adding a future plugin to the catalog with those two fields automatically gives it the correct icon and label in every project list and picker, with no changes to the list views.
+
+
+## Godot 4 projects
+
+- **Project layout:** `<AppName>/godot/project.godot` (mobile renderer, portrait 393×852 viewport, `stretch/mode="canvas_items"`, `stretch/aspect="expand"`, touch emulation), `godot/export_presets.cfg` with the `"iOS"` preset (`platform="iOS"`, bundle identifier, `short_version`, `version`, `signature`, `export_path="../ios-export/<AppName>.xcodeproj"` and privacy usage keys/flags for the selected plugins), starter `godot/scenes/Main.tscn`, `godot/scripts/Main.gd` and `godot/icon.svg`. `.gitignore` excludes `godot/.godot/` and `ios-export/`.
+- **Native device plugins:** Game Center, Haptics, Camera, In-App Purchase, Push Notifications and Microphone. Checked plugins sync their Info.plist privacy keys (NSCameraUsageDescription, NSMicrophoneUsageDescription, NSPhotoLibraryUsageDescription, NSPhotoLibraryAddUsageDescription) and export flags into `godot/export_presets.cfg`; the device plugin checklist in New Project / Edit with AI stays per app.
+- **AI editing:** the coding agent writes GDScript 2.0 (`.gd`), scenes (`.tscn`), resources (`.tres`), `project.godot`/`.cfg` and `.json`/`.svg`/`.png` files **inside `godot/` only**; Swift files are rejected for Godot projects. `swiftc -parse` is skipped for `.gd`/`.tscn`; instead, when the `godot` binary is available, the app runs a lightweight headless check (`godot --headless --path godot --quit`) and reports script/scene errors. Auto-verify after edit does the same.
+- **Builds:** before xcodebuild, the app runs `godot --headless --path "<AppName>/godot" --export-debug "iOS" "<AppName>/ios-export/<AppName>.xcodeproj"` for Debug/Simulator (or `--export-release` for Release/Device), streaming Godot's output into the Build Log, then points xcodebuild at the exported Xcode project. Missing Godot binary/templates/preset are classified as **framework setup errors** — Fix with AI is not offered for them.
+- **CLI:** `iOS Build Assistant --doctor godot` (or `--framework-check godot4`) checks the binary and templates; `--prepare-framework <project-folder>` also works for Godot projects.
+- **Godot MCP:** a built-in stdio MCP server ("Godot MCP", id `godot`, `npx -y @coding-solo/godot-mcp`, `GODOT_PATH` auto-detected) is seeded for every installation, **off by default**. Enable it (and optionally Allow agent to call tools) in Settings → MCP, or mention `@mcp:godot` in a prompt. When a Godot 4 project is selected, the prompt bar suggests `@mcp:godot`. It requires Node.js/`npx` and needs no iOS export templates.

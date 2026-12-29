@@ -114,7 +114,7 @@ struct WorkspaceToolsSettingsView: View {
                 Text("What should the Doctor check?")
                     .font(.system(size: 17 * appFontScale, weight: .bold))
             }
-            Text("Pick the kind of app you are building. Framework toolchains (Node.js/npm for Capacitor, Rust/Cargo/tauri-cli for Tauri) are only reported for the framework you choose.")
+            Text("Pick the kind of app you are building. Framework toolchains (Node.js/npm for Capacitor, Rust/Cargo/tauri-cli for Tauri, Godot 4 + iOS export templates for Godot) are only reported for the framework you choose.")
                 .font(.system(size: 13 * appFontScale))
                 .foregroundStyle(.secondary)
                 .fixedSize(horizontal: false, vertical: true)
@@ -122,7 +122,7 @@ struct WorkspaceToolsSettingsView: View {
                 ForEach(AgentDoctor.Target.allCases) { target in
                     Button { doctorTargetQuestion = false; runDoctor(target: target) } label: {
                         HStack(alignment: .top, spacing: 10) {
-                            Image(systemName: target == .swiftUI ? "swift" : "globe")
+                            Image(systemName: target == .swiftUI ? "swift" : (target == .godot ? "gamecontroller.fill" : "globe"))
                                 .foregroundStyle(appAccent)
                                 .frame(width: 20)
                             VStack(alignment: .leading, spacing: 2) {

@@ -129,7 +129,30 @@ enum FrameworkCatalog {
         ]
     }
 
-    static let all: [FrameworkPlugin] = [webview, capacitor, tauri]
+    /// Godot 4 — a native game/app runtime whose project (GDScript, scenes,
+    /// resources) lives in `godot/` and exports its own Xcode project into
+    /// `ios-export/` with the Godot iOS export templates.
+    static let godot4 = FrameworkPlugin(
+        id: "godot4",
+        name: "Godot 4 — GDScript & Scene Engine",
+        badgeTitle: "Godot 4",
+        tagline: "Godot 4 mobile app with GDScript 2.0 and scenes",
+        summary: "Build the app as a Godot 4 project in godot/ using GDScript 2.0 (.gd), scenes (.tscn), resources (.tres) and project.godot. The app writes a mobile-ready project (portrait 393×852, canvas_items stretch, touch emulation), an iOS export preset and starter scene/script; builds run `godot --headless --export` into ios-export/<App>.xcodeproj and then xcodebuild. Requires Godot 4.3+ and the iOS export templates.",
+        iconName: "gamecontroller.fill",
+        devicePlugins: [
+            FrameworkDevicePlugin(id: "game-center", name: "Game Center", summary: "Game Center leaderboards and achievements through the iOS Game Center singleton. Adds the Game Center export flag and NSGKFriendListUsageDescription when friend lists are needed.", npmPackage: nil, requiredPermissions: [], jsExample: "if Engine.has_singleton(\"GameCenter\"):\n    var gc = Engine.get_singleton(\"GameCenter\")\n    gc.authenticate()", rustCrate: nil, rustCrateVersion: nil, tauriPermissions: []),
+            FrameworkDevicePlugin(id: "haptics", name: "Haptics", summary: "Handheld vibration feedback with Input.vibrate_handheld (real devices only). No Info.plist key required.", npmPackage: nil, requiredPermissions: [], jsExample: "Input.vibrate_handheld(80)", rustCrate: nil, rustCrateVersion: nil, tauriPermissions: []),
+            FrameworkDevicePlugin(id: "camera", name: "Camera", summary: "Camera capture / photo library access. Adds Camera, Photo Library and Save-to-Photos privacy keys to the iOS export preset.", npmPackage: nil, requiredPermissions: [.camera, .photoLibrary, .photoLibraryAdd], jsExample: "# Use the CameraFeed / CameraServer API with camera usage enabled in the iOS export preset.", rustCrate: nil, rustCrateVersion: nil, tauriPermissions: []),
+            FrameworkDevicePlugin(id: "in-app-purchase", name: "In-App Purchase", summary: "StoreKit in-app purchases through the iOS In-App Purchase plugin/export flag. No Info.plist key required.", npmPackage: nil, requiredPermissions: [], jsExample: "# Enable the In-App Purchase export flag and use the iOS StoreKit plugin.", rustCrate: nil, rustCrateVersion: nil, tauriPermissions: []),
+            FrameworkDevicePlugin(id: "push-notifications", name: "Push Notifications", summary: "Remote/local notifications through the iOS notification plugin. No Info.plist usage key; asks permission at runtime.", npmPackage: nil, requiredPermissions: [.notifications], jsExample: "OS.request_permissions()", rustCrate: nil, rustCrateVersion: nil, tauriPermissions: []),
+            FrameworkDevicePlugin(id: "microphone", name: "Microphone", summary: "Record audio with AudioStreamMicrophone / AudioEffectCapture. Adds NSMicrophoneUsageDescription to the iOS export preset.", npmPackage: nil, requiredPermissions: [.microphone], jsExample: "var mic = AudioStreamMicrophone.new()\n# Assign it to an AudioStreamPlayer and call play().", rustCrate: nil, rustCrateVersion: nil, tauriPermissions: [])
+        ],
+        requiresNodeMajor: nil,
+        requiresXcodeMajor: 16,
+        minimumIOS: "15.0"
+    )
+
+    static let all: [FrameworkPlugin] = [webview, capacitor, tauri, godot4]
 
     static func plugin(id: String?) -> FrameworkPlugin? {
         guard let id else { return nil }
@@ -141,7 +164,7 @@ enum FrameworkCatalog {
     }
 }
 
-// MARK: - SQLite persistence (both plugins off by default)
+// MARK: - SQLite persistence (all plugins off by default)
 
 enum FrameworkPluginStore {
     static let enabledStorageKey = "framework.plugins.enabled.v1"
@@ -409,6 +432,9 @@ enum FrameworkRequirements {
         if plugin.id == FrameworkSupport.tauriID {
             return tauriRequirements(frameworkID: id, minimumIOS: minimumIOS)
         }
+        if plugin.id == FrameworkSupport.godotID {
+            return godotRequirements(frameworkID: id, minimumIOS: minimumIOS)
+        }
         var items: [FrameworkRequirement] = []
         let nodeRemedy: FrameworkRequirement.Remedy? = .installManagedNode
 
@@ -504,6 +530,52 @@ enum FrameworkRequirements {
             items.append(FrameworkRequirement(id: "ios-minimum", title: "Minimum iOS", detail: "iOS \(minimumIOS) selected · Tauri v2 requires iOS 16.0+", satisfied: false, remedy: nil))
         }
 
+        return FrameworkRequirementReport(frameworkID: frameworkID, items: items)
+    }
+
+    /// Requirement checklist for Godot 4: the `godot` binary and the iOS export
+    /// templates (`~/Library/Application Support/Godot/export_templates/<version>.stable/ios.zip`),
+    /// plus Xcode and the minimum iOS version.
+    private static func godotRequirements(frameworkID: String, minimumIOS: String?) -> FrameworkRequirementReport {
+        var items: [FrameworkRequirement] = []
+        if let binary = GodotToolchain.binaryPath() {
+            let version = GodotToolchain.version(binary: binary) ?? "version unknown"
+            items.append(FrameworkRequirement(id: "godot-binary", title: "Godot 4", detail: "\(version) at \(binary)", satisfied: true, remedy: nil))
+        } else {
+            items.append(FrameworkRequirement(
+                id: "godot-binary",
+                title: "Godot 4",
+                detail: "Not found · install Godot 4.3+ (Standard edition) into /Applications/Godot.app or with `brew install --cask godot`",
+                satisfied: false,
+                remedy: .openURL(GodotToolchain.downloadURL)
+            ))
+        }
+        let version = GodotToolchain.binaryPath().flatMap { GodotToolchain.version(binary: $0) }
+        if let template = GodotToolchain.iosExportTemplates(version: version) {
+            items.append(FrameworkRequirement(id: "godot-ios-templates", title: "Godot iOS export templates", detail: "Installed at \(template.deletingLastPathComponent().path)", satisfied: true, remedy: nil))
+        } else {
+            let expected = version.map { "~/Library/Application Support/Godot/export_templates/\($0).stable/ios.zip" }
+                ?? "~/Library/Application Support/Godot/export_templates/<version>.stable/ios.zip"
+            items.append(FrameworkRequirement(
+                id: "godot-ios-templates",
+                title: "Godot iOS export templates",
+                detail: "Missing · open Godot → Editor → Manage Export Templates → Download and Install (expected \(expected), or an ios.xcframework/ios.zip template folder)",
+                satisfied: false,
+                remedy: .openURL(GodotToolchain.exportTemplateGuideURL)
+            ))
+        }
+        let xcodeActual = xcodeVersion()
+        let requiredXcode = 16
+        if let xcodeActual, let major = majorVersion(xcodeActual), major >= requiredXcode {
+            items.append(FrameworkRequirement(id: "xcode", title: "Xcode", detail: "\(xcodeActual) (requires \(requiredXcode)+)", satisfied: true, remedy: nil))
+        } else if let xcodeActual {
+            items.append(FrameworkRequirement(id: "xcode", title: "Xcode", detail: "\(xcodeActual) found · Godot 4 iOS exports require Xcode \(requiredXcode)+", satisfied: false, remedy: .openURL(xcodeStoreURL)))
+        } else {
+            items.append(FrameworkRequirement(id: "xcode", title: "Xcode", detail: "Not selected · requires Xcode \(requiredXcode)+", satisfied: false, remedy: .openURL(xcodeStoreURL)))
+        }
+        if let minimumIOS, let pluginMin = iosMajor("15.0"), let chosen = iosMajor(minimumIOS), chosen < pluginMin {
+            items.append(FrameworkRequirement(id: "ios-minimum", title: "Minimum iOS", detail: "iOS \(minimumIOS) selected · Godot 4 requires iOS 15.0+", satisfied: false, remedy: nil))
+        }
         return FrameworkRequirementReport(frameworkID: frameworkID, items: items)
     }
 
@@ -937,6 +1009,10 @@ enum FrameworkSupport {
     static let webviewID = "webview"
     static let capacitorID = "capacitor"
     static let tauriID = "tauri"
+    static let godotID = "godot4"
+    static let godotRoot = "godot"
+    static let godotExtensions: Set<String> = ["gd", "tscn", "tres", "godot", "cfg", "json", "svg", "png"]
+    static let godotExportFolder = "ios-export"
     static let capacitorMajor = "9"
     static let capacitorCoreVersion = "^9.2.1"
     static let capacitorCLIVersion = "^9.2.1"
@@ -950,11 +1026,65 @@ enum FrameworkSupport {
         return id == webviewID || id == capacitorID || id == tauriID
     }
 
+    /// Godot 4 framework projects use their own Godot project folder, export
+    /// preset and GDScript/scene files instead of SwiftUI or HTML.
+    static func isGodot(_ id: String?) -> Bool { id == godotID }
+
+    /// Any non-native framework project (web shell or Godot): prompts, file
+    /// validation and UI options treat these differently from SwiftUI apps.
+    static func isFrameworkProject(_ id: String?) -> Bool { isWebFramework(id) || isGodot(id) }
+
+    /// Godot project file under the app source root (`godot/...`).
+    static func isGodotFilePath(_ path: String, frameworkID: String? = nil) -> Bool {
+        guard isGodot(frameworkID) else { return false }
+        let lower = path.lowercased()
+        guard lower.hasPrefix(godotRoot + "/") else { return false }
+        let ext = (lower as NSString).pathExtension
+        return godotExtensions.contains(ext)
+    }
+
+    /// Path within the Godot project (`godot/scripts/Main.gd` → `scripts/Main.gd`).
+    static func godotRelativePath(_ path: String) -> String? {
+        let lower = path.lowercased()
+        guard lower.hasPrefix(godotRoot + "/") else { return nil }
+        return String(path.dropFirst(godotRoot.count + 1))
+    }
+
+    /// `<appFolder>/godot` for a project folder + app name (also accepts the
+    /// app folder itself when it contains godot/project.godot or is called godot).
+    static func godotProjectDir(folder: URL, appName: String? = nil) -> URL {
+        let fm = FileManager.default
+        if let name = appName, !name.isEmpty {
+            let candidate = folder.appendingPathComponent(name, isDirectory: true).appendingPathComponent(godotRoot, isDirectory: true)
+            if fm.fileExists(atPath: candidate.path) { return candidate }
+        }
+        let direct = folder.appendingPathComponent(godotRoot, isDirectory: true)
+        if fm.fileExists(atPath: direct.path) { return direct }
+        return folder.appendingPathComponent((appName ?? folder.lastPathComponent), isDirectory: true).appendingPathComponent(godotRoot, isDirectory: true)
+    }
+
+    /// `<appFolder>/ios-export` where the Godot iOS export writes its .xcodeproj.
+    static func godotExportDir(appFolder: URL) -> URL {
+        appFolder.appendingPathComponent(godotExportFolder, isDirectory: true)
+    }
+
+    /// `<appFolder>/ios-export/<AppName>.xcodeproj` generated by Godot export.
+    static func godotExportProjectURL(folder: URL, appName: String) -> URL {
+        let appFolder = folder.appendingPathComponent(appName, isDirectory: true)
+        let candidate = godotExportDir(appFolder: appFolder).appendingPathComponent("\(appName).xcodeproj", isDirectory: true)
+        if FileManager.default.fileExists(atPath: candidate.path) { return candidate }
+        let alt = godotExportDir(appFolder: folder).appendingPathComponent("\(appName).xcodeproj", isDirectory: true)
+        if FileManager.default.fileExists(atPath: alt.path) { return alt }
+        return candidate
+    }
+
     /// Folder that holds the web frontend of a framework project.
     /// Vanilla WebView and Capacitor use `www/`; Tauri v2 uses `dist/`,
     /// which is the folder its `tauri.conf.json` points at.
     static func webRoot(for frameworkID: String?) -> String {
-        frameworkID == tauriID ? "dist" : "www"
+        if frameworkID == tauriID { return "dist" }
+        if frameworkID == godotID { return godotRoot }
+        return "www"
     }
 
     /// Full folder prefix (with trailing slash) of the web frontend.
@@ -1019,6 +1149,9 @@ enum FrameworkSupport {
         if frameworkID == tauriID {
             return path == "App/ContentView.swift" || path == "App/TauriBridgeView.swift"
         }
+        if frameworkID == godotID {
+            return isGodotFilePath(path, frameworkID: frameworkID)
+        }
         return false
     }
 
@@ -1033,6 +1166,18 @@ enum FrameworkSupport {
         if fm.fileExists(atPath: folder.appendingPathComponent("src-tauri/tauri.conf.json").path)
             || fm.fileExists(atPath: folder.appendingPathComponent("src-tauri/Cargo.toml").path) {
             return tauriID
+        }
+        let godotCandidates = [
+            folder.appendingPathComponent("godot/project.godot"),
+            appName.map { folder.appendingPathComponent($0).appendingPathComponent("godot/project.godot") },
+            appName.map { folder.appendingPathComponent($0).appendingPathComponent("project.godot") },
+            folder.appendingPathComponent("project.godot")
+        ].compactMap { $0 }
+        for candidate in godotCandidates where fm.fileExists(atPath: candidate.path) {
+            if fm.fileExists(atPath: folder.appendingPathComponent("export_presets.cfg").path)
+                || fm.fileExists(atPath: candidate.deletingLastPathComponent().appendingPathComponent("export_presets.cfg").path) {
+                return godotID
+            }
         }
         for root in [folder.appendingPathComponent(appName ?? folder.lastPathComponent), folder] {
             if fm.fileExists(atPath: root.appendingPathComponent("src-tauri/tauri.conf.json").path)
@@ -1062,6 +1207,17 @@ enum FrameworkSupport {
     /// metadata is missing: Capacitor npm dependencies or the Tauri Rust
     /// crates in `src-tauri/Cargo.toml`.
     static func detectedDevicePlugins(in folder: URL, frameworkID: String?) -> [String] {
+        if frameworkID == godotID {
+            let candidates = [
+                folder.appendingPathComponent("godot/export_presets.cfg"),
+                folder.appendingPathComponent("export_presets.cfg")
+            ] + (appNameAgnosticGodotFolders(in: folder).map { $0.appendingPathComponent("export_presets.cfg") })
+            for url in candidates {
+                guard let data = try? Data(contentsOf: url), let text = String(data: data, encoding: .utf8) else { continue }
+                if let ids = godotPluginIDs(fromExportPreset: text) { return ids }
+            }
+            return []
+        }
         if frameworkID == tauriID {
             let roots = [folder.appendingPathComponent("src-tauri"), folder]
             for root in roots {
@@ -1084,6 +1240,93 @@ enum FrameworkSupport {
             guard let npm = plugin.npmPackage else { return false }
             return packages.contains(npm)
         }.map(\.id)
+    }
+
+    /// Child folders of a project folder that contain a Godot project (for
+    /// example `<Project>/<AppName>/godot` or `<Project>/godot`).
+    private static func appNameAgnosticGodotFolders(in folder: URL) -> [URL] {
+        let fm = FileManager.default
+        var results: [URL] = []
+        let direct = folder.appendingPathComponent(godotRoot, isDirectory: true)
+        if fm.fileExists(atPath: direct.appendingPathComponent("export_presets.cfg").path) { results.append(direct) }
+        if let children = try? fm.contentsOfDirectory(at: folder, includingPropertiesForKeys: [.isDirectoryKey], options: [.skipsHiddenFiles]) {
+            for child in children {
+                let candidate = child.appendingPathComponent(godotRoot, isDirectory: true)
+                if fm.fileExists(atPath: candidate.appendingPathComponent("export_presets.cfg").path) {
+                    results.append(candidate)
+                }
+            }
+        }
+        return results
+    }
+
+    /// Reads the `device_plugins="..."` marker written by the scaffold into
+    /// export_presets.cfg (or project.godot), normalised against the catalog.
+    static func godotPluginIDs(fromExportPreset text: String) -> [String]? {
+        let pattern = #"device_plugins\s*=\s*"([^"]*)""#
+        guard let regex = try? NSRegularExpression(pattern: pattern) else { return nil }
+        let range = NSRange(text.startIndex..<text.endIndex, in: text)
+        guard let match = regex.firstMatch(in: text, range: range), match.numberOfRanges > 1,
+              let idsRange = Range(match.range(at: 1), in: text) else { return nil }
+        let raw = String(text[idsRange]).split(separator: ",").map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }
+        return normalizedDevicePluginIDs(raw, frameworkID: godotID)
+    }
+
+    /// Rewrites godot/export_presets.cfg and the [iosba] device_plugins marker
+    /// in godot/project.godot after the device plugin checklist changes.
+    @discardableResult
+    static func updateGodotProjectFiles(in folder: URL, appName: String, devicePluginIDs: [String]) -> Bool {
+        let fm = FileManager.default
+        let candidates = [
+            folder.appendingPathComponent(appName, isDirectory: true).appendingPathComponent(godotRoot, isDirectory: true),
+            folder.appendingPathComponent(godotRoot, isDirectory: true)
+        ]
+        guard let godotDir = candidates.first(where: { fm.fileExists(atPath: $0.path) }) else { return false }
+        let selected = normalizedDevicePluginIDs(devicePluginIDs, frameworkID: godotID)
+        let yml = (try? String(contentsOf: folder.appendingPathComponent("project.yml"), encoding: .utf8)) ?? ""
+        let bundleID = firstYMLValue(in: yml, key: "PRODUCT_BUNDLE_IDENTIFIER") ?? "com.example.\(appName)"
+        let version = firstYMLValue(in: yml, key: "MARKETING_VERSION") ?? "0.1.0"
+        let buildNumber = firstYMLValue(in: yml, key: "CURRENT_PROJECT_VERSION") ?? "1"
+        let minimum = firstYMLValue(in: yml, key: "IOS") ?? "15.0"
+        var changed = false
+        let presetURL = godotDir.appendingPathComponent("export_presets.cfg")
+        do {
+            try GodotProjectFiles.exportPresetsCFG(appName: appName, bundleID: bundleID, version: version, buildNumber: buildNumber, minimumIOS: minimum, devicePluginIDs: selected).write(to: presetURL, atomically: true, encoding: .utf8)
+            changed = true
+        } catch { return false }
+        let projectURL = godotDir.appendingPathComponent("project.godot")
+        if let text = try? String(contentsOf: projectURL, encoding: .utf8) {
+            let updated = replacingGodotDevicePlugins(in: text, ids: selected)
+            if updated != text, (try? updated.write(to: projectURL, atomically: true, encoding: .utf8)) != nil {
+                changed = true
+            }
+        }
+        return changed
+    }
+
+    private static func firstYMLValue(in yml: String, key: String) -> String? {
+        let pattern = "(?m)^[ \\t]*\\(NSRegularExpression.escapedPattern(for: key)):[ \\t]*\"?([^\"\\n]+)\"?[ \\t]*$"
+        guard let regex = try? NSRegularExpression(pattern: pattern) else { return nil }
+        let range = NSRange(yml.startIndex..<yml.endIndex, in: yml)
+        guard let match = regex.firstMatch(in: yml, range: range), match.numberOfRanges > 1,
+              let valueRange = Range(match.range(at: 1), in: yml) else { return nil }
+        let value = String(yml[valueRange]).trimmingCharacters(in: .whitespacesAndNewlines)
+        return value.isEmpty ? nil : value
+    }
+
+    private static func replacingGodotDevicePlugins(in text: String, ids: [String]) -> String {
+        let pattern = #"device_plugins\s*=\s*"[^"]*""#
+        let replacement = "device_plugins=\"\(ids.joined(separator: ","))\""
+        if let regex = try? NSRegularExpression(pattern: pattern) {
+            let range = NSRange(text.startIndex..<text.endIndex, in: text)
+            if regex.firstMatch(in: text, range: range) != nil {
+                return regex.stringByReplacingMatches(in: text, range: range, withTemplate: replacement.replacingOccurrences(of: "\\", with: "\\\\"))
+            }
+        }
+        if text.contains("[iosba]") {
+            return text.trimmingCharacters(in: .whitespacesAndNewlines) + "\n\(replacement)\n"
+        }
+        return text.trimmingCharacters(in: .whitespacesAndNewlines) + "\n\n[iosba]\n\(replacement)\n"
     }
 
     static func sourceRoot(for folder: URL, appName: String? = nil) -> URL {
@@ -1289,6 +1532,9 @@ enum FrameworkSupport {
 
     static func promptSection(frameworkID: String?, devicePluginIDs: [String], appName: String, iphoneDuo: Bool = false) -> String? {
         guard let id = frameworkID, let plugin = FrameworkCatalog.plugin(id: id) else { return nil }
+        if id == godotID {
+            return "\n\n" + GodotPrompts.section(appName: appName, devicePluginIDs: devicePluginIDs)
+        }
         let selected = normalizedDevicePluginIDs(devicePluginIDs, frameworkID: id)
         let selectedPlugins = selected.compactMap { FrameworkCatalog.devicePlugin(frameworkID: id, devicePluginID: $0) }
         let root = webRoot(for: id)
@@ -1375,6 +1621,9 @@ enum FrameworkSupport {
     /// otherwise ask the model to write AVFoundation/PhotosUI Swift code for a
     /// Capacitor app.
     static func webUserPromptReminder(frameworkID: String, devicePluginIDs: [String]) -> String {
+        if frameworkID == godotID {
+            return GodotPrompts.reminder(devicePluginIDs: devicePluginIDs)
+        }
         let plugin = FrameworkCatalog.plugin(id: frameworkID)
         let name = plugin?.name ?? frameworkID
         let selected = normalizedDevicePluginIDs(devicePluginIDs, frameworkID: frameworkID)
@@ -1389,6 +1638,9 @@ enum FrameworkSupport {
     /// web framework projects, overriding any SwiftUI sections from skills,
     /// memory, MCP context or shared guidance.
     static func webSystemOverride(frameworkID: String, devicePluginIDs: [String], appName: String) -> String {
+        if frameworkID == godotID {
+            return GodotPrompts.systemOverride(appName: appName, devicePluginIDs: devicePluginIDs)
+        }
         let plugin = FrameworkCatalog.plugin(id: frameworkID)
         let name = plugin?.name ?? frameworkID
         let selected = normalizedDevicePluginIDs(devicePluginIDs, frameworkID: frameworkID)
@@ -1413,6 +1665,9 @@ enum FrameworkSupport {
     }
 
     static func createPromptBase(frameworkID: String, devicePluginIDs: [String], appName: String, bundleID: String, minimum: String, devices: String, iphoneDuo: Bool = false) -> String {
+        if frameworkID == godotID {
+            return GodotPrompts.createBase(appName: appName, bundleID: bundleID, minimum: minimum, devices: devices, devicePluginIDs: devicePluginIDs)
+        }
         let plugin = FrameworkCatalog.plugin(id: frameworkID)
         let name = plugin?.name ?? frameworkID
         let root = webRoot(for: frameworkID)
@@ -1454,6 +1709,9 @@ enum FrameworkSupport {
     }
 
     static func adaptPromptBase(frameworkID: String, devicePluginIDs: [String], appName: String, bundleID: String, minimum: String, devices: String, filePaths: [String], iphoneDuo: Bool = false) -> String {
+        if frameworkID == godotID {
+            return GodotPrompts.adaptBase(appName: appName, bundleID: bundleID, minimum: minimum, devices: devices, filePaths: filePaths, devicePluginIDs: devicePluginIDs)
+        }
         let plugin = FrameworkCatalog.plugin(id: frameworkID)
         let name = plugin?.name ?? frameworkID
         let root = webRoot(for: frameworkID)

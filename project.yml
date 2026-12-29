@@ -34,8 +34,8 @@ targets:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: io.jphsystems.IOSBuildAssistant
         PRODUCT_NAME: iOS Build Assistant
-        MARKETING_VERSION: 1.13.0
-        CURRENT_PROJECT_VERSION: 177
+        MARKETING_VERSION: 1.14.0
+        CURRENT_PROJECT_VERSION: 178
         SWIFT_VERSION: 5.0
         ARCHS: arm64
         ENABLE_APP_SANDBOX: NO

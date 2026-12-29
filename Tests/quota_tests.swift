@@ -1626,16 +1626,21 @@ func runTests() async {
     SettingsDatabase.remove(forKey: MCPStore.storageKey)
     SettingsDatabase.remove(forKey: MCPStore.seededGitHubKey)
     SettingsDatabase.remove(forKey: MCPStore.seededSequentialThinkingKey)
+    SettingsDatabase.remove(forKey: MCPStore.seededGodotMCPKey)
     AITokenStore.delete(account: "mcp.github")
     AITokenStore.delete(account: "mcp.context7")
     let mcpFresh = MCPStore.load()
     let freshGitHub = mcpFresh.first { $0.id == "github" }
     let freshSequential = mcpFresh.first { $0.id == "sequential-thinking" }
-    check(mcpFresh.map(\.id) == ["context7", "deepwiki", "github", "sequential-thinking"], "fresh MCP storage seeds Context7, DeepWiki, GitHub and Sequential Thinking in canonical order")
+    let freshGodotMCP = mcpFresh.first { $0.id == "godot" }
+    check(mcpFresh.map(\.id) == ["context7", "deepwiki", "github", "sequential-thinking", "godot"], "fresh MCP storage seeds Context7, DeepWiki, GitHub, Sequential Thinking and Godot MCP in canonical order")
     check(freshGitHub?.name == "GitHub" && freshGitHub?.url == "https://api.githubcopilot.com/mcp/" && freshGitHub?.enabled == false && freshGitHub?.builtIn == true, "built-in GitHub MCP preset is fixed, opt-in and uses https://api.githubcopilot.com/mcp/")
     check(SettingsDatabase.bool(forKey: "ai.mcpServers.seededGitHub.v1"), "fresh seeding writes the dedicated ai.mcpServers.seededGitHub.v1 marker")
     check(freshSequential?.name == "Sequential Thinking" && freshSequential?.enabled == false && freshSequential?.builtIn == true && freshSequential?.transport == .stdio && freshSequential?.command == "npx" && freshSequential?.arguments == ["--yes", "--package", "@modelcontextprotocol/server-sequential-thinking", "mcp-server-sequential-thinking"], "built-in Sequential Thinking MCP preset matches the official npx server config and starts disabled")
     check(SettingsDatabase.bool(forKey: MCPStore.seededSequentialThinkingKey), "fresh seeding writes the dedicated Sequential Thinking seeding marker")
+    check(freshGodotMCP?.name == "Godot MCP" && freshGodotMCP?.enabled == false && freshGodotMCP?.builtIn == true && freshGodotMCP?.allowAgentTools == false && freshGodotMCP?.transport == .stdio && freshGodotMCP?.command == "npx" && freshGodotMCP?.arguments == ["-y", "@coding-solo/godot-mcp"], "built-in Godot MCP defaults to npx -y @coding-solo/godot-mcp over stdio, off and without agent tools")
+    check(freshGodotMCP?.environment["GODOT_PATH"] == MCPStore.resolvedGodotPath() && !(freshGodotMCP?.environment["GODOT_PATH"] ?? "").isEmpty, "built-in Godot MCP resolves GODOT_PATH to the detected Godot binary or the documented fallback")
+    check(SettingsDatabase.bool(forKey: MCPStore.seededGodotMCPKey), "fresh seeding writes the dedicated Godot MCP seeding marker")
 
     // Upgrade path for the Sequential Thinking built-in: existing rows plus a custom server.
     MCPStore.save([
@@ -1644,8 +1649,9 @@ func runTests() async {
         MCPServerConfig(id: "github", name: "GitHub", url: MCPStore.gitHubURL, enabled: false, builtIn: true),
     ])
     SettingsDatabase.remove(forKey: MCPStore.seededSequentialThinkingKey)
+    SettingsDatabase.remove(forKey: MCPStore.seededGodotMCPKey)
     let mcpWithSequential = MCPStore.load()
-    check(mcpWithSequential.map(\.id) == ["context7", "deepwiki", "github", "sequential-thinking"], "Sequential Thinking MCP preset is inserted once after existing built-ins on upgrade")
+    check(mcpWithSequential.map(\.id) == ["context7", "deepwiki", "github", "sequential-thinking", "godot"], "Sequential Thinking and Godot MCP presets are inserted once after existing built-ins on upgrade")
     check(SettingsDatabase.bool(forKey: MCPStore.seededSequentialThinkingKey), "upgrade seeding writes the Sequential Thinking marker")
 
     // Upgrade path: an existing database with Context7 (enabled), DeepWiki and a custom server.
@@ -4898,8 +4904,11 @@ func runTests() async {
         check(mergedCommands.first(where: { $0.name == "disk-check" })?.description == "From disk" && mergedCommands.contains(where: { $0.name == "other" }), "project folder commands override same-name SQLite commands and merge the rest")
 
         let doctorTargets = AgentDoctor.Target.allCases
-        check(doctorTargets.map(\.title) == ["SwiftUI app", "Vanilla WebView", "Capacitor 9", "Tauri v2"], "the Doctor asks SwiftUI or one of the framework plugins")
-        check(doctorTargets.map(\.frameworkID) == [nil, FrameworkSupport.webviewID, FrameworkSupport.capacitorID, FrameworkSupport.tauriID], "every Doctor target maps to its framework plugin id (nil for SwiftUI)")
+        check(doctorTargets.map(\.title) == ["SwiftUI app", "Vanilla WebView", "Capacitor 9", "Tauri v2", "Godot 4"], "the Doctor asks SwiftUI or one of the framework plugins (including Godot 4)")
+        check(doctorTargets.map(\.frameworkID) == [nil, FrameworkSupport.webviewID, FrameworkSupport.capacitorID, FrameworkSupport.tauriID, FrameworkSupport.godotID], "every Doctor target maps to its framework plugin id (nil for SwiftUI)")
+        let doctorGodot = AgentDoctor.run(target: .godot)
+        check(doctorGodot.text.contains("Target: Godot 4") && doctorGodot.checks.contains(where: { $0.id == "framework-toolchain-godot" }) && doctorGodot.checks.contains(where: { $0.id == "framework-godot4" }), "the Godot Doctor target reports the Godot 4 toolchain and plugin checks")
+        check(!doctorGodot.checks.contains(where: { $0.id == "framework-toolchain" || $0.id == "framework-toolchain-tauri" }), "the Godot Doctor run skips the Capacitor and Tauri toolchains")
         let doctorSwiftUI = AgentDoctor.run(target: .swiftUI)
         check(doctorSwiftUI.text.contains("Target: SwiftUI app") && doctorSwiftUI.checks.contains(where: { $0.id == "doctor-target" }), "the Doctor report names the SwiftUI target")
         check(!doctorSwiftUI.checks.contains(where: { $0.id.hasPrefix("framework-toolchain") }) && !doctorSwiftUI.checks.contains(where: { $0.id == "framework-capacitor" || $0.id == "framework-tauri" || $0.id == "framework-webview" }), "the SwiftUI Doctor run skips framework toolchain and plugin checks")
@@ -5402,7 +5411,7 @@ func runTests() async {
         check(FrameworkPluginStore.setEnabled(true, for: "capacitor") && FrameworkPluginStore.enabledIDs() == Set(["webview", "capacitor"]), "enabling Capacitor persists alongside WebView")
         check(!FrameworkPluginStore.setEnabled(true, for: "unknown-framework"), "unknown framework ids are rejected")
         FrameworkPluginStore.save(originalEnabled)
-        check(FrameworkCatalog.all.map(\.id) == ["webview", "capacitor", "tauri"], "built-in framework catalog ships WebView, Capacitor and Tauri")
+        check(FrameworkCatalog.all.map(\.id) == ["webview", "capacitor", "tauri", "godot4"], "built-in framework catalog ships WebView, Capacitor, Tauri and Godot 4")
         check(FrameworkCatalog.capacitor.requiresNodeMajor == 24 && FrameworkCatalog.capacitor.requiresXcodeMajor == 27 && FrameworkCatalog.capacitor.minimumIOS == "16.0", "Capacitor 9 requirements are Node 24+, Xcode 27+, iOS 16+")
         check(FrameworkCatalog.webview.devicePlugins.map(\.id) == ["haptics", "share", "device-info", "clipboard"], "WebView built-in device plugin catalog matches the Swift bridge handlers")
         check(FrameworkCatalog.capacitor.devicePlugins.map(\.id) == ["camera", "geolocation", "haptics", "filesystem", "preferences", "share", "local-notifications"], "Capacitor device plugin catalog lists the seven official plugins")
@@ -7115,6 +7124,143 @@ func runTests() async {
         check(options.dropFirst().map(\.label) == options.dropFirst().map(\.label).sorted { $0.localizedCaseInsensitiveCompare($1) == .orderedAscending }, "KanbanModelOptions sorts choices alphabetically after Standard")
         let minimal = KanbanModelOptions.build(current: nil, saved: [], cached: [])
         check(minimal == [.standard], "KanbanModelOptions offers only Standard when nothing is configured")
+    }
+
+    // MARK: - Godot 4 framework plugin & built-in Godot MCP (feat/godot4-framework-mcp)
+
+    do {
+        check(FrameworkCatalog.plugin(id: "godot4")?.badgeTitle == "Godot 4" && FrameworkCatalog.plugin(id: "godot4")?.iconName == "gamecontroller.fill", "Godot 4 catalog plugin exposes its badge and icon metadata")
+        check(FrameworkSupport.isGodot("godot4") && !FrameworkSupport.isWebFramework("godot4") && FrameworkSupport.isFrameworkProject("godot4"), "Godot 4 is a framework project but not a web framework")
+        check(FrameworkSupport.webRoot(for: "godot4") == "godot", "Godot projects use the godot/ content root")
+        let godotPluginIDs = FrameworkCatalog.godot4.devicePlugins.map(\.id)
+        check(godotPluginIDs == ["game-center", "haptics", "camera", "in-app-purchase", "push-notifications", "microphone"], "Godot 4 device plugin catalog lists the six iOS plugins")
+        check(FrameworkSupport.requiredPermissions(frameworkID: "godot4", devicePluginIDs: ["camera", "microphone"]).contains(.camera) && FrameworkSupport.requiredPermissions(frameworkID: "godot4", devicePluginIDs: ["camera", "microphone"]).contains(.microphone), "Godot camera/microphone map to AppPermission")
+        let godotCameraKeys = FrameworkSupport.requiredInfoPlistKeys(frameworkID: "godot4", devicePluginIDs: ["camera"])
+        check(godotCameraKeys.contains("NSCameraUsageDescription") && godotCameraKeys.contains("NSPhotoLibraryUsageDescription") && godotCameraKeys.contains("NSPhotoLibraryAddUsageDescription"), "Godot camera adds camera and photo library Info.plist privacy keys")
+        check(FrameworkSupport.requiredInfoPlistKeys(frameworkID: "godot4", devicePluginIDs: ["microphone"]) == ["NSMicrophoneUsageDescription"], "Godot microphone adds NSMicrophoneUsageDescription")
+        check(FrameworkSupport.requiredInfoPlistKeys(frameworkID: "godot4", devicePluginIDs: ["haptics", "game-center", "in-app-purchase", "push-notifications"]).isEmpty, "Godot haptics, Game Center, IAP and push need no Info.plist usage key")
+        let godotReport = FrameworkRequirements.check(frameworkID: "godot4")
+        check(godotReport.items.contains(where: { $0.id == "godot-binary" }), "Godot requirement check reports the godot binary")
+        check(godotReport.items.contains(where: { $0.id == "godot-ios-templates" }), "Godot requirement check reports the iOS export templates")
+        if let binary = godotReport.items.first(where: { $0.id == "godot-binary" }), !binary.satisfied {
+            check(binary.remedy == .openURL(GodotToolchain.downloadURL), "missing Godot binary carries the download remedy")
+        }
+        let godotLowIOS = FrameworkRequirements.check(frameworkID: "godot4", minimumIOS: "14.0")
+        check(godotLowIOS.items.contains(where: { $0.id == "ios-minimum" && !$0.satisfied }), "Godot requirement check rejects iOS 14 minimum")
+    }
+
+    do {
+        // Godot project generation: project.godot, export_presets.cfg, Main.tscn, Main.gd, icon.svg
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent("iosba-godot-scaffold-\(UUID().uuidString)", isDirectory: true)
+        let appFolder = root.appendingPathComponent("SpaceGame", isDirectory: true)
+        let request = NewProjectRequest(name: "SpaceGame", organization: "com.example", minimum: "16.0", version: "1.2.0", devices: .phone, destination: root)
+        do {
+            try FrameworkScaffold.writeGodotProjectFiles(appFolder: appFolder, request: request, devicePluginIDs: ["camera", "haptics", "game-center", "push-notifications"])
+            let godotDir = appFolder.appendingPathComponent("godot")
+            let projectGodot = (try? String(contentsOf: godotDir.appendingPathComponent("project.godot"), encoding: .utf8)) ?? ""
+            check(projectGodot.contains("renderer/rendering_method=\"mobile\""), "project.godot selects the Godot 4 mobile renderer")
+            check(projectGodot.contains("window/size/viewport_width=393") && projectGodot.contains("window/size/viewport_height=852"), "project.godot uses a portrait 393x852 viewport")
+            check(projectGodot.contains("window/stretch/mode=\"canvas_items\"") && projectGodot.contains("window/stretch/aspect=\"expand\""), "project.godot sets canvas_items stretch with expand aspect")
+            check(projectGodot.contains("pointing/emulate_touch_from_mouse=true"), "project.godot enables touch emulation")
+            check(projectGodot.contains("device_plugins=\"camera,game-center,haptics,push-notifications\""), "project.godot records the selected device plugins (normalised order)")
+            let preset = (try? String(contentsOf: godotDir.appendingPathComponent("export_presets.cfg"), encoding: .utf8)) ?? ""
+            check(preset.contains("name=\"iOS\"") && preset.contains("platform=\"iOS\""), "export_presets.cfg defines the iOS export preset")
+            check(preset.contains("application/bundle_identifier=\"com.example.SpaceGame\"") && preset.contains("application/short_version=\"1.2.0\"") && preset.contains("application/version=\"1\""), "export_presets.cfg carries bundle identifier and versions")
+            check(preset.contains("export_path=\"../ios-export/SpaceGame.xcodeproj\""), "export_presets.cfg exports to ../ios-export/SpaceGame.xcodeproj")
+            check(preset.contains("privacy/camera_usage_description=") && preset.contains("privacy/photos_usage_description="), "export_presets.cfg syncs camera/photo privacy usage descriptions")
+            check(preset.contains("iosba/game_center=true") && preset.contains("iosba/haptics=true") && preset.contains("iosba/push_notifications=true"), "export_presets.cfg syncs device plugin flags")
+            check(preset.contains("iosba/info_plist_keys=\"NSCameraUsageDescription,NSPhotoLibraryUsageDescription,NSPhotoLibraryAddUsageDescription\""), "export_presets.cfg records the required Info.plist privacy keys")
+            let scene = (try? String(contentsOf: godotDir.appendingPathComponent("scenes/Main.tscn"), encoding: .utf8)) ?? ""
+            let script = (try? String(contentsOf: godotDir.appendingPathComponent("scripts/Main.gd"), encoding: .utf8)) ?? ""
+            check(scene.contains("[gd_scene") && scene.contains("res://scripts/Main.gd") && scene.contains("text = \"SpaceGame\""), "Main.tscn is a valid Godot 4 scene referencing res://scripts/Main.gd")
+            check(script.contains("extends Control") && script.contains("DisplayServer.get_display_safe_area()") && script.contains("DisplayServer.window_get_size()"), "Main.gd is Godot 4 GDScript with safe-area handling")
+            check(FileManager.default.fileExists(atPath: godotDir.appendingPathComponent("icon.svg").path), "Godot starter includes icon.svg")
+            // Update device plugins rewrites marker + preset.
+            let updated = FrameworkSupport.updateGodotProjectFiles(in: appFolder, appName: "SpaceGame", devicePluginIDs: ["microphone"])
+            let presetAfter = (try? String(contentsOf: godotDir.appendingPathComponent("export_presets.cfg"), encoding: .utf8)) ?? ""
+            let projectAfter = (try? String(contentsOf: godotDir.appendingPathComponent("project.godot"), encoding: .utf8)) ?? ""
+            check(updated && presetAfter.contains("iosba/microphone=true") && !presetAfter.contains("iosba/game_center=true") && projectAfter.contains("device_plugins=\"microphone\""), "updateGodotProjectFiles syncs export preset flags and the project.godot marker")
+            // Detection from files when metadata is missing.
+            let yml = "name: SpaceGame\noptions:\n  deploymentTarget:\n    iOS: \"16.0\"\ntargets:\n  SpaceGame:\n    settings:\n      base:\n        PRODUCT_BUNDLE_IDENTIFIER: com.example.SpaceGame\n        MARKETING_VERSION: 0.4.0\n        CURRENT_PROJECT_VERSION: 7\n"
+            try? yml.write(to: root.appendingPathComponent("project.yml"), atomically: true, encoding: .utf8)
+            check(FrameworkSupport.detectFramework(in: root, appName: "SpaceGame") == "godot4", "detectFramework recognises a Godot 4 project from godot/project.godot + export_presets.cfg")
+            check(FrameworkSupport.detectedDevicePlugins(in: root, frameworkID: "godot4") == ["microphone"], "detectedDevicePlugins reads the Godot export preset marker")
+            // Path validation
+            do {
+                let valid = try CodingAgent.validateFilesForTesting([
+                    AgentFile(path: "godot/scripts/Main.gd", contents: "extends Control\n"),
+                    AgentFile(path: "godot/scenes/Main.tscn", contents: "[gd_scene format=3]\n")
+                ], appName: "SpaceGame", frameworkPluginID: "godot4")
+                check(valid.count == 2, "Godot validation accepts godot/ GDScript and scene files")
+            } catch { check(false, "Godot validation rejected valid files: \(error.localizedDescription)") }
+            for bad in ["App/ContentView.swift", "godot/scripts/Main.swift", "godot/scripts/Main.txt", "Scripts/Main.gd", "godot/../secret.gd"] {
+                var rejected = false
+                do {
+                    _ = try CodingAgent.validateFilesForTesting([AgentFile(path: bad, contents: "extends Node\n")], appName: "SpaceGame", frameworkPluginID: "godot4")
+                } catch { rejected = true }
+                check(rejected, "Godot validation rejects disallowed path \(bad)")
+            }
+            var emptyRejected = false
+            do {
+                _ = try CodingAgent.validateFilesForTesting([AgentFile(path: "godot/project.godot", contents: "config_version=5\n")], appName: "SpaceGame", frameworkPluginID: "godot4")
+            } catch { emptyRejected = true }
+            check(emptyRejected, "new Godot project validation requires at least one .gd script")
+            var adaptingOK = false
+            do {
+                let files = try CodingAgent.validateFilesForTesting([AgentFile(path: "godot/scenes/Game.tscn", contents: "[gd_scene format=3]\n")], appName: "SpaceGame", adapting: true, frameworkPluginID: "godot4")
+                adaptingOK = files.count == 1
+            } catch { adaptingOK = false }
+            check(adaptingOK, "Godot adapt validation accepts a changed scene without requiring a new script")
+            check(FrameworkSupport.isAllowedPlaygroundPath("godot/scripts/Main.gd", appName: "SpaceGame", frameworkID: "godot4") && !FrameworkSupport.isAllowedPlaygroundPath("App/ContentView.swift", appName: "SpaceGame", frameworkID: "godot4"), "Godot playground paths allow godot/ files and reject Swift bridge files")
+            let systemPrompt = CodingAgent.systemPromptForTesting(request, frameworkPluginID: "godot4", devicePluginIDs: ["haptics"])
+            check(systemPrompt.contains("Godot 4") && systemPrompt.contains("GDScript 2.0") && systemPrompt.contains("godot/") && systemPrompt.contains("DisplayServer.get_display_safe_area()"), "Godot system prompt asks for GDScript 2.0 in godot/ with safe-area handling")
+        } catch {
+            check(false, "Godot scaffold test failed: \(error.localizedDescription)")
+        }
+        try? FileManager.default.removeItem(at: root)
+    }
+
+    do {
+        // Export template detection with an isolated home.
+        let home = FileManager.default.temporaryDirectory.appendingPathComponent("iosba-godot-home-\(UUID().uuidString)", isDirectory: true)
+        check(!GodotToolchain.hasIOSExportTemplates(home: home, version: "4.3"), "missing Godot iOS export templates are detected")
+        let versionDir = GodotToolchain.exportTemplatesRoot(home: home).appendingPathComponent("4.3.stable", isDirectory: true)
+        try? FileManager.default.createDirectory(at: versionDir, withIntermediateDirectories: true)
+        try? Data("zip".utf8).write(to: versionDir.appendingPathComponent("ios.zip"))
+        check(GodotToolchain.hasIOSExportTemplates(home: home, version: "4.3"), "ios.zip in export_templates/4.3.stable satisfies the iOS template check")
+        let home2 = FileManager.default.temporaryDirectory.appendingPathComponent("iosba-godot-home2-\(UUID().uuidString)", isDirectory: true)
+        let v2 = GodotToolchain.exportTemplatesRoot(home: home2).appendingPathComponent("4.4.stable", isDirectory: true)
+        try? FileManager.default.createDirectory(at: v2.appendingPathComponent("ios.xcframework", isDirectory: true), withIntermediateDirectories: true)
+        check(GodotToolchain.hasIOSExportTemplates(home: home2, version: "4.4"), "ios.xcframework template folders also satisfy the check")
+        try? FileManager.default.removeItem(at: home)
+        try? FileManager.default.removeItem(at: home2)
+        check(GodotToolchain.isExportSetupFailure("ERROR: No export template found at the expected path: ios.zip"), "Godot export template output is recognised as an export setup failure")
+        let assessment = BuildFailureClassifier.assess(log: "ERROR: No export template found at the expected path: ios.zip\nGodot iOS export failed", failureSummary: "Godot iOS export failed (exit 1).", parsedErrorCount: 0)
+        check(assessment.category == .frameworkSetup && !assessment.isFixableWithAI && assessment.userMessage.contains("Godot"), "missing Godot templates are classified as framework setup errors, not Fix with AI")
+    }
+
+    do {
+        // MCP: idempotent upgrade keeps customised Godot row, mentions resolve @mcp:godot.
+        SettingsDatabase.remove(forKey: MCPStore.storageKey)
+        SettingsDatabase.remove(forKey: MCPStore.seededGitHubKey)
+        SettingsDatabase.remove(forKey: MCPStore.seededSequentialThinkingKey)
+        SettingsDatabase.remove(forKey: MCPStore.seededGodotMCPKey)
+        _ = MCPStore.load()
+        var customised = MCPStore.load()
+        if let index = customised.firstIndex(where: { $0.id == "godot" }) {
+            customised[index].name = "My Godot"
+            customised[index].enabled = true
+            customised[index].allowAgentTools = true
+            customised[index].environment["GODOT_PATH"] = "/custom/Godot"
+            MCPStore.save(customised)
+        }
+        SettingsDatabase.remove(forKey: MCPStore.seededGodotMCPKey)
+        let reloaded = MCPStore.load()
+        let godotServers = reloaded.filter { $0.id == "godot" }
+        check(godotServers.count == 1 && godotServers.first?.name == "My Godot" && godotServers.first?.enabled == true && godotServers.first?.allowAgentTools == true && godotServers.first?.environment["GODOT_PATH"] == "/custom/Godot", "re-running Godot MCP seeding does not duplicate or overwrite a customised row")
+        let mention = MCPStore.mentionedServers(in: "Create a Godot level with @mcp:godot please")
+        check(mention.servers.map(\.id) == ["godot"] && !mention.unknown.contains("godot") && !mention.strippedPrompt.lowercased().contains("@mcp:godot"), "@mcp:godot resolves the built-in Godot MCP server and is stripped from the prompt")
+        check(MCPStore.godotDefault.allowAgentTools == false && MCPStore.godotDefault.enabled == false, "fresh Godot MCP default is opt-in with agent tools off")
     }
 
     print("\nAll profile, model cache and settings tests passed.")

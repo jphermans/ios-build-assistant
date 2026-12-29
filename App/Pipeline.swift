@@ -162,6 +162,10 @@ struct BuildTools: @unchecked Sendable {
             try prepareTauriCore(folder: folder, destination: destination)
             return
         }
+        if frameworkID == FrameworkSupport.godotID {
+            try prepareGodotExport(folder: folder, minimum: minimum, destination: destination)
+            return
+        }
         guard frameworkID == FrameworkSupport.capacitorID else { return }
         let deviceIDs = FrameworkSupport.detectedDevicePlugins(in: folder, frameworkID: frameworkID)
         let npm = FrameworkRequirements.npmExecutable() ?? FrameworkRequirements.resolveExecutable("npm")
@@ -427,20 +431,96 @@ struct BuildTools: @unchecked Sendable {
         }
     }
 
+    /// Exports the Godot 4 project in `godot/` to an Xcode project in
+    /// `ios-export/<AppName>.xcodeproj` using the Godot iOS export templates,
+    /// streaming Godot's output into the Build Log. Debug/Simulator uses
+    /// `--export-debug "iOS"`, Release/Device uses `--export-release "iOS"`.
+    func prepareGodotExport(folder: URL, minimum: String, destination: Destination?) throws {
+        let yml = (try? String(contentsOf: folder.appendingPathComponent("project.yml"), encoding: .utf8)) ?? ""
+        let appName = UnitTestSupport.projectName(inProjectYML: yml) ?? folder.lastPathComponent
+        let appFolder = folder.appendingPathComponent(appName, isDirectory: true)
+        var godotDir = appFolder.appendingPathComponent(FrameworkSupport.godotRoot, isDirectory: true)
+        if !fm.fileExists(atPath: godotDir.appendingPathComponent("project.godot").path) {
+            godotDir = folder.appendingPathComponent(FrameworkSupport.godotRoot, isDirectory: true)
+        }
+        guard fm.fileExists(atPath: godotDir.appendingPathComponent("project.godot").path) else {
+            throw BuildError("This Godot 4 project has no godot/project.godot. Re-create the project with the Godot 4 framework, then build again.")
+        }
+        guard let binary = GodotToolchain.binaryPath() else {
+            throw BuildError("Godot 4 was not found. Install Godot 4.3+ (Standard edition) into /Applications/Godot.app or with `brew install --cask godot`, then build again.")
+        }
+        let version = GodotToolchain.version(binary: binary)
+        guard GodotToolchain.hasIOSExportTemplates(version: version) else {
+            throw BuildError("Godot iOS export templates are missing for \(version.map { "Godot \($0)" } ?? "this Godot version"). Open Godot → Editor → Manage Export Templates → Download and Install (expected ~/Library/Application Support/Godot/export_templates/<version>.stable/ios.zip), then build again.")
+        }
+        let presetURL = godotDir.appendingPathComponent("export_presets.cfg")
+        let presetText = (try? String(contentsOf: presetURL, encoding: .utf8)) ?? ""
+        guard fm.fileExists(atPath: presetURL.path), presetText.contains("name=\"iOS\"") else {
+            throw BuildError("godot/export_presets.cfg is missing the iOS export preset. Re-create the project with the Godot 4 framework or restore the preset, then build again.")
+        }
+        // Sync version/build number from project.yml into the preset.
+        if var updated = presetText as String? {
+            if let marketing = UnitTestSupport.bannerString(inProjectYML: yml, key: "MARKETING_VERSION") {
+                updated = updated.replacingOccurrences(of: #"(?m)^application/short_version=.*$"#, with: "application/short_version=\"\(marketing)\"", options: .regularExpression)
+            }
+            if let build = UnitTestSupport.bannerString(inProjectYML: yml, key: "CURRENT_PROJECT_VERSION") {
+                updated = updated.replacingOccurrences(of: #"(?m)^application/version=.*$"#, with: "application/version=\"\(build)\"", options: .regularExpression)
+            }
+            if let minIOS = UnitTestSupport.bannerString(inProjectYML: yml, key: "IOS") {
+                updated = updated.replacingOccurrences(of: #"(?m)^application/min_ios_version=.*$"#, with: "application/min_ios_version=\"\(minIOS)\"", options: .regularExpression)
+            }
+            if updated != presetText { try? updated.write(to: presetURL, atomically: true, encoding: .utf8) }
+        }
+        let appFolderForExport = fm.fileExists(atPath: appFolder.appendingPathComponent(FrameworkSupport.godotRoot).path) ? appFolder : folder
+        let exportDir = FrameworkSupport.godotExportDir(appFolder: appFolderForExport)
+        try fm.createDirectory(at: exportDir, withIntermediateDirectories: true)
+        let exportPath = exportDir.appendingPathComponent("\(appName).xcodeproj", isDirectory: true)
+        if fm.fileExists(atPath: exportPath.path) { try? fm.removeItem(at: exportPath) }
+        let mode = destination == .simulator ? "--export-debug" : "--export-release"
+        stage("Exporting Godot 4 project to Xcode (\(mode) \"iOS\")…")
+        log("\n$ '\(binary)' --headless --path '\(godotDir.path)' \(mode) \"iOS\" '\(exportPath.path)'\n")
+        do {
+            try run(binary, ["--headless", "--path", godotDir.path, mode, "iOS", exportPath.path], stage: "Godot iOS export", at: godotDir)
+        } catch {
+            throw BuildError("Godot iOS export failed: \(error.localizedDescription) Check that Godot 4.3+, the iOS export templates and the iOS preset in godot/export_presets.cfg are installed, then build again.")
+        }
+        guard fm.fileExists(atPath: exportPath.path) else {
+            throw BuildError("Godot finished exporting but \(appName).xcodeproj was not created at \(exportPath.path). Check the iOS export preset and templates, then build again.")
+        }
+        log("Framework prepare finished: Godot iOS export wrote \(exportPath.path).\n")
+    }
+
     func build(_ request: BuildRequest) throws -> URL {
         try cancellation?.check()
         guard request.minimum.range(of: #"^[0-9]+\.[0-9]+(\.[0-9]+)?$"#, options: .regularExpression) != nil else { throw BuildError("Enter an iOS version such as 18.0.") }
         guard request.team.isEmpty || request.team.range(of: #"^[A-Z0-9]{10}$"#, options: .regularExpression) != nil else { throw BuildError("Team ID must be exactly 10 uppercase letters or digits.") }
         if request.target != .simulator, request.export == .appStore, request.installID != nil { throw BuildError("App Store Connect exports cannot be installed directly.") }
-        let project = try projectArgs(request.project)
+        var project = try projectArgs(request.project)
         let cwd = request.project.deletingLastPathComponent()
         let ymlName = (try? String(contentsOf: cwd.appendingPathComponent("project.yml"), encoding: .utf8)).flatMap { UnitTestSupport.projectName(inProjectYML: $0) }
         let detectedFramework = request.frameworkPluginID ?? FrameworkSupport.detectFramework(in: cwd, appName: ymlName)
         try prepareFrameworkIfNeeded(folder: cwd, frameworkID: detectedFramework, minimum: request.minimum, destination: request.target)
-        if SchemeResolver.isKnownAppScheme(request.scheme, project: request.project) == false {
-            let appSchemes = SchemeResolver.appSchemeNames(for: request.project)
+        var scheme = request.scheme
+        var resolvedProject = request.project
+        if detectedFramework == FrameworkSupport.godotID {
+            // xcodebuild builds the Xcode project generated by the Godot iOS
+            // export in ios-export/, not the placeholder library project.
+            let appName = ymlName ?? cwd.lastPathComponent
+            let exportURL = FrameworkSupport.godotExportProjectURL(folder: cwd, appName: appName)
+            guard fm.fileExists(atPath: exportURL.path) else {
+                throw BuildError("Godot export did not create \(appName).xcodeproj in ios-export/. Check the Godot iOS export preset and templates, then build again.")
+            }
+            project = try projectArgs(exportURL)
+            resolvedProject = exportURL
+            let schemes = SchemeResolver.appSchemeNames(for: exportURL)
+            if !schemes.isEmpty {
+                scheme = schemes.first(where: { $0 == appName }) ?? schemes.first(where: { $0.localizedCaseInsensitiveContains(appName) }) ?? schemes[0]
+            }
+        }
+        if SchemeResolver.isKnownAppScheme(scheme, project: resolvedProject) == false {
+            let appSchemes = SchemeResolver.appSchemeNames(for: resolvedProject)
             let choices = appSchemes.isEmpty ? "the iOS app scheme" : appSchemes.joined(separator: ", ")
-            throw BuildError("The selected scheme “\(request.scheme)” does not build an iOS app (it is probably a Swift package library/product scheme). Choose an app scheme instead: \(choices).")
+            throw BuildError("The selected scheme “\(scheme)” does not build an iOS app (it is probably a Swift package library/product scheme). Choose an app scheme instead: \(choices).")
         }
         let version = String(decoding: try run("/usr/bin/xcodebuild", ["-version"], stage: "Check Xcode", capture: true), as: UTF8.self)
         let major = version.split(whereSeparator: { $0 == " " || $0 == "." || $0.isNewline }).dropFirst().first.flatMap { Int($0) } ?? 0
@@ -455,7 +535,7 @@ struct BuildTools: @unchecked Sendable {
             let derived = output.appendingPathComponent("DerivedData", isDirectory: true)
             try fm.createDirectory(at: derived, withIntermediateDirectories: true)
             var fastArgs = project + [
-                "-scheme", request.scheme,
+                "-scheme", scheme,
                 "-configuration", normalizedConfiguration,
                 "-destination", request.target.xcode,
                 "-derivedDataPath", derived.path,
@@ -485,7 +565,7 @@ struct BuildTools: @unchecked Sendable {
             return output
         }
         let archive = output.appendingPathComponent("App.xcarchive")
-        var args = project + ["-scheme", request.scheme, "-configuration", request.configuration, "-destination", request.target.xcode, "-archivePath", archive.path, "IPHONEOS_DEPLOYMENT_TARGET=\(request.minimum)"]
+        var args = project + ["-scheme", scheme, "-configuration", request.configuration, "-destination", request.target.xcode, "-archivePath", archive.path, "IPHONEOS_DEPLOYMENT_TARGET=\(request.minimum)"]
         if request.quietXcodebuild { args.append("-quiet") }
         if request.jobs > 1 { args += ["-jobs", String(min(request.jobs, 32))] }
         if request.keepResultBundle {
@@ -564,9 +644,9 @@ struct BuildTools: @unchecked Sendable {
         do {
             app = try onlyArtifact(in: archive.appendingPathComponent("Products/Applications"), extension: "app")
         } catch {
-            let appSchemes = SchemeResolver.appSchemeNames(for: request.project)
+            let appSchemes = SchemeResolver.appSchemeNames(for: resolvedProject)
             let hint = appSchemes.isEmpty ? "" : " App schemes: \(appSchemes.joined(separator: ", "))."
-            throw BuildError("Archive succeeded, but the selected scheme “\(request.scheme)” produced no .app in Products/Applications. The scheme probably builds a Swift package library or framework instead of the iOS app. Choose the App scheme and build again.\(hint)")
+            throw BuildError("Archive succeeded, but the selected scheme “\(scheme)” produced no .app in Products/Applications. The scheme probably builds a Swift package library or framework instead of the iOS app. Choose the App scheme and build again.\(hint)")
         }
         if request.target == .simulator {
             if let id = request.installID {
@@ -1160,6 +1240,7 @@ struct BuildCompilerError: Identifiable, Hashable, Codable {
 /// Why a build failed, and whether a Swift-source AI repair can help.
 enum BuildFailureCategory: String, Equatable {
     case compilerErrors
+    case frameworkSetup
     case sourceOrProject
     case deviceInstall
     case simulatorInstall
@@ -1191,6 +1272,21 @@ enum BuildFailureClassifier {
         let lower = (log + "\n" + failureSummary).lowercased()
         func containsAny(_ markers: [String]) -> Bool {
             markers.contains { lower.contains($0) }
+        }
+        // Godot 4 export setup problems (missing binary, export templates or iOS
+        // preset, failed Godot export) are infrastructure errors — never send
+        // Swift sources to Fix with AI for them.
+        let godotSetupMarkers = [
+            "godot ios export failed", "godot 4 was not found", "godot ios export templates",
+            "godot finished exporting but", "godot export did not create", "export_presets.cfg",
+            "export templates are missing", "no export template", "failed to export"
+        ]
+        if containsAny(godotSetupMarkers) || (lower.contains("godot") && GodotToolchain.isExportSetupFailure(log + "\n" + failureSummary)) {
+            return BuildFailureAssessment(
+                category: .frameworkSetup,
+                isFixableWithAI: false,
+                userMessage: "Build failed during Godot 4 export/setup. Install Godot 4.3+ and the iOS export templates (Godot → Editor → Manage Export Templates → Download and Install) and keep the iOS preset in godot/export_presets.cfg, then build again. Fix with AI is skipped because this is a Godot toolchain/preset problem, not a Swift compiler error."
+            )
         }
         let deviceMarkers = [
             "devicectl device install", "devicectl", "coredevice", "controlchannelconnectionerror",
