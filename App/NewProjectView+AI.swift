@@ -520,6 +520,9 @@ extension NewProjectView {
                                     icon: "A warm textured camera lens with a small journal bookmark, soft sunset gradient, no text"
                                 )
                             }
+                            if FrameworkSupport.isGodot(effectiveFrameworkID) {
+                                starterChip("Godot game", icon: "gamecontroller.fill") { loadGodotExample() }
+                            }
                             Spacer(minLength: 0)
                         }
                     }
@@ -1519,6 +1522,22 @@ extension NewProjectView {
         devices = .universal
         prompt = Self.examplePrompt
         iconDescription = Self.exampleIconDescription
+        generateIcon = true
+        clearIconPreview()
+        errorMessage = nil
+    }
+
+    /// Fills the New Project form with the Godot 4 example game (OrbTap): a
+    /// small tap-the-orbs game in GDScript 2.0 that the Godot 4 framework can
+    /// export and build. Matches Examples/OrbTap in the repository.
+    func loadGodotExample() {
+        name = GodotExample.name
+        organization = AppIdentityStore.loadOrganizationIdentifier()
+        minimum = "15.0"
+        initialVersion = NewProjectRequest.defaultVersion
+        devices = .phone
+        prompt = GodotExample.prompt
+        iconDescription = GodotExample.iconDescription
         generateIcon = true
         clearIconPreview()
         errorMessage = nil

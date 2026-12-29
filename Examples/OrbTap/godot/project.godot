@@ -1,0 +1,36 @@
+; Engine configuration file for OrbTap — Godot 4 example game.
+config_version=5
+
+[application]
+
+config/name="OrbTap"
+run/main_scene="res://scenes/Main.tscn"
+config/features=PackedStringArray("4.3", "Mobile")
+config/icon="res://icon.svg"
+config/quit_on_go_back=false
+
+[display]
+
+window/size/viewport_width=393
+window/size/viewport_height=852
+window/size/window_width_override=393
+window/size/window_height_override=852
+window/stretch/mode="canvas_items"
+window/stretch/aspect="expand"
+window/handheld/orientation=1
+window/size/resizable=true
+
+[input_devices]
+
+pointing/emulate_touch_from_mouse=true
+
+[rendering]
+
+renderer/rendering_method="mobile"
+renderer/rendering_method.mobile="mobile"
+textures/vram_compression/import_etc2_astc=true
+environment/defaults/default_clear_color=Color(0.039, 0.055, 0.098, 1)
+
+[iosba]
+
+device_plugins="haptics"

@@ -14,7 +14,8 @@ The Complete Help PDF includes a hand-drawn Excalidraw-style visual guide page b
 ## Godot 4 framework plugin & Godot MCP (1.14.0)
 
 - **Godot 4 framework plugin:** create Godot 4 apps (GDScript 2.0, scenes, resources in `godot/`) with a mobile project.godot, iOS export preset, per-app device plugins (Game Center, Haptics, Camera, In-App Purchase, Push Notifications, Microphone), Godot-specific AI prompts/validation and a headless Godot syntax check. Builds export with `godot --headless --export-debug/--export-release "iOS"` into `ios-export/<AppName>.xcodeproj` before xcodebuild; missing Godot/templates are setup errors (never Fix with AI). Doctor: `--doctor godot`, `--framework-check godot`.
-- **Built-in Godot MCP server:** seeded once as **Godot MCP** (`npx -y @coding-solo/godot-mcp`, `GODOT_PATH` auto-detected), off by default with agent tool calls off; Test runs initialize + tools/list; Godot projects suggest `Add @mcp:godot` in the prompt bar. Version 1.14.0 (178) — feature branch.
+- **Built-in Godot MCP server:** seeded once as **Godot MCP** (`npx -y @coding-solo/godot-mcp`, `GODOT_PATH` auto-detected), off by default with agent tool calls off; Test runs initialize + tools/list; Godot projects suggest `Add @mcp:godot` in the prompt bar.
+- **Godot 4 example game — OrbTap:** `Examples/OrbTap` contains a complete tiny Godot 4 tap game (scenes/Main.tscn, scripts/Main.gd, project.godot, export_presets.cfg, icon.svg) with screenshots; when Godot 4 is selected, New Project shows a **Godot game** quick-start chip that fills the OrbTap example prompt. Version 1.14.0 (178).
 
 
 ## Empty-response retry, card outcomes and Duplicate (1.13.0)

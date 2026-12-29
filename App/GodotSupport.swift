@@ -96,6 +96,30 @@ enum GodotToolchain {
         return markers.contains { lower.contains($0) }
     }
 
+    /// Architectures contained in a static library (via `lipo -archs`).
+    static func libraryArchitectures(at url: URL) -> [String] {
+        guard FileManager.default.fileExists(atPath: url.path) else { return [] }
+        let result = FrameworkRequirements.commandOutput(executable: "/usr/bin/lipo", arguments: ["-archs", url.path], timeout: 10) ?? ""
+        return result.split(whereSeparator: { $0.isWhitespace }).map(String.init).sorted()
+    }
+
+    /// True when the Godot iOS export templates' simulator `libgodot.a`
+    /// contains an arm64 slice (required for Apple Silicon Simulator builds).
+    /// Some official templates (for example Godot 4.8.0) ship an x86_64-only
+    /// simulator slice, which cannot link with an arm64 Simulator target.
+    static func simulatorLibrarySupportsAppleSilicon(exportFolder: URL, appName: String) -> Bool {
+        let fm = FileManager.default
+        let xcf = exportFolder.appendingPathComponent("\(appName).xcframework", isDirectory: true)
+        let candidates = [
+            xcf.appendingPathComponent("ios-arm64_x86_64-simulator/libgodot.a"),
+            xcf.appendingPathComponent("ios-arm64-simulator/libgodot.a")
+        ]
+        guard let lib = candidates.first(where: { fm.fileExists(atPath: $0.path) }) else { return true }
+        let archs = libraryArchitectures(at: lib)
+        guard !archs.isEmpty else { return true }
+        return archs.contains("arm64")
+    }
+
     /// Runs `godot --headless --path <godotDir> --quit` on an existing Godot
     /// project and returns parse/script errors reported by Godot. Returns nil
     /// when the Godot binary is missing or could not be started.
@@ -252,11 +276,17 @@ enum GodotProjectFiles {
         options.append("architectures/arm64=true")
         options.append("application/bundle_identifier=\"\(bundleID)\"")
         options.append("application/signature=\"\"")
+        // Godot 4.8 requires a 10-character App Store Team ID in the preset
+        // even when only exporting the Xcode project; the app's build passes
+        // the real team to xcodebuild (DEVELOPMENT_TEAM) when signing.
+        options.append("application/app_store_team_id=\"XXXXXXXXXX\"")
         options.append("application/short_version=\"\(version)\"")
         options.append("application/version=\"\(buildNumber)\"")
         options.append("application/min_ios_version=\"\(minimumIOS)\"")
         options.append("application/is_share_extension=false")
-        options.append("application/export_project_only=false")
+        // The app runs xcodebuild itself (Simulator/Device, signing, install),
+        // so Godot only generates the Xcode project and its assets.
+        options.append("application/export_project_only=true")
         options.append("application/targeted_device_family=0")
         options.append("application/export_angle=0")
         options.append("application/icon_interpolation=4")
@@ -470,8 +500,8 @@ enum GodotPrompts {
 
     static func section(appName: String, devicePluginIDs: [String]) -> String {
         """
-        FRAMEWORK PLUGIN — Godot 4 (ACTIVE):
-        This app is a Godot 4 project, NOT a native SwiftUI app and NOT a web app. Build ALL screens, gameplay, navigation, state, styling and data handling in Godot 4 using GDScript 2.0 (.gd), scenes (.tscn), resources (.tres) and project settings (.godot / .cfg) inside the godot/ folder. The entry scene is res://scenes/Main.tscn with script res://scripts/Main.gd; godot/project.godot is already configured for mobile rendering (renderer/rendering_method="mobile", portrait 393×852 viewport, stretch/mode="canvas_items", stretch/aspect="expand", touch emulation).
+        FRAMEWORK PLUGIN — Godot 4 (ACTIVE, iOS ONLY):
+        This project is always an iOS app (iPhone/iPad) built with the single iOS export preset in godot/export_presets.cfg — never add Android, web, macOS, Windows or Linux export presets, other-platform project settings or platform-specific plugins. It is a Godot 4 project, NOT a native SwiftUI app and NOT a web app. Build ALL screens, gameplay, navigation, state, styling and data handling in Godot 4 using GDScript 2.0 (.gd), scenes (.tscn), resources (.tres) and project settings (.godot / .cfg) inside the godot/ folder. The entry scene is res://scenes/Main.tscn with script res://scripts/Main.gd; godot/project.godot is already configured for mobile rendering (renderer/rendering_method="mobile", portrait 393×852 viewport, stretch/mode="canvas_items", stretch/aspect="expand", touch emulation).
 
         Use clean Godot 4.x GDScript 2.0:
         - `extends Node2D` / `extends Control`, `@onready`, `@export`, `signal`, typed variables, `await get_tree().create_timer(...).timeout`, `Callable`/`Tween` APIs. Never use removed Godot 3 APIs (yield, KinematicBody2D, Spatial, instance(), .new() singletons, PoolStringArray).
@@ -494,7 +524,7 @@ enum GodotPrompts {
         - Bundle ID: \(bundleID)
         - Minimum iOS: \(minimum)
         - Device support: \(devices)
-        - Framework: Godot 4 (GDScript 2.0, mobile renderer)
+        - Framework: Godot 4 for iOS only (iPhone/iPad, GDScript 2.0, mobile renderer, single iOS export preset)
 
         Workflow (plan, then build):
         - Start with a short <plan>...</plan> block containing 3-6 concise bullet lines: the screens/scenes, gameplay or state, data storage and the files you will write. It is shown in Agent output and is never saved as a file.
@@ -534,7 +564,7 @@ enum GodotPrompts {
         - Bundle ID: \(bundleID)
         - Minimum iOS: \(minimum)
         - Device support: \(devices)
-        - Framework: Godot 4 (GDScript 2.0, mobile renderer)
+        - Framework: Godot 4 for iOS only (iPhone/iPad, GDScript 2.0, mobile renderer, single iOS export preset)
         - Existing source files: \(filePaths.joined(separator: ", "))
 
         Workflow (plan, then edit):
@@ -556,7 +586,7 @@ enum GodotPrompts {
     static func reminder(devicePluginIDs: [String]) -> String {
         let names = GodotProjectFiles.selectedPlugins(devicePluginIDs).map(\.name)
         let pluginLine = names.isEmpty ? "none — use only standard Godot 4 APIs" : names.joined(separator: ", ")
-        return "\n\nIMPORTANT — this is a Godot 4 project: build the whole app inside godot/ using GDScript 2.0 (.gd), scenes (.tscn), resources (.tres) and project.godot (mobile renderer, portrait 393×852, canvas_items stretch). Checked native device plugins: \(pluginLine). Use only those plugin/engine APIs; do not write SwiftUI screens, Swift models or Swift permission code."
+        return "\n\nIMPORTANT — this is a Godot 4 iOS-only project: build the whole app inside godot/ using GDScript 2.0 (.gd), scenes (.tscn), resources (.tres) and project.godot (mobile renderer, portrait 393×852, canvas_items stretch). Only the iOS export preset is used — never add Android, web, macOS/Windows/Linux exports. Checked native device plugins: \(pluginLine). Use only those plugin/engine APIs; do not write SwiftUI screens, Swift models or Swift permission code."
     }
 
     static func systemOverride(appName: String, devicePluginIDs: [String]) -> String {
@@ -566,7 +596,7 @@ enum GodotPrompts {
 
 
         === GODOT 4 FRAMEWORK RULES — HIGHEST PRIORITY (OVERRIDES ALL EARLIER SECTIONS) ===
-        - This project is a Godot 4 app, NOT a native SwiftUI app and NOT an HTML/CSS/JS web app. Every screen, control, gameplay rule, state store, model and style lives in godot/ as GDScript 2.0 (.gd), scenes (.tscn), resources (.tres) and project settings (.godot/.cfg). The iOS export preset, Xcode export project, Info.plist privacy keys and app icon wiring are already generated by the app.
+        - This project is always a Godot 4 **iOS-only** app (iPhone/iPad) using the single iOS export preset in godot/export_presets.cfg. Never add Android, web, macOS, Windows or Linux export presets/settings or platform-specific plugins. It is NOT a native SwiftUI app and NOT an HTML/CSS/JS web app. Every screen, control, gameplay rule, state store, model and style lives in godot/ as GDScript 2.0 (.gd), scenes (.tscn), resources (.tres) and project settings (.godot/.cfg). The iOS export preset, Xcode export project, Info.plist privacy keys and app icon wiring are already generated by the app.
         - Return ONLY complete ===FILE: godot/...=== … ===END FILE=== blocks (allowed extensions: .gd, .tscn, .tres, .godot, .cfg, .json, .svg, .png). Never return App/\(appName)App.swift, any @main entry point, Swift/SwiftUI files, HTML/CSS/JS web files, project.yml, Info.plist, Xcode project files, assets or Markdown fences.
         - Ignore any earlier SwiftUI, Swift, @Observable, NavigationStack, HTML/CSS/JS, WKWebView, Capacitor, Tauri, WidgetKit, Live Activities, App Intents, Swift Package Manager, Lottie, Swift Testing, AVFoundation, PhotosUI or CoreLocation code instructions — including skills, memory and MCP context — because they do not apply to this Godot 4 project. Native device features use ONLY the checked Godot device plugins/engine APIs; the privacy keys are already in the iOS export preset.
         - Use Godot 4.x GDScript 2.0 only (no Godot 3 APIs such as yield, KinematicBody2D, Spatial or instance()). Respect touch input, 44pt touch targets and safe areas via DisplayServer.get_display_safe_area(); keep the adaptive portrait layout (stretch/mode="canvas_items", stretch/aspect="expand").
@@ -606,4 +636,14 @@ enum GodotPrompts {
         \(section(appName: appName, devicePluginIDs: devicePluginIDs))
         """
     }
+}
+
+/// Built-in Godot 4 example prompt used by the New Project quick-start chip
+/// when the Godot 4 framework is selected. Mirrors Examples/OrbTap in the repo.
+enum GodotExample {
+    static let name = "OrbTap"
+    static let iconDescription = "A bright cyan glowing orb on a deep navy gradient with tiny star dots, flat modern app icon, no text"
+    static let prompt = """
+    Build a polished, complete Godot 4 tap game for iOS called OrbTap in GDScript 2.0 inside godot/ (iPhone portrait; the iOS export preset is the only preset — no Android, web or desktop exports) (scenes/Main.tscn + scripts/Main.gd, drawn with Control/Node2D primitives — no external assets). Glowing orbs appear at random positions; the player taps them before they fade. Each tap scores 10 points plus a combo bonus; consecutive taps build the combo, an empty tap resets it. An expired orb costs one of three hearts; the round lasts 30 seconds and ends when the timer runs out or all hearts are gone. Include a start screen ("ORBTAP", short instructions, TAP TO START), an in-game HUD with score, combo, countdown timer and hearts, a game-over screen with final score, best score (persisted with ConfigFile under user://), best combo and TAP TO PLAY AGAIN. Use a dark navy gradient background with subtle stars and colorful blue/purple/green/amber/pink glowing orbs with a shrinking lifetime ring. Handle touch input (InputEventScreenTouch + mouse click for Simulator) with large 44pt+ hit targets, keep the layout portrait 393×852 and safe-area aware using DisplayServer.get_display_safe_area(), and request no network or extra files. Return the complete godot/ files (project.godot, scenes/Main.tscn, scripts/Main.gd, icon.svg) in ===FILE: ...=== blocks; keep the project iOS-only.
+    """
 }

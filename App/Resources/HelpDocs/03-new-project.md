@@ -45,7 +45,7 @@ Tick **Generate unit tests (Swift Testing)** in the AI step to include an option
 
 ### Starter ideas and advanced drawers
 
-- **Quick start chips** sit under the prompt: **HelloWorld**, **Habit Tracker** and **Photo Journal**. Click one to fill the prompt with a complete starter idea (and an icon description if that field is empty), then edit it freely. The **HelloWorld example** button in the header fills the full hello-world demo as before.
+- **Quick start chips** sit under the prompt: **HelloWorld**, **Habit Tracker** and **Photo Journal**. Click one to fill the prompt with a complete starter idea (and an icon description if that field is empty), then edit it freely. The **HelloWorld example** button in the header fills the full hello-world demo as before. When the framework **Godot 4** is selected, a **Godot game** chip also appears: it fills the OrbTap example (name, iPhone target, prompt and icon description) for the Godot 4 game in `Examples/OrbTap`.
 - **Advanced options — optional** sits below the prompt. Four summary pills show the current state at a glance — **Skills (N active)**, **MCP Servers (N enabled)**, **Capabilities (N selected)** and **Swift Packages (N selected)** — and the capability/privacy checklist and Swift Packages drawers stay folded until you open them. Everything works with the defaults; professionals can expand every drawer and reach all existing controls.
 - If you type a prompt without an AI key, an orange **Add an AI key to run Create with AI** callout appears with a direct **Set up AI Key…** button (and the footer shows the same shortcut), instead of leaving you guessing why Continue or Create is disabled.
 

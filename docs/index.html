@@ -623,7 +623,7 @@
             <h3 id="latest-release-title">Godot 4 framework plugin and built-in Godot MCP server (test branch)</h3>
             <p class="release-date" id="latest-release-date">December 2026 · iOS Build Assistant 1.14.0 (178)</p>
             <ul class="release-list" id="latest-release-highlights">
-              <li><strong>Godot 4 framework plugin &amp; Godot MCP (1.14.0, test branch)</strong> — create Godot 4 projects in <code>godot/</code> with GDScript 2.0, scenes, resources, a mobile <code>project.godot</code> and an iOS <code>export_presets.cfg</code>; device plugins (Game Center, Haptics, Camera, In-App Purchase, Push Notifications, Microphone) sync privacy keys and export flags; AI prompts and validation are Godot-aware with a headless Godot check; builds export through <code>godot --headless --export</code> into <code>ios-export/&lt;AppName&gt;.xcodeproj</code> before xcodebuild, with setup errors kept out of Fix with AI. A built-in, opt-in <strong>Godot MCP</strong> server (<code>npx -y @coding-solo/godot-mcp</code>, auto <code>GODOT_PATH</code>) is seeded for every installation. <strong>Tests pass.</strong></li>
+              <li><strong>Godot 4 framework plugin &amp; Godot MCP (1.14.0, test branch)</strong> — create Godot 4 projects in <code>godot/</code> with GDScript 2.0, scenes, resources, a mobile <code>project.godot</code> and an iOS <code>export_presets.cfg</code>; device plugins (Game Center, Haptics, Camera, In-App Purchase, Push Notifications, Microphone) sync privacy keys and export flags; AI prompts and validation are Godot-aware with a headless Godot check; builds export through <code>godot --headless --export</code> into <code>ios-export/&lt;AppName&gt;.xcodeproj</code> before xcodebuild, with setup errors kept out of Fix with AI. A built-in, opt-in <strong>Godot MCP</strong> server (<code>npx -y @coding-solo/godot-mcp</code>, auto <code>GODOT_PATH</code>) is seeded for every installation. <strong>Tests pass.</strong> Includes the <strong>OrbTap</strong> example game with screenshots (quick-start chip in New Project when Godot 4 is selected).</li>
               <li><strong>Empty-reply retry and Kanban card outcomes (1.13.0)</strong> — providers that return an empty assistant message or tool response are retried once with a continue prompt instead of failing the run; Kanban Done cards now store and show the run summary (hover for the changed files); right-click → <strong>Duplicate</strong> copies a card in the same column. <strong>Tests pass.</strong></li>
               <li><strong>Kanban resilience and control (1.12.0)</strong> — new <strong>Continue on failure</strong> queue toggle (failed card stays in Ready for AI with its error badge, later cards still run, summary reports failures); cards left <strong>In Progress</strong> by a quit or crash are recovered to Ready for AI with a note when the board opens; <strong>Clear Done</strong> trash button (with confirmation) on the Done column keeps finished-card snapshots restorable and branches intact; each card shows its <strong>last-updated timestamp</strong>. <strong>Tests pass.</strong></li>
               <li><strong>Kanban drag &amp; drop fix (1.11.0)</strong> — cards can be dragged between columns and reordered again: the exported drag type is now declared in the app’s Info.plist (<code>UTExportedTypeDeclarations</code>), which macOS requires for drops. The task editor’s model field is now a <strong>dropdown</strong> — <em>Standard (project model)</em> by default, plus the project’s saved model, saved AI profiles and cached provider models. Column tooltips explain <strong>Backlog</strong> (not queued; Run Now still runs a single card) vs <strong>Ready for AI</strong> (Run Queue runs these top to bottom) and the In Progress → Done flow. <strong>Tests pass.</strong></li>
@@ -736,6 +736,26 @@
               <a href="https://github.com/jphermans/ios-build-assistant/blob/main/CHANGELOG.md" target="_blank" rel="noopener">Changelog <span aria-hidden="true">↗</span></a>
             </div>
           </aside>
+        </div>
+      </div>
+    </section>
+
+    <section class="section godot-example-section" id="godot-example">
+      <div class="container">
+        <div class="section-head reveal">
+          <span class="kicker">Godot 4 example</span>
+          <h2>OrbTap — a tiny Godot 4 game, <span class="grad-text">exported through the app.</span></h2>
+          <p>Enable Godot 4 in Settings → Frameworks, pick Godot 4 in New Project (Godot projects here are always iOS-only, with a single iOS export preset) and press the <strong>Godot game</strong> quick-start chip. The agent writes a complete GDScript 2.0 game in <code>godot/</code>; Build runs <code>godot --headless --export</code> into <code>ios-export/OrbTap.xcodeproj</code> and then xcodebuild. The full example source and README live in <code>Examples/OrbTap</code> on GitHub.</p>
+        </div>
+        <div class="godot-example-frame reveal">
+          <figure>
+            <img src="screenshots/godot-orbtap-start.png" width="393" height="852" alt="OrbTap start screen: ORBTAP title, instructions, 30 SECONDS card and TAP TO START button on a dark starfield with glowing orbs" loading="lazy">
+            <figcaption>Start screen — portrait 393×852, touch-friendly, drawn in GDScript 2.0</figcaption>
+          </figure>
+          <figure>
+            <img src="screenshots/godot-orbtap-play.png" width="393" height="852" alt="OrbTap gameplay: HUD with score 10, countdown ring 28.4 and three hearts, blue and purple glowing orbs and a +10 flash ring" loading="lazy">
+            <figcaption>Gameplay — score, combo, countdown ring, hearts and glowing orbs with lifetime rings</figcaption>
+          </figure>
         </div>
       </div>
     </section>

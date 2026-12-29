@@ -460,6 +460,16 @@ struct BuildTools: @unchecked Sendable {
         }
         // Sync version/build number from project.yml into the preset.
         if var updated = presetText as String? {
+            // Older generated presets lacked the team ID / export-project-only
+            // flags required by Godot 4.8 mobile presets.
+            if !updated.contains("application/export_project_only=") {
+                updated = updated.replacingOccurrences(of: "application/min_ios_version=", with: "application/export_project_only=true\napplication/min_ios_version=")
+            } else {
+                updated = updated.replacingOccurrences(of: "application/export_project_only=false", with: "application/export_project_only=true")
+            }
+            if !updated.contains("application/app_store_team_id=") {
+                updated = updated.replacingOccurrences(of: "application/signature=", with: "application/app_store_team_id=\"XXXXXXXXXX\"\napplication/signature=")
+            }
             if let marketing = UnitTestSupport.bannerString(inProjectYML: yml, key: "MARKETING_VERSION") {
                 updated = updated.replacingOccurrences(of: #"(?m)^application/short_version=.*$"#, with: "application/short_version=\"\(marketing)\"", options: .regularExpression)
             }
@@ -486,6 +496,10 @@ struct BuildTools: @unchecked Sendable {
         }
         guard fm.fileExists(atPath: exportPath.path) else {
             throw BuildError("Godot finished exporting but \(appName).xcodeproj was not created at \(exportPath.path). Check the iOS export preset and templates, then build again.")
+        }
+        if destination == .simulator, !GodotToolchain.simulatorLibrarySupportsAppleSilicon(exportFolder: exportDir, appName: appName) {
+            log("Godot export templates: the simulator libgodot.a has no arm64 slice (x86_64-only), so an Apple Silicon Simulator build cannot link.\n")
+            throw BuildError("Godot iOS export templates are missing arm64 Simulator support: the template's simulator libgodot.a is x86_64-only, so Simulator builds cannot link on Apple Silicon. Install Godot iOS export templates with arm64 Simulator support (or run Godot on an Intel Mac), or build for a real Device instead. This is a Godot export-template setup issue, not a Swift error.")
         }
         log("Framework prepare finished: Godot iOS export wrote \(exportPath.path).\n")
     }
@@ -1279,7 +1293,9 @@ enum BuildFailureClassifier {
         let godotSetupMarkers = [
             "godot ios export failed", "godot 4 was not found", "godot ios export templates",
             "godot finished exporting but", "godot export did not create", "export_presets.cfg",
-            "export templates are missing", "no export template", "failed to export"
+            "export templates are missing", "no export template", "failed to export",
+            "missing arm64 simulator support", "simulator libgodot", "x86_64-only",
+            "ios-arm64_x86_64-simulator", "libgodot.a"
         ]
         if containsAny(godotSetupMarkers) || (lower.contains("godot") && GodotToolchain.isExportSetupFailure(log + "\n" + failureSummary)) {
             return BuildFailureAssessment(

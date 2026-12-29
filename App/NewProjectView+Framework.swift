@@ -486,7 +486,7 @@ extension NewProjectView {
                                 .foregroundStyle(.secondary)
                                 .fixedSize(horizontal: false, vertical: true)
                         } else if FrameworkSupport.isGodot(plugin.id) {
-                            Label("The coding agent builds the app as a Godot 4 project in godot/ (GDScript 2.0, scenes, resources, project.godot). Builds export it to ios-export/<AppName>.xcodeproj with the Godot iOS templates before xcodebuild runs. Requires Godot 4.3+ and iOS export templates.", systemImage: "gamecontroller.fill")
+                            Label("The coding agent builds the app as a Godot 4 project in godot/ (GDScript 2.0, scenes, resources, project.godot). Godot projects are always iOS-only: only the iOS export preset is generated, and builds export it to ios-export/<AppName>.xcodeproj with the Godot iOS templates before xcodebuild runs. Requires Godot 4.3+ and iOS export templates.", systemImage: "gamecontroller.fill")
                                 .appFont(.caption2)
                                 .foregroundStyle(.secondary)
                                 .fixedSize(horizontal: false, vertical: true)

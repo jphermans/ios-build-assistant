@@ -1314,3 +1314,9 @@ details[open] > summary svg.chev { transform: rotate(180deg); }
   .marquee-track { animation: none !important; }
   .scroll-progress { display: none; }
 }
+
+/* Godot 4 example game */
+.godot-example-frame { display: flex; flex-wrap: wrap; justify-content: center; gap: 28px; margin-top: 28px; }
+.godot-example-frame figure { margin: 0; width: 240px; text-align: center; }
+.godot-example-frame img { width: 240px; height: auto; border-radius: 22px; box-shadow: 0 22px 50px rgba(0, 0, 0, .45); border: 1px solid rgba(255, 255, 255, .10); display: block; }
+.godot-example-frame figcaption { margin-top: 12px; font-size: 12px; line-height: 1.45; color: var(--muted, #9aa7bd); }

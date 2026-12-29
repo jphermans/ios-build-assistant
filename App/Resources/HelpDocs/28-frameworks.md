@@ -210,9 +210,24 @@ Projects created with a framework plugin are labelled everywhere a project list 
 
 ## Godot 4 projects
 
+- **iOS-only:** every Godot 4 project created with this app is an iOS app for iPhone/iPad. Only the `"iOS"` export preset is generated in `godot/export_presets.cfg` — no Android, web, macOS, Windows or Linux presets — and the coding agent is told to keep the project iOS-only.
 - **Project layout:** `<AppName>/godot/project.godot` (mobile renderer, portrait 393×852 viewport, `stretch/mode="canvas_items"`, `stretch/aspect="expand"`, touch emulation), `godot/export_presets.cfg` with the `"iOS"` preset (`platform="iOS"`, bundle identifier, `short_version`, `version`, `signature`, `export_path="../ios-export/<AppName>.xcodeproj"` and privacy usage keys/flags for the selected plugins), starter `godot/scenes/Main.tscn`, `godot/scripts/Main.gd` and `godot/icon.svg`. `.gitignore` excludes `godot/.godot/` and `ios-export/`.
 - **Native device plugins:** Game Center, Haptics, Camera, In-App Purchase, Push Notifications and Microphone. Checked plugins sync their Info.plist privacy keys (NSCameraUsageDescription, NSMicrophoneUsageDescription, NSPhotoLibraryUsageDescription, NSPhotoLibraryAddUsageDescription) and export flags into `godot/export_presets.cfg`; the device plugin checklist in New Project / Edit with AI stays per app.
 - **AI editing:** the coding agent writes GDScript 2.0 (`.gd`), scenes (`.tscn`), resources (`.tres`), `project.godot`/`.cfg` and `.json`/`.svg`/`.png` files **inside `godot/` only**; Swift files are rejected for Godot projects. `swiftc -parse` is skipped for `.gd`/`.tscn`; instead, when the `godot` binary is available, the app runs a lightweight headless check (`godot --headless --path godot --quit`) and reports script/scene errors. Auto-verify after edit does the same.
 - **Builds:** before xcodebuild, the app runs `godot --headless --path "<AppName>/godot" --export-debug "iOS" "<AppName>/ios-export/<AppName>.xcodeproj"` for Debug/Simulator (or `--export-release` for Release/Device), streaming Godot's output into the Build Log, then points xcodebuild at the exported Xcode project. Missing Godot binary/templates/preset are classified as **framework setup errors** — Fix with AI is not offered for them.
 - **CLI:** `iOS Build Assistant --doctor godot` (or `--framework-check godot4`) checks the binary and templates; `--prepare-framework <project-folder>` also works for Godot projects.
 - **Godot MCP:** a built-in stdio MCP server ("Godot MCP", id `godot`, `npx -y @coding-solo/godot-mcp`, `GODOT_PATH` auto-detected) is seeded for every installation, **off by default**. Enable it (and optionally Allow agent to call tools) in Settings → MCP, or mention `@mcp:godot` in a prompt. When a Godot 4 project is selected, the prompt bar suggests `@mcp:godot`. It requires Node.js/`npx` and needs no iOS export templates.
+
+## Godot 4 example game — OrbTap
+
+A complete, tiny Godot 4 game ships as the reference example in `Examples/OrbTap` in the repository (with its README). It uses the same files the Godot 4 scaffold and AI agent produce:
+
+- **How to create it:** Advanced mode → **New Project** → Framework **Godot 4** (always iOS) → press the **Godot game** quick-start chip (it fills the name `OrbTap`, a portrait iPhone target, the prompt and an icon description), then **Create with AI**. The agent returns `godot/project.godot`, `godot/scenes/Main.tscn`, `godot/scripts/Main.gd` and `godot/icon.svg`.
+- **What the game does:** glowing orbs appear at random positions; tap them before they fade. Each tap scores 10 points plus a combo bonus, three missed orbs cost the three hearts, and the round lasts 30 seconds. It has a start screen, an in-game HUD (score, combo, countdown ring, hearts, best), a game-over screen with best score saved under `user://orbtap.cfg`, a dark starfield with drawn primitives (no external assets), touch + Simulator click input, and safe-area-aware layout via `DisplayServer.get_display_safe_area()`.
+- **Build:** the app runs `godot --headless --export-debug "iOS"` (Simulator) or `--export-release "iOS"` (Device) to `ios-export/OrbTap.xcodeproj` and then xcodebuild. The example project uses the Haptics device plugin (`device_plugins="haptics"`).
+- **Templates note:** if the installed Godot iOS export templates ship an x86_64-only simulator `libgodot.a` (seen with Godot 4.8.0 official templates), Apple Silicon Simulator builds cannot link. The app reports that as a framework setup error and offers no Fix with AI; install templates with arm64 Simulator support or build for a real Device.
+
+![OrbTap start screen: ORBTAP title, instructions, 30 SECONDS card, TAP TO START button and decorative glowing orbs on a dark starfield.](help-godot-orbtap-start)
+
+![OrbTap gameplay: HUD with SCORE 10, TIME 28.4 inside a ring, three lives hearts and BEST 32, a blue glowing orb with a lifetime ring, a purple orb and a +10 flash ring.](help-godot-orbtap-play)
+

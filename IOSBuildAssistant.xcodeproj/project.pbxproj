@@ -89,6 +89,7 @@
 		5DD7FFBC876EDE41D4062E35 /* 07-mcp-skills-agents.md in Resources */ = {isa = PBXBuildFile; fileRef = 6019825CEBD432D7618C234C /* 07-mcp-skills-agents.md */; };
 		5DE65F077D3EAA6314CC469E /* CodexCLI.swift in Sources */ = {isa = PBXBuildFile; fileRef = F82A2B23667F7ABCA9893843 /* CodexCLI.swift */; };
 		5F476C3AB0CDBD50E368904D /* ScreenAwake.swift in Sources */ = {isa = PBXBuildFile; fileRef = 491D70ED54B6C49DF130AEA8 /* ScreenAwake.swift */; };
+		60BDE6517B05B1CBE8F1E070 /* help-godot-orbtap-play.png in Resources */ = {isa = PBXBuildFile; fileRef = FA18AB502CEBF711AD772414 /* help-godot-orbtap-play.png */; };
 		62E5FEA4587693C7EF19D8CF /* AgentPatch.swift in Sources */ = {isa = PBXBuildFile; fileRef = CE520C3E89B6646FBB0EEBDC /* AgentPatch.swift */; };
 		63139DDA3E9DCD1461D89AA8 /* AppTheme.swift in Sources */ = {isa = PBXBuildFile; fileRef = 68D56F645B85AE6DF4E3A390 /* AppTheme.swift */; };
 		63721F0E755C877A591F8D57 /* AgentWorkspaceTools.swift in Sources */ = {isa = PBXBuildFile; fileRef = E3CC12D3A4D05A4C90EAA531 /* AgentWorkspaceTools.swift */; };
@@ -236,6 +237,7 @@
 		EB382F750114A2EBBCCB7CF0 /* HelpPDFExporter.swift in Sources */ = {isa = PBXBuildFile; fileRef = BAACA93F0FCE6D87DBB2289D /* HelpPDFExporter.swift */; };
 		ECA9B56EC195C9B06A6C3C92 /* 14-environment-help.md in Resources */ = {isa = PBXBuildFile; fileRef = FE88B35446FA24820BF51B99 /* 14-environment-help.md */; };
 		EE4AAD8A882527FC153EF750 /* ModelCatalogCache.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6E9A7113A329138A91B7AF36 /* ModelCatalogCache.swift */; };
+		EF9194A969292D74372078EE /* help-godot-orbtap-start.png in Resources */ = {isa = PBXBuildFile; fileRef = AA00E29A3B77A3E992F949B7 /* help-godot-orbtap-start.png */; };
 		EFD76EC4FE3CE1FBE0DED3B4 /* help-agent-terminal.png in Resources */ = {isa = PBXBuildFile; fileRef = A479873FE5CC479414CE732A /* help-agent-terminal.png */; };
 		F08DFD8F6B10CC7D0AC89F7F /* AgentCheckpoint.swift in Sources */ = {isa = PBXBuildFile; fileRef = EC2664A4CECC4AFDEABAE0E3 /* AgentCheckpoint.swift */; };
 		F0CD059CCC1544EFDBD0D30A /* SessionHistorySearch.swift in Sources */ = {isa = PBXBuildFile; fileRef = F36C4424A99877B930D8D146 /* SessionHistorySearch.swift */; };
@@ -422,6 +424,7 @@
 		A8D53BD1105DE0A03709B7D9 /* LegacySettingsMigration.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LegacySettingsMigration.swift; sourceTree = "<group>"; };
 		A8E74BB116B9B6BEC6228358 /* help-ai-settings.png */ = {isa = PBXFileReference; lastKnownFileType = image.png; path = "help-ai-settings.png"; sourceTree = "<group>"; };
 		A9822073E41E801059091889 /* BuildCancellation.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BuildCancellation.swift; sourceTree = "<group>"; };
+		AA00E29A3B77A3E992F949B7 /* help-godot-orbtap-start.png */ = {isa = PBXFileReference; lastKnownFileType = image.png; path = "help-godot-orbtap-start.png"; sourceTree = "<group>"; };
 		AC448EB5AA234DFA93D23E10 /* AppExperience.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppExperience.swift; sourceTree = "<group>"; };
 		AD088AEC843DC383B207DC3E /* ProjectQuickVerify.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ProjectQuickVerify.swift; sourceTree = "<group>"; };
 		AF7FF741D0191E333E29A024 /* help-simulator-actions.png */ = {isa = PBXFileReference; lastKnownFileType = image.png; path = "help-simulator-actions.png"; sourceTree = "<group>"; };
@@ -495,6 +498,7 @@
 		F8449879F3AE6DF06A4456FF /* AgentMemoryCenterView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AgentMemoryCenterView.swift; sourceTree = "<group>"; };
 		F8B704F03842DA76CF5259CD /* help-signing.png */ = {isa = PBXFileReference; lastKnownFileType = image.png; path = "help-signing.png"; sourceTree = "<group>"; };
 		F8FE916D2CFB9DEB565C3FCE /* ExternalAgentRunner.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ExternalAgentRunner.swift; sourceTree = "<group>"; };
+		FA18AB502CEBF711AD772414 /* help-godot-orbtap-play.png */ = {isa = PBXFileReference; lastKnownFileType = image.png; path = "help-godot-orbtap-play.png"; sourceTree = "<group>"; };
 		FBDD9E7C6CA9524ED51D7F53 /* FrameworkInstallCenter.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FrameworkInstallCenter.swift; sourceTree = "<group>"; };
 		FC0B7853C4D43D4D21A1384C /* MCPPromptDiscovery.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MCPPromptDiscovery.swift; sourceTree = "<group>"; };
 		FCEA3DF6611053A90854308A /* AgentSessionMemory.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AgentSessionMemory.swift; sourceTree = "<group>"; };
@@ -777,6 +781,8 @@
 				17F41A1E5D3D57D8D826EDCA /* help-environment.png */,
 				6E9E96C79A2002FE14BC7466 /* help-github-pull.png */,
 				FEA0F3F02704951B077A751E /* help-github-push.png */,
+				FA18AB502CEBF711AD772414 /* help-godot-orbtap-play.png */,
+				AA00E29A3B77A3E992F949B7 /* help-godot-orbtap-start.png */,
 				7F25308F87064AB66DC91F14 /* help-kanban-board.png */,
 				68C50189D2B822A7C6F22DEC /* help-kanban-entry.png */,
 				225EB3CB65619779747BF77C /* help-live-agent.png */,
@@ -905,6 +911,8 @@
 				971B2CD95EA16257753C4C40 /* help-environment.png in Resources */,
 				4737F8C6A62F5EB89DC8E519 /* help-github-pull.png in Resources */,
 				6B7C734B0B9FC9DDB08CDDE4 /* help-github-push.png in Resources */,
+				60BDE6517B05B1CBE8F1E070 /* help-godot-orbtap-play.png in Resources */,
+				EF9194A969292D74372078EE /* help-godot-orbtap-start.png in Resources */,
 				59E7990C5BD927E2189C0AD2 /* help-kanban-board.png in Resources */,
 				C15C068D7AB800651B98C69C /* help-kanban-entry.png in Resources */,
 				DAFD7AD22B681C1A34AA94BF /* help-live-agent.png in Resources */,

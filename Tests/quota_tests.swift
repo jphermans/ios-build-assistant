@@ -7134,6 +7134,8 @@ func runTests() async {
         check(FrameworkSupport.webRoot(for: "godot4") == "godot", "Godot projects use the godot/ content root")
         let godotPluginIDs = FrameworkCatalog.godot4.devicePlugins.map(\.id)
         check(godotPluginIDs == ["game-center", "haptics", "camera", "in-app-purchase", "push-notifications", "microphone"], "Godot 4 device plugin catalog lists the six iOS plugins")
+        check(GodotExample.name == "OrbTap" && GodotExample.prompt.contains("Godot 4") && GodotExample.prompt.contains("for iOS") && GodotExample.prompt.contains("orb") && GodotExample.prompt.contains("DisplayServer.get_display_safe_area()") && GodotExample.prompt.contains("===FILE:"), "Godot example quick-start prompt describes the OrbTap Godot 4 iOS game")
+        check(!GodotExample.iconDescription.isEmpty && !GodotExample.iconDescription.lowercased().contains("text "), "Godot example includes an icon description without embedded text")
         check(FrameworkSupport.requiredPermissions(frameworkID: "godot4", devicePluginIDs: ["camera", "microphone"]).contains(.camera) && FrameworkSupport.requiredPermissions(frameworkID: "godot4", devicePluginIDs: ["camera", "microphone"]).contains(.microphone), "Godot camera/microphone map to AppPermission")
         let godotCameraKeys = FrameworkSupport.requiredInfoPlistKeys(frameworkID: "godot4", devicePluginIDs: ["camera"])
         check(godotCameraKeys.contains("NSCameraUsageDescription") && godotCameraKeys.contains("NSPhotoLibraryUsageDescription") && godotCameraKeys.contains("NSPhotoLibraryAddUsageDescription"), "Godot camera adds camera and photo library Info.plist privacy keys")
@@ -7166,6 +7168,7 @@ func runTests() async {
             let preset = (try? String(contentsOf: godotDir.appendingPathComponent("export_presets.cfg"), encoding: .utf8)) ?? ""
             check(preset.contains("name=\"iOS\"") && preset.contains("platform=\"iOS\""), "export_presets.cfg defines the iOS export preset")
             check(preset.contains("application/bundle_identifier=\"com.example.SpaceGame\"") && preset.contains("application/short_version=\"1.2.0\"") && preset.contains("application/version=\"1\""), "export_presets.cfg carries bundle identifier and versions")
+            check(preset.contains("application/export_project_only=true") && preset.contains("application/app_store_team_id=\"XXXXXXXXXX\""), "export_presets.cfg exports the Xcode project only and supplies the required team ID placeholder")
             check(preset.contains("export_path=\"../ios-export/SpaceGame.xcodeproj\""), "export_presets.cfg exports to ../ios-export/SpaceGame.xcodeproj")
             check(preset.contains("privacy/camera_usage_description=") && preset.contains("privacy/photos_usage_description="), "export_presets.cfg syncs camera/photo privacy usage descriptions")
             check(preset.contains("iosba/game_center=true") && preset.contains("iosba/haptics=true") && preset.contains("iosba/push_notifications=true"), "export_presets.cfg syncs device plugin flags")
@@ -7214,6 +7217,7 @@ func runTests() async {
             check(FrameworkSupport.isAllowedPlaygroundPath("godot/scripts/Main.gd", appName: "SpaceGame", frameworkID: "godot4") && !FrameworkSupport.isAllowedPlaygroundPath("App/ContentView.swift", appName: "SpaceGame", frameworkID: "godot4"), "Godot playground paths allow godot/ files and reject Swift bridge files")
             let systemPrompt = CodingAgent.systemPromptForTesting(request, frameworkPluginID: "godot4", devicePluginIDs: ["haptics"])
             check(systemPrompt.contains("Godot 4") && systemPrompt.contains("GDScript 2.0") && systemPrompt.contains("godot/") && systemPrompt.contains("DisplayServer.get_display_safe_area()"), "Godot system prompt asks for GDScript 2.0 in godot/ with safe-area handling")
+            check(systemPrompt.contains("iOS only") || systemPrompt.contains("iOS-only"), "Godot system prompt states the project is always iOS-only with a single iOS export preset")
         } catch {
             check(false, "Godot scaffold test failed: \(error.localizedDescription)")
         }
@@ -7237,6 +7241,9 @@ func runTests() async {
         check(GodotToolchain.isExportSetupFailure("ERROR: No export template found at the expected path: ios.zip"), "Godot export template output is recognised as an export setup failure")
         let assessment = BuildFailureClassifier.assess(log: "ERROR: No export template found at the expected path: ios.zip\nGodot iOS export failed", failureSummary: "Godot iOS export failed (exit 1).", parsedErrorCount: 0)
         check(assessment.category == .frameworkSetup && !assessment.isFixableWithAI && assessment.userMessage.contains("Godot"), "missing Godot templates are classified as framework setup errors, not Fix with AI")
+        let archAssessment = BuildFailureClassifier.assess(log: "ld: warning: ignoring file libgodot.a(...): found architecture 'x86_64', required architecture 'arm64'\nUndefined symbols for architecture arm64: _main", failureSummary: "Godot iOS export templates are missing arm64 Simulator support: the template's simulator libgodot.a is x86_64-only", parsedErrorCount: 0)
+        check(archAssessment.category == .frameworkSetup && !archAssessment.isFixableWithAI, "Godot template simulator architecture mismatch is a framework setup error")
+        check(GodotToolchain.simulatorLibrarySupportsAppleSilicon(exportFolder: URL(fileURLWithPath: "/tmp/nonexistent-godot-export"), appName: "Missing"), "missing simulator template library is treated as compatible (no false block)")
     }
 
     do {

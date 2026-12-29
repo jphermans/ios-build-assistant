@@ -136,8 +136,8 @@ enum FrameworkCatalog {
         id: "godot4",
         name: "Godot 4 — GDScript & Scene Engine",
         badgeTitle: "Godot 4",
-        tagline: "Godot 4 mobile app with GDScript 2.0 and scenes",
-        summary: "Build the app as a Godot 4 project in godot/ using GDScript 2.0 (.gd), scenes (.tscn), resources (.tres) and project.godot. The app writes a mobile-ready project (portrait 393×852, canvas_items stretch, touch emulation), an iOS export preset and starter scene/script; builds run `godot --headless --export` into ios-export/<App>.xcodeproj and then xcodebuild. Requires Godot 4.3+ and the iOS export templates.",
+        tagline: "Godot 4 iOS app with GDScript 2.0 and scenes",
+        summary: "Build the app as a Godot 4 project in godot/ using GDScript 2.0 (.gd), scenes (.tscn), resources (.tres) and project.godot. Godot projects here are always iOS apps for iPhone/iPad — only the iOS export preset is generated and built, never Android, web or desktop presets. The app writes a mobile-ready project (portrait 393×852, canvas_items stretch, touch emulation), the iOS export preset and starter scene/script; builds run `godot --headless --export` into ios-export/<App>.xcodeproj and then xcodebuild. Requires Godot 4.3+ and the iOS export templates.",
         iconName: "gamecontroller.fill",
         devicePlugins: [
             FrameworkDevicePlugin(id: "game-center", name: "Game Center", summary: "Game Center leaderboards and achievements through the iOS Game Center singleton. Adds the Game Center export flag and NSGKFriendListUsageDescription when friend lists are needed.", npmPackage: nil, requiredPermissions: [], jsExample: "if Engine.has_singleton(\"GameCenter\"):\n    var gc = Engine.get_singleton(\"GameCenter\")\n    gc.authenticate()", rustCrate: nil, rustCrateVersion: nil, tauriPermissions: []),
