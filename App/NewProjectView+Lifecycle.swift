@@ -1170,6 +1170,10 @@ extension NewProjectView {
         let settings = aiSettings
         let key = aiKey
         let selectedAgent = selectedExternalAgent
+        // Pause/model-switch support: only for provider-based runs — an
+        // External Agent run keeps its agent/transport for the whole task.
+        let modelSwitchController: AgentModelSwitchGate? = selectedAgent == nil ? AgentModelSwitchGate() : nil
+        modelSwitchGate = modelSwitchController
         let active = activeSkills
         let adaptPermissions = effectivePermissions
         let adaptCapabilities = Array(selectedCapabilities)
@@ -1257,6 +1261,7 @@ extension NewProjectView {
                     terminalTranscript: terminalTranscript,
                     projectAgentOverrides: projectAgentOverrides,
                     steering: steeringQueue,
+                    modelSwitch: modelSwitchController,
                     onOutput: { line in
                         appendAgentOutput(line)
                     }
@@ -1267,6 +1272,7 @@ extension NewProjectView {
                     busy = false
                     activity = nil
                     agentStartedAt = nil
+                    clearModelSwitchGate()
                     removeCreatedTargetFolderIfEmpty()
                     if planOnlyStopped {
                         BackgroundSessionCenter.shared.finish(id: editSessionID, status: .completed, summary: "Plan only — nothing written.", outputTail: agentOutput.joined(separator: "\n"))
@@ -1290,6 +1296,7 @@ extension NewProjectView {
                         busy = false
                         activity = nil
                         agentStartedAt = nil
+                        clearModelSwitchGate()
                         appendAgentOutput("Review cancelled — nothing was written.")
                         BackgroundSessionCenter.shared.finish(id: editSessionID, status: .cancelled, summary: "Cancelled at change review.", outputTail: agentOutput.joined(separator: "\n"))
                         return
@@ -1373,6 +1380,7 @@ extension NewProjectView {
                 busy = false
                 activity = nil
                 agentStartedAt = nil
+                clearModelSwitchGate()
                 adaptError = error.localizedDescription
                 appendAgentOutput("Stopped: \(error.localizedDescription)")
                 BackgroundSessionCenter.shared.finish(id: editSessionID, status: .failed, summary: error.localizedDescription, outputTail: agentOutput.joined(separator: "\n"))
@@ -1387,6 +1395,7 @@ extension NewProjectView {
         busy = false
         activity = nil
         agentStartedAt = nil
+        clearModelSwitchGate()
         adaptResultChanged = result.changedFiles
         adaptChangedSwiftPaths = result.changedFiles.filter { $0.lowercased().hasSuffix(".swift") }
         if let backup = result.backupFolder {
@@ -1774,6 +1783,10 @@ extension NewProjectView {
         let settings = aiSettings
         let key = aiKey
         let selectedAgent = selectedExternalAgent
+        // Pause/model-switch support: only for provider-based runs — an
+        // External Agent run keeps its agent/transport for the whole task.
+        let modelSwitchController: AgentModelSwitchGate? = selectedAgent == nil ? AgentModelSwitchGate() : nil
+        modelSwitchGate = modelSwitchController
         if let command = activeSlashExpansion.command {
             appendAgentOutput("Slash command /\(command.name) expanded\(activeSlashExpansion.arguments.isEmpty ? "" : " with arguments: \(activeSlashExpansion.arguments)") — prompt now \(idea.count) characters.")
         }
@@ -1838,6 +1851,7 @@ extension NewProjectView {
                     terminalTranscript: terminalTranscript,
                     projectAgentOverrides: projectAgentOverrides,
                     steering: steeringQueue,
+                    modelSwitch: modelSwitchController,
                     onOutput: { line in
                         appendAgentOutput(line)
                     }
@@ -1848,6 +1862,7 @@ extension NewProjectView {
                     busy = false
                     activity = nil
                     agentStartedAt = nil
+                    clearModelSwitchGate()
                     if planOnlyStopped {
                         BackgroundSessionCenter.shared.finish(id: createSessionID, status: .completed, summary: "Plan only — nothing written.", outputTail: agentOutput.joined(separator: "\n"))
                     } else {
@@ -1865,7 +1880,15 @@ extension NewProjectView {
                 appendAgentOutput("Writing \(files.count) \(fileKind) into the scaffold folders…")
                 activity = "Writing \(files.count) \(fileKind) and generating \(previewName).xcodeproj…"
                 let created = try await Task.detached(priority: .userInitiated) {
-                    try ProjectCreator().create(request, generatedFiles: files, appIconPNG: iconPNG, permissions: permissions, capabilities: capabilities, packages: packages, lottieFiles: initialLottieFiles, developerIdentity: identity, frameworkPluginID: frameworkForCreation, devicePluginIDs: devicesForCreation, iphoneDuo: iphoneDuoForCreation)
+                    // The app prepared this folder itself before the agent ran
+                    // (Agent Terminal, transcript, approvals), and the agent may
+                    // have written framework files into it directly — godot/,
+                    // export_presets.cfg, www/ and so on. Reuse it instead of
+                    // failing with "a folder named … already exists and
+                    // contains other files": pre-validation at the start of
+                    // Create with AI already rejected folders with real user
+                    // files, so anything here is ours or the agent's.
+                    try ProjectCreator().create(request, generatedFiles: files, appIconPNG: iconPNG, allowExistingFolder: true, permissions: permissions, capabilities: capabilities, packages: packages, lottieFiles: initialLottieFiles, developerIdentity: identity, frameworkPluginID: frameworkForCreation, devicePluginIDs: devicesForCreation, iphoneDuo: iphoneDuoForCreation)
                 }.value
                 if let synced = try? ProjectFileStore.saveProject(folder: created.folder, name: request.name, bundleID: request.bundleID, version: request.version, appCategories: initialAppCategories, frameworkPluginID: frameworkForCreation, selectedDevicePluginIDs: devicesForCreation, iphoneDuo: iphoneDuoForCreation) {
                     appendAgentOutput("Saved \(synced.project.fileCount) project files to settings.sqlite3 (project \(synced.project.id), \(synced.inserted) new, \(synced.unchanged) unchanged).")
@@ -1923,6 +1946,7 @@ extension NewProjectView {
         busy = false
         activity = nil
         agentStartedAt = nil
+        clearModelSwitchGate()
         switch outcome {
         case .success(let created):
             autosaveTask?.cancel()

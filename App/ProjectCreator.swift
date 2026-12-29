@@ -107,7 +107,7 @@ struct NewProjectRequest {
             let meaningful = Self.meaningfulContents(of: folder, fileManager: fileManager)
             let draftOnly = meaningful.allSatisfy { $0.lowercased().hasSuffix(".iosproject") }
             if !draftOnly {
-                return "A folder named \(name) already exists there and contains other files. Choose another name or location."
+                return "A folder named \(name) already exists there and contains other files (for example files left behind by an unfinished Create). Choose another name or location, or use Clean Folder… at the bottom of New Project to remove them first."
             }
         }
         return nil

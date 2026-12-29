@@ -178,19 +178,23 @@ enum HelpDiagramCatalog {
         ),
         HelpDiagramDefinition(
             docID: "whats-new",
-            title: "What's new — a visual tour of 1.0",
-            caption: "Each improvement is optional and reversible: review a plan before writing, steer or delegate while the AI works, see the rules and context it uses, carry settings in presets, run Doctor, import MCP prompts, clean unused Swift files safely, preview Lottie animations and save this complete Help manual with its visual guides.",
+            title: "What's new — a visual tour of 1.15",
+            caption: "Pause any running AI task and continue it with another saved model: press Pause next to Stop, the task waits between model steps (a PAUSED badge replaces LIVE), pick a provider/model in the sheet and the same task continues with it — the conversation and files so far are kept. Create with AI also no longer stops on the folder it prepared itself for the Agent Terminal.",
             nodes: [
-                .init(id: "plan", x: 0.02, y: 0.05, width: 0.30, height: 0.16, text: "Plan-only & editable plan\nReview first; write nothing until you agree", color: .blue, fontSize: 8.8),
-                .init(id: "steer", x: 0.35, y: 0.05, width: 0.30, height: 0.16, text: "Steer & subagent\nQueue a correction or ask a read-only helper", color: .yellow, fontSize: 8.8),
-                .init(id: "context", x: 0.68, y: 0.05, width: 0.30, height: 0.16, text: "Active instructions & context\nSee loaded rules, sizes and context warning", color: .green, fontSize: 8.8),
-                .init(id: "presets", x: 0.02, y: 0.34, width: 0.30, height: 0.16, text: "Preset bundles\nCommands + hooks + rules; build/test gate", color: .purple, fontSize: 8.8),
-                .init(id: "doctor", x: 0.35, y: 0.34, width: 0.30, height: 0.16, text: "Doctor & diagnostics\nEnvironment report to save or copy", color: .orange, fontSize: 8.8),
-                .init(id: "prompts", x: 0.68, y: 0.34, width: 0.30, height: 0.16, text: "MCP prompts & project commands\nDiscover prompts; .iosbuildassistant/commands", color: .blue, fontSize: 8.2),
-                .init(id: "cleanup", x: 0.02, y: 0.63, width: 0.46, height: 0.20, text: "Safe cleanup & previews\nDry-run unused Swift → backup → undo; Lottie eye preview; category filters", color: .purple, shape: .note, fontSize: 8.8),
-                .init(id: "help", x: 0.52, y: 0.63, width: 0.46, height: 0.20, text: "Complete Help + PDF\nPlain-language Start Here, Tools guide, What's New and hand-drawn visual guides", color: .yellow, shape: .note, fontSize: 8.8)
+                .init(id: "run", x: 0.02, y: 0.05, width: 0.30, height: 0.16, text: "AI task running\nLIVE badge · Stop cancels", color: .green, fontSize: 8.8),
+                .init(id: "pause", x: 0.35, y: 0.05, width: 0.30, height: 0.16, text: "Press Pause\nWaits between model steps · PAUSED badge", color: .blue, fontSize: 8.4),
+                .init(id: "choose", x: 0.68, y: 0.05, width: 0.30, height: 0.16, text: "Choose a model\nSaved provider/model picker · token ready", color: .yellow, fontSize: 8.4),
+                .init(id: "continue", x: 0.35, y: 0.34, width: 0.30, height: 0.16, text: "Same task continues\nConversation kept; next request uses the new model", color: .green, fontSize: 8.2),
+                .init(id: "keep", x: 0.68, y: 0.34, width: 0.30, height: 0.16, text: "Or keep current\nResume / close sheet; never left hanging", color: .orange, fontSize: 8.4),
+                .init(id: "folder", x: 0.02, y: 0.34, width: 0.30, height: 0.16, text: "Create with AI folder fix\nPrepared folder reused — no false \u{201C}already exists\u{201D} stop", color: .purple, fontSize: 8.2),
+                .init(id: "note", x: 0.02, y: 0.63, width: 0.94, height: 0.20, text: "Pause works in Create with AI, Edit with AI and Fix with AI (footer, live output header, fix row). An in-flight request finishes first; Stop still cancels immediately, even while paused. Provider-based runs only — an External Agent keeps its agent for the whole task. Typical use: the model is slow, out of quota or poor — pause, pick a better saved model, continue.", color: .gray, shape: .note, fontSize: 8.4)
             ],
-            arrows: []
+            arrows: [
+                .init(from: "run", to: "pause"),
+                .init(from: "pause", to: "choose"),
+                .init(from: "choose", to: "continue"),
+                .init(from: "pause", to: "keep")
+            ]
         ),
         HelpDiagramDefinition(
             docID: "start-here",

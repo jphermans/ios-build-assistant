@@ -214,6 +214,16 @@ import UniformTypeIdentifiers
 
     @State var fixSteeringDraft = ""
 
+    @State var fixModelSwitchGate: AgentModelSwitchGate?
+
+    @State var showingFixModelPause = false
+
+    @State var fixModelPauseSelection: UUID?
+
+    @State var fixModelPauseProfiles: [AIProfile] = []
+
+    @State var fixModelPauseCurrentLabel = ""
+
     @State var fixStartedAt: Date?
 
     @State var fixActivity: String?
@@ -721,6 +731,27 @@ import UniformTypeIdentifiers
             }
             .sheet(isPresented: $showFixDiff) {
                 CodeDiffSheet(diffs: fixDiffs)
+            }
+            .sheet(isPresented: $showingFixModelPause) {
+                AgentModelSwitchSheet(
+                    currentLabel: fixModelPauseCurrentLabel,
+                    profiles: fixModelPauseProfiles,
+                    selection: $fixModelPauseSelection,
+                    onResume: { profile in
+                        resumeFixModelSwitch(with: profile)
+                    },
+                    onStop: {
+                        showingFixModelPause = false
+                        stopFixWithAI()
+                    }
+                )
+            }
+            .onChange(of: showingFixModelPause) { _, showing in
+                // Closing the pause sheet without a choice never leaves the
+                // fix suspended invisibly: resume with the current model.
+                if !showing, fixModelSwitchGate?.isPaused == true {
+                    resumeFixModelSwitch(with: nil)
+                }
             }
             .sheet(item: $timelinePresentation) { target in
                 AgentTimelineSheet(projectFolder: target.folder, onRestored: { checkpoint in

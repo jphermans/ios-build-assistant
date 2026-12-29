@@ -84,7 +84,7 @@
       <div class="container-wide hero-content">
         <div class="eyebrow reveal">
           <span class="pulse-dot" aria-hidden="true"></span>
-          Native macOS <span class="sep">·</span> Apple Silicon <span class="sep">·</span> <span data-release-version>v1.14.7</span>
+          Native macOS <span class="sep">·</span> Apple Silicon <span class="sep">·</span> <span data-release-version>v1.15.0</span>
         </div>
         <h1 class="hero-title">
           <span class="line"><span>Build iOS apps.</span></span>
@@ -99,7 +99,7 @@
           <a class="btn btn-primary btn-lg shine" data-download href="https://github.com/jphermans/ios-build-assistant/releases/latest" target="_blank" rel="noopener">
             <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3v12m0 0 5-5m-5 5-5-5M5 20h14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>
             Download for macOS
-            <span class="btn-note" data-release-version>v1.14.7</span>
+            <span class="btn-note" data-release-version>v1.15.0</span>
           </a>
           <a class="btn btn-ghost btn-lg" href="#features">
             Explore features
@@ -609,7 +609,7 @@
       <div class="container">
         <div class="section-head reveal">
           <span class="kicker">Release notes</span>
-          <h2>What’s new in <span class="grad-text" data-release-version>v1.14.7</span></h2>
+          <h2>What’s new in <span class="grad-text" data-release-version>v1.15.0</span></h2>
           <p>Every release is published on GitHub with a DMG and full notes. The latest release details below stay in sync with GitHub.</p>
         </div>
 
@@ -618,11 +618,13 @@
             <div class="release-glow" aria-hidden="true"></div>
             <div class="release-head">
               <span class="release-badge">Latest release</span>
-              <span class="release-version" data-release-version>v1.14.7</span>
+              <span class="release-version" data-release-version>v1.15.0</span>
             </div>
-            <h3 id="latest-release-title">App version is always the version you created or edited</h3>
-            <p class="release-date" id="latest-release-date">December 2026 · iOS Build Assistant 1.14.7 (185)</p>
+            <h3 id="latest-release-title">Pause an AI task and continue with another model</h3>
+            <p class="release-date" id="latest-release-date">December 2026 · iOS Build Assistant 1.15.0 (186)</p>
             <ul class="release-list" id="latest-release-highlights">
+              <li><strong>Pause &amp; model switch (1.15.0)</strong> — a <strong>Pause</strong> button now sits next to <strong>Stop</strong> while Create with AI, Edit with AI or Fix with AI works (New Project footer, live agent output header, Fix with AI row). Press it and the task holds between model steps — nothing is cancelled, an in-flight request finishes first, Stop still cancels immediately — and the live log shows a <strong>PAUSED</strong> badge. The <strong>Task paused — choose a model</strong> sheet lists your saved provider/model choices plus “Keep the current model”: pick one and the <em>same</em> task continues with it — the conversation, tool history and files so far are kept and the next model request uses the new choice (workspace-tool rounds, correction turns, retries and free-tier failover all re-read it). Resume without changing or just close the sheet and the current model continues; a pause never leaves a task hanging. Typical use: the model is slow, out of quota or gives poor output — pause, pick a better saved model, continue. Provider-based runs only (External Agents keep their agent). <strong>Tests pass.</strong></li>
+              <li><strong>Create with AI no longer stops on its own prepared folder (1.15.0)</strong> — fixed <code>“A folder named … already exists there and contains other files”</code> stopping the task at the project-creation step. The app prepares the working folder itself before the agent starts (Agent Terminal, transcript, approvals), and the agent writes framework files (<code>godot/</code>, <code>www/</code>, <code>src-tauri/</code>) directly into it; the final creation step used to reject that same app-prepared folder as foreign — even though no folder existed before the task started. It now reuses it and completes; folders with real user files are still refused (the message points to <strong>Clean Folder…</strong> for leftovers). <strong>Tests pass.</strong></li>
               <li><strong>One version for every app (1.14.7)</strong> — <code>project.yml</code> is now the single source of truth for an app’s version: the version you see in <strong>Build &amp; Install → Step 2</strong> is the version that gets built and shipped. Every build syncs it into the framework files (Godot export preset + <code>project.godot</code>, Capacitor <code>package.json</code>, Tauri <code>Cargo.toml</code> + <code>tauri.conf.json</code>) and into the Xcode project being archived, and the archived app’s own <code>Info.plist</code> is read back and compared with the project. Three fixes came with it: the version lookup used a broken pattern and silently found nothing (a Godot project could keep the placeholder <code>0.1.0</code> and the fallback bundle identifier <code>com.example.&lt;AppName&gt;</code>), the Godot export preset could get a second conflicting version line instead of an updated one, and a Kanban card could forget its provider/model after a restart because the saved choice used an unstable JSON key order. <strong>Tests pass.</strong></li>
               <li><strong>Kanban provider &amp; model override (1.14.6)</strong> — a Kanban card’s Provider &amp; model choice now actually switches provider, endpoint, model and API key lookup for that card only. Previously the picker stored only the model id while keeping the project’s creation-time provider, so another provider/model appeared to still use the project standard. Logs now show the chosen provider/model (card override), Standard keeps the project remembered provider/model, same model id under two providers is two choices, and legacy plain model overrides infer their provider (fixing deepseek-flash being sent to Codex OAuth with HTTP 400). <strong>Tests pass.</strong></li>
               <li><strong>Godot signing conflict fixed (1.14.5)</strong> — Godot’s iOS export hardcodes <code>CODE_SIGN_IDENTITY = Apple Distribution</code> (Release) / <code>Apple Development</code> (Debug) and <code>DEVELOPMENT_TEAM = XXXXXXXXXX</code>, which conflicts with automatic signing and your real team (“conflicting provisioning settings”). The pipeline now repairs the exported <code>ios-export/&lt;App&gt;.xcodeproj/project.pbxproj</code> after every Godot export by removing those hardcoded lines and the placeholder team (keeping entitlements, style and real team IDs), so automatic and manual signing work like SwiftUI projects. Verified OrbTap archive succeeds. <strong>Tests pass.</strong></li>
@@ -931,7 +933,7 @@ keeping the existing game and screens unchanged.</pre>
               <div class="download-top">
                 <div>
                   <span class="mini-label">Latest release</span>
-                  <h3>iOS Build Assistant <span class="version-chip" data-release-version>v1.14.7</span></h3>
+                  <h3>iOS Build Assistant <span class="version-chip" data-release-version>v1.15.0</span></h3>
                   <p>Apple Silicon (arm64) · macOS 14+ · Free &amp; open source</p>
                 </div>
                 <a class="btn btn-primary btn-lg shine" data-download href="https://github.com/jphermans/ios-build-assistant/releases/latest" target="_blank" rel="noopener">
@@ -1151,7 +1153,7 @@ IOS_BUILD_ASSISTANT_NOTARY_PROFILE="AC_PASSWORD" \
           <a class="btn btn-primary btn-lg shine" data-download href="https://github.com/jphermans/ios-build-assistant/releases/latest" target="_blank" rel="noopener">
             <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3v12m0 0 5-5m-5 5-5-5M5 20h14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>
             Download for macOS
-            <span class="btn-note" data-release-version>v1.14.7</span>
+            <span class="btn-note" data-release-version>v1.15.0</span>
           </a>
           <a class="btn btn-ghost btn-lg" href="https://github.com/jphermans/ios-build-assistant" target="_blank" rel="noopener">
             <svg viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M12 .6a11.4 11.4 0 0 0-3.6 22.2c.6.1.8-.2.8-.6v-2c-3.3.7-4-1.4-4-1.4-.5-1.3-1.2-1.7-1.2-1.7-1-.7.1-.7.1-.7 1.1.1 1.7 1.2 1.7 1.2 1 1.7 2.7 1.2 3.3.9.1-.7.4-1.2.7-1.5-2.6-.3-5.4-1.3-5.4-5.8 0-1.3.5-2.3 1.2-3.2-.1-.3-.5-1.5.1-3.1 0 0 1-.3 3.3 1.2a11 11 0 0 1 6 0c2.3-1.5 3.3-1.2 3.3-1.2.6 1.6.2 2.8.1 3.1.7.9 1.2 1.9 1.2 3.2 0 4.5-2.8 5.5-5.4 5.8.4.4.8 1.1.8 2.2v3.3c0 .4.2.7.8.6A11.4 11.4 0 0 0 12 .6Z"/></svg>
@@ -1210,7 +1212,7 @@ IOS_BUILD_ASSISTANT_NOTARY_PROFILE="AC_PASSWORD" \
     </div>
     <div class="container-wide footer-bottom">
       <span>© <span id="year">2026</span> JPHsystems · Built with SwiftUI · MIT License</span>
-      <span class="footer-status"><span class="pulse-dot tiny" aria-hidden="true"></span> Latest release: <span data-release-version>v1.14.7</span></span>
+      <span class="footer-status"><span class="pulse-dot tiny" aria-hidden="true"></span> Latest release: <span data-release-version>v1.15.0</span></span>
     </div>
   </footer>
 

@@ -63,6 +63,16 @@ extension Notification.Name {
 
     @State var steeringDraft = ""
 
+    @State var modelSwitchGate: AgentModelSwitchGate?
+
+    @State var showingModelPause = false
+
+    @State var modelPauseSelection: UUID?
+
+    @State var modelPauseProfiles: [AIProfile] = []
+
+    @State var modelPauseCurrentLabel = ""
+
     @State var lottiePreviewFile: LottieAnimationUpload?
 
     @State var promptFileError: String?
@@ -319,6 +329,28 @@ extension Notification.Name {
             }
             .sheet(isPresented: $showingSavedIcons) {
                 savedIconsSheet
+            }
+            .sheet(isPresented: $showingModelPause) {
+                AgentModelSwitchSheet(
+                    currentLabel: modelPauseCurrentLabel,
+                    profiles: modelPauseProfiles,
+                    selection: $modelPauseSelection,
+                    onResume: { profile in
+                        resumeModelSwitch(with: profile)
+                    },
+                    onStop: {
+                        showingModelPause = false
+                        stopAgent()
+                    }
+                )
+            }
+            .onChange(of: showingModelPause) { _, showing in
+                // Closing the pause sheet without a choice (Esc or clicking
+                // outside) never leaves the task suspended invisibly: resume
+                // with the current model.
+                if !showing, modelSwitchGate?.isPaused == true {
+                    resumeModelSwitch(with: nil)
+                }
             }
             .sheet(item: $publishTarget) { target in
                 GitHubPublishSheet(target: target) { repo in

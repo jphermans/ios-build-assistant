@@ -69,3 +69,5 @@ After a fix is applied, the green **AI fix applied** card has **Verify with Term
 ## Steering and stopping a fix
 
 While Fix with AI is running, the **Steer Fix with AI** field lets you queue a follow-up instruction; it is passed to the agent at its next tool/model step when workspace tools are active. Press **Stop** to cancel the in-flight request; the status changes to **Stopping Fix with AI — cancelling the in-flight request…** and then **AI fix stopped by user**, with no further models tried. The fix output keeps everything already streamed so you can see where it stopped.
+
+**Pause** (next to Stop) holds the repair between model steps and opens the **Task paused — choose a model** sheet: pick another saved provider/model to continue the same fix with it, or resume with the current model. The diagnostics and files sent so far are kept; an in-flight request finishes first and Stop still cancels immediately. It is offered for provider-based fixes, not External Agents.

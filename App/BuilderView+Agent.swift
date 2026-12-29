@@ -248,6 +248,10 @@ extension BuilderView {
             return preference.provider == settings.provider.rawValue && preference.model.caseInsensitiveCompare(settings.trimmedModel) == .orderedSame
         } ?? false
         fixContext = "\(providerLabel) · \(modelLabel) · \(project.lastPathComponent)"
+        // Pause/model-switch support: only for provider-based fixes — an
+        // External Agent run keeps its agent/transport for the whole task.
+        let fixModelSwitchController: AgentModelSwitchGate? = chosenExternal == nil ? AgentModelSwitchGate() : nil
+        fixModelSwitchGate = fixModelSwitchController
         let errors = buildErrors
         let isCompilerFailure = !errors.isEmpty
         fixingWithAI = true
@@ -311,6 +315,7 @@ extension BuilderView {
                     },
                     terminalTranscript: terminalTranscript,
                     steering: fixSteeringQueue,
+                    modelSwitch: fixModelSwitchController,
                     onOutput: { line in
                         appendFixOutput(line)
                     }
@@ -324,6 +329,7 @@ extension BuilderView {
                     fixTask = nil
                     fixActivity = nil
                     fixStartedAt = nil
+                    clearFixModelSwitchGate()
                     status = "Fix cancelled — no changes were applied."
                     appendFixOutput("Review cancelled — no changes were written.")
                     BackgroundSessionCenter.shared.finish(id: fixSessionID, status: .cancelled, summary: "Cancelled at change review.", outputTail: fixOutput.joined(separator: "\n"))
@@ -354,6 +360,7 @@ extension BuilderView {
                 fixTask = nil
                 fixActivity = nil
                 fixStartedAt = nil
+                clearFixModelSwitchGate()
                 fixChangedSwiftPaths = result.changedFiles.filter { $0.lowercased().hasSuffix(".swift") }
                 appendFixOutput("AI fix applied: \(result.summary). Existing features and architecture were kept.")
                 if let backup = result.backupFolder { appendFixOutput("Revert backup: \(backup.path)") }
@@ -396,6 +403,7 @@ extension BuilderView {
                 fixTask = nil
                 fixActivity = nil
                 fixStartedAt = nil
+                clearFixModelSwitchGate()
                 if error is CancellationError || Task.isCancelled || AgentClient.isCancellationError(error) {
                     fixError = "Stopped by user."
                     status = "AI fix stopped by user."
@@ -428,8 +436,51 @@ extension BuilderView {
         fixTask = nil
         fixingWithAI = false
         fixStartedAt = nil
+        clearFixModelSwitchGate()
         fixError = "Stopped by user."
         status = "AI fix stopped by user."
+    }
+
+    /// Clears the pause gate after a Fix with AI run ends (success, failure or
+    /// stop) so nothing stays suspended and the Pause button disappears.
+    func clearFixModelSwitchGate() {
+        fixModelSwitchGate?.resume()
+        fixModelSwitchGate = nil
+        showingFixModelPause = false
+    }
+
+    /// Pauses the running Fix with AI task at its next model step and shows
+    /// the model picker, so another provider/model can be chosen and the SAME
+    /// fix continues with it.
+    func pauseFixModelSwitch() {
+        guard fixingWithAI, let gate = fixModelSwitchGate, !gate.isPaused else { return }
+        gate.pause()
+        fixModelPauseProfiles = AIProfileStore.load()
+        fixModelPauseSelection = nil
+        fixModelPauseCurrentLabel = fixContext ?? "current model"
+        appendFixOutput("Paused at the next model step — choose another model to continue with it, or resume with the current one.")
+        showingFixModelPause = true
+    }
+
+    /// Resumes a paused Fix with AI task, optionally continuing with the
+    /// chosen provider/model from the pause sheet.
+    func resumeFixModelSwitch(with profile: AIProfile?) {
+        guard let gate = fixModelSwitchGate, gate.isPaused else {
+            showingFixModelPause = false
+            return
+        }
+        showingFixModelPause = false
+        if let profile {
+            gate.resume(with: AgentModelSwitchSelection(
+                settings: profile.settings,
+                token: profile.token,
+                label: "\(profile.provider.rawValue) · \(profile.model)"
+            ))
+            appendFixOutput("Resuming the fix with \(profile.provider.rawValue) · \(profile.model) — the conversation so far is kept.")
+        } else {
+            gate.resume()
+            appendFixOutput("Resuming the fix with the current model…")
+        }
     }
 
     /// Verifies the Swift files changed by Fix with AI through the Agent

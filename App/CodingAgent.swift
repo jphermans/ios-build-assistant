@@ -168,6 +168,19 @@ enum CodingAgent {
         return (task, timedOut)
     }
 
+    /// Pause/model-switch checkpoint used between model requests: waits while
+    /// the user paused the run (Stop still cancels through task cancellation),
+    /// then adopts the chosen provider/model for the next request.
+    private static func applyModelSwitch(_ gate: AgentModelSwitchGate?, settings: inout AISettings, token: inout String, onOutput: (@MainActor (String) -> Void)?) async throws {
+        guard let gate else { return }
+        try await gate.waitWhilePaused()
+        if let selection = gate.takeSelection() {
+            settings = selection.settings
+            token = selection.token
+            await onOutput?("Model switched to \(selection.label) — continuing the task with the new choice.")
+        }
+    }
+
     private static func startWorkspaceRequest(
         client: AgentClient,
         messages: [AgentMessage],
@@ -176,6 +189,7 @@ enum CodingAgent {
         runtime: AgentToolRuntime,
         timeout: TimeInterval?,
         steering: AgentSteeringQueue? = nil,
+        modelSwitch: AgentModelSwitchGate? = nil,
         onOutput: (@MainActor (String) -> Void)?
     ) async -> (task: Task<String, Error>, timedOut: Bool) {
         let task = Task {
@@ -186,6 +200,7 @@ enum CodingAgent {
                 token: token,
                 runtime: runtime,
                 steering: steering,
+                modelSwitch: modelSwitch,
                 onOutput: onOutput
             )
         }
@@ -256,8 +271,11 @@ enum CodingAgent {
         token: String,
         runtime: AgentToolRuntime,
         steering: AgentSteeringQueue? = nil,
+        modelSwitch: AgentModelSwitchGate? = nil,
         onOutput: (@MainActor (String) -> Void)?
     ) async throws -> String {
+        var settings = settings
+        var token = token
         let tools = runtime.toolSpecs
         var conversation = messages
         var useTextProtocol = false
@@ -265,6 +283,9 @@ enum CodingAgent {
         let maxRounds = AgentWorkspaceToolSettings.maxRounds
         for round in 0..<maxRounds {
             try Task.checkCancellation()
+            // Pause/model-switch checkpoint: adopted before this round's model
+            // request so a switched model serves the next step of this loop.
+            try await applyModelSwitch(modelSwitch, settings: &settings, token: &token, onOutput: onOutput)
             if let steering, let update = steering.dequeue() {
                 conversation.append(AgentMessage(role: .user, content: "User steering update (follow this now): " + update))
                 await onOutput?("Steering update queued for the next step: \(update.prefix(180))")
@@ -343,8 +364,11 @@ enum CodingAgent {
         token: String,
         runtime: AgentToolRuntime,
         steering: AgentSteeringQueue? = nil,
+        modelSwitch: AgentModelSwitchGate? = nil,
         onOutput: (@MainActor (String) -> Void)?
     ) async throws -> String {
+        var settings = settings
+        var token = token
         let tools = runtime.toolSpecs
         var conversation = messages
         var emptyStopRetried = false
@@ -353,6 +377,9 @@ enum CodingAgent {
         var useTextProtocol = !usingOAuth
         for round in 0..<maxRounds {
             try Task.checkCancellation()
+            // Pause/model-switch checkpoint: adopted before this round's model
+            // request so a switched model serves the next step of this loop.
+            try await applyModelSwitch(modelSwitch, settings: &settings, token: &token, onOutput: onOutput)
             if let steering, let update = steering.dequeue() {
                 conversation.append(AgentMessage(role: .user, content: "User steering update (follow this now): " + update))
                 await onOutput?("Steering update queued for the next step: \(update.prefix(180))")
@@ -583,6 +610,7 @@ enum CodingAgent {
         terminalTranscript: AgentTerminalTranscript? = nil,
         projectAgentOverrides: ProjectAgentOverrides? = nil,
         steering: AgentSteeringQueue? = nil,
+        modelSwitch: AgentModelSwitchGate? = nil,
         allowsQuestions: Bool = true,
         onOutput: (@MainActor (String) -> Void)? = nil
     ) async throws -> AgentGenerationResult {
@@ -968,6 +996,8 @@ enum CodingAgent {
         let maxAttempts = 3
         for turn in 0..<maxAttempts {
             try Task.checkCancellation()
+            // Pause/model-switch checkpoint between whole attempts.
+            try await applyModelSwitch(modelSwitch, settings: &activeSettings, token: &activeToken, onOutput: onOutput)
             if turn > 0 {
                 let retryLabel = externalAgent.map { "\($0.trimmedName) (\($0.transport.displayName))" } ?? "\(activeSettings.provider.rawValue) · \(activeSettings.trimmedModel)"
                 await onOutput?("Retrying with a correction prompt (attempt \(turn + 1) of \(maxAttempts)) using \(retryLabel)…")
@@ -976,6 +1006,9 @@ enum CodingAgent {
             var rawResult: String?
             while rawResult == nil {
                 try Task.checkCancellation()
+                // Pause/model-switch checkpoint before every (re)request,
+                // including retries after failures and tier switches.
+                try await applyModelSwitch(modelSwitch, settings: &activeSettings, token: &activeToken, onOutput: onOutput)
                 do {
                     let activeBefore = TierSwitchPolicy.profile(for: activeSettings)
                     let slowEligible = externalAgent == nil && adaptContext != nil && activeBefore.isFreeTierModel && !slowFreeTierPrompted
@@ -995,6 +1028,7 @@ enum CodingAgent {
                                 token: activeToken,
                                 runtime: toolRuntime,
                                 steering: steering,
+                                modelSwitch: modelSwitch,
                                 onOutput: onOutput
                             )
                         } else if slowEligible {
@@ -1007,6 +1041,7 @@ enum CodingAgent {
                                 runtime: toolRuntime,
                                 timeout: delay,
                                 steering: steering,
+                                modelSwitch: modelSwitch,
                                 onOutput: onOutput
                             )
                             if startedRequest.timedOut {
@@ -1049,6 +1084,7 @@ enum CodingAgent {
                                 token: activeToken,
                                 runtime: toolRuntime,
                                 steering: steering,
+                                modelSwitch: modelSwitch,
                                 onOutput: onOutput
                             )
                         }
@@ -1349,6 +1385,7 @@ enum CodingAgent {
         toolApproval: (@MainActor (AgentToolApprovalRequest) async -> AgentToolApprovalDecision)? = nil,
         terminalTranscript: AgentTerminalTranscript? = nil,
         steering: AgentSteeringQueue? = nil,
+        modelSwitch: AgentModelSwitchGate? = nil,
         onOutput: (@MainActor (String) -> Void)? = nil
     ) async throws -> [AgentFile] {
         AgentUsageStore.beginBudgetWindow()
@@ -1397,6 +1434,7 @@ enum CodingAgent {
             toolApproval: toolApproval,
             terminalTranscript: terminalTranscript,
             steering: steering,
+            modelSwitch: modelSwitch,
             onOutput: onOutput
         )
         return result.files

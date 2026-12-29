@@ -1240,7 +1240,16 @@ extension NewProjectView {
                     .buttonStyle(.plain)
                     .accessibilityLabel(busy ? "Live agent output" : "Agent output")
                     .accessibilityHint(agentOutputExpanded ? "Collapse agent output" : "Expand agent output")
-                    if busy {
+                    if busy, let gate = modelSwitchGate, gate.isPaused {
+                        Text("PAUSED")
+                            .font(.system(size: 8.5 * appFontScale, weight: .heavy, design: .monospaced))
+                            .foregroundStyle(Color(red: 1.0, green: 0.76, blue: 0.30))
+                            .padding(.horizontal, 6)
+                            .padding(.vertical, 2)
+                            .background(Color(red: 1.0, green: 0.76, blue: 0.30).opacity(0.12), in: Capsule())
+                            .overlay(Capsule().strokeBorder(Color(red: 1.0, green: 0.76, blue: 0.30).opacity(0.28)))
+                            .help("The task is paused between model steps — choose a model in the pause sheet or press Resume")
+                    } else if busy {
                         TimelineView(.periodic(from: Date(), by: 0.85)) { timeline in
                             let on = Int(timeline.date.timeIntervalSinceReferenceDate / 0.85) % 2 == 0
                             HStack(spacing: 4) {
@@ -1282,6 +1291,29 @@ extension NewProjectView {
                             .font(.system(size: 9.5 * appFontScale, weight: .semibold, design: .monospaced))
                             .foregroundStyle(Color(red: 0.62, green: 0.80, blue: 0.98).opacity(0.85))
                             .help("Time from the start to the latest agent event")
+                    }
+                    if busy, let gate = modelSwitchGate {
+                        if gate.isPaused {
+                            Button { resumeModelSwitch(with: nil) } label: {
+                                Label("Resume", systemImage: "play.fill")
+                                    .appFont(.caption2, weight: .semibold)
+                            }
+                            .buttonStyle(.borderless)
+                            .controlSize(.small)
+                            .foregroundStyle(Color(red: 1.0, green: 0.76, blue: 0.30))
+                            .help("Continue the paused task with the current model")
+                            .accessibilityLabel("Resume AI agent")
+                        } else {
+                            Button { pauseForModelSwitch() } label: {
+                                Label("Pause", systemImage: "pause.fill")
+                                    .appFont(.caption2, weight: .semibold)
+                            }
+                            .buttonStyle(.borderless)
+                            .controlSize(.small)
+                            .foregroundStyle(Color(red: 0.95, green: 0.80, blue: 0.35))
+                            .help("Pause the task at the next model step and choose another model to continue with")
+                            .accessibilityLabel("Pause AI agent")
+                        }
                     }
                     if busy {
                         Button { stopAgent() } label: {
@@ -1598,6 +1630,7 @@ extension NewProjectView {
         busy = false
         activity = nil
         agentStartedAt = nil
+        clearModelSwitchGate()
         if adapt {
             adaptError = "Stopped by user."
         } else {
@@ -1605,5 +1638,48 @@ extension NewProjectView {
             errorMessage = "Stopped by user."
         }
         appendAgentOutput("Stopped by user — no further models will be tried.")
+    }
+
+    /// Clears the pause gate after a run ends (success, failure or stop) so
+    /// nothing stays suspended and the Pause button disappears.
+    func clearModelSwitchGate() {
+        modelSwitchGate?.resume()
+        modelSwitchGate = nil
+        showingModelPause = false
+    }
+
+    /// Pauses the running AI task at its next model step (an in-flight request
+    /// finishes first) and shows the model picker, so another provider/model
+    /// can be chosen — for example when the current one ran out of quota, is
+    /// slow or produces poor output — and the SAME task continues with it.
+    func pauseForModelSwitch() {
+        guard busy, let gate = modelSwitchGate, !gate.isPaused else { return }
+        gate.pause()
+        modelPauseProfiles = AIProfileStore.load()
+        modelPauseSelection = nil
+        modelPauseCurrentLabel = "\(aiSettings.provider.rawValue) · \(aiSettings.trimmedModel)"
+        appendAgentOutput("Paused at the next model step — choose another model to continue with it, or resume with the current one (\(modelPauseCurrentLabel)).")
+        showingModelPause = true
+    }
+
+    /// Resumes a paused task, optionally continuing with the chosen
+    /// provider/model from the pause sheet.
+    func resumeModelSwitch(with profile: AIProfile?) {
+        guard let gate = modelSwitchGate, gate.isPaused else {
+            showingModelPause = false
+            return
+        }
+        showingModelPause = false
+        if let profile {
+            gate.resume(with: AgentModelSwitchSelection(
+                settings: profile.settings,
+                token: profile.token,
+                label: "\(profile.provider.rawValue) · \(profile.model)"
+            ))
+            appendAgentOutput("Resuming the task with \(profile.provider.rawValue) · \(profile.model) — the conversation so far is kept.")
+        } else {
+            gate.resume()
+            appendAgentOutput("Resuming the task with the current model (\(aiSettings.provider.rawValue) · \(aiSettings.trimmedModel))…")
+        }
     }
 }

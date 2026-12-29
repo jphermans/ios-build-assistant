@@ -584,6 +584,24 @@ extension BuilderView {
                             Text("Fixing with AI…")
                                 .appFont(.caption, weight: .semibold)
                                 .foregroundStyle(.orange)
+                            if let gate = fixModelSwitchGate {
+                                if gate.isPaused {
+                                    Button("Choose Model…") { showingFixModelPause = true }
+                                        .controlSize(.small)
+                                        .fixedSize(horizontal: true, vertical: false)
+                                        .help("Open the model picker to continue the paused fix with another saved provider/model")
+                                    Button("Resume Current") { resumeFixModelSwitch(with: nil) }
+                                        .controlSize(.small)
+                                        .fixedSize(horizontal: true, vertical: false)
+                                        .help("Continue the paused fix with the current model")
+                                } else {
+                                    Button("Pause") { pauseFixModelSwitch() }
+                                        .controlSize(.small)
+                                        .fixedSize(horizontal: true, vertical: false)
+                                        .help("Pause the fix at its next model step so you can choose another model, then continue the same fix with it. In-flight requests finish first; Stop cancels immediately.")
+                                        .accessibilityLabel("Pause Fix with AI")
+                                }
+                            }
                             Button("Stop") { stopFixWithAI() }
                                 .controlSize(.small)
                                 .tint(.red)

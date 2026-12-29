@@ -7627,6 +7627,53 @@ func runTests() async {
         try? fm.removeItem(at: legacyRoot)
     }
 
+    // MARK: - Pause & model switch (AgentModelSwitchGate)
+
+    do {
+        let gate = AgentModelSwitchGate()
+        check(!gate.isPaused, "a fresh gate is not paused")
+        var waited = false
+        let waiter = Task<Void, Never> {
+            // waitWhilePaused returns as soon as the gate is resumed.
+            try? await gate.waitWhilePaused()
+            waited = true
+        }
+        gate.pause()
+        check(gate.isPaused, "pause() marks the gate paused")
+        try await Task.sleep(nanoseconds: 350_000_000)
+        check(!waited, "a paused gate keeps the agent loop waiting between model requests")
+        gate.resume()
+        try await Task.sleep(nanoseconds: 350_000_000)
+        check(waited, "resume() releases the waiting agent loop")
+        check(!gate.isPaused, "resume() clears the paused state")
+        check(gate.takeSelection() == nil, "resuming without a choice keeps the current model")
+        // A switch chosen while paused is drained exactly once before the next
+        // model request.
+        let switched = AgentModelSwitchSelection(
+            settings: AISettings(provider: .google, baseURL: "https://generativelanguage.googleapis.com/v1beta/openai", model: "gemini-2.5-flash"),
+            token: "switch-token",
+            label: "Google Gemini · gemini-2.5-flash"
+        )
+        gate.pause()
+        gate.resume(with: switched)
+        check(gate.takeSelection()?.label == switched.label && gate.takeSelection() == nil, "the model switch is delivered once and then drained")
+        // Stop still cancels a paused run: task cancellation ends the wait.
+        gate.pause()
+        let cancellable = Task<Bool, Error> {
+            try await gate.waitWhilePaused()
+            return true
+        }
+        cancellable.cancel()
+        var endedByCancellation = false
+        if case .failure(let error) = await cancellable.result {
+            endedByCancellation = error is CancellationError
+        }
+        check(endedByCancellation, "cancelling the agent task while paused ends the wait (Stop still works)")
+        gate.resume()
+    } catch {
+        check(false, "model switch gate tests failed: \(error.localizedDescription)")
+    }
+
     print("\nAll profile, model cache and settings tests passed.")
 }
 

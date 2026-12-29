@@ -74,6 +74,12 @@ That is macOS quarantine, not a corrupted app. After dragging **iOS Build Assist
 
 ## 🆕 What's New
 
+### 🆕 Version 1.15.0 — Pause an AI task and continue with another model
+
+- **Pause & model switch (Create with AI, Edit with AI, Fix with AI):** a **Pause** button now sits next to **Stop** while an AI task runs — in the New Project footer, in the live agent output header and in the Fix with AI row. Press it and the task holds at its next safe checkpoint between model requests (an in-flight request is never torn down mid-stream; **Stop** still cancels immediately, even while paused) and the live log shows a **PAUSED** badge. The **Task paused — choose a model** sheet lists your saved provider/model choices (with a “token ready” hint) plus “Keep the current model”: pick one and press **Continue with …** and the *same* task continues with the new model — the conversation, tool history and every file produced so far are kept, and the next model request uses the new choice (workspace-tool rounds, correction turns, retries and free-tier failover all re-read it). Resume without changing, or just close the sheet, and the task continues with the current model — a pause can never leave a task hanging invisibly. Typical use: the model is slow, ran out of quota or produces poor output mid-task — pause, choose a better saved model, continue. Pause is offered for provider-based runs (OpenAI-compatible providers, Codex OAuth/CLI); External Agent runs keep their agent and transport for the whole task.
+- **Fixed “A folder named … already exists there and contains other files” stopping Create with AI at the project-creation step:** the app itself prepares the working folder before the agent starts (Agent Terminal session, transcript, approvals live in `.iosbuildassistant/` inside it) and the agent writes framework files — `godot/`, `export_presets.cfg`, `www/`, `src-tauri/` — directly into that folder while it works. The final `ProjectCreator.create` call then re-validated the folder and rejected the app's *own* prepared folder (now filled with the agent's output) as a foreign existing folder, so the task stopped right before the Xcode project was generated — even though no folder existed before the task started. The create-with-AI call now reuses the prepared folder (pre-validation at the start of Create with AI still refuses a folder that existed before with real user files), so the task completes. The refusal message now also points to **Clean Folder…** for leftovers from a run that was interrupted by quitting the app.
+- **Version 1.15.0 (186).**
+
 ### 🆕 Version 1.14.7 — App version is now always the version you created or edited
 
 - **One version for every framework:** `project.yml` is now the single source of truth for an app's version. When you create or edit an app, the version you see in **Build & Install → Step 2** is the version that gets built and shipped. Before this, a framework kept its own copy of the version (Godot's export preset and `project.godot`, Capacitor's `package.json`, Tauri's `Cargo.toml` and `tauri.conf.json`), and those copies could drift from the project — so the app you installed could report a different version than the one the build log showed.
@@ -671,7 +677,7 @@ The built app is at `.build/Build/Products/Release/iOS Build Assistant.app`. You
 The script regenerates the project, builds an Apple Silicon (arm64) Release app (`ARCHS=arm64`, verified arm64-only with `lipo`), ad-hoc signs and verifies the app, stages it with an Applications symlink and volume icon, and creates and verifies:
 
 ```text
-dist/iOS-Build-Assistant-1.14.7.dmg
+dist/iOS-Build-Assistant-1.15.0.dmg
 ```
 
 For a Gatekeeper-clean release, sign with your **Developer ID Application** certificate and notarize the DMG (first store a notarytool profile once with `xcrun notarytool store-credentials AC_PASSWORD`):

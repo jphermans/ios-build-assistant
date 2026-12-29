@@ -135,6 +135,7 @@ If the AI returns files identical to the current project, Edit with AI writes no
 ## When a run takes a while
 
 - **Stop** is always in the footer while the agent works. It cancels the request right away and applies nothing.
+- **Pause** appears next to **Stop** while the agent works. Press it to hold the task between model steps and pick another saved provider/model in the **Task paused — choose a model** sheet — useful when the current model is slow, out of quota or gives poor output. Continue with the selected model (the conversation so far is kept and the next model request uses the new choice) or resume without changing; closing the sheet resumes with the current model so the task never hangs. An in-flight request finishes first — Stop still cancels immediately. The live log shows a **PAUSED** badge, and the pause is offered only for provider-based runs, not External Agents.
 - The app holds a display-sleep assertion during AI work, so your Mac won't dim mid-generation.
 - On a free tier, after ten minutes the app offers to retry the same edit on a paid tier with a saved key. You can decline and keep waiting.
 - If a free tier runs out of credits or hits a rate limit, the app shows the same switch-tier choice instead of simply failing.

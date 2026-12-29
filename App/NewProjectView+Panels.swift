@@ -1655,6 +1655,22 @@ extension NewProjectView {
             }
             Spacer(minLength: 10)
             if busy {
+                if let gate = modelSwitchGate, gate.isPaused {
+                    Button {
+                        showingModelPause = true
+                    } label: {
+                        Label("Choose Model…", systemImage: "play.fill")
+                    }
+                    .fixedSize(horizontal: true, vertical: false)
+                    .help("Open the model picker to continue the paused task with another saved provider/model, or resume with the current one")
+                    Button("Resume Current") { resumeModelSwitch(with: nil) }
+                        .fixedSize(horizontal: true, vertical: false)
+                        .help("Continue the paused task with the current model without opening the picker")
+                } else if modelSwitchGate != nil {
+                    Button("Pause") { pauseForModelSwitch() }
+                        .fixedSize(horizontal: true, vertical: false)
+                        .help("Pause the running AI task at its next model step so you can choose another model, then continue the same task with it. In-flight requests finish first; Stop cancels immediately.")
+                }
                 Button("Stop") { stopAgent() }
                     .keyboardShortcut(.cancelAction)
                     .tint(.red)

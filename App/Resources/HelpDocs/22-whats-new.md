@@ -11,6 +11,18 @@ order: 22
 
 The Complete Help PDF includes a hand-drawn Excalidraw-style visual guide page before this topic (and before every other diagrammed topic). It shows recent improvements on one page. Press **Save Complete Help as PDF…** in the Help sidebar or footer to get it.
 
+## Pause an AI task and continue with another model (1.15.0)
+
+- While Create with AI, Edit with AI or Fix with AI works, a **Pause** button sits next to **Stop** (in the footer, in the live agent output header and in the Fix with AI row). Press it to hold the task between model steps: nothing is cancelled, and a **PAUSED** badge replaces the **LIVE** badge.
+- The **Task paused — choose a model** sheet lists your saved provider/model choices (with a “token ready” hint) plus “Keep the current model”. Pick one and press **Continue with …** — the same task continues with the new model; the conversation and every file the agent produced so far are kept, and the next model request uses the new choice.
+- Resume without changing (or just close the sheet) and the task continues with the current model — a pause never leaves the task hanging. **Stop** still cancels immediately, even while paused. Pause works for provider-based runs (OpenAI-compatible, Codex OAuth/CLI); External Agent runs keep their agent for the whole task.
+- Typical use: the model is slow, ran out of quota or produces poor output — pause, choose a better saved model, continue. Version 1.15.0 (186).
+
+## Create with AI no longer stops on its own prepared folder (1.15.0)
+
+- Fixed “A folder named … already exists there and contains other files” stopping a Create with AI task at the project-creation step. The app itself prepares the working folder before the agent starts (Agent Terminal, transcript, approvals), and the agent writes framework files such as `godot/` or `www/` directly into it while it works. The final step used to treat that folder as a foreign existing folder and refused; it now reuses it — the task completes and the Xcode project is generated.
+- A folder that already existed before you pressed Create with real files of yours is still refused, and the message now points to **Clean Folder…** as the way to clear leftovers from an unfinished run. Version 1.15.0 (186).
+
 ## App version is always the version you created or edited (1.14.7)
 
 - The version you see in **Build & Install → Step 2** is now the version your app actually ships with. `project.yml` — written when you create the app and updated when you edit it — is the single source of truth.
