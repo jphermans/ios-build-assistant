@@ -105,4 +105,4 @@ Fields, icon preview, selected skills and MCP servers, and the prompt autosave i
 
 ## A small tip
 
-Hover over almost any field or switch on this page to see a short explanation. **HelloWorld example** fills a small demo prompt, icon description and generator setting if you want to see the whole flow quickly.
+Hover over almost any field or switch on this page to see a short explanation. **HelloWorld example** fills a small demo prompt, icon description and generator setting if you want to see the whole flow quickly. When a framework is selected, the preview, file tree, review and quick-start chips switch to that framework (Godot shows the Godot game chip; web frameworks get web-worded prompts). If Create fails or is cancelled, the folder it prepared is cleaned up automatically so you can retry; an older incomplete folder can be removed with **Clean Folder…** next to the folder error (a confirmation is shown first).

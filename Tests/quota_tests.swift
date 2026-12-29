@@ -7270,6 +7270,84 @@ func runTests() async {
         check(MCPStore.godotDefault.allowAgentTools == false && MCPStore.godotDefault.enabled == false, "fresh Godot MCP default is opt-in with agent tools off")
     }
 
+    do {
+        // Framework-aware New Project preview, file tree, wording and quick starts (all frameworks).
+        let native = FrameworkPreviewSummary(frameworkID: nil, appName: "Demo", usingAI: false)
+        check(native.shortName == "SwiftUI" && native.builtWith == "Built with SwiftUI" && native.starterBadge == "SwiftUI starter", "native preview stays SwiftUI")
+        check(native.headerSubtitle == "Create a SwiftUI app and an Xcode project without opening Xcode." && native.fileTree.contains("Models/") && native.previewFactText == "SwiftUI starter", "native preview keeps the SwiftUI subtitle, fact and folder tree")
+        let nativeAI = FrameworkPreviewSummary(frameworkID: nil, appName: "Demo", usingAI: true)
+        check(nativeAI.previewFactText == "AI multi-file SwiftUI app" && nativeAI.agentOutputNote.contains("App/ContentView.swift"), "native AI preview keeps the SwiftUI wording")
+        check(FrameworkPreviewSummary.adaptedStarterPrompt("A calm modern SwiftUI design", frameworkID: nil) == "A calm modern SwiftUI design", "native quick-start prompts are unchanged")
+
+        let expectations: [(String, String, String, [String], String)] = [
+            ("webview", "WebView", "www", ["WebViewBridge.swift", "www/", "index.html", "styles.css", "app.js"], "AI multi-file WebView app"),
+            ("capacitor", "Capacitor", "www", ["CapacitorBridgeView.swift", "package.json", "capacitor.config.json", "ios/App/App/capacitor.config.json", "www/"], "AI multi-file Capacitor app"),
+            ("tauri", "Tauri", "dist", ["TauriBridgeView.swift", "dist/", "src-tauri/", "Cargo.toml", "build.rs", "tauri.conf.json", "src/", "capabilities/default.json", "lib.rs"], "AI multi-file Tauri app"),
+            ("godot4", "Godot 4", "godot", ["godot/", "project.godot", "export_presets.cfg", "scenes/", "Main.tscn", "scripts/", "Main.gd", "icon.svg"], "AI multi-file Godot 4 game")
+        ]
+        for (id, badge, root, paths, aiFact) in expectations {
+            let starter = FrameworkPreviewSummary(frameworkID: id, appName: "Demo", usingAI: false)
+            let ai = FrameworkPreviewSummary(frameworkID: id, appName: "Demo", usingAI: true)
+            check(starter.shortName == badge && starter.starterBadge == "\(badge) starter" && starter.builtWith == "Built with \(badge)", "\(badge) preview uses its framework name and badge")
+            check(!starter.headerSubtitle.contains("SwiftUI") && starter.headerSubtitle.contains("Demo") == false && starter.headerSubtitle.contains("Xcode project"), "\(badge) header subtitle describes the framework, not SwiftUI")
+            check(!starter.starterSummary.contains("SwiftUI starter") && starter.starterSummary.contains(badge), "\(badge) starter description names its framework")
+            check(!starter.aiDetail.contains("SwiftUI") && starter.aiDetail.contains(root), "\(badge) AI detail points at \(root)/")
+            check(ai.previewFactText == aiFact && !ai.previewFactText.contains("SwiftUI app"), "\(badge) AI preview fact names the framework")
+            check(ai.agentOutputNote != nativeAI.agentOutputNote && ai.agentOutputNote.contains(root), "\(badge) AI file-tree note targets \(root)/")
+            check(ai.creationFooter.contains("\(badge) files") && ai.createButtonHelp.contains(badge), "\(badge) review footer and create button help name the framework")
+            check(starter.fileTree.contains("project.yml") && starter.fileTree.hasPrefix("Demo/"), "\(badge) file tree describes the scaffold")
+            for path in paths {
+                check(starter.fileTree.contains(path), "\(badge) file tree lists \(path)")
+            }
+            if id == "godot4" {
+                check(!starter.fileTree.contains("Models/") && !starter.fileTree.contains("www/") && starter.isGodot, "Godot preview tree shows godot/ files instead of SwiftUI folders")
+                check(FrameworkPreviewSummary.adaptedStarterPrompt("SwiftUI habit tracker", frameworkID: id) == GodotExample.prompt, "Godot quick-start uses the OrbTap example prompt")
+            } else if id == "tauri" {
+                check(FrameworkPreviewSummary.adaptedStarterPrompt("A calm modern SwiftUI design", frameworkID: id).contains("dist/") && FrameworkPreviewSummary.adaptedStarterPrompt("A calm modern SwiftUI design", frameworkID: id).contains("src-tauri/"), "Tauri quick-start prompt targets dist/ and src-tauri/")
+                check(!FrameworkPreviewSummary.adaptedStarterPrompt("A calm modern SwiftUI design", frameworkID: id).contains("SwiftUI"), "Tauri quick-start prompt drops SwiftUI wording")
+            } else {
+                check(FrameworkPreviewSummary.adaptedStarterPrompt("A calm modern SwiftUI design", frameworkID: id).contains("www/"), "\(badge) quick-start prompt targets www/")
+                check(!FrameworkPreviewSummary.adaptedStarterPrompt("A calm modern SwiftUI design", frameworkID: id).contains("SwiftUI"), "\(badge) quick-start prompt drops SwiftUI wording")
+            }
+        }
+        check(FrameworkPreviewSummary.fileIconName(forPath: "Demo/godot/scripts/Main.gd") == "gamecontroller.fill" && FrameworkPreviewSummary.fileIconName(forPath: "Demo/www/index.html") == "globe" && FrameworkPreviewSummary.fileIconName(forPath: "Demo/Demo/App/ContentView.swift") == "swift", "adapt preview chooses file icons per framework extension")
+        check(FrameworkPreviewSummary(frameworkID: "godot4", appName: "OrbTap", usingAI: false).fileTree.contains("OrbTap.godot") == false && FrameworkPreviewSummary(frameworkID: "godot4", appName: "OrbTap", usingAI: false).fileTree.contains("OrbTap/"), "Godot file tree uses the app name as root")
+    }
+
+    do {
+        // Failed/cancelled create cleanup: fresh folder removed even with agent framework files;
+        // existing draft/bookkeeping folder loses only files added during the attempt (all frameworks).
+        let base = FileManager.default.temporaryDirectory.appendingPathComponent("iosba-failed-create-\(UUID().uuidString)", isDirectory: true)
+        try? FileManager.default.createDirectory(at: base, withIntermediateDirectories: true)
+        let fresh = base.appendingPathComponent("OrbTap", isDirectory: true)
+        try? FileManager.default.createDirectory(at: fresh.appendingPathComponent("godot/scripts", isDirectory: true), withIntermediateDirectories: true)
+        try? "extends Control".write(to: fresh.appendingPathComponent("godot/scripts/Main.gd"), atomically: true, encoding: .utf8)
+        try? FileManager.default.createDirectory(at: fresh.appendingPathComponent(".iosbuildassistant", isDirectory: true), withIntermediateDirectories: true)
+        check(FileManager.default.fileExists(atPath: fresh.path), "fresh failed-create folder exists before cleanup")
+        NewProjectRequest.cleanupFailedCreate(at: fresh, existedBefore: false, originalEntries: nil)
+        check(!FileManager.default.fileExists(atPath: fresh.path), "failed create removes the app-created folder even when the agent wrote framework files into it")
+        let requestAfterFresh = NewProjectRequest(name: "OrbTap", organization: "com.example", minimum: "15.0", devices: .phone, destination: base)
+        check(requestAfterFresh.validationError() == nil, "retrying Create after a failed fresh create is allowed")
+
+        let existing = base.appendingPathComponent("DraftApp", isDirectory: true)
+        try? FileManager.default.createDirectory(at: existing.appendingPathComponent(".iosbuildassistant", isDirectory: true), withIntermediateDirectories: true)
+        try? "{}".write(to: existing.appendingPathComponent(".iosbuildassistant/session.json"), atomically: true, encoding: .utf8)
+        try? "draft".write(to: existing.appendingPathComponent("DraftApp.iosproject"), atomically: true, encoding: .utf8)
+        let original = (try? FileManager.default.contentsOfDirectory(atPath: existing.path)) ?? []
+        for frameworkRoot in ["godot", "www", "src-tauri"] {
+            try? FileManager.default.createDirectory(at: existing.appendingPathComponent(frameworkRoot), withIntermediateDirectories: true)
+            try? "x".write(to: existing.appendingPathComponent("\(frameworkRoot)/file.txt"), atomically: true, encoding: .utf8)
+        }
+        try? "yml".write(to: existing.appendingPathComponent("project.yml"), atomically: true, encoding: .utf8)
+        NewProjectRequest.cleanupFailedCreate(at: existing, existedBefore: true, originalEntries: original)
+        let remaining = Set((try? FileManager.default.contentsOfDirectory(atPath: existing.path)) ?? [])
+        check(remaining == Set(original), "failed create in an existing draft/bookkeeping folder removes only files added during the attempt")
+        check(remaining.contains(".iosbuildassistant") && remaining.contains("DraftApp.iosproject") && !remaining.contains("godot") && !remaining.contains("www") && !remaining.contains("src-tauri") && !remaining.contains("project.yml"), "existing draft/bookkeeping entries survive cleanup for every framework")
+        let requestAfterExisting = NewProjectRequest(name: "DraftApp", organization: "com.example", minimum: "18.0", devices: .phone, destination: base)
+        check(requestAfterExisting.validationError() == nil, "retrying Create in an existing draft-only folder is allowed after cleanup")
+        try? FileManager.default.removeItem(at: base)
+    }
+
     print("\nAll profile, model cache and settings tests passed.")
 }
 

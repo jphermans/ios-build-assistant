@@ -3,17 +3,24 @@ import AppKit
 import UniformTypeIdentifiers
 
 extension NewProjectView {
-    /// Removes the empty project folder created for the Agent Terminal before
-    /// the coding agent ran, so a cancelled or failed create leaves nothing.
+    /// Cleans up after a cancelled or failed create: removes the folder the app
+    /// created for the Agent Terminal entirely (even when the agent already
+    /// wrote framework/web files into it, for every framework), or removes only
+    /// files added during the attempt when the folder already existed with a
+    /// draft/bookkeeping. Keeps a failed Godot/WebView/Capacitor/Tauri create
+    /// retryable instead of refusing "folder already exists and contains other
+    /// files".
     func removeCreatedTargetFolderIfEmpty() {
-        guard createdTargetFolder else { return }
-        createdTargetFolder = false
         let folder = request.folder
-        // Only app-managed bookkeeping (.iosbuildassistant transcript/approvals,
-        // .DS_Store) is allowed here — that is what the New Project agent
-        // writes into the folder it prepared for the Agent Terminal.
-        if NewProjectRequest.meaningfulContents(of: folder).isEmpty {
-            try? FileManager.default.removeItem(at: folder)
+        if createdTargetFolder {
+            createdTargetFolder = false
+            originalTargetFolderEntries = nil
+            NewProjectRequest.cleanupFailedCreate(at: folder, existedBefore: false, originalEntries: nil)
+            return
+        }
+        if let original = originalTargetFolderEntries {
+            originalTargetFolderEntries = nil
+            NewProjectRequest.cleanupFailedCreate(at: folder, existedBefore: true, originalEntries: original)
         }
     }
 
@@ -1260,6 +1267,7 @@ extension NewProjectView {
                     busy = false
                     activity = nil
                     agentStartedAt = nil
+                    removeCreatedTargetFolderIfEmpty()
                     if planOnlyStopped {
                         BackgroundSessionCenter.shared.finish(id: editSessionID, status: .completed, summary: "Plan only — nothing written.", outputTail: agentOutput.joined(separator: "\n"))
                     } else {
@@ -1776,9 +1784,14 @@ extension NewProjectView {
         // (empty) folder now and bind the transcript to it — otherwise the
         // terminal panel would keep showing the previously opened project.
         let targetFolder = request.folder
-        if !FileManager.default.fileExists(atPath: targetFolder.path) {
-            try? FileManager.default.createDirectory(at: targetFolder, withIntermediateDirectories: true)
+        let fm = FileManager.default
+        if fm.fileExists(atPath: targetFolder.path) {
+            originalTargetFolderEntries = (try? fm.contentsOfDirectory(atPath: targetFolder.path)) ?? []
+            createdTargetFolder = false
+        } else {
+            try? fm.createDirectory(at: targetFolder, withIntermediateDirectories: true)
             createdTargetFolder = true
+            originalTargetFolderEntries = nil
         }
         terminalTranscript.bind(to: targetFolder)
         agentStartedAt = Date()
@@ -1915,6 +1928,7 @@ extension NewProjectView {
             autosaveTask?.cancel()
             autosaveReady = false
             createdTargetFolder = false
+            originalTargetFolderEntries = nil
             DraftAutosaveStore().clear()
             NotificationCenter.default.post(name: .openCreatedProject, object: created.project)
             AppWindows.closeWindow("newProject")

@@ -11,6 +11,12 @@ order: 22
 
 The Complete Help PDF includes a hand-drawn Excalidraw-style visual guide page before this topic (and before every other diagrammed topic). It shows recent improvements on one page. Press **Save Complete Help as PDF…** in the Help sidebar or footer to get it.
 
+## Framework-aware New Project UI and failed-create folder cleanup (1.14.1)
+
+- Selecting Godot 4 (or WebView, Capacitor 9, Tauri v2) now updates the entire New Project / Edit with AI UI: header subtitle, starter badge, preview facts ("Built with Godot 4"), mini phone icon, framework-specific Files to create tree (godot/ project files for Godot, www/ for web shells, dist/ + src-tauri/ for Tauri), AI hint, prompt placeholder, create button tooltip, review rows (Framework, Device plugins, Info.plist keys) and Edit with AI file icons/safety wording. Quick-start chips adapt: Godot shows the Godot game (OrbTap) chip; web frameworks use web-worded HelloWorld/Habit Tracker/Photo Journal prompts.
+- Failed or cancelled Create with AI removes the folder it prepared entirely (even if the agent already wrote godot/www/dist/src-tauri files); an existing draft/bookkeeping folder keeps its draft and loses only files written during the attempt, so retrying never fails with "folder already exists and contains other files". Existing incomplete folders can be removed from the footer with **Clean Folder…** (confirmation required). Version 1.14.1 (179).
+
+
 ## Godot 4 framework plugin & Godot MCP (1.14.0)
 
 - **Godot 4 framework plugin:** create Godot 4 apps (GDScript 2.0, scenes, resources in `godot/`) with a mobile project.godot, iOS export preset, per-app device plugins (Game Center, Haptics, Camera, In-App Purchase, Push Notifications, Microphone), Godot-specific AI prompts/validation and a headless Godot syntax check. Builds export with `godot --headless --export-debug/--export-release "iOS"` into `ios-export/<AppName>.xcodeproj` before xcodebuild; missing Godot/templates are setup errors (never Fix with AI). Doctor: `--doctor godot`, `--framework-check godot`.

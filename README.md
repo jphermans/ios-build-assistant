@@ -74,6 +74,13 @@ That is macOS quarantine, not a corrupted app. After dragging **iOS Build Assist
 
 ## 🆕 What's New
 
+### 🆕 Version 1.14.1 — Framework-aware New Project UI (all frameworks) and failed-create folder cleanup
+
+- **Framework-aware New Project / Edit with AI preview:** selecting Godot 4 (or WebView, Capacitor 9, Tauri v2) now updates the whole UI instead of showing SwiftUI wording: header subtitle ("Create a Godot 4 game and an Xcode project without opening Xcode."), top-right starter badge, preview facts (e.g. "AI multi-file Godot 4 game" / "Godot 4 starter"), mini phone icon and "Built with Godot 4", framework-specific **Files to create** tree (godot/project.godot, export_presets.cfg, icon.svg, scenes/Main.tscn, scripts/Main.gd for Godot; www/ for WebView/Capacitor; dist/ + src-tauri/ for Tauri), frame-specific AI hint under the tree, prompt placeholder/detail text, create button tooltip, review step (Framework row, Device plugins row, Info.plist keys row instead of Apple capabilities, starter/AI wording), and Edit with AI preview/file icons/safety wording per framework. New `FrameworkPreviewSummary` centralises all wording; tests cover every framework.
+- **Quick starts adapt to the selected framework:** Godot 4 shows the **Godot game** chip (OrbTap example); WebView/Capacitor/Tauri keep HelloWorld, Habit Tracker and Photo Journal with web-worded prompts targeting www//dist/ instead of SwiftUI; SwiftUI keeps the original chips. Target step device-plugin help/labels are Godot-aware.
+- **Failed or cancelled Create no longer blocks retries (all frameworks):** a folder the app created for Create with AI is removed entirely on failure/cancel even when the coding agent already wrote godot/, www/, dist/ or src-tauri/ files; an existing draft/bookkeeping folder loses only files added during the attempt and keeps its `.iosproject` draft and `.iosbuildassistant` data. New `NewProjectRequest.cleanupFailedCreate` (tested). If an old incomplete folder already exists, the footer shows **Clean Folder…** with a destructive confirmation to remove it safely, and the folder note explains draft-only reuse vs leftover files. Creator log wording is framework-correct (Godot host + godot/, Tauri bridge + dist/ + src-tauri/).
+- **Version 1.14.1 (179).**
+
 ### 🆕 Version 1.14.0 (feature branch feat/godot4-framework-mcp) — Godot 4 framework plugin and built-in Godot MCP server
 
 - **Godot 4 framework plugin** (`.godot4`, off by default in Settings → Frameworks → enabled → New Project/Edit with AI; Godot projects created here are **always iOS-only** — only the iOS export preset is generated): generates `godot/project.godot` (mobile renderer, portrait 393×852 viewport, `stretch/mode="canvas_items"`, `stretch/aspect="expand"`, touch emulation), `godot/export_presets.cfg` with the `"iOS"` preset (`platform="iOS"`, bundle identifier, versions, signature, `export_path="../ios-export/<AppName>.xcodeproj"`), starter `godot/scenes/Main.tscn`, `godot/scripts/Main.gd` (GDScript 2.0 with `DisplayServer.get_display_safe_area()`), `godot/icon.svg`; `.gitignore` ignores `godot/.godot/` and `ios-export/`.
@@ -615,7 +622,7 @@ The built app is at `.build/Build/Products/Release/iOS Build Assistant.app`. You
 The script regenerates the project, builds an Apple Silicon (arm64) Release app (`ARCHS=arm64`, verified arm64-only with `lipo`), ad-hoc signs and verifies the app, stages it with an Applications symlink and volume icon, and creates and verifies:
 
 ```text
-dist/iOS-Build-Assistant-1.14.0.dmg
+dist/iOS-Build-Assistant-1.14.1.dmg
 ```
 
 For a Gatekeeper-clean release, sign with your **Developer ID Application** certificate and notarize the DMG (first store a notarytool profile once with `xcrun notarytool store-credentials AC_PASSWORD`):

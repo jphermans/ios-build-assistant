@@ -52,6 +52,25 @@ struct NewProjectRequest {
         return contents.filter { !managedBookkeepingEntries.contains($0) }
     }
 
+    /// Cleans up after a failed or cancelled Create with AI/Project attempt.
+    /// - A folder the app created only for this attempt is removed entirely,
+    ///   even when the coding agent already wrote framework files into it.
+    /// - An already-existing folder (draft and/or app-managed bookkeeping only)
+    ///   keeps its original entries and loses whatever the attempt added, so a
+    ///   retry is not refused with "contains other files".
+    static func cleanupFailedCreate(at folder: URL, existedBefore: Bool, originalEntries: [String]?, fileManager: FileManager = .default) {
+        if !existedBefore {
+            try? fileManager.removeItem(at: folder)
+            return
+        }
+        guard let originalEntries else { return }
+        let keep = Set(originalEntries)
+        let current = (try? fileManager.contentsOfDirectory(atPath: folder.path)) ?? []
+        for entry in current where !keep.contains(entry) {
+            try? fileManager.removeItem(at: folder.appendingPathComponent(entry))
+        }
+    }
+
     var folder: URL { destination.appendingPathComponent(name, isDirectory: true) }
     var project: URL { folder.appendingPathComponent("\(name).xcodeproj", isDirectory: true) }
     var bundleID: String { "\(organization).\(name)" }
@@ -234,7 +253,18 @@ struct ProjectCreator {
                     try fm.createDirectory(at: target.deletingLastPathComponent(), withIntermediateDirectories: true)
                     try write(file.contents, to: target)
                 }
-                log("Framework plugin: \(FrameworkCatalog.plugin(id: frameworkID)?.name ?? frameworkID) — wrote thin Swift bridge and www/ starter\(selectedDevicePlugins.isEmpty ? "" : " with native device plugins: \(selectedDevicePlugins.joined(separator: ", "))")\(iphoneDuoEnabled ? " + iPhone Duo foldable support (@erkamyaman/capacitor-foldable, FoldableBridgeViewController, www/foldable.css + www/foldable.js)" : "").\n")
+                let pluginName = FrameworkCatalog.plugin(id: frameworkID)?.name ?? frameworkID
+                let frameworkLayoutLog: String
+                if FrameworkSupport.isGodot(frameworkID) {
+                    frameworkLayoutLog = "wrote thin Swift host and godot/ Godot 4 project"
+                } else if frameworkID == FrameworkSupport.tauriID {
+                    frameworkLayoutLog = "wrote thin Swift bridge, dist/ frontend and src-tauri/ Rust core"
+                } else if frameworkID == FrameworkSupport.capacitorID {
+                    frameworkLayoutLog = "wrote thin Swift bridge and www/ starter"
+                } else {
+                    frameworkLayoutLog = "wrote thin Swift bridge and www/ starter"
+                }
+                log("Framework plugin: \(pluginName) — \(frameworkLayoutLog)\(selectedDevicePlugins.isEmpty ? "" : " with native device plugins: \(selectedDevicePlugins.joined(separator: ", "))")\(iphoneDuoEnabled ? " + iPhone Duo foldable support (@erkamyaman/capacitor-foldable, FoldableBridgeViewController, www/foldable.css + foldable.js)" : "").\n")
                 if frameworkID == FrameworkSupport.capacitorID {
                     try FrameworkScaffold.writeCapacitorProjectFiles(folder: folder, request: request, devicePluginIDs: selectedDevicePlugins, iphoneDuo: iphoneDuoEnabled, webFiles: webStarter, log: log)
                 }

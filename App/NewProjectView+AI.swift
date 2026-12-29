@@ -122,7 +122,7 @@ extension NewProjectView {
         DisclosureGroup {
             VStack(alignment: .leading, spacing: 5) {
                 if instructions.files.isEmpty {
-                    Text("No AGENTS.md, CLAUDE.md, .cursorrules or .github/copilot-instructions.md files were found in \(project.folder.lastPathComponent). The agent uses the built-in SwiftUI baseline and your global skills.")
+                    Text("No AGENTS.md, CLAUDE.md, .cursorrules or .github/copilot-instructions.md files were found in \(project.folder.lastPathComponent). The agent uses the built-in \(currentFramework?.badgeTitle ?? "SwiftUI") baseline and your global skills.")
                         .appFont(.caption2).foregroundStyle(.secondary)
                         .fixedSize(horizontal: false, vertical: true)
                 } else {
@@ -412,7 +412,7 @@ extension NewProjectView {
                     if prompt.isEmpty {
                         Text(adaptMode
                              ? "What do you want to add or change? e.g. Add a Leaderboard screen with local high scores, keeping the existing game unchanged. Mention /skill-id or @mcp:server-id if useful."
-                             : "Describe the app you want, e.g. a Hello World app with a waving hand greeting. Mention /skill-id (or @skill-id) to apply a skill, or @mcp:server-id to use an MCP server.")
+                             : "\(previewSummary.promptPlaceholder) Mention /skill-id (or @skill-id) to apply a skill, or @mcp:server-id to use an MCP server.")
                             .appFont(.callout)
                             .foregroundStyle(.tertiary)
                             .padding(.horizontal, 8)
@@ -427,7 +427,7 @@ extension NewProjectView {
                         .focused($focusedField, equals: .prompt)
                         .help(adaptMode
                               ? "Describe the feature to add or change. The existing app is sent to the agent so it adapts it in place instead of starting over."
-                              : "Describe the app you want. The coding agent creates a multi-file SwiftUI app from this prompt; leave empty for a plain starter.")
+                              : previewSummary.promptPlaceholder)
                 }
                 .frame(height: 148)
                 .background(.primary.opacity(0.04), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
@@ -507,21 +507,22 @@ extension NewProjectView {
                             .appFont(.caption2)
                             .foregroundStyle(.secondary)
                         HStack(spacing: 5) {
-                            starterChip("HelloWorld", icon: "wand.and.stars") { loadHelloWorldExample() }
-                            starterChip("Habit Tracker", icon: "checklist") {
-                                applyStarterPrompt(
-                                    "A friendly habit tracker with daily check-ins, streaks, weekly progress, reminders and a calm modern SwiftUI design. Include realistic sample habits, an add-habit sheet and clear empty states.",
-                                    icon: "A clean rounded app icon with a bright checkmark and a subtle calendar grid, soft mint gradient, no text"
-                                )
-                            }
-                            starterChip("Photo Journal", icon: "photo.on.rectangle") {
-                                applyStarterPrompt(
-                                    "A photo journal app that saves memories as photo cards with captions, dates, places, mood tags and search, using a warm modern SwiftUI design. Include realistic sample entries and a detail view.",
-                                    icon: "A warm textured camera lens with a small journal bookmark, soft sunset gradient, no text"
-                                )
-                            }
                             if FrameworkSupport.isGodot(effectiveFrameworkID) {
                                 starterChip("Godot game", icon: "gamecontroller.fill") { loadGodotExample() }
+                            } else {
+                                starterChip("HelloWorld", icon: "wand.and.stars") { loadHelloWorldExample() }
+                                starterChip("Habit Tracker", icon: "checklist") {
+                                    applyStarterPrompt(
+                                        FrameworkPreviewSummary.adaptedStarterPrompt("A friendly habit tracker with daily check-ins, streaks, weekly progress, reminders and a calm modern SwiftUI design. Include realistic sample habits, an add-habit sheet and clear empty states.", frameworkID: effectiveFrameworkID),
+                                        icon: "A clean rounded app icon with a bright checkmark and a subtle calendar grid, soft mint gradient, no text"
+                                    )
+                                }
+                                starterChip("Photo Journal", icon: "photo.on.rectangle") {
+                                    applyStarterPrompt(
+                                        FrameworkPreviewSummary.adaptedStarterPrompt("A photo journal app that saves memories as photo cards with captions, dates, places, mood tags and search, using a warm modern SwiftUI design. Include realistic sample entries and a detail view.", frameworkID: effectiveFrameworkID),
+                                        icon: "A warm textured camera lens with a small journal bookmark, soft sunset gradient, no text"
+                                    )
+                                }
                             }
                             Spacer(minLength: 0)
                         }
@@ -1097,10 +1098,10 @@ extension NewProjectView {
             return issue + " Open AI Settings to choose a provider, model and key."
         }
         if usingAI && adaptMode {
-            return "Only the new or changed Swift files are returned and written; the existing app concept and features stay intact."
+            return FrameworkPreviewSummary(frameworkID: adaptMode ? adaptedProject?.frameworkPluginID : effectiveFrameworkID, appName: previewName, usingAI: true).adaptAIWriterNote
         }
         if usingAI {
-            return "The agent will write App/ContentView plus separate Models, Views, Components and Store files using modern iOS 18 SwiftUI."
+            return previewSummary.aiDetail
         }
         return adaptMode ? "Describe a change to update the loaded app, or leave empty to only replace its icon below. Tokens stay in a protected file." : "Enter an idea to generate a multi-file app, or leave empty for the starter. Tokens stay in a protected file."
     }
@@ -1520,7 +1521,7 @@ extension NewProjectView {
         minimum = "18.0"
         initialVersion = NewProjectRequest.defaultVersion
         devices = .universal
-        prompt = Self.examplePrompt
+        prompt = FrameworkPreviewSummary.adaptedStarterPrompt(Self.examplePrompt, frameworkID: effectiveFrameworkID)
         iconDescription = Self.exampleIconDescription
         generateIcon = true
         clearIconPreview()
@@ -1550,7 +1551,7 @@ extension NewProjectView {
         agentOutputEnlarged = false
         agentStartedAt = Date().addingTimeInterval(-38)
         busy = true
-        activity = "Streaming SwiftUI files from the AI provider…"
+        activity = "Streaming app files from the AI provider…"
         agentOutput = [
             "  0.4s  Task analysis: createApp · complexity: medium",
             "  0.8s  Active skills: ios-localization · swift-swiftui-standards · iphone-duo-adaptive-layout",

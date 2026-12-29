@@ -138,12 +138,17 @@ extension Notification.Name {
     @State var savedIcons: [SavedIcon] = []
 
     @State var showingSavedIcons = false
+    @State var confirmCleanExistingFolder = false
 
     @State var autosaveReady = false
 
     /// True when the Create flow created the empty project folder itself so
     /// the Agent Terminal can run inside it before ProjectCreator writes files.
     @State var createdTargetFolder = false
+    /// Immediate entries of an already-existing target folder captured before
+    /// Create with AI runs, so a failed/cancelled create removes only files the
+    /// app/agent wrote during that attempt and keeps drafts/bookkeeping.
+    @State var originalTargetFolderEntries: [String]? = nil
 
     @State var autosaveStatus = "Auto-save on"
 

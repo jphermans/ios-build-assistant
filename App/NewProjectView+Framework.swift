@@ -23,6 +23,11 @@ extension NewProjectView {
         FrameworkCatalog.plugin(id: effectiveFrameworkID)
     }
 
+    /// Framework-aware wording, file tree and preview facts for New Project / Edit with AI.
+    var previewSummary: FrameworkPreviewSummary {
+        FrameworkPreviewSummary(frameworkID: effectiveFrameworkID, appName: previewName, usingAI: usingAI || adaptMode)
+    }
+
     var currentDevicePlugins: [FrameworkDevicePlugin] {
         currentFramework?.devicePlugins ?? []
     }
@@ -486,7 +491,7 @@ extension NewProjectView {
                                 .foregroundStyle(.secondary)
                                 .fixedSize(horizontal: false, vertical: true)
                         } else if FrameworkSupport.isGodot(plugin.id) {
-                            Label("The coding agent builds the app as a Godot 4 project in godot/ (GDScript 2.0, scenes, resources, project.godot). Godot projects are always iOS-only: only the iOS export preset is generated, and builds export it to ios-export/<AppName>.xcodeproj with the Godot iOS templates before xcodebuild runs. Requires Godot 4.3+ and iOS export templates.", systemImage: "gamecontroller.fill")
+                            Label("The coding agent builds the app as a Godot 4 project in godot/ (GDScript 2.0, scenes, resources, project.godot). Godot projects are always iOS-only: only the iOS export preset is generated, and builds export it to ios-export/<AppName>.xcodeproj with the Godot iOS templates before xcodebuild runs. Requires Godot 4.3+ and iOS export templates. Tip: on the AI step, press the Godot game quick-start chip for a complete example.", systemImage: "gamecontroller.fill")
                                 .appFont(.caption2)
                                 .foregroundStyle(.secondary)
                                 .fixedSize(horizontal: false, vertical: true)
@@ -559,23 +564,34 @@ extension NewProjectView {
     }
 
     var devicePluginHelpText: String {
+        if FrameworkSupport.isGodot(currentFramework?.id) {
+            return "Check the Godot iOS plugins this app needs. Each checked plugin syncs its export flag and required Info.plist privacy keys into godot/export_presets.cfg automatically."
+        }
         if currentFramework?.id == FrameworkSupport.webviewID {
             return "Check the lightweight Swift bridge handlers this app needs. WebViewBridge.swift implements only the checked handlers via window.webkit.messageHandlers.nativeBridge.postMessage({...})."
         }
         if currentFramework?.id == FrameworkSupport.tauriID {
             return "Check the official Tauri v2 plugins this app needs. Each checked plugin adds its Rust crate to src-tauri/Cargo.toml, its permissions to src-tauri/capabilities/default.json, and the required Info.plist privacy keys to the project — automatically."
         }
-        return "Check the official @capacitor/* plugins this app needs. Their npm packages and SPM products are added to package.json/project.yml, synced by npx cap sync ios, and required Info.plist privacy keys are added automatically."
+        if currentFramework?.id == FrameworkSupport.capacitorID {
+            return "Check the official @capacitor/* plugins this app needs. Their npm packages and SPM products are added to package.json/project.yml, synced by npx cap sync ios, and required Info.plist privacy keys are added automatically."
+        }
+        return "Choose a framework plugin to pick native device plugins."
     }
 
     /// Short label under each device plugin: the npm package for Capacitor,
-    /// the Rust crate for Tauri, or the built-in Swift handler for WebView.
+    /// the Rust crate for Tauri, the Godot iOS plugin/export flag, or the
+    /// built-in Swift handler for WebView.
     func devicePackageLabel(_ device: FrameworkDevicePlugin) -> String {
         switch currentFramework?.id {
         case FrameworkSupport.tauriID:
             return device.rustCrate.map { "Rust · \($0)" } ?? "Built-in Rust handler"
         case FrameworkSupport.capacitorID:
             return device.npmPackage.map { "@capacitor · \($0)" } ?? "Built-in Swift handler"
+        case FrameworkSupport.webviewID:
+            return device.npmPackage.map { $0 } ?? "Built-in Swift handler"
+        case FrameworkSupport.godotID:
+            return "Godot iOS plugin / export flag"
         default:
             return device.npmPackage.map { $0 } ?? "Built-in Swift handler"
         }
@@ -1208,7 +1224,7 @@ extension NewProjectView {
                         .lineLimit(2)
                         .truncationMode(.middle)
                         .help(previewFolder.path)
-                    Text(folderExists ? "That folder already exists — choose another parent folder so nothing is overwritten." : "This folder does not exist yet. It will contain \(previewName).xcodeproj and the SwiftUI source files.")
+                    Text(folderExists ? (folderHasOtherFiles ? "That folder already exists with other files. Choose another parent folder, or use Clean Folder… below to remove the leftover files first." : "That folder already exists but holds only a saved draft or app bookkeeping — it will be reused safely.") : "This folder does not exist yet. It will contain \(previewName).xcodeproj and the \(previewSummary.shortName) source files.")
                         .appFont(.caption2)
                         .foregroundStyle(.secondary)
                         .fixedSize(horizontal: false, vertical: true)

@@ -126,22 +126,24 @@ extension NewProjectView {
         !name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && FileManager.default.fileExists(atPath: previewFolder.path)
     }
 
+    /// Existing folder that holds real files (not just a saved .iosproject draft
+    /// or app-managed bookkeeping) — e.g. leftovers from a failed Create with AI.
+    /// The footer offers an explicit Clean Folder confirmation so the project can
+    /// be recreated there for every framework without silently overwriting files.
+    var folderHasOtherFiles: Bool {
+        guard !adaptMode, folderExists else { return false }
+        let meaningful = NewProjectRequest.meaningfulContents(of: previewFolder)
+        let draftOnly = meaningful.allSatisfy { $0.lowercased().hasSuffix(".iosproject") }
+        return !draftOnly
+    }
+
+    func removeExistingTargetFolder() {
+        try? FileManager.default.removeItem(at: previewFolder)
+        errorMessage = nil
+    }
+
     var fileTree: String {
-        """
-        \(previewName)/
-        ├── project.yml
-        ├── .gitignore
-        └── \(previewName)/
-            ├── App/
-            │   ├── \(previewName)App.swift
-            │   └── ContentView.swift
-            ├── Models/
-            ├── Views/
-            ├── Components/
-            ├── Store/
-            └── Resources/
-                └── Assets.xcassets/
-        """
+        previewSummary.fileTree
     }
 
     var pageContent: some View {
@@ -374,7 +376,7 @@ extension NewProjectView {
             .accessibilityHidden(true)
             VStack(alignment: .leading, spacing: 3) {
                 Text(adaptMode ? "Edit with AI" : "New iOS Project").appFont(.title2, weight: .bold).foregroundStyle(appAccent)
-                Text(adaptMode ? "Refine the loaded app with prompts — keep existing features or change the icon." : "Create a SwiftUI app and an Xcode project without opening Xcode.").foregroundStyle(.secondary)
+                Text(adaptMode ? "Refine the loaded app with prompts — keep existing features or change the icon." : previewSummary.headerSubtitle).foregroundStyle(.secondary)
             }
             Spacer()
             Button { AppWindows.showStartScreen() } label: {
@@ -435,9 +437,9 @@ extension NewProjectView {
                 if usingAI {
                     AgentIcon(active: busy, size: 12)
                 } else {
-                    Image(systemName: "swift")
+                    Image(systemName: previewSummary.iconName)
                 }
-                Text(usingAI ? (busy ? "AI agent working" : "AI agent") : "SwiftUI starter")
+                Text(usingAI ? (busy ? "AI agent working" : "AI agent") : previewSummary.starterBadge)
             }
                 .appFont(.caption, weight: .medium)
                 .foregroundStyle(appAccent)
@@ -746,7 +748,7 @@ extension NewProjectView {
                     Text("WHAT WILL HAPPEN NEXT")
                         .appFont(.caption2, weight: .semibold)
                         .foregroundStyle(appAccent)
-                    reviewNextStep("1", usingAI ? "AI writes your app" : "Your starter app is written", usingAI ? "\(aiSettings.provider.rawValue) · \(aiSettings.trimmedModel) creates the SwiftUI files from your prompt. Files are validated before saving." : "A clean SwiftUI starter is created with App, Models, Views, Components, Store and Resources folders.")
+                    reviewNextStep("1", usingAI ? "AI writes your app" : "Your starter app is written", previewSummary.reviewNextStepDetail(providerName: aiSettings.provider.rawValue, modelName: aiSettings.trimmedModel))
                     reviewNextStep("2", "Xcode project is generated", "XcodeGen creates \(previewName).xcodeproj with a shared scheme in \(displayPath(previewFolder)).")
                     reviewNextStep("3", "Build & Install opens", "Choose Simulator to test on this Mac with no Apple account or signing, or a real iPhone/iPad to install on your device.")
                 }
@@ -756,8 +758,18 @@ extension NewProjectView {
                 .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).strokeBorder(appAccent.opacity(0.20)))
                 Divider().opacity(0.5)
                 reviewRow("App", "\(previewName) · \(previewBundleID)", help: "App name and bundle ID that will be written into project.yml")
+                reviewRow("Framework", currentFramework.map { "\($0.name) (\($0.badgeTitle))" } ?? "SwiftUI (Native)", help: currentFramework?.summary ?? "Native SwiftUI iOS app")
                 reviewRow("Version", "Version \(previewVersion) (build 1) · iOS \(previewMinimum)+ · \(devices.rawValue)", help: "Initial version, minimum iOS deployment target and supported device families")
-                reviewRow("Capabilities", capabilitySummary, help: "Apple capabilities, services and privacy permissions written to the entitlements file, Info.plist and extension targets: \(capabilitySummary)")
+                if let plugin = currentFramework {
+                    let selectedNames = plugin.devicePlugins.filter { selectedDevicePluginIDs.contains($0.id) }.map(\.name)
+                    reviewRow("Device plugins", selectedNames.isEmpty ? "None selected" : selectedNames.joined(separator: ", "), help: "Native device plugins checked for this framework app; their Info.plist keys and export flags are written automatically")
+                    let keys = FrameworkSupport.requiredInfoPlistKeys(frameworkID: effectiveFrameworkID, devicePluginIDs: Array(selectedDevicePluginIDs))
+                    if !keys.isEmpty {
+                        reviewRow("Info.plist keys", keys.joined(separator: ", "), help: "Privacy usage descriptions added automatically for the checked device plugins")
+                    }
+                } else {
+                    reviewRow("Capabilities", capabilitySummary, help: "Apple capabilities, services and privacy permissions written to the entitlements file, Info.plist and extension targets: \(capabilitySummary)")
+                }
                 if effectiveExtraSigningEnabled {
                     reviewRow("Extra signing", "On — \(extraSigningCapabilities.map(\.shortName).sorted().joined(separator: ", ")) · Team \(extraSigningTeam.isEmpty ? "Xcode default" : extraSigningTeam)", help: "Entitlement-backed capabilities are written to the App ID / provisioning profile side of signing and kept for real-device builds. Enable each capability (and an iCloud container when using iCloud) for the App ID in Xcode Signing & Capabilities or the Apple Developer portal before building for a device.")
                 } else if !extraSigningCapabilitiesForReview.isEmpty {
@@ -768,7 +780,7 @@ extension NewProjectView {
                 }
                 reviewRow("Location", previewFolder.path, help: previewFolder.path)
                 reviewRow("App icon", approvedIconPNG != nil ? "Custom AI or uploaded icon accepted — Light, Dark & Tinted iOS 26 appearance variants written as AppIcon-1024*.png" : (generateIcon ? "Icon generator on — choose Use icon or Keep current on the previous step" : "Standard app icon — bundled DefaultAppIcon.png (Light, Dark & Tinted iOS 26 appearances written as AppIcon-1024*.png)"), help: "The app icon that will be written into the project, including iOS 26 Light, Dark and Tinted (color) appearance variants")
-                reviewRow("AI", usingAI ? "\(aiSettings.provider.rawValue) · \(aiSettings.trimmedModel)" : "SwiftUI starter (no AI prompt)", help: "How the app code will be created")
+                reviewRow("AI", usingAI ? "\(aiSettings.provider.rawValue) · \(aiSettings.trimmedModel)" : previewSummary.reviewAIValue, help: "How the app code will be created")
                 if usingAI {
                     VStack(alignment: .leading, spacing: 3) {
                         Text("App idea prompt").appFont(.caption, weight: .semibold).foregroundStyle(.secondary)
@@ -782,7 +794,7 @@ extension NewProjectView {
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .background(.primary.opacity(0.035), in: RoundedRectangle(cornerRadius: 9, style: .continuous))
                 }
-                Text("Press \(usingAI ? "Create with AI" : "Create Project") to create the folder, write the SwiftUI files and generate \(previewName).xcodeproj. Use Back to change anything.")
+                Text(previewSummary.creationFooter)
                     .appFont(.caption)
                     .foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
@@ -819,7 +831,7 @@ extension NewProjectView {
                     reviewRow("AI", trimmedPrompt.isEmpty && referenceImage == nil && !includeTests ? (approvedIconPNG != nil ? "Not needed for an icon-only update" : (hasPendingPermissionChanges || hasPendingCapabilityChanges ? "Not needed for a settings update" : "Not needed")) : "\(aiSettings.provider.rawValue) · \(aiSettings.trimmedModel)", help: "The provider and model that will apply the change")
                     reviewRow("New icon", approvedIconPNG != nil ? "Replace the app icon with iOS 26 Light, Dark and Tinted variants (AppIcon-1024*.png + Contents.json)" : "Keep the current app icon", help: "The icon that will be used after applying")
                     reviewRow("Project file", "Overwritten automatically: \(displayPath(adapted.projectFileURL))", help: "After Apply Changes this .iosproject file is overwritten automatically. The original prompt, all earlier adaptation prompts and the new settings are kept.")
-                    reviewRow("Safety", "Only new or changed Swift files are written. Overwritten files and the old icon are backed up under .iosbuildassistant-backups/<timestamp>/; XcodeGen refreshes the project or the change is rolled back.", help: "Backup and rollback behaviour")
+                    reviewRow("Safety", previewSummary.adaptSafetyNote, help: "Backup and rollback behaviour")
                     if let adaptSuccess {
                         Label(adaptSuccess, systemImage: "checkmark.seal.fill")
                             .appFont(.callout, weight: .semibold)
@@ -1134,7 +1146,7 @@ extension NewProjectView {
                         previewFact(icon: "iphone", text: "iOS \(adapted.minimum)+")
                         previewFact(icon: "square.grid.2x2", text: adapted.devices.rawValue)
                         previewFact(icon: "shippingbox", text: "Version \(adapted.version)")
-                        previewFact(icon: "swift", text: "\(adapted.swiftFiles.count) Swift files")
+                        previewFact(icon: previewSummary.iconName, text: previewSummary.adaptedFileCountLabel(adapted.swiftFiles.count))
                     }
                     Spacer(minLength: 0)
                 }
@@ -1152,9 +1164,9 @@ extension NewProjectView {
                     VStack(alignment: .leading, spacing: 4) {
                         ForEach(adapted.swiftFiles.prefix(22), id: \.path) { file in
                             HStack(spacing: 6) {
-                                Image(systemName: "swift")
+                                Image(systemName: FrameworkPreviewSummary.fileIconName(forPath: file.path))
                                     .appFont(.caption2)
-                                    .foregroundStyle(.orange)
+                                    .foregroundStyle((file.path as NSString).pathExtension.lowercased() == "swift" ? Color.orange : appAccent)
                                 Text(file.path)
                                     .font(.system(size: 11 * logFontScale, design: .monospaced))
                                     .foregroundStyle(.primary.opacity(0.82))
@@ -1222,7 +1234,7 @@ extension NewProjectView {
                     Divider().padding(.vertical, 2)
                     previewFact(icon: "iphone", text: "iOS \(previewMinimum)+")
                     previewFact(icon: "square.grid.2x2", text: devices.rawValue)
-                    previewFact(icon: "paintbrush", text: usingAI ? "AI multi-file app" : "SwiftUI starter")
+                    previewFact(icon: previewSummary.iconName, text: previewSummary.previewFactText)
                     previewFact(icon: "shippingbox", text: "Version \(previewVersion) (1)")
                 }
                 Spacer(minLength: 0)
@@ -1248,8 +1260,8 @@ extension NewProjectView {
                     .padding(11)
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .background(.primary.opacity(0.035), in: RoundedRectangle(cornerRadius: 9, style: .continuous))
-                if usingAI {
-                    Label("The agent will replace App/ContentView.swift and write more Swift files into Models/, Views/, Components/ and Store/.", systemImage: "sparkles")
+                if usingAI || effectiveFrameworkID != nil {
+                    Label(usingAI ? previewSummary.agentOutputNote : previewSummary.starterSummary, systemImage: usingAI ? "sparkles" : previewSummary.iconName)
                         .appFont(.caption)
                         .foregroundStyle(.secondary)
                         .fixedSize(horizontal: false, vertical: true)
@@ -1555,15 +1567,15 @@ extension NewProjectView {
                     .padding(.top, 10)
                 Spacer(minLength: 0)
                 VStack(spacing: 7) {
-                    Image(systemName: "swift")
+                    Image(systemName: previewSummary.iconName)
                         .font(.system(size: 32 * appFontScale, weight: .semibold))
-                        .foregroundStyle(.orange)
+                        .foregroundStyle(effectiveFrameworkID == nil ? Color.orange : appAccent)
                     Text(previewName)
                         .font(.system(size: 15 * appFontScale, weight: .semibold))
                         .lineLimit(1)
                         .minimumScaleFactor(0.55)
                         .padding(.horizontal, 8)
-                    Text("Built with SwiftUI")
+                    Text(previewSummary.builtWith)
                         .font(.system(size: 10 * appFontScale))
                         .foregroundStyle(.secondary)
                 }
@@ -1629,6 +1641,18 @@ extension NewProjectView {
                     .fixedSize(horizontal: true, vertical: false)
                     .help("Open AI Settings to add a provider, model and API key before running Create with AI")
             }
+            if !adaptMode && folderHasOtherFiles && !busy {
+                Button("Clean Folder…") { confirmCleanExistingFolder = true }
+                    .controlSize(.small)
+                    .fixedSize(horizontal: true, vertical: false)
+                    .help("Remove the existing \(previewName) folder and its contents (for example files left behind by a failed Create) so the new project can be created there")
+                    .alert("Remove existing \(previewName) folder?", isPresented: $confirmCleanExistingFolder) {
+                        Button("Cancel", role: .cancel) {}
+                        Button("Remove Folder", role: .destructive) { removeExistingTargetFolder() }
+                    } message: {
+                        Text("This removes \(previewFolder.path) and everything inside it — including files left behind by an unfinished Create — so the project can be created there. This cannot be undone.")
+                    }
+            }
             Spacer(minLength: 10)
             if busy {
                 Button("Stop") { stopAgent() }
@@ -1665,7 +1689,7 @@ extension NewProjectView {
                     .tint(Color.accentColor)
                     .keyboardShortcut(.defaultAction)
                     .disabled(!canCreate)
-                    .help(usingAI ? "Ask the coding agent to create the app, validate the Swift files and generate the Xcode project" : "Create the SwiftUI starter and generate the Xcode project")
+                    .help(previewSummary.createButtonHelp)
             }
         }
         .padding(.horizontal, 18)
