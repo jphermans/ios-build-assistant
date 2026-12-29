@@ -427,7 +427,11 @@ extension BuilderView {
                 _ = try? ProjectCreator.regenerateXcodeProject(in: root, log: { repairLog += $0 })
                 _ = try? ProjectFileStore.syncProject(folder: root)
             }
-            let versionInfo = ProjectVersionResolver.read(in: root, xcodeProject: url)
+            // Show the version the build will actually ship (project.yml is
+            // the source of truth), not a stale value from another file.
+            let versionInfo = ProjectVersionSync.canonical(in: root, xcodeProject: url).map {
+                ProjectVersionInfo(marketingVersion: $0.marketing, buildNumber: $0.build)
+            } ?? ProjectVersionResolver.read(in: root, xcodeProject: url)
             let hasTests = UnitTestSupport.hasTestTarget(in: root)
             let details = Result { try tools().schemes(url) }
             DispatchQueue.main.async {

@@ -56,6 +56,11 @@ struct KanbanCardModelOverride: Codable, Equatable, Hashable {
 
     var encoded: String {
         let encoder = JSONEncoder()
+        // Sorted keys keep the id byte-identical for the same provider,
+        // endpoint and model. Without it Foundation's JSON encoder emits the
+        // keys in a per-process order, so an override stored on a card would
+        // stop matching its dropdown option after an app restart.
+        encoder.outputFormatting = [.sortedKeys]
         guard let data = try? encoder.encode(self) else { return Self.encodedPrefix }
         let base64 = data.base64EncodedString()
             .replacingOccurrences(of: "+", with: "-")
@@ -75,6 +80,15 @@ struct KanbanCardModelOverride: Codable, Equatable, Hashable {
               let decoded = try? JSONDecoder().decode(KanbanCardModelOverride.self, from: data),
               AIProviderKind(rawValue: decoded.provider) != nil else { return nil }
         return KanbanCardModelOverride(provider: decoded.provider, baseURL: decoded.baseURL, model: decoded.model)
+    }
+
+    /// The canonical text for a stored override. Overrides written by an
+    /// earlier version used a different JSON key order, so re-encoding a
+    /// decoded override keeps it matching its dropdown option.
+    static func canonicalText(_ raw: String?) -> String {
+        let trimmed = raw?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        guard !trimmed.isEmpty else { return "" }
+        return decode(trimmed)?.encoded ?? trimmed
     }
 }
 

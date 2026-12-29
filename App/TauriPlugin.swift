@@ -473,7 +473,7 @@ enum TauriProjectFiles {
     /// Plugins shipped only for mobile (for example tauri-plugin-barcode-scanner)
     /// go into a `cfg(any(target_os = "ios", target_os = "android"))` target
     /// section, exactly as the Tauri docs add them.
-    static func cargoTOML(appName: String, devicePluginIDs: [String], catalog: [FrameworkDevicePlugin]? = nil) -> String {
+    static func cargoTOML(appName: String, devicePluginIDs: [String], catalog: [FrameworkDevicePlugin]? = nil, version: String = "0.1.0") -> String {
         let plugins = catalog ?? FrameworkCatalog.tauri.devicePlugins
         var seen = Set<String>()
         let selected = devicePluginIDs.filter { id in
@@ -504,7 +504,7 @@ enum TauriProjectFiles {
         var lines: [String] = [
             "[package]",
             "name = \"\(packageName(appName: appName))\"",
-            "version = \"0.1.0\"",
+            "version = \"\(version)\"",
             "edition = \"2021\"",
             "",
             "[lib]",
@@ -538,13 +538,13 @@ enum TauriProjectFiles {
     /// `tauri.conf.json` — the Tauri v2 project manifest. The frontend
     /// lives in `dist/`, next to `src-tauri/`, so `frontendDist` points at
     /// `../dist`.
-    static func tauriConfJSON(appName: String, bundleID: String) -> String {
+    static func tauriConfJSON(appName: String, bundleID: String, version: String = "0.1.0") -> String {
         let escapedName = jsonEscaped(appName)
         return """
         {
           "$schema": "https://schema.tauri.app/config/2",
           "productName": "\(escapedName)",
-          "version": "0.1.0",
+          "version": "\(version)",
           "identifier": "\(bundleID)",
           "build": {
             "frontendDist": "../dist"

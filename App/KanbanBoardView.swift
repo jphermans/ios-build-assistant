@@ -753,7 +753,7 @@ extension UTType {
         self.existing = existing
         self.defaultColumn = defaultColumn
         self.onSave = onSave
-        let current = existing?.modelOverride?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        let current = KanbanCardModelOverride.canonicalText(existing?.modelOverride)
         self.modelOptions = KanbanModelOptions.available(current: current.isEmpty ? nil : current)
         _title = State(initialValue: existing?.title ?? "")
         _prompt = State(initialValue: existing?.prompt ?? "")

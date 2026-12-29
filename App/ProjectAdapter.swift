@@ -691,6 +691,13 @@ struct ProjectAdapter {
                 }
             }
 
+            // The framework carriers (Godot export preset + project.godot,
+            // Capacitor package.json, Tauri Cargo.toml + tauri.conf.json) must
+            // report the same version the project does after an edit.
+            if let finalVersion = ProjectVersionSync.canonical(in: project.folder) {
+                _ = ProjectVersionSync.syncFrameworkFiles(in: project.folder, appName: project.name, version: finalVersion, log: log)
+            }
+
             if hasEffectiveChange {
                 let formatter = DateFormatter()
                 formatter.locale = Locale(identifier: "en_US_POSIX")

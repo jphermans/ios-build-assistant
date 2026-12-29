@@ -11,6 +11,15 @@ order: 22
 
 The Complete Help PDF includes a hand-drawn Excalidraw-style visual guide page before this topic (and before every other diagrammed topic). It shows recent improvements on one page. Press **Save Complete Help as PDF…** in the Help sidebar or footer to get it.
 
+## App version is always the version you created or edited (1.14.7)
+
+- The version you see in **Build & Install → Step 2** is now the version your app actually ships with. `project.yml` — written when you create the app and updated when you edit it — is the single source of truth.
+- Every framework keeps its own copy of the version (Godot’s export preset and `project.godot`, Capacitor’s `package.json`, Tauri’s `Cargo.toml` and `tauri.conf.json`). Those copies used to be able to drift away from the project, so the app you installed could report a different version than the build log showed. Every build now writes the project version into each of those files and into the Xcode project it is about to archive, and the build log names every file it synced.
+- After the archive, the finished app’s own `Info.plist` is read back and compared with the project version. The log says `the built app reports <version> (build <n>) — matches the project`, or warns you plainly when they differ.
+- Three fixes came with this: the version lookup used a broken pattern and silently found nothing (a Godot project could keep the placeholder `0.1.0` and the fallback bundle identifier `com.example.<AppName>`); the Godot export preset could get a second, conflicting version line instead of an updated one; and a Kanban card could forget its provider/model after a restart because the saved choice was encoded with an unstable key order.
+- Version 1.14.7 (185).
+
+
 ## Kanban card provider & model override (1.14.6)
 
 - The Kanban task editor’s **Provider & model** dropdown now overrides both the provider and model for that card. Previously it listed provider-qualified choices but stored only the model id and kept the project’s provider, endpoint and key, so another provider/model appeared to use the project standard.

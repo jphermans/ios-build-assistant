@@ -1285,8 +1285,8 @@ enum FrameworkSupport {
         let selected = normalizedDevicePluginIDs(devicePluginIDs, frameworkID: godotID)
         let yml = (try? String(contentsOf: folder.appendingPathComponent("project.yml"), encoding: .utf8)) ?? ""
         let bundleID = firstYMLValue(in: yml, key: "PRODUCT_BUNDLE_IDENTIFIER") ?? "com.example.\(appName)"
-        let version = firstYMLValue(in: yml, key: "MARKETING_VERSION") ?? "0.1.0"
-        let buildNumber = firstYMLValue(in: yml, key: "CURRENT_PROJECT_VERSION") ?? "1"
+        let version = ProjectVersionSync.firstYMLValue(in: yml, key: "MARKETING_VERSION") ?? "0.1.0"
+        let buildNumber = ProjectVersionSync.firstYMLValue(in: yml, key: "CURRENT_PROJECT_VERSION") ?? "1"
         let minimum = firstYMLValue(in: yml, key: "IOS") ?? "15.0"
         var changed = false
         let presetURL = godotDir.appendingPathComponent("export_presets.cfg")
@@ -1296,7 +1296,8 @@ enum FrameworkSupport {
         } catch { return false }
         let projectURL = godotDir.appendingPathComponent("project.godot")
         if let text = try? String(contentsOf: projectURL, encoding: .utf8) {
-            let updated = replacingGodotDevicePlugins(in: text, ids: selected)
+            var updated = replacingGodotDevicePlugins(in: text, ids: selected)
+            updated = ProjectVersionSync.replacingGodotConfigVersion(updated, version: version)
             if updated != text, (try? updated.write(to: projectURL, atomically: true, encoding: .utf8)) != nil {
                 changed = true
             }
@@ -1305,13 +1306,18 @@ enum FrameworkSupport {
     }
 
     private static func firstYMLValue(in yml: String, key: String) -> String? {
-        let pattern = "(?m)^[ \\t]*\\(NSRegularExpression.escapedPattern(for: key)):[ \\t]*\"?([^\"\\n]+)\"?[ \\t]*$"
+        let pattern = #"(?m)^[ \t]*\#(NSRegularExpression.escapedPattern(for: key)):[ \t]*"?([^"\n]+)"?[ \t]*$"#
         guard let regex = try? NSRegularExpression(pattern: pattern) else { return nil }
         let range = NSRange(yml.startIndex..<yml.endIndex, in: yml)
         guard let match = regex.firstMatch(in: yml, range: range), match.numberOfRanges > 1,
               let valueRange = Range(match.range(at: 1), in: yml) else { return nil }
         let value = String(yml[valueRange]).trimmingCharacters(in: .whitespacesAndNewlines)
         return value.isEmpty ? nil : value
+    }
+
+    /// Test hook for the project.yml lookup.
+    static func readsYMLValueForTests(_ yml: String, key: String) -> String? {
+        firstYMLValue(in: yml, key: key)
     }
 
     private static func replacingGodotDevicePlugins(in text: String, ids: [String]) -> String {
@@ -1425,9 +1431,12 @@ enum FrameworkSupport {
         let selected = normalizedDevicePluginIDs(devicePluginIDs, frameworkID: tauriID)
         var changed = false
 
+        // The crate version must follow the project's version, so the Rust
+        // core reports the same version as the shipped app.
+        let projectVersion = ProjectVersionSync.canonical(in: folder)?.marketing ?? "0.1.0"
         let cargoURL = tauriDir.appendingPathComponent("Cargo.toml")
         if let existing = try? String(contentsOf: cargoURL, encoding: .utf8) {
-            let wanted = TauriProjectFiles.cargoTOML(appName: appName, devicePluginIDs: selected)
+            let wanted = TauriProjectFiles.cargoTOML(appName: appName, devicePluginIDs: selected, version: projectVersion)
             if existing != wanted {
                 try? wanted.write(to: cargoURL, atomically: true, encoding: .utf8)
                 changed = true
@@ -1494,7 +1503,8 @@ enum FrameworkSupport {
     static func updateCapacitorPackageJSON(in folder: URL, devicePluginIDs: [String], iphoneDuo: Bool = false) -> Bool {
         let url = folder.appendingPathComponent("package.json")
         let selected = normalizedDevicePluginIDs(devicePluginIDs, frameworkID: FrameworkSupport.capacitorID)
-        var object: [String: Any] = ["name": folder.lastPathComponent, "private": true, "version": "0.1.0"]
+        let projectVersion = ProjectVersionSync.canonical(in: folder)?.marketing ?? "0.1.0"
+        var object: [String: Any] = ["name": folder.lastPathComponent, "private": true, "version": projectVersion]
         if let data = try? Data(contentsOf: url),
            let parsed = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] {
             object = parsed

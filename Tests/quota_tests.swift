@@ -7512,6 +7512,121 @@ func runTests() async {
         check(transcript.contains("[TOOL]\nExit code: 0\n/tmp"), "Codex fallback transcript keeps prior tool results")
     }
 
+    do {
+        // MARK: One version for every framework — project.yml is the source of truth.
+        let versionRoot = fm.temporaryDirectory.appendingPathComponent("version-sync-\(UUID().uuidString)")
+        let versionFolder = versionRoot.appendingPathComponent("SampleApp", isDirectory: true)
+        let godotDir = versionFolder.appendingPathComponent("godot", isDirectory: true)
+        let tauriDir = versionFolder.appendingPathComponent("src-tauri", isDirectory: true)
+        try? fm.createDirectory(at: godotDir, withIntermediateDirectories: true)
+        try? fm.createDirectory(at: tauriDir, withIntermediateDirectories: true)
+        let projectYML = """
+        name: SampleApp
+        targets:
+          SampleApp:
+            settings:
+              base:
+                MARKETING_VERSION: 2.4.0
+                CURRENT_PROJECT_VERSION: 7
+          SampleAppWidget:
+            settings:
+              base:
+                MARKETING_VERSION: 2.4.0
+                CURRENT_PROJECT_VERSION: 7
+        """
+        try? projectYML.write(to: versionRoot.appendingPathComponent("project.yml"), atomically: true, encoding: .utf8)
+        try? """
+        [preset.0]
+        name="iOS"
+
+        [preset.0.options]
+        application/short_version="0.1.0"
+        application/version="1"
+        """.write(to: godotDir.appendingPathComponent("export_presets.cfg"), atomically: true, encoding: .utf8)
+        try? "[application]\nconfig/name=\"SampleApp\"\n".write(to: godotDir.appendingPathComponent("project.godot"), atomically: true, encoding: .utf8)
+        try? "{\n  \"name\": \"sample-app\",\n  \"version\": \"0.1.0\"\n}\n".write(to: versionRoot.appendingPathComponent("package.json"), atomically: true, encoding: .utf8)
+        try? "[package]\nname = \"sample_app\"\nversion = \"0.1.0\"\nedition = \"2021\"\n".write(to: tauriDir.appendingPathComponent("Cargo.toml"), atomically: true, encoding: .utf8)
+        try? "{\n  \"productName\": \"SampleApp\",\n  \"version\": \"0.1.0\",\n  \"identifier\": \"com.example.SampleApp\"\n}\n".write(to: tauriDir.appendingPathComponent("tauri.conf.json"), atomically: true, encoding: .utf8)
+
+        let canonical = ProjectVersionSync.canonical(in: versionRoot)
+        check(canonical?.marketing == "2.4.0" && canonical?.build == "7", "the canonical version comes from project.yml (2.4.0 build 7)")
+
+        let changed = ProjectVersionSync.syncFrameworkFiles(in: versionRoot, appName: "SampleApp")
+        let presetText = (try? String(contentsOf: godotDir.appendingPathComponent("export_presets.cfg"), encoding: .utf8)) ?? ""
+        let godotProjectText = (try? String(contentsOf: godotDir.appendingPathComponent("project.godot"), encoding: .utf8)) ?? ""
+        let packageText = (try? String(contentsOf: versionRoot.appendingPathComponent("package.json"), encoding: .utf8)) ?? ""
+        let cargoText = (try? String(contentsOf: tauriDir.appendingPathComponent("Cargo.toml"), encoding: .utf8)) ?? ""
+        let tauriConfText = (try? String(contentsOf: tauriDir.appendingPathComponent("tauri.conf.json"), encoding: .utf8)) ?? ""
+        check(presetText.contains("application/short_version=\"2.4.0\"") && presetText.contains("application/version=\"7\""), "the Godot export preset is synced to the project version")
+        check(godotProjectText.contains("config/version=\"2.4.0\""), "the Godot project.godot reports the project version")
+        check(packageText.contains("\"version\": \"2.4.0\""), "the Capacitor package.json is synced to the project version")
+        check(cargoText.contains("version = \"2.4.0\"") && cargoText.contains("name = \"sample_app\""), "the Tauri Cargo.toml crate version is synced to the project version")
+        check(tauriConfText.contains("\"version\": \"2.4.0\"") && tauriConfText.contains("com.example.SampleApp"), "the Tauri tauri.conf.json version is synced to the project version")
+        check(changed.count >= 5, "the version sync reports every changed carrier (\(changed.count))")
+        check(ProjectVersionSync.syncFrameworkFiles(in: versionRoot, appName: "SampleApp").isEmpty, "the version sync is idempotent when the project did not change")
+
+        // The scaffold writes the requested version straight away.
+        let scaffoldTauriCargo = TauriProjectFiles.cargoTOML(appName: "SampleApp", devicePluginIDs: [], version: "1.2.3")
+        let scaffoldTauriConf = TauriProjectFiles.tauriConfJSON(appName: "SampleApp", bundleID: "com.example.SampleApp", version: "1.2.3")
+        let scaffoldGodot = GodotProjectFiles.projectGodot(appName: "SampleApp", devicePluginIDs: [], version: "1.2.3")
+        check(scaffoldTauriCargo.contains("version = \"1.2.3\""), "a new Tauri project starts with the requested version in Cargo.toml")
+        check(scaffoldTauriConf.contains("\"version\": \"1.2.3\""), "a new Tauri project starts with the requested version in tauri.conf.json")
+        check(scaffoldGodot.contains("config/version=\"1.2.3\""), "a new Godot project starts with the requested version in project.godot")
+
+        // The built Xcode project is brought onto the project's version.
+        let pbxFolder = versionRoot.appendingPathComponent("SampleApp.xcodeproj", isDirectory: true)
+        try? fm.createDirectory(at: pbxFolder, withIntermediateDirectories: true)
+        try? """
+                buildSettings = {
+                    MARKETING_VERSION = 0.1.0;
+                    CURRENT_PROJECT_VERSION = 1;
+                };
+        """.write(to: pbxFolder.appendingPathComponent("project.pbxproj"), atomically: true, encoding: .utf8)
+        _ = ProjectVersionSync.syncBuildArtifacts(in: versionRoot, xcodeProject: pbxFolder, appName: "SampleApp")
+        let pbxText = (try? String(contentsOf: pbxFolder.appendingPathComponent("project.pbxproj"), encoding: .utf8)) ?? ""
+        check(pbxText.contains("MARKETING_VERSION = 2.4.0;") && pbxText.contains("CURRENT_PROJECT_VERSION = 7;"), "the Xcode project that is built carries the project's version")
+
+        // A legacy project whose project.yml is untouched but whose shipped
+        // version is newer keeps its newer version instead of being downgraded.
+        let legacyRoot = fm.temporaryDirectory.appendingPathComponent("version-legacy-\(UUID().uuidString)")
+        let legacyPbx = legacyRoot.appendingPathComponent("SampleApp.xcodeproj", isDirectory: true)
+        try? fm.createDirectory(at: legacyPbx, withIntermediateDirectories: true)
+        try? "name: SampleApp\ntargets:\n  SampleApp:\n    settings:\n      base:\n        MARKETING_VERSION: 0.1.0\n        CURRENT_PROJECT_VERSION: 1\n".write(to: legacyRoot.appendingPathComponent("project.yml"), atomically: true, encoding: .utf8)
+        try? "MARKETING_VERSION = 0.1.1;\nCURRENT_PROJECT_VERSION = 2;\n".write(to: legacyPbx.appendingPathComponent("project.pbxproj"), atomically: true, encoding: .utf8)
+        let legacyCanonical = ProjectVersionSync.canonical(in: legacyRoot, xcodeProject: legacyPbx)
+        check(legacyCanonical?.marketing == "0.1.1" && legacyCanonical?.build == "2", "an untouched legacy project keeps its newer shipped version (no downgrade)")
+
+        // Regression: the yml/pbx helpers used a literal backslash instead of
+        // Swift interpolation, so their regex never compiled and every
+        // lookup silently returned nil.
+        check(ProjectVersionSync.firstYMLValue(in: "name: App\n  MARKETING_VERSION: 3.1.4\n", key: "MARKETING_VERSION") == "3.1.4", "a project.yml version is read from the project file")
+        check(ProjectVersionSync.firstYMLValue(in: "name: App\n  CURRENT_PROJECT_VERSION: 9\n", key: "CURRENT_PROJECT_VERSION") == "9", "a project.yml build number is read from the project file")
+        check(ProjectVersionSync.firstYMLValue(in: "name: App\n", key: "MARKETING_VERSION") == nil, "a missing project.yml version reads as absent")
+        check(FrameworkSupport.readsYMLValueForTests("name: App\n  PRODUCT_BUNDLE_IDENTIFIER: com.example.App\n", key: "PRODUCT_BUNDLE_IDENTIFIER") == "com.example.App", "the framework bundle identifier is read from the project file")
+
+        // Regression: replacing a JSON version used a `$1` template with
+        // replaceCharacters, which does not expand backreferences.
+        let jsonVersion = ProjectVersionSync.replacingJSONVersion("{\n  \"name\": \"app\",\n  \"version\": \"0.1.0\"\n}\n", version: "2.4.0")
+        check(jsonVersion.contains("\"version\": \"2.4.0\"") && !jsonVersion.contains("0.1.0"), "a JSON version is replaced in place without a broken template")
+        check(jsonVersion.contains("\"name\": \"app\""), "replacing a JSON version keeps the rest of the file")
+
+        // Regression: the Godot preset helper silently inserted a duplicate
+        // key instead of replacing the existing one.
+        let godotPreset = ProjectVersionSync.replacingSetting("application/short_version=\"0.1.0\"\napplication/version=\"1\"\n", key: "application/short_version", value: "2.4.0")
+        check(godotPreset == "application/short_version=\"2.4.0\"\napplication/version=\"1\"\n", "a Godot preset version is replaced instead of duplicated")
+
+        // Regression: the encoded card override id must be stable, otherwise a
+        // stored card override stops matching its dropdown option.
+        let overrideID = KanbanCardModelOverride(provider: "OpenAI", baseURL: "https://api.openai.com/v1", model: "gpt-5-mini").encoded
+        let overrideAgain = KanbanCardModelOverride(provider: "OpenAI", baseURL: "https://api.openai.com/v1", model: "gpt-5-mini").encoded
+        check(overrideID == overrideAgain, "an encoded card override keeps the same id every time")
+        check(KanbanCardModelOverride.canonicalText(overrideID) == overrideID, "a stored card override keeps its id when it is reopened")
+        let legacyOverride = KanbanCardModelOverride.decode(overrideID)
+        check(legacyOverride?.provider == "OpenAI" && legacyOverride?.model == "gpt-5-mini", "an encoded card override still decodes to its provider and model")
+        try? fm.removeItem(at: versionRoot)
+        try? fm.removeItem(at: legacyRoot)
+    }
+
     print("\nAll profile, model cache and settings tests passed.")
 }
 

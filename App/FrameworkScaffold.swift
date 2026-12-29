@@ -662,7 +662,7 @@ enum FrameworkScaffold {
             try text.write(to: url, atomically: true, encoding: .utf8)
         }
         let godotDir = appFolder.appendingPathComponent(FrameworkSupport.godotRoot, isDirectory: true)
-        try write(GodotProjectFiles.projectGodot(appName: request.name, devicePluginIDs: devicePluginIDs), to: godotDir.appendingPathComponent("project.godot"))
+        try write(GodotProjectFiles.projectGodot(appName: request.name, devicePluginIDs: devicePluginIDs, version: request.version), to: godotDir.appendingPathComponent("project.godot"))
         try write(GodotProjectFiles.exportPresetsCFG(appName: request.name, bundleID: request.bundleID, version: request.version, buildNumber: "1", minimumIOS: request.minimum, devicePluginIDs: devicePluginIDs), to: godotDir.appendingPathComponent("export_presets.cfg"))
         try write(GodotProjectFiles.mainScene(appName: request.name), to: godotDir.appendingPathComponent("scenes/Main.tscn"))
         try write(GodotProjectFiles.mainScript(appName: request.name), to: godotDir.appendingPathComponent("scripts/Main.gd"))
@@ -689,9 +689,9 @@ enum FrameworkScaffold {
             try text.write(to: url, atomically: true, encoding: .utf8)
         }
         let tauriDir = appFolder.appendingPathComponent("src-tauri", isDirectory: true)
-        try write(TauriProjectFiles.cargoTOML(appName: request.name, devicePluginIDs: devicePluginIDs), to: tauriDir.appendingPathComponent("Cargo.toml"))
+        try write(TauriProjectFiles.cargoTOML(appName: request.name, devicePluginIDs: devicePluginIDs, version: request.version), to: tauriDir.appendingPathComponent("Cargo.toml"))
         try write(TauriProjectFiles.buildRS(), to: tauriDir.appendingPathComponent("build.rs"))
-        try write(TauriProjectFiles.tauriConfJSON(appName: request.name, bundleID: request.bundleID), to: tauriDir.appendingPathComponent("tauri.conf.json"))
+        try write(TauriProjectFiles.tauriConfJSON(appName: request.name, bundleID: request.bundleID, version: request.version), to: tauriDir.appendingPathComponent("tauri.conf.json"))
         try write(TauriProjectFiles.capabilityJSON(devicePluginIDs: devicePluginIDs), to: tauriDir.appendingPathComponent("capabilities/default.json"))
         try write(TauriProjectFiles.libRS(appName: request.name, devicePluginIDs: devicePluginIDs), to: tauriDir.appendingPathComponent("src/lib.rs"))
         // Only the selected plugins get a Rust module in src/plugins/.

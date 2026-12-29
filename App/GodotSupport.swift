@@ -225,7 +225,7 @@ enum GodotProjectFiles {
     static let allowedExtensions: Set<String> = ["gd", "tscn", "tres", "godot", "cfg", "json", "svg", "png"]
     static let root = "godot"
 
-    static func projectGodot(appName: String, devicePluginIDs: [String]) -> String {
+    static func projectGodot(appName: String, devicePluginIDs: [String], version: String = "0.1.0") -> String {
         let selected = selectedPlugins(devicePluginIDs)
         let pluginList = selected.map(\.id).joined(separator: ",")
         return """
@@ -235,6 +235,7 @@ enum GodotProjectFiles {
         [application]
 
         config/name="\(appName)"
+        config/version="\(version)"
         run/main_scene="res://scenes/Main.tscn"
         config/features=PackedStringArray("4.3", "Mobile")
         config/icon="res://icon.svg"

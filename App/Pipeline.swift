@@ -478,11 +478,11 @@ struct BuildTools: @unchecked Sendable {
             if !updated.contains("application/app_store_team_id=") {
                 updated = updated.replacingOccurrences(of: "application/signature=", with: "application/app_store_team_id=\"XXXXXXXXXX\"\napplication/signature=")
             }
-            if let marketing = UnitTestSupport.bannerString(inProjectYML: yml, key: "MARKETING_VERSION") {
-                updated = updated.replacingOccurrences(of: #"(?m)^application/short_version=.*$"#, with: "application/short_version=\"\(marketing)\"", options: .regularExpression)
-            }
-            if let build = UnitTestSupport.bannerString(inProjectYML: yml, key: "CURRENT_PROJECT_VERSION") {
-                updated = updated.replacingOccurrences(of: #"(?m)^application/version=.*$"#, with: "application/version=\"\(build)\"", options: .regularExpression)
+            // The preset version comes from the project's own version
+            // (project.yml), so the shipped app always matches the project.
+            if let canonical = ProjectVersionSync.canonical(in: folder, xcodeProject: nil) {
+                updated = ProjectVersionSync.replacingSetting(updated, key: "application/short_version", value: canonical.marketing)
+                updated = ProjectVersionSync.replacingSetting(updated, key: "application/version", value: canonical.build)
             }
             if let minIOS = UnitTestSupport.bannerString(inProjectYML: yml, key: "IOS") {
                 updated = updated.replacingOccurrences(of: #"(?m)^application/min_ios_version=.*$"#, with: "application/min_ios_version=\"\(minIOS)\"", options: .regularExpression)
@@ -546,6 +546,15 @@ struct BuildTools: @unchecked Sendable {
             if !schemes.isEmpty {
                 scheme = schemes.first(where: { $0 == appName }) ?? schemes.first(where: { $0.localizedCaseInsensitiveContains(appName) }) ?? schemes[0]
             }
+        }
+        // The build always ships the version the project records: project.yml
+        // (Create / Edit with AI) is the single source of truth, and the
+        // framework carriers (Godot export preset + project.godot, Capacitor
+        // package.json, Tauri Cargo.toml + tauri.conf.json) plus the Xcode
+        // project that is about to be archived are synced from it.
+        if let canonical = ProjectVersionSync.canonical(in: cwd) {
+            log("App version: building \(canonical.display) (from project.yml).\n")
+            _ = ProjectVersionSync.syncBuildArtifacts(in: cwd, xcodeProject: resolvedProject, appName: ymlName, log: { line in log(line) })
         }
         if SchemeResolver.isKnownAppScheme(scheme, project: resolvedProject) == false {
             let appSchemes = SchemeResolver.appSchemeNames(for: resolvedProject)
@@ -677,6 +686,17 @@ struct BuildTools: @unchecked Sendable {
             let appSchemes = SchemeResolver.appSchemeNames(for: resolvedProject)
             let hint = appSchemes.isEmpty ? "" : " App schemes: \(appSchemes.joined(separator: ", "))."
             throw BuildError("Archive succeeded, but the selected scheme “\(scheme)” produced no .app in Products/Applications. The scheme probably builds a Swift package library or framework instead of the iOS app. Choose the App scheme and build again.\(hint)")
+        }
+        // Verify the shipped bundle really carries the project's version.
+        if let canonical = ProjectVersionSync.canonical(in: cwd, xcodeProject: resolvedProject) {
+            let info = (try? PropertyListSerialization.propertyList(from: Data(contentsOf: app.appendingPathComponent("Info.plist")), format: nil)) as? [String: Any]
+            let shipped = (info?["CFBundleShortVersionString"] as? String) ?? "?"
+            let shippedBuild = (info?["CFBundleVersion"] as? String) ?? "?"
+            if shipped == canonical.marketing, shippedBuild == canonical.build {
+                log("App version: the built app reports \(shipped) (build \(shippedBuild)) — matches the project.\n")
+            } else {
+                log("App version warning: the built app reports \(shipped) (build \(shippedBuild)) but the project says \(canonical.display). Check the Info.plist version keys of the app target.\n")
+            }
         }
         if request.target == .simulator {
             if let id = request.installID {

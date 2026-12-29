@@ -396,6 +396,15 @@ struct ProjectCreator {
             if !keepFolderOnFailure { try? fm.removeItem(at: folder) }
             throw BuildError("Could not write the new project: \(error.localizedDescription)")
         }
+        // One version for the whole project: the framework carriers (Godot
+        // export preset + project.godot, Capacitor package.json, Tauri
+        // Cargo.toml + tauri.conf.json) carry the same version as project.yml.
+        _ = ProjectVersionSync.syncFrameworkFiles(
+            in: folder,
+            appName: request.name,
+            version: ProjectVersionSync.Version(marketing: request.version, build: "1"),
+            log: log
+        )
         log("$ xcodegen generate\n")
         let generated = SetupChecker.runCommand("/usr/bin/env", ["xcodegen", "generate"], currentDirectory: folder)
         if !generated.output.isEmpty { log(generated.output + "\n") }
@@ -621,10 +630,23 @@ struct ProjectCreator {
     /// updates MARKETING_VERSION in the generated Xcode project's build settings.
     @discardableResult
     static func setMarketingVersion(in folder: URL, xcodeProject: URL?, version: String, log: (String) -> Void = { _ in }) throws -> Bool {
+        let changed: Bool
         if FileManager.default.fileExists(atPath: folder.appendingPathComponent("project.yml").path) {
-            return try syncMarketingVersion(in: folder, version: version, log: log)
+            changed = try syncMarketingVersion(in: folder, version: version, log: log)
+        } else {
+            changed = try setMarketingVersionInPBXProj(in: folder, xcodeProject: xcodeProject, version: version, log: log)
         }
-        return try setMarketingVersionInPBXProj(in: folder, xcodeProject: xcodeProject, version: version, log: log)
+        // The framework carriers must follow the new version as well.
+        if let yml = try? String(contentsOf: folder.appendingPathComponent("project.yml"), encoding: .utf8) {
+            let build = ProjectVersionResolver.projectYMLVersion(in: yml).build ?? "1"
+            _ = ProjectVersionSync.syncFrameworkFiles(
+                in: folder,
+                appName: UnitTestSupport.projectName(inProjectYML: yml),
+                version: ProjectVersionSync.Version(marketing: version, build: build),
+                log: log
+            )
+        }
+        return changed
     }
 
     /// Directly updates every MARKETING_VERSION in project.pbxproj. Used for
@@ -726,6 +748,21 @@ struct ProjectCreator {
         // when XcodeGen is unavailable (regenerateXcodeProject returned false).
         if let buildNumber { changedPBX = try setBuildNumberInPBXProj(in: folder, xcodeProject: xcodeProject, build: buildNumber, log: log) || changedPBX }
         if let marketingVersion { changedPBX = try setMarketingVersionInPBXProj(in: folder, xcodeProject: xcodeProject, version: marketingVersion, log: log) || changedPBX }
+        // Keep the framework carriers (Godot export preset + project.godot,
+        // Capacitor package.json, Tauri Cargo.toml + tauri.conf.json) on the
+        // same version as the project, so the app never reports a version the
+        // project does not have.
+        if let marketingVersion {
+            _ = ProjectVersionSync.syncFrameworkFiles(
+                in: folder,
+                appName: UnitTestSupport.projectName(inProjectYML: (try? String(contentsOf: folder.appendingPathComponent("project.yml"), encoding: .utf8)) ?? ""),
+                version: ProjectVersionSync.Version(
+                    marketing: marketingVersion,
+                    build: buildNumber ?? ProjectVersionSync.canonical(in: folder)?.build ?? "1"
+                ),
+                log: log
+            )
+        }
         return (changedYML, changedPBX, regenerated)
     }
 
@@ -733,29 +770,31 @@ struct ProjectCreator {
     /// regenerating the Xcode project (or project.pbxproj when no project.yml).
     @discardableResult
     static func bumpBuildNumber(in folder: URL, xcodeProject: URL? = nil, log: (String) -> Void = { _ in }) throws -> ProjectVersionUpdate {
-        guard let previous = ProjectVersionResolver.read(in: folder, xcodeProject: xcodeProject, allowXcodeBuildFallback: false) else {
+        guard let previous = ProjectVersionSync.canonical(in: folder, xcodeProject: xcodeProject) else {
             throw BuildError("Could not read MARKETING_VERSION and CURRENT_PROJECT_VERSION from project.yml or the Xcode project. Open the project once, then try again.")
         }
-        guard let currentBuild = Int(previous.buildNumber), currentBuild >= 0 else {
-            throw BuildError("The current build number \(previous.buildNumber) is not a number, so it cannot be incremented.")
+        let previousInfo = ProjectVersionInfo(marketingVersion: previous.marketing, buildNumber: previous.build)
+        guard let currentBuild = Int(previous.build), currentBuild >= 0 else {
+            throw BuildError("The current build number \(previous.build) is not a number, so it cannot be incremented.")
         }
         let updatedBuild = String(currentBuild + 1)
         let applied = try applyVersionChange(in: folder, xcodeProject: xcodeProject, marketingVersion: nil, buildNumber: updatedBuild, log: log)
         guard applied.changedYML || applied.changedPBX else {
             throw BuildError("Could not update CURRENT_PROJECT_VERSION — no CURRENT_PROJECT_VERSION setting was found in project.yml or project.pbxproj.")
         }
-        let updated = ProjectVersionResolver.read(in: folder, xcodeProject: xcodeProject, allowXcodeBuildFallback: false) ?? ProjectVersionInfo(marketingVersion: previous.marketingVersion, buildNumber: updatedBuild)
-        log("Build number bumped: \(previous.buildNumber) → \(updated.buildNumber).\n")
-        return ProjectVersionUpdate(previous: previous, updated: updated, changedProjectYML: applied.changedYML, changedXcodeProject: applied.regenerated || applied.changedPBX, regeneratedXcodeProject: applied.regenerated)
+        let updated = ProjectVersionSync.canonical(in: folder, xcodeProject: xcodeProject).map { ProjectVersionInfo(marketingVersion: $0.marketing, buildNumber: $0.build) } ?? ProjectVersionInfo(marketingVersion: previousInfo.marketingVersion, buildNumber: updatedBuild)
+        log("Build number bumped: \(previous.build) → \(updated.buildNumber).\n")
+        return ProjectVersionUpdate(previous: previousInfo, updated: updated, changedProjectYML: applied.changedYML, changedXcodeProject: applied.regenerated || applied.changedPBX, regeneratedXcodeProject: applied.regenerated)
     }
 
     /// Bumps MARKETING_VERSION by patch, minor or major, updating project.yml
     /// and regenerating the Xcode project (or project.pbxproj when absent).
     @discardableResult
     static func bumpMarketingVersion(in folder: URL, xcodeProject: URL? = nil, bump: ProjectVersionBump, log: (String) -> Void = { _ in }) throws -> ProjectVersionUpdate {
-        guard let previous = ProjectVersionResolver.read(in: folder, xcodeProject: xcodeProject, allowXcodeBuildFallback: false) else {
+        guard let previousCanonical = ProjectVersionSync.canonical(in: folder, xcodeProject: xcodeProject) else {
             throw BuildError("Could not read MARKETING_VERSION and CURRENT_PROJECT_VERSION from project.yml or the Xcode project. Open the project once, then try again.")
         }
+        let previous = ProjectVersionInfo(marketingVersion: previousCanonical.marketing, buildNumber: previousCanonical.build)
         let nextVersion = ProjectVersionResolver.bump(previous.marketingVersion, by: bump)
         guard nextVersion != previous.marketingVersion else {
             throw BuildError("The current app version \(previous.marketingVersion) cannot be bumped by \(bump.label).")
@@ -764,7 +803,7 @@ struct ProjectCreator {
         guard applied.changedYML || applied.changedPBX else {
             throw BuildError("Could not update MARKETING_VERSION — no MARKETING_VERSION setting was found in project.yml or project.pbxproj.")
         }
-        let updated = ProjectVersionResolver.read(in: folder, xcodeProject: xcodeProject, allowXcodeBuildFallback: false) ?? ProjectVersionInfo(marketingVersion: nextVersion, buildNumber: previous.buildNumber)
+        let updated = ProjectVersionSync.canonical(in: folder, xcodeProject: xcodeProject).map { ProjectVersionInfo(marketingVersion: $0.marketing, buildNumber: $0.build) } ?? ProjectVersionInfo(marketingVersion: nextVersion, buildNumber: previous.buildNumber)
         log("App version bumped: \(previous.marketingVersion) → \(updated.marketingVersion) (\(bump.label)).\n")
         return ProjectVersionUpdate(previous: previous, updated: updated, changedProjectYML: applied.changedYML, changedXcodeProject: applied.regenerated || applied.changedPBX, regeneratedXcodeProject: applied.regenerated)
     }

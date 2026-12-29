@@ -74,6 +74,16 @@ That is macOS quarantine, not a corrupted app. After dragging **iOS Build Assist
 
 ## 🆕 What's New
 
+### 🆕 Version 1.14.7 — App version is now always the version you created or edited
+
+- **One version for every framework:** `project.yml` is now the single source of truth for an app's version. When you create or edit an app, the version you see in **Build & Install → Step 2** is the version that gets built and shipped. Before this, a framework kept its own copy of the version (Godot's export preset and `project.godot`, Capacitor's `package.json`, Tauri's `Cargo.toml` and `tauri.conf.json`), and those copies could drift from the project — so the app you installed could report a different version than the one the build log showed.
+- **Framework files are synced automatically:** every build now writes the project's version into each framework file it finds (Godot export preset + `project.godot`, Capacitor `package.json`, Tauri `Cargo.toml` + `tauri.conf.json`) and into the Xcode project that is about to be archived. The build log names each synced file. Files are only rewritten when they actually change, and the sync runs again after **Edit with AI** so a version bump during an edit is carried into the framework files.
+- **The built app is verified against the project:** after archiving, the app's own `Info.plist` is read back and compared with the project version. The build log confirms `the built app reports <version> (build <n>) — matches the project`, or warns plainly when the two disagree, instead of leaving you to spot the difference yourself.
+- **Fixed: the app version was read with a broken pattern.** The helper that reads `MARKETING_VERSION` and `CURRENT_PROJECT_VERSION` from `project.yml` used an escaped backslash where Swift interpolation was meant, so its regular expression never compiled and every lookup silently returned nothing. As a result a Godot project's export preset could keep the placeholder `0.1.0`/`1` while the project said `2.3.0`. The same helper read the bundle identifier, so it also fell back to `com.example.<AppName>`. Both are fixed and covered by tests.
+- **Fixed: a framework version file could get a duplicate key.** The Godot export preset helper silently *added* a second `application/short_version` line instead of replacing the existing one, leaving a file with two conflicting versions.
+- **Fixed: a Kanban card could forget its provider/model after a restart.** The stored card override was encoded with Foundation's default JSON key order, which is not stable between launches, so the saved choice no longer matched its dropdown entry and the card fell back to the project default. The override id is now encoded with sorted keys, and overrides saved by an earlier version are re-encoded so they keep working.
+- **Version 1.14.7 (185).**
+
 ### 🆕 Version 1.14.6 — Kanban card provider & model override actually switches provider and model
 
 - **Kanban card override now switches both provider and model:** previously the card dropdown showed “Provider · model” choices but stored only the model id; the queue kept the provider, endpoint and API key from when the project was created, so choosing another provider/model appeared to still use the project's standard provider/model (and could even fail against the wrong provider). Each choice now stores a compact provider + endpoint + model selection (`KanbanCardModelOverride`, encoded in `modelOverride`); running a card resolves that provider's settings and its own saved API key, so choosing OpenAI/Codex CLI/DeepSeek etc. on a card uses exactly that provider and model for that card only — the project's remembered provider/model stays unchanged for Standard and other cards.
@@ -661,7 +671,7 @@ The built app is at `.build/Build/Products/Release/iOS Build Assistant.app`. You
 The script regenerates the project, builds an Apple Silicon (arm64) Release app (`ARCHS=arm64`, verified arm64-only with `lipo`), ad-hoc signs and verifies the app, stages it with an Applications symlink and volume icon, and creates and verifies:
 
 ```text
-dist/iOS-Build-Assistant-1.14.6.dmg
+dist/iOS-Build-Assistant-1.14.7.dmg
 ```
 
 For a Gatekeeper-clean release, sign with your **Developer ID Application** certificate and notarize the DMG (first store a notarytool profile once with `xcrun notarytool store-credentials AC_PASSWORD`):
