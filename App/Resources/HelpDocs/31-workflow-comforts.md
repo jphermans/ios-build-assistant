@@ -25,6 +25,10 @@ Settings → Backup & Sync → **Snapshots, storage & diagnostics**:
 - **Export Diagnostics…** saves a zip with `diagnostics.txt` (versions, database health, schema version, feature counts, last maintenance/auto-verify) plus a database copy — no tokens or API keys in the report.
 - **Export / Import Settings Bundle…** moves AI preferences, saved profiles, MCP servers (secrets excluded), hooks, slash commands, permission rules, automations, budgets and foldable-card layout between Macs as JSON.
 
+## Provider resilience
+
+- **Empty-response retry:** when a provider returns an empty assistant message (or empty tool response — common with reasoning models that stop without output), the request is retried once with “You ended without a message — continue the task or say you're done.” before any error is shown. Other provider errors keep their existing retry/fallback handling, and the Live Log notes when the retry happens.
+
 ## Database resilience
 
 Settings now keeps a schema version (`schema_migrations` + `PRAGMA user_version`), runs a quick integrity check when opening an existing database, and if the file is damaged moves it aside as `settings.sqlite3.corrupt-<timestamp>` and starts clean instead of failing to launch. Reset App Settings always writes a safety copy under `SettingsCopies/` first.

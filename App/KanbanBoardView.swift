@@ -565,6 +565,22 @@ extension UTType {
                 .background(Color.red.opacity(0.10), in: RoundedRectangle(cornerRadius: 6, style: .continuous))
                 .help(task.lastError ?? "")
             }
+            if task.column == .done, let summary = task.lastSummary, !summary.isEmpty {
+                let files = task.changedFiles ?? []
+                HStack(spacing: 4) {
+                    Image(systemName: "checkmark.circle.fill")
+                        .font(.system(size: 9 * appFontScale))
+                        .foregroundStyle(.green)
+                    Text(summary)
+                        .appFont(.caption2)
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                        .truncationMode(.tail)
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .help(files.isEmpty ? summary : "\(summary)\nChanged files:\n" + files.joined(separator: "\n"))
+                .accessibilityLabel("Run result: \(summary)")
+            }
             if let branch = task.branch, !branch.isEmpty {
                 Label(branch, systemImage: "arrow.triangle.branch")
                     .appFont(.caption2)
@@ -619,6 +635,7 @@ extension UTType {
         .contentShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
         .contextMenu {
             Button("Edit…") { editingTask = task }
+            Button("Duplicate") { _ = store.duplicate(id: task.id) }
             if task.column != .backlog {
                 Button("Move to Backlog") { _ = store.setColumn(id: task.id, to: .backlog) }
             }
@@ -701,6 +718,7 @@ extension UTType {
             case .success(let result):
                 store.setBackupTimestamp(id: task.id, timestamp: nil)
                 store.setLastError(id: task.id, message: nil)
+                store.clearRunOutcome(id: task.id)
                 _ = store.setColumn(id: task.id, to: .readyForAI)
                 notice = "Reverted “\(task.title)” — restored \(result.restoredFiles.count) file\(result.restoredFiles.count == 1 ? "" : "s"), removed \(result.removedFiles.count) created file\(result.removedFiles.count == 1 ? "" : "s"). Card is back in Ready for AI."
                 NotificationCenter.default.post(name: .aiEditApplied, object: nil)

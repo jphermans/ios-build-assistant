@@ -908,14 +908,38 @@ final class AgentClient {
         throw primaryError ?? AgentError.configuration("No AI provider attempt could be started.")
     }
 
+    /// The provider answered with an empty assistant message / empty tool
+    /// response (common with reasoning models that "stop" without output).
+    static func isEmptyAssistantResponse(_ error: Error) -> Bool {
+        guard let agentError = error as? AgentError else { return false }
+        guard case .invalidResponse(let message) = agentError else { return false }
+        let lower = message.lowercased()
+        return lower.contains("empty message") || lower.contains("empty tool response")
+    }
+
+    static let emptyResponseContinuePrompt = "You ended without a message — continue the task or say you're done."
+
     func complete(messages: [AgentMessage], settings: AISettings, token: String, maxOutputTokens: Int? = nil) async throws -> String {
         try Task.checkCancellation()
         if let stop = AgentUsageStore.budgetStopReason() {
             throw AgentBudgetExceededError(reason: stop)
         }
-        return try await performFallback(primarySettings: settings, primaryToken: token) { attemptSettings, attemptToken in
-            try await self.rawComplete(messages: messages, settings: attemptSettings, token: attemptToken, maxOutputTokens: maxOutputTokens)
+        do {
+            return try await performFallback(primarySettings: settings, primaryToken: token) { attemptSettings, attemptToken in
+                try await self.rawComplete(messages: messages, settings: attemptSettings, token: attemptToken, maxOutputTokens: maxOutputTokens)
+            }
+        } catch {
+            guard Self.isEmptyAssistantResponse(error), !Task.isCancelled else { throw error }
+            Self.logEmptyResponseRetry(fallbackLog)
+            let nudged = messages + [AgentMessage(role: .user, content: Self.emptyResponseContinuePrompt)]
+            return try await performFallback(primarySettings: settings, primaryToken: token) { attemptSettings, attemptToken in
+                try await self.rawComplete(messages: nudged, settings: attemptSettings, token: attemptToken, maxOutputTokens: maxOutputTokens)
+            }
         }
+    }
+
+    private static func logEmptyResponseRetry(_ log: (@Sendable (String) -> Void)?) {
+        log?("The provider returned an empty message — retrying once with a continue prompt.")
     }
 
     private func rawComplete(messages: [AgentMessage], settings: AISettings, token: String, maxOutputTokens: Int? = nil) async throws -> String {
@@ -945,8 +969,20 @@ final class AgentClient {
         if tools.isEmpty {
             return AgentToolCompletion(text: try await complete(messages: messages, settings: settings, token: token, maxOutputTokens: maxOutputTokens), toolCalls: [])
         }
-        return try await performFallback(primarySettings: settings, primaryToken: token) { attemptSettings, attemptToken in
-            try await self.rawCompleteWithTools(messages: messages, settings: attemptSettings, token: attemptToken, tools: tools, maxOutputTokens: maxOutputTokens)
+        if let stop = AgentUsageStore.budgetStopReason() {
+            throw AgentBudgetExceededError(reason: stop)
+        }
+        do {
+            return try await performFallback(primarySettings: settings, primaryToken: token) { attemptSettings, attemptToken in
+                try await self.rawCompleteWithTools(messages: messages, settings: attemptSettings, token: attemptToken, tools: tools, maxOutputTokens: maxOutputTokens)
+            }
+        } catch {
+            guard Self.isEmptyAssistantResponse(error), !Task.isCancelled else { throw error }
+            Self.logEmptyResponseRetry(fallbackLog)
+            let nudged = messages + [AgentMessage(role: .user, content: Self.emptyResponseContinuePrompt)]
+            return try await performFallback(primarySettings: settings, primaryToken: token) { attemptSettings, attemptToken in
+                try await self.rawCompleteWithTools(messages: nudged, settings: attemptSettings, token: attemptToken, tools: tools, maxOutputTokens: maxOutputTokens)
+            }
         }
     }
 

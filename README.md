@@ -74,6 +74,13 @@ That is macOS quarantine, not a corrupted app. After dragging **iOS Build Assist
 
 ## 🆕 What's New
 
+### 🆕 Version 1.13.0 — AI empty-response retry, Kanban card outcome summary and Duplicate
+
+- **Empty assistant replies are retried automatically.** Some providers and reasoning models occasionally stop without any text (an empty message or empty tool response). `AgentClient.complete` and `completeWithTools` now catch that specific error and retry once with a short user turn — “You ended without a message — continue the task or say you're done.” — instead of failing the run. Other errors (unexpected response, HTTP, configuration) behave exactly as before, and the Live Log notes the retry.
+- **Done cards keep their outcome:** the Kanban queue stores the last run's summary (e.g. “Applied 2 files”) and the list of changed files in SQLite (`kanban_tasks.last_summary` / `changed_files`). Done cards show a green check line with the summary; hover shows the changed file list. Re-running a card or pressing Revert clears it.
+- **Duplicate card:** right-click a card → **Duplicate** creates “<title> (copy)” in the same column with the same prompt, priority and model override (no error, snapshot or branch carried over).
+- Tests: empty-response detection and continue prompt, outcome persistence across reload, Duplicate fields, clearRunOutcome, and the queue storing summary/files on Done cards. Version 1.13.0 (177).
+
 ### 🆕 Version 1.12.0 — Kanban resilience and control: continue on failure, stuck-card recovery, Clear Done and card timestamps
 
 - **Continue on failure** (new checkbox in the Kanban queue controls, persisted, off by default so the classic halt behaviour is unchanged): when on, a failing card returns to **Ready for AI** with its error badge and Revert button and the queue carries on with the next card. The final banner reports e.g. `Queue finished: 2 of 3 tasks done, 1 failed (left in Ready for AI with the error).`
@@ -597,7 +604,7 @@ The built app is at `.build/Build/Products/Release/iOS Build Assistant.app`. You
 The script regenerates the project, builds an Apple Silicon (arm64) Release app (`ARCHS=arm64`, verified arm64-only with `lipo`), ad-hoc signs and verifies the app, stages it with an Applications symlink and volume icon, and creates and verifies:
 
 ```text
-dist/iOS-Build-Assistant-1.12.0.dmg
+dist/iOS-Build-Assistant-1.13.0.dmg
 ```
 
 For a Gatekeeper-clean release, sign with your **Developer ID Application** certificate and notarize the DMG (first store a notarytool profile once with `xcrun notarytool store-credentials AC_PASSWORD`):

@@ -161,3 +161,10 @@ After a card finishes, the verification build runs with its working directory se
 - **Stuck In Progress cards:** when the board opens, any card left in **In Progress** by a quit or crash is moved back to **Ready for AI** with the note “Moved back to Ready for AI — the app quit before this card finished.” — nothing stays trapped in In Progress.
 - **Clear Done:** the trash icon in the Done column header (with confirmation) deletes all Done cards from the board. Snapshots stay available under **Backup & Sync → Browse AI Snapshots**; git branches are not deleted.
 - **Timestamps:** cards show when they were last updated (HH:mm today, MMM d earlier, with the year when different); hover for the full date and time.
+
+
+## Card outcomes, Duplicate (1.13.0)
+
+- **Done cards keep their result:** after a card succeeds the board stores the run summary (for example `Applied 2 files` or `1 source file`) and its changed files. Done cards show a green check line with the summary; hover to see the changed file paths. Running the card again or pressing Revert clears it.
+- **Duplicate:** right-click a card → **Duplicate** creates `Title (copy)` in the same column with the same prompt, priority and model override. Error badge, snapshot and branch are not copied.
+- **Empty replies:** if the AI provider stops without text, the run now retries once with a continue prompt before reporting an error (see Advanced → Agent notes).

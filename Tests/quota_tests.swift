@@ -6237,6 +6237,71 @@ func runTests() async {
     check(kanbanComforts.2, "Clear Done removes only Done cards")
     check(kanbanComforts.3, "Kanban card timestamps show time today and dates earlier")
 
+    // Empty assistant response detection + Kanban card outcomes/duplicate (1.13.0)
+    do {
+        check(AgentClient.isEmptyAssistantResponse(AgentError.invalidResponse("The provider returned an empty message.")), "empty assistant message is recognised for the continue retry")
+        check(AgentClient.isEmptyAssistantResponse(AgentError.invalidResponse("The provider returned an empty tool response.")), "empty tool response is recognised for the continue retry")
+        check(!AgentClient.isEmptyAssistantResponse(AgentError.invalidResponse("The provider returned an unexpected response.")), "unexpected response is not treated as an empty stop")
+        check(!AgentClient.isEmptyAssistantResponse(AgentError.http("empty message")), "only invalidResponse empty-message errors trigger the retry")
+        check(AgentClient.emptyResponseContinuePrompt.lowercased().contains("continue"), "continue prompt tells the model to continue or say it is done")
+    }
+
+    let kanbanOutcomes = await Task { @MainActor () -> (Bool, Bool) in
+        let pid = "kanban-outcome-\(UUID().uuidString)"
+        let store = KanbanStore(projectId: pid)
+        let original = store.add(title: "Original", prompt: "Do it", column: .done, priority: .high)!
+        var updated = original
+        updated.lastSummary = "1 source file"
+        updated.changedFiles = ["App/ContentView.swift"]
+        updated.lastError = "old error"
+        updated.backupTimestamp = "2026-12-28T10-00-00"
+        updated.branch = "kanban/original"
+        updated.modelOverride = "deepseek-chat"
+        _ = store.update(updated)
+        let reloadedStore = KanbanStore(projectId: pid)
+        let reloaded = reloadedStore.task(id: original.id)
+        let persistOK = reloaded?.lastSummary == "1 source file"
+            && reloaded?.changedFiles == ["App/ContentView.swift"]
+        let copy = reloadedStore.duplicate(id: original.id)
+        let duplicateOK = copy != nil
+            && copy?.title == "Original (copy)"
+            && copy?.column == .done
+            && copy?.priority == .high
+            && copy?.prompt == "Do it"
+            && copy?.modelOverride == "deepseek-chat"
+            && copy?.lastError == nil
+            && copy?.lastSummary == nil
+            && copy?.changedFiles == nil
+            && copy?.backupTimestamp == nil
+            && copy?.branch == nil
+            && reloadedStore.tasks(in: .done).count == 2
+        reloadedStore.clearRunOutcome(id: original.id)
+        let cleared = reloadedStore.task(id: original.id)
+        let clearOK = cleared?.lastSummary == nil && cleared?.changedFiles == nil
+
+        // Runner stores the outcome on the Done card.
+        let pid2 = "kanban-outcome-run-\(UUID().uuidString)"
+        let store2 = KanbanStore(projectId: pid2)
+        let task = store2.add(title: "Run me", prompt: "x", column: .readyForAI)!
+        let runner = KanbanQueueRunner(store: store2, projectFolder: URL(fileURLWithPath: "/tmp/kanban-outcome-unused"), holdScreenAwake: false)
+        runner.executor = { _, _ in
+            KanbanRunOutcome(backupTimestamp: "backup-1", changedFiles: ["App/A.swift", "App/B.swift"], summary: "Applied 2 files")
+        }
+        runner.runSingle(taskID: task.id)
+        var spins = 0
+        while runner.isRunningQueue && spins < 4000 {
+            try? await Task.sleep(nanoseconds: 5_000_000)
+            spins += 1
+        }
+        let done = store2.task(id: task.id)
+        let runnerOK = done?.column == .done
+            && done?.lastSummary == "Applied 2 files"
+            && done?.changedFiles == ["App/A.swift", "App/B.swift"]
+        return (persistOK && duplicateOK && clearOK, runnerOK)
+    }.value
+    check(kanbanOutcomes.0, "Kanban card outcome summary and changed files persist, Duplicate copies the card and clearRunOutcome clears the outcome")
+    check(kanbanOutcomes.1, "Kanban queue stores the outcome summary and changed files on Done cards")
+
     // Verification build failure summarises the first parsed Swift compiler error.
     do {
         let root = URL(fileURLWithPath: "/tmp/kanban-buildtest", isDirectory: true)

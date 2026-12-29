@@ -234,6 +234,8 @@ struct KanbanAgentResolution {
             var running = fresh
             running.column = .inProgress
             running.lastError = nil
+            running.lastSummary = nil
+            running.changedFiles = nil
             running.sortOrder = (store.tasks(in: .inProgress).map(\.sortOrder).max() ?? -1) + 1
             running.updatedAt = Date()
             _ = SettingsDatabase.kanbanUpsertTask(running)
@@ -249,6 +251,8 @@ struct KanbanAgentResolution {
                 done.backupTimestamp = outcome.backupTimestamp ?? fresh.backupTimestamp
                 done.branch = outcome.branch ?? fresh.branch
                 done.lastError = nil
+                done.lastSummary = outcome.summary
+                done.changedFiles = outcome.changedFiles.isEmpty ? nil : outcome.changedFiles
                 done.sortOrder = (store.tasks(in: .done).map(\.sortOrder).max() ?? -1) + 1
                 done.updatedAt = Date()
                 _ = SettingsDatabase.kanbanUpsertTask(done)

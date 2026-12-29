@@ -11,6 +11,13 @@ order: 22
 
 The Complete Help PDF includes a hand-drawn Excalidraw-style visual guide page before this topic (and before every other diagrammed topic). It shows recent improvements on one page. Press **Save Complete Help as PDF…** in the Help sidebar or footer to get it.
 
+## Empty-response retry, card outcomes and Duplicate (1.13.0)
+
+- **Automatic retry on empty replies:** when a provider answers with an empty assistant message or empty tool response, the app retries once with “You ended without a message — continue the task or say you're done.” instead of failing the run; the Live Log records the retry. Other errors are unchanged.
+- **Done cards show their result:** the queue saves the run summary and changed files, shown as a green check line on the card (hover lists the files). Re-running or Reverting clears it.
+- **Duplicate cards:** right-click a card → **Duplicate** adds “<title> (copy)” in the same column with the same prompt, priority and model override; error, snapshot and branch are not copied. Version 1.13.0 (177).
+
+
 ## Kanban resilience and control (1.12.0)
 
 - **Continue on failure:** a new queue checkbox lets Run Queue keep going when one card fails — the failed card stays in Ready for AI with its error and Revert button, later cards still run, and the summary reports how many failed. Off by default (the queue halts on the first failure).

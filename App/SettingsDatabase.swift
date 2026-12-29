@@ -138,6 +138,8 @@ enum SettingsDatabase {
         exec(db, "CREATE TABLE IF NOT EXISTS kanban_tasks (id TEXT PRIMARY KEY NOT NULL, project_id TEXT NOT NULL, title TEXT NOT NULL, prompt TEXT NOT NULL DEFAULT '', column_name TEXT NOT NULL DEFAULT 'backlog', priority TEXT NOT NULL DEFAULT 'normal', sort_order INTEGER NOT NULL DEFAULT 0, backup_timestamp TEXT, last_error TEXT, branch TEXT, created_at REAL NOT NULL, updated_at REAL NOT NULL);")
         exec(db, "ALTER TABLE kanban_tasks ADD COLUMN branch TEXT;")
         exec(db, "ALTER TABLE kanban_tasks ADD COLUMN model_override TEXT;")
+        exec(db, "ALTER TABLE kanban_tasks ADD COLUMN last_summary TEXT;")
+        exec(db, "ALTER TABLE kanban_tasks ADD COLUMN changed_files TEXT;")
         exec(db, "CREATE INDEX IF NOT EXISTS idx_kanban_tasks_project ON kanban_tasks(project_id, column_name, sort_order);")
         exec(db, "CREATE VIRTUAL TABLE IF NOT EXISTS agent_history_fts USING fts5(kind, source_id UNINDEXED, title, body, updated UNINDEXED, tokenize='porter unicode61');")
         exec(db, "CREATE TABLE IF NOT EXISTS schema_migrations (version INTEGER PRIMARY KEY NOT NULL, applied_at REAL NOT NULL);")
@@ -1212,13 +1214,19 @@ enum SettingsDatabase {
         return sqlite3_step(statement) == SQLITE_ROW ? Int(sqlite3_column_int(statement, 0)) : 0
     }
 
-    private static let kanbanSelectColumns = "id, project_id, title, prompt, column_name, priority, sort_order, backup_timestamp, last_error, branch, model_override, created_at, updated_at"
+    private static let kanbanSelectColumns = "id, project_id, title, prompt, column_name, priority, sort_order, backup_timestamp, last_error, branch, model_override, created_at, updated_at, last_summary, changed_files"
 
     private static func kanbanTask(from statement: OpaquePointer) -> KanbanTask {
         let backup = sqlite3_column_type(statement, 7) == SQLITE_NULL ? nil : columnText(statement, 7)
         let error = sqlite3_column_type(statement, 8) == SQLITE_NULL ? nil : columnText(statement, 8)
         let branch = sqlite3_column_type(statement, 9) == SQLITE_NULL ? nil : columnText(statement, 9)
         let modelOverride = sqlite3_column_type(statement, 10) == SQLITE_NULL ? nil : columnText(statement, 10)
+        let summary = sqlite3_column_type(statement, 13) == SQLITE_NULL ? nil : columnText(statement, 13)
+        let changedRaw = sqlite3_column_type(statement, 14) == SQLITE_NULL ? nil : columnText(statement, 14)
+        let changedFiles = changedRaw.flatMap { raw -> [String]? in
+            guard let data = raw.data(using: .utf8) else { return nil }
+            return try? JSONDecoder().decode([String].self, from: data)
+        }
         return KanbanTask(
             id: columnText(statement, 0),
             projectId: columnText(statement, 1),
@@ -1231,6 +1239,8 @@ enum SettingsDatabase {
             lastError: error,
             branch: branch,
             modelOverride: modelOverride,
+            lastSummary: summary,
+            changedFiles: changedFiles,
             createdAt: Date(timeIntervalSince1970: sqlite3_column_double(statement, 11)),
             updatedAt: Date(timeIntervalSince1970: sqlite3_column_double(statement, 12))
         )
@@ -1272,7 +1282,7 @@ enum SettingsDatabase {
     static func kanbanUpsertTask(_ task: KanbanTask) -> Bool {
         lock.lock(); defer { lock.unlock() }
         guard let db = openIfNeeded() else { return false }
-        let sql = "INSERT INTO kanban_tasks (\(kanbanSelectColumns)) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT(id) DO UPDATE SET project_id = excluded.project_id, title = excluded.title, prompt = excluded.prompt, column_name = excluded.column_name, priority = excluded.priority, sort_order = excluded.sort_order, backup_timestamp = excluded.backup_timestamp, last_error = excluded.last_error, branch = excluded.branch, model_override = excluded.model_override, updated_at = excluded.updated_at;"
+        let sql = "INSERT INTO kanban_tasks (\(kanbanSelectColumns)) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT(id) DO UPDATE SET project_id = excluded.project_id, title = excluded.title, prompt = excluded.prompt, column_name = excluded.column_name, priority = excluded.priority, sort_order = excluded.sort_order, backup_timestamp = excluded.backup_timestamp, last_error = excluded.last_error, branch = excluded.branch, model_override = excluded.model_override, updated_at = excluded.updated_at, last_summary = excluded.last_summary, changed_files = excluded.changed_files;"
         var statement: OpaquePointer?
         guard sqlite3_prepare_v2(db, sql, -1, &statement, nil) == SQLITE_OK, let statement else { return false }
         defer { sqlite3_finalize(statement) }
@@ -1305,6 +1315,18 @@ enum SettingsDatabase {
         }
         sqlite3_bind_double(statement, 12, task.createdAt.timeIntervalSince1970)
         sqlite3_bind_double(statement, 13, task.updatedAt.timeIntervalSince1970)
+        if let summary = task.lastSummary?.trimmingCharacters(in: .whitespacesAndNewlines), !summary.isEmpty {
+            sqlite3_bind_text(statement, 14, summary, -1, settingsSQLiteTransient)
+        } else {
+            sqlite3_bind_null(statement, 14)
+        }
+        if let files = task.changedFiles, !files.isEmpty,
+           let data = try? JSONEncoder().encode(files),
+           let json = String(data: data, encoding: .utf8) {
+            sqlite3_bind_text(statement, 15, json, -1, settingsSQLiteTransient)
+        } else {
+            sqlite3_bind_null(statement, 15)
+        }
         return stepWrite(statement)
     }
 

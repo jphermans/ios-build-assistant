@@ -79,6 +79,10 @@ struct KanbanTask: Identifiable, Codable, Equatable {
     var branch: String? = nil
     /// Optional model override for this card only (empty/nil = project model).
     var modelOverride: String? = nil
+    /// Outcome summary of the last successful run (e.g. "Applied 2 files") and
+    /// the files it changed, shown on Done cards and after Clear/Reload.
+    var lastSummary: String? = nil
+    var changedFiles: [String]? = nil
     var createdAt: Date = Date()
     var updatedAt: Date = Date()
 
@@ -350,6 +354,18 @@ enum KanbanPlanParser {
         }
     }
 
+    /// Clears the outcome summary / changed files (e.g. after a Revert).
+    func clearRunOutcome(id: String) {
+        guard var updated = task(id: id) else { return }
+        updated.lastSummary = nil
+        updated.changedFiles = nil
+        updated.updatedAt = Date()
+        if SettingsDatabase.kanbanUpsertTask(updated) {
+            reload()
+            postChanged()
+        }
+    }
+
     func setBackupTimestamp(id: String, timestamp: String?) {
         guard var updated = task(id: id) else { return }
         updated.backupTimestamp = timestamp
@@ -380,6 +396,36 @@ enum KanbanPlanParser {
         reload()
         postChanged()
         return orphans.count
+    }
+
+    /// Duplicates a card into the same column right after the original
+    /// (title gets " (copy)", no error or snapshot/branch carried over).
+    @discardableResult
+    func duplicate(id: String) -> KanbanTask? {
+        guard let original = task(id: id) else { return nil }
+        let now = Date()
+        let copyTitle = String("\(original.title) (copy)".prefix(140))
+        let copy = KanbanTask(
+            id: UUID().uuidString,
+            projectId: projectId,
+            title: copyTitle,
+            prompt: original.prompt,
+            column: original.column,
+            priority: original.priority,
+            sortOrder: nextSortOrder(in: original.column),
+            backupTimestamp: nil,
+            lastError: nil,
+            branch: nil,
+            modelOverride: original.modelOverride,
+            lastSummary: nil,
+            changedFiles: nil,
+            createdAt: now,
+            updatedAt: now
+        )
+        guard SettingsDatabase.kanbanUpsertTask(copy) else { return nil }
+        reload()
+        postChanged()
+        return self.task(id: copy.id)
     }
 
     /// Deletes every Done card from the board (their AI snapshots stay in
