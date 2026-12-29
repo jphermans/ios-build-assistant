@@ -302,6 +302,21 @@ enum CodexOAuth {
     /// Chooses the newest available GPT model from the live Codex catalog,
     /// skipping auxiliary (auto-review/reserve) entries. Used when the model
     /// field is empty so Codex never requests a model that is not offered.
+    /// Codex's auxiliary models (auto-review/reserve) are not general code
+    /// generation models. Treat them like an empty selection so the app uses
+    /// the Codex default/automatic model instead.
+    static func isAuxiliaryGenerationModel(_ id: String) -> Bool {
+        let lower = id.lowercased()
+        return lower.contains("review") || lower.contains("reserve")
+    }
+
+    static func generationModelID(_ raw: String) -> String {
+        let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        if trimmed.isEmpty || trimmed.lowercased() == "default" || trimmed.lowercased() == "codex default" { return "" }
+        if isAuxiliaryGenerationModel(trimmed) { return "" }
+        return trimmed
+    }
+
     static func automaticModel(from ids: [String]) -> String? {
         let candidates = ids.filter { id in
             let lower = id.lowercased()
@@ -569,7 +584,7 @@ enum CodexOAuth {
     ) async throws -> AgentToolCompletion {
         let urlSession = session ?? URLSession(configuration: .default)
         let requestID = "iosba-\(UUID().uuidString.lowercased())"
-        var modelName = model.trimmingCharacters(in: .whitespacesAndNewlines)
+        var modelName = generationModelID(model)
         if modelName.isEmpty {
             if let cached = ModelCatalogCache.load(provider: .codex, baseURL: "codex-cli://local"), let pick = automaticModel(from: cached.models.map(\.id)) {
                 modelName = pick
@@ -584,7 +599,9 @@ enum CodexOAuth {
         let payload = try JSONSerialization.data(withJSONObject: body)
         let toolNote = tools.isEmpty ? "" : " · \(tools.count) native tool\(tools.count == 1 ? "" : "s")"
         await onOutput?("Using Codex OAuth (ChatGPT subscription) · model \(modelName) — streaming Responses API\(toolNote)…")
-        let result = try await performResponses(payload: payload, model: modelName, session: urlSession, onOutput: onOutput, allowRefresh: true)
+        let result = try await AgentRequestRetry.run(label: "Codex OAuth", onOutput: onOutput) {
+            try await performResponses(payload: payload, model: modelName, session: urlSession, onOutput: onOutput, allowRefresh: true)
+        }
         return AgentToolCompletion(text: result.text, toolCalls: result.toolCalls)
     }
 

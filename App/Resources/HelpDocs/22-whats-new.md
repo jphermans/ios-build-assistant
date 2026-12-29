@@ -11,6 +11,13 @@ order: 22
 
 The Complete Help PDF includes a hand-drawn Excalidraw-style visual guide page before this topic (and before every other diagrammed topic). It shows recent improvements on one page. Press **Save Complete Help as PDF…** in the Help sidebar or footer to get it.
 
+## Reliable Codex creation after transient 500s and review-model fallback (1.14.2)
+
+- Codex's auxiliary `codex-auto-review` / reserve models are hidden from the Codex model picker and never used for generation: Codex CLI and Codex OAuth fall back to the Codex default/automatic model (for example gpt-5.5) when the saved model is one of those review models — this removes a cause of backend 500 errors when creating the Godot sample app.
+- Transient Codex CLI/OAuth backend errors (HTTP 500/502/503/504/429, "Internal Server Error", request_id stream errors) now retry automatically with the configured retry budget and exponential backoff; auth, usage-policy, configuration and 400 errors are not retried. Logs show "Transient Codex backend error — retrying in … (attempt X of Y)" and the effective model.
+- If creation still fails, the prepared folder is cleaned up (all frameworks) and Create with AI/Project stays ready to retry; an older incomplete folder can be removed with **Clean Folder…** after confirmation. Version 1.14.2 (180).
+
+
 ## Framework-aware New Project UI and failed-create folder cleanup (1.14.1)
 
 - Selecting Godot 4 (or WebView, Capacitor 9, Tauri v2) now updates the entire New Project / Edit with AI UI: header subtitle, starter badge, preview facts ("Built with Godot 4"), mini phone icon, framework-specific Files to create tree (godot/ project files for Godot, www/ for web shells, dist/ + src-tauri/ for Tauri), AI hint, prompt placeholder, create button tooltip, review rows (Framework, Device plugins, Info.plist keys) and Edit with AI file icons/safety wording. Quick-start chips adapt: Godot shows the Godot game (OrbTap) chip; web frameworks use web-worded HelloWorld/Habit Tracker/Photo Journal prompts.

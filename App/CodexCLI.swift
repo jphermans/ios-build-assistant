@@ -150,10 +150,31 @@ enum CodexCLI {
         }
     }
 
-    /// Runs `codex exec` once with the given prompt (via stdin) inside a fresh
+    /// Runs `codex exec` with the given prompt (via stdin) inside a fresh
     /// temporary read-only folder and returns the final assistant message.
-    /// Streams concise progress lines to onLine and supports cancellation.
+    /// Retries transient backend 5xx/429 stream errors with backoff and skips
+    /// auxiliary auto-review/reserve models in favour of the default model.
     static func complete(prompt: String, model: String?, apiKey: String?, onLine: (@Sendable (String) -> Void)? = nil) async throws -> String {
+        let budget = AgentRequestRetry.maxAttempts
+        var attempt = 1
+        while true {
+            do {
+                return try await completeOnce(prompt: prompt, model: model, apiKey: apiKey, onLine: onLine)
+            } catch {
+                if error is CancellationError || Task.isCancelled { throw CancellationError() }
+                if let delay = AgentRequestRetry.delay(for: error, failedAttempt: attempt) {
+                    let seconds = delay < 1 ? String(format: "%.1fs", delay) : "\(Int(delay.rounded()))s"
+                    onLine?("Transient Codex backend error — retrying in \(seconds) (attempt \(attempt + 1) of \(budget))…")
+                    try await Task.sleep(nanoseconds: UInt64(min(max(delay, 0.1), 900) * 1_000_000_000))
+                    attempt += 1
+                    continue
+                }
+                throw error
+            }
+        }
+    }
+
+    private static func completeOnce(prompt: String, model: String?, apiKey: String?, onLine: (@Sendable (String) -> Void)? = nil) async throws -> String {
         let status = status()
         guard let executable = status.executablePath else {
             throw AgentError.configuration("Codex CLI is not installed. Install it with `npm install -g @openai/codex` (or `brew install codex`), then choose Codex CLI again.")
@@ -165,8 +186,8 @@ enum CodexCLI {
         let outFile = workDir.appendingPathComponent("last-message.txt")
 
         var arguments = ["exec", "--sandbox", "read-only", "--skip-git-repo-check", "--ephemeral", "--color", "never", "--output-last-message", outFile.path, "-C", workDir.path]
-        let trimmedModel = (model ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
-        if !trimmedModel.isEmpty, trimmedModel.lowercased() != "default", trimmedModel.lowercased() != "codex default" {
+        let trimmedModel = CodexOAuth.generationModelID(model ?? "")
+        if !trimmedModel.isEmpty {
             arguments += ["-m", trimmedModel]
         }
         arguments.append("-")

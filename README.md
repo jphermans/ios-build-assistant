@@ -74,6 +74,13 @@ That is macOS quarantine, not a corrupted app. After dragging **iOS Build Assist
 
 ## 🆕 What's New
 
+### 🆕 Version 1.14.2 — Reliable Codex creation after transient 500s and review-model fallback
+
+- **Codex auto-review model fallback:** `codex-auto-review` (and reserve models) are Codex's auxiliary review models, not generation models, and could fail sample generation with a backend 500. AI Settings now hides review/reserve models from the Codex picker (`ModelCatalog`), and Codex CLI/OAuth requests treat them like "default" — falling back to the Codex default/automatic generation model (e.g. gpt-5.5 / user's Codex default). Log lines show the effective model.
+- **Transient provider 500 retry for Codex CLI/OAuth:** `CodexCLI.complete` and `CodexOAuth.completeWithTools` now retry transient backend errors (HTTP 500/502/503/504/429, "Internal Server Error", stream errors, request_id 5xx) with the configured retry budget and exponential backoff, logging each retry; auth, usage-policy, configuration and 400 errors are never retried. `AgentRequestRetry.isRetryableHTTPMessage` extends the same classification to wrapped HTTP errors and adds `AgentRequestRetry.run`.
+- **Restart after a failed create:** a failed or cancelled Create with AI still cleans up its prepared folder for every framework (removing agent-written godot/, www/, dist/ or src-tauri/ files on a fresh attempt, keeping drafts/bookkeeping in an existing folder), leaves the Create with AI button ready to retry, and an older incomplete folder can be removed with **Clean Folder…** after confirmation. Sample Godot creation no longer gets stuck with "Codex Auto Review" or a one-off 500.
+- **Version 1.14.2 (180).**
+
 ### 🆕 Version 1.14.1 — Framework-aware New Project UI (all frameworks) and failed-create folder cleanup
 
 - **Framework-aware New Project / Edit with AI preview:** selecting Godot 4 (or WebView, Capacitor 9, Tauri v2) now updates the whole UI instead of showing SwiftUI wording: header subtitle ("Create a Godot 4 game and an Xcode project without opening Xcode."), top-right starter badge, preview facts (e.g. "AI multi-file Godot 4 game" / "Godot 4 starter"), mini phone icon and "Built with Godot 4", framework-specific **Files to create** tree (godot/project.godot, export_presets.cfg, icon.svg, scenes/Main.tscn, scripts/Main.gd for Godot; www/ for WebView/Capacitor; dist/ + src-tauri/ for Tauri), frame-specific AI hint under the tree, prompt placeholder/detail text, create button tooltip, review step (Framework row, Device plugins row, Info.plist keys row instead of Apple capabilities, starter/AI wording), and Edit with AI preview/file icons/safety wording per framework. New `FrameworkPreviewSummary` centralises all wording; tests cover every framework.
@@ -622,7 +629,7 @@ The built app is at `.build/Build/Products/Release/iOS Build Assistant.app`. You
 The script regenerates the project, builds an Apple Silicon (arm64) Release app (`ARCHS=arm64`, verified arm64-only with `lipo`), ad-hoc signs and verifies the app, stages it with an Applications symlink and volume icon, and creates and verifies:
 
 ```text
-dist/iOS-Build-Assistant-1.14.1.dmg
+dist/iOS-Build-Assistant-1.14.2.dmg
 ```
 
 For a Gatekeeper-clean release, sign with your **Developer ID Application** certificate and notarize the DMG (first store a notarytool profile once with `xcrun notarytool store-credentials AC_PASSWORD`):

@@ -7348,6 +7348,36 @@ func runTests() async {
         try? FileManager.default.removeItem(at: base)
     }
 
+    do {
+        // Codex transient provider errors retry; auxiliary review models fall back to default.
+        let oauth500 = AgentError.http("Codex OAuth error: Provider error (500): Internal Server Error (request_id: a5ffe026-a493-485d-913a-51d413cd9c0f)")
+        let oauthHTTP500 = AgentError.http("Codex OAuth request failed (500): internal server error")
+        let cli502 = AgentError.http("Codex CLI exited with status 1: stream error: Provider error (502): Bad Gateway")
+        let cli429 = AgentError.http("Codex CLI exited with status 1: Provider error (429): too many requests")
+        let authError = AgentError.http("Codex CLI is not signed in. Run codex login")
+        let policyError = AgentError.http("Codex OAuth error: prompt flagged as potentially violating usage policy")
+        let generic400 = AgentError.http("Provider error (400): invalid request body")
+        check(AgentRequestRetry.isRetryable(oauth500) && AgentRequestRetry.isRetryable(oauthHTTP500), "Codex OAuth 500 internal errors are retryable")
+        check(AgentRequestRetry.isRetryable(cli502) && AgentRequestRetry.isRetryable(cli429), "Codex CLI 5xx and 429 stream errors are retryable")
+        check(!AgentRequestRetry.isRetryable(authError) && !AgentRequestRetry.isRetryable(policyError) && !AgentRequestRetry.isRetryable(generic400), "auth, usage-policy and generic 400 errors are not retried")
+        check(AgentRequestRetry.isRetryable(AgentError.configuration("missing")) == false && AgentRequestRetry.isRetryable(CancellationError()) == false, "configuration and cancellation errors are not retried")
+        check(CodexOAuth.generationModelID("codex-auto-review").isEmpty && CodexOAuth.generationModelID("gpt-5.5-reserve").isEmpty && CodexOAuth.generationModelID("default").isEmpty, "Codex auto-review/reserve/default models fall back to the default model")
+        check(CodexOAuth.generationModelID("gpt-5.5") == "gpt-5.5" && CodexOAuth.generationModelID(" gpt-5.5-codex ") == "gpt-5.5-codex", "normal Codex generation models are kept")
+        let usableModels = ["codex-auto-review", "gpt-5.5", "gpt-5.5-reserve"].filter { !CodexOAuth.isAuxiliaryGenerationModel($0) }
+        check(usableModels == ["gpt-5.5"], "Codex model picker filters out auto-review/reserve models")
+        var attempts = 0
+        do {
+            let value: String = try await AgentRequestRetry.run(label: "Test") {
+                attempts += 1
+                if attempts < 2 { throw oauth500 }
+                return "ok"
+            }
+            check(attempts == 2 && value == "ok", "AgentRequestRetry.run retries a transient Codex 500 once and succeeds")
+        } catch {
+            check(false, "AgentRequestRetry.run unexpectedly failed: \(error.localizedDescription)")
+        }
+    }
+
     print("\nAll profile, model cache and settings tests passed.")
 }
 

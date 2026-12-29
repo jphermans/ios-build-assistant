@@ -392,7 +392,8 @@ enum CodingAgent {
                     text = try await CodexOAuth.complete(messages: textMessages, model: settings.trimmedModel, onOutput: onOutput)
                 } else {
                     if round == 0 {
-                        let modelLabel = settings.trimmedModel.isEmpty ? "Codex default" : settings.trimmedModel
+                        let normalizedCodexModel = CodexOAuth.generationModelID(settings.trimmedModel)
+                        let modelLabel = normalizedCodexModel.isEmpty ? "Codex default" : normalizedCodexModel
                         await onOutput?("Using Codex CLI (local) — codex exec --sandbox read-only in a temporary folder; workspace tools execute in the app with approval; model: \(modelLabel)…")
                     }
                     let transcript = textMessages.map { message in
@@ -1058,7 +1059,8 @@ enum CodingAgent {
                         if CodexOAuth.isConnected() {
                             rawResult = try await CodexOAuth.complete(messages: messages, model: activeSettings.trimmedModel, onOutput: onOutput)
                         } else {
-                            await onOutput?("Using Codex CLI (local) — codex exec --sandbox read-only in a temporary folder; model: \(activeSettings.trimmedModel.isEmpty ? "Codex default" : activeSettings.trimmedModel)…")
+                            let normalizedCodexModel = CodexOAuth.generationModelID(activeSettings.trimmedModel)
+                            await onOutput?("Using Codex CLI (local) — codex exec --sandbox read-only in a temporary folder; model: \(normalizedCodexModel.isEmpty ? "Codex default" : normalizedCodexModel)…")
                             rawResult = try await CodexCLI.complete(
                                 prompt: transcript,
                                 model: activeSettings.trimmedModel,

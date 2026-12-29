@@ -67,7 +67,8 @@ enum ModelCatalog {
                 throw AgentError.configuration("Sign in with ChatGPT in AI Settings → Codex CLI (local) to load Codex subscription models, or type a model ID (default \(CodexOAuth.defaultModel)).")
             }
             let slugs = try await CodexOAuth.fetchModels(session: session ?? .shared)
-            let result = slugs.map { ProviderModel(id: $0, name: $0, isFree: false, category: .code) }
+            let usable = slugs.filter { !CodexOAuth.isAuxiliaryGenerationModel($0) }
+            let result = (usable.isEmpty ? slugs : usable).map { ProviderModel(id: $0, name: $0, isFree: false, category: .code) }
             let base = settings.trimmedBaseURL.isEmpty ? provider.defaultBaseURL : (settings.trimmedBaseURL.hasSuffix("/") ? String(settings.trimmedBaseURL.dropLast()) : settings.trimmedBaseURL)
             ModelCatalogCache.save(provider: .codex, baseURL: base, models: result)
             return result

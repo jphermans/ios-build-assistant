@@ -54,15 +54,59 @@ enum AgentRequestRetry {
             if [400, 402].contains(failure.status), (failure.retryAfter != nil || failure.rateLimitReset != nil) { return true }
             return false
         case .http(let message):
-            let lower = message.lowercased()
-            if lower.contains("could not reach the provider") || lower.contains("network connection was lost") || lower.contains("timed out") {
-                if isCertificateFailure(message) { return false }
-                return true
-            }
-            return false
+            return isRetryableHTTPMessage(message)
         case .configuration, .invalidPrompt, .invalidResponse:
             return false
         }
+    }
+
+    /// Transient HTTP/CLI/provider messages wrapped in `AgentError.http`
+    /// (Codex OAuth/CLI stream 5xx, provider 500 internal errors with a
+    /// request_id, rate limits, gateway errors). Auth, configuration, usage
+    /// policy, invalid-prompt and request-size errors stay non-retryable.
+    static func isRetryableHTTPMessage(_ message: String) -> Bool {
+        let lower = message.lowercased()
+        let nonRetryable = ["usage policy", "not signed in", "not logged in", "unauthorized", "invalid api key", "invalid token", "reconnect", "flagged as potentially", "context length", "too many tokens", "max_tokens", "request too large"]
+        if nonRetryable.contains(where: { lower.contains($0) }) { return false }
+        if isCertificateFailure(message) { return false }
+        let transientStatusCodes = ["408", "409", "425", "429", "500", "502", "503", "504", "520", "521", "522", "524", "529"]
+        for code in transientStatusCodes {
+            if lower.contains("provider error (\(code)") || lower.contains("failed (\(code)") || lower.contains("error (\(code)") || lower.contains("http \(code)") || lower.contains("status \(code)") {
+                return true
+            }
+        }
+        let transientPhrases = ["could not reach the provider", "network connection was lost", "timed out", "internal server error", "service unavailable", "bad gateway", "gateway timeout", "temporarily unavailable", "temporarily overloaded", "overloaded", "too many requests", "rate limit", "rate-limit", "try again"]
+        if transientPhrases.contains(where: { lower.contains($0) }) { return true }
+        if lower.contains("request_id") && (lower.contains("internal") || lower.contains("500") || lower.contains("stream error")) { return true }
+        return false
+    }
+
+    /// Runs an async provider request with the user's retry budget, exponential
+    /// backoff and cancellation support. Used for Codex CLI/OAuth requests that
+    /// do not go through AIProvider's built-in HTTP retry loop.
+    static func run<T>(label: String, onOutput: (@MainActor (String) -> Void)? = nil, operation: () async throws -> T) async throws -> T {
+        let budget = maxAttempts
+        var attempt = 1
+        while true {
+            do {
+                return try await operation()
+            } catch {
+                if error is CancellationError || Task.isCancelled { throw CancellationError() }
+                if let delay = delay(for: error, failedAttempt: attempt) {
+                    let reason = shortReason(error)
+                    await onOutput?(label + ": " + retryMessage(attempt: attempt, maxAttempts: budget, delay: delay, reason: reason))
+                    try await Task.sleep(nanoseconds: UInt64(min(max(delay, 0.1), 900) * 1_000_000_000))
+                    attempt += 1
+                    continue
+                }
+                throw error
+            }
+        }
+    }
+
+    static func shortReason(_ error: Error) -> String {
+        let text = error.localizedDescription.replacingOccurrences(of: "\n", with: " ").trimmingCharacters(in: .whitespacesAndNewlines)
+        return text.count > 140 ? String(text.prefix(140)) + "…" : text
     }
 
     static func isRetryableURLError(_ error: URLError) -> Bool {
