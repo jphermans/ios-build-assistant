@@ -2,6 +2,15 @@
 
 Complete release history for **iOS Build Assistant**. The latest releases are highlighted in the [README](README.md#-whats-new); the older release notes below are preserved verbatim from the README, newest first.
 
+### 🆕 Version 1.14.3 — Working Codex fallback when DeepSeek returns 500; retry primary if fallback is unusable
+
+- **Real Codex CLI/OAuth fallback while DeepSeek is primary:** the AI fallback chain could switch from DeepSeek to a saved Codex CLI profile (e.g. Codex CLI (local) · codex-auto-review), but `AIProvider` only knew HTTP endpoints and tried to POST to `codex-cli://local`, which failed instantly and re-threw the DeepSeek 500. `AIProvider` now executes `.codex` fallback attempts itself: Codex OAuth uses the Responses API (native tools) or the text tool protocol, local Codex CLI runs `codex exec` with a transcript that includes prior workspace tool calls and tool results, and the text tool protocol `<tool_call>` blocks keep the workspace tool loop running after the switch.
+- **Codex fallback model is normalised:** saved auxiliary `codex-auto-review` / reserve models on a fallback profile are treated as the Codex default model (blank model → your Codex default), and the log now says `Codex CLI (local) · default model` instead of `codex-auto-review`.
+- **No lost primary retries when fallback cannot run:** when the saved fallback chain has no executable attempt (for example Codex CLI is not installed/signed in and holds no key), `AIProvider.send` now retries the primary in-place with the configured retry budget instead of skipping retries and failing on the broken fallback. Fallback attempts that fail also log `Fallback model … failed — …`, so the reason is visible before the primary error is reported.
+- **DeepSeek 500 during long workspace tool loops:** a transient `Provider error (500): Internal Server Error (request_id: …)` from DeepSeek now switches to the saved fallback (Codex default model) instead of failing creation; if no usable fallback exists, the primary retries with exponential backoff (HTTP 500 is already classified retryable).
+- **Failed create is retryable:** cleanup after a failed or cancelled create (all frameworks) leaves the Create with AI button ready; an empty/leftover folder is accepted or removed with Clean Folder…, and the original incomplete OrbTap is backed up at `~/Developer/OrbTap-unfinished-backup-20261229`.
+- **Version 1.14.3 (181).**
+
 ### 🆕 Version 1.14.2 — Reliable Codex creation after transient 500s and review-model fallback
 
 - **Codex auto-review model fallback:** `codex-auto-review` (and reserve models) are Codex's auxiliary review models, not generation models, and could fail sample generation with a backend 500. AI Settings now hides review/reserve models from the Codex picker (`ModelCatalog`), and Codex CLI/OAuth requests treat them like "default" — falling back to the Codex default/automatic generation model (e.g. gpt-5.5 / user's Codex default). Log lines show the effective model.

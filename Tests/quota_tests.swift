@@ -7378,6 +7378,21 @@ func runTests() async {
         }
     }
 
+    do {
+        // Codex fallback transcript includes prior HTTP tool calls/results for codex exec stdin.
+        let call = AgentToolCall(id: "call_1", name: "terminal", arguments: "{\"command\":\"pwd\"}")
+        let messages = [
+            AgentMessage(role: .system, content: "SYS"),
+            AgentMessage(role: .user, content: "USER"),
+            AgentMessage(role: .assistant, content: "Running pwd", toolCalls: [call]),
+            AgentMessage(role: .tool, content: "Exit code: 0\n/tmp", toolCallID: "call_1", toolName: "terminal")
+        ]
+        let transcript = AgentClient.codexTranscript(messages)
+        check(transcript.contains("[SYSTEM]\nSYS") && transcript.contains("[USER]\nUSER"), "Codex fallback transcript keeps system and user messages")
+        check(transcript.contains("<tool_call>{\"name\":\"terminal\",\"arguments\":{\"command\":\"pwd\"}}</tool_call>"), "Codex fallback transcript serialises prior workspace tool calls in text protocol form")
+        check(transcript.contains("[TOOL]\nExit code: 0\n/tmp"), "Codex fallback transcript keeps prior tool results")
+    }
+
     print("\nAll profile, model cache and settings tests passed.")
 }
 

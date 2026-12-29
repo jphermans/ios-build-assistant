@@ -858,7 +858,13 @@ final class AgentClient {
             guard profile.validationError() == nil else { continue }
             let token = profile.token
             guard !profile.provider.requiresKey || !token.isEmpty else { continue }
-            result.append(FallbackAttempt(name: profile.displayName, settings: profile.settings, token: token, isPrimary: false, key: profile.key))
+            var attemptSettings = profile.settings
+            var attemptName = profile.displayName
+            if attemptSettings.provider == .codex, CodexOAuth.isAuxiliaryGenerationModel(attemptSettings.trimmedModel) {
+                attemptSettings.model = ""
+                attemptName = Self.profileLabel(attemptSettings)
+            }
+            result.append(FallbackAttempt(name: attemptName, settings: attemptSettings, token: token, isPrimary: false, key: profile.key))
         }
         return result
     }
@@ -898,8 +904,11 @@ final class AgentClient {
                     if list.count == 1 || !AIFallbackPolicy.isEligible(error) {
                         throw error
                     }
-                } else if index == list.count - 1 {
-                    throw primaryError ?? error
+                } else {
+                    emitFallback("Fallback model \(attempt.name) failed — \(error.localizedDescription)")
+                    if index == list.count - 1 {
+                        throw primaryError ?? error
+                    }
                 }
                 previousError = error
                 previousName = attempt.name
@@ -949,6 +958,9 @@ final class AgentClient {
             throw AgentError.configuration(issue)
         }
         let base = settings.trimmedBaseURL
+        if settings.provider == .codex {
+            return try await completeCodexText(messages: messages, settings: settings)
+        }
         switch settings.provider.apiFormat {
         case .openAI:
             return try await completeOpenAI(messages: messages, settings: settings, base: base, key: key, maxOutputTokens: maxOutputTokens)
@@ -996,6 +1008,9 @@ final class AgentClient {
             return AgentToolCompletion(text: try await rawComplete(messages: messages, settings: settings, token: token, maxOutputTokens: maxOutputTokens), toolCalls: [])
         }
         let base = settings.trimmedBaseURL
+        if settings.provider == .codex {
+            return try await completeCodexWithTools(messages: messages, settings: settings, tools: tools)
+        }
         switch settings.provider.apiFormat {
         case .openAI:
             return try await completeOpenAIWithTools(messages: messages, settings: settings, base: base, key: key, tools: tools, maxOutputTokens: maxOutputTokens)
@@ -1007,6 +1022,69 @@ final class AgentClient {
             let text = try await AppleFoundationModelsProvider.complete(messages: messages, maxOutputTokens: maxOutputTokens)
             return AgentToolCompletion(text: text, toolCalls: [])
         }
+    }
+
+    /// Executes a Codex CLI/OAuth fallback attempt for plain text completions.
+    /// AIProvider's HTTP path cannot call `codex-cli://local`, so Codex
+    /// fallback profiles previously failed and surfaced the primary error.
+    private func completeCodexText(messages: [AgentMessage], settings: AISettings) async throws -> String {
+        let normalizedModel = CodexOAuth.generationModelID(settings.trimmedModel)
+        if CodexOAuth.isConnected() {
+            return try await CodexOAuth.complete(messages: messages, model: normalizedModel)
+        }
+        let transcript = Self.codexTranscript(messages)
+        return try await CodexCLI.complete(prompt: transcript, model: normalizedModel, apiKey: nil)
+    }
+
+    /// Executes a Codex CLI/OAuth fallback attempt inside the workspace tool
+    /// loop. Codex OAuth can use native tools; local Codex CLI uses the text
+    /// tool protocol and CodingAgent parses its <tool_call> blocks.
+    private func completeCodexWithTools(messages: [AgentMessage], settings: AISettings, tools: [AgentToolSpec]) async throws -> AgentToolCompletion {
+        let normalizedModel = CodexOAuth.generationModelID(settings.trimmedModel)
+        if CodexOAuth.isConnected() {
+            do {
+                return try await CodexOAuth.completeWithTools(messages: messages, model: normalizedModel, tools: tools)
+            } catch {
+                if error is CancellationError || Task.isCancelled { throw CancellationError() }
+                let message = error.localizedDescription.lowercased()
+                let unsupported = message.contains("tool") || message.contains("unsupported") || message.contains("400") || message.contains("invalid_request") || message.contains("no final message")
+                guard unsupported else { throw error }
+                fallbackLog?("Codex OAuth native tools unavailable for this request — falling back to the Codex text tool protocol.")
+            }
+        }
+        let protocolSection = """
+
+        === WORKSPACE TOOL TEXT PROTOCOL ===
+        Native tool calling is unavailable for this provider/model. To use a workspace tool, emit one or more blocks in this exact form and nothing else for this turn:
+        <tool_call>{"name":"TOOL_NAME","arguments":{...}}</tool_call>
+        Available tools and JSON arguments:
+        \(tools.map { "- \($0.name): \($0.description)" }.joined(separator: "\n"))
+        Use only relative paths inside the workspace. Wait for the tool results message before continuing. When done, return the required final answer with ===FILE blocks and no <tool_call> blocks.
+        """
+        var promptMessages = messages
+        if let index = promptMessages.firstIndex(where: { $0.role == .system }) {
+            promptMessages[index] = AgentMessage(role: .system, content: promptMessages[index].content + protocolSection)
+        } else {
+            promptMessages.insert(AgentMessage(role: .system, content: protocolSection), at: 0)
+        }
+        let transcript = Self.codexTranscript(promptMessages)
+        let text = try await CodexCLI.complete(prompt: transcript, model: normalizedModel, apiKey: nil)
+        return AgentToolCompletion(text: text, toolCalls: [])
+    }
+
+    /// Formats the stored conversation (including assistant tool calls and tool
+    /// results from earlier HTTP rounds) for `codex exec` stdin.
+    static func codexTranscript(_ messages: [AgentMessage]) -> String {
+        messages.map { message in
+            var part = "[\(message.role.rawValue.uppercased())]\n\(message.content)"
+            if !message.toolCalls.isEmpty, !message.content.contains("<tool_call>") {
+                let calls = message.toolCalls.map { call in
+                    "<tool_call>{\"name\":\"\(call.name)\",\"arguments\":\(call.arguments)}</tool_call>"
+                }.joined(separator: "\n")
+                part += (part.hasSuffix("\n") ? "" : "\n") + calls
+            }
+            return part
+        }.joined(separator: "\n\n")
     }
 
     private func completeOpenAIWithTools(messages: [AgentMessage], settings: AISettings, base: String, key: String, tools: [AgentToolSpec], maxOutputTokens: Int?) async throws -> AgentToolCompletion {
@@ -1237,7 +1315,7 @@ final class AgentClient {
             // When the user configured a fallback profile chain, switch profile
             // immediately for errors the chain can handle instead of retrying
             // the failing primary in place first.
-            if !AIFallbackChainStore.profiles().isEmpty, AIFallbackPolicy.isEligible(mapped) {
+            if attempts(primarySettings: settings, primaryToken: "").count > 1, AIFallbackPolicy.isEligible(mapped) {
                 throw mapped
             }
             if let delay = AgentRequestRetry.delay(for: mapped, failedAttempt: attempt), attempt < maxAttempts {

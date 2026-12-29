@@ -11,6 +11,14 @@ order: 22
 
 The Complete Help PDF includes a hand-drawn Excalidraw-style visual guide page before this topic (and before every other diagrammed topic). It shows recent improvements on one page. Press **Save Complete Help as PDF…** in the Help sidebar or footer to get it.
 
+## Working Codex fallback when DeepSeek returns 500 (1.14.3)
+
+- A saved Codex CLI / Codex OAuth fallback profile now actually runs inside the AI fallback chain: Codex OAuth uses the Responses API (native or text tool protocol), local Codex CLI runs `codex exec` with the workspace conversation (including earlier tool calls and results), and the workspace tool loop continues after the switch. Previously `AIProvider` posted to `codex-cli://local` for a Codex fallback, failed immediately, and re-threw the primary error.
+- Codex fallback profiles saved with `codex-auto-review` or another reserve model use the Codex default model instead; the log shows `Codex CLI (local) · default model`.
+- If the saved fallback chain has no executable attempt, the primary request retries in place with the configured retry budget instead of skipping retries; failed fallback attempts log `Fallback model … failed — …`.
+- A DeepSeek HTTP 500 during a long workspace tool loop now switches to the working Codex fallback; a failed create remains retryable (cleanup and Clean Folder…). Version 1.14.3 (181).
+
+
 ## Reliable Codex creation after transient 500s and review-model fallback (1.14.2)
 
 - Codex's auxiliary `codex-auto-review` / reserve models are hidden from the Codex model picker and never used for generation: Codex CLI and Codex OAuth fall back to the Codex default/automatic model (for example gpt-5.5) when the saved model is one of those review models — this removes a cause of backend 500 errors when creating the Godot sample app.
