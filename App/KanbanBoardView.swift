@@ -597,7 +597,7 @@ extension UTType {
                     }
                     .controlSize(.mini)
                     .disabled(runner.isRunningQueue)
-                    .help("Run this card now with the project's AI provider/model, then verify the build (if enabled).")
+                    .help("Run this card now with its chosen provider/model (or the project's remembered one), then verify the build (if enabled).")
                     .accessibilityLabel("Run \(task.title) now")
                 }
                 if let timestamp = task.backupTimestamp, !timestamp.isEmpty {
@@ -784,23 +784,23 @@ extension UTType {
                     .frame(height: 150)
                     .overlay(RoundedRectangle(cornerRadius: 6).strokeBorder(.primary.opacity(0.18)))
                     .background(Color.primary.opacity(0.035), in: RoundedRectangle(cornerRadius: 6))
-                Text("Sent to the project's remembered provider/model in Edit with AI when the card runs. Files are backed up by ProjectBackupStore before changes are applied.")
+                Text("Sent to the selected provider & model (or the project's remembered one for Standard) in Edit with AI when the card runs. Files are backed up by ProjectBackupStore before changes are applied.")
                     .appFont(.caption2)
                     .foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
             }
             VStack(alignment: .leading, spacing: 4) {
-                Text("Model").appFont(.caption, weight: .semibold).foregroundStyle(.secondary)
-                Picker("Model", selection: $modelOverride) {
+                Text("Provider & model").appFont(.caption, weight: .semibold).foregroundStyle(.secondary)
+                Picker("Provider & model", selection: $modelOverride) {
                     ForEach(modelOptions) { option in
                         Text(option.label).tag(option.id)
                     }
                 }
                 .labelsHidden()
                 .frame(maxWidth: .infinity, alignment: .leading)
-                .accessibilityLabel("Model for this card")
-                .help("Standard uses the model the project remembers from Create/Edit with AI. Pick a model to override it for this card only.")
-                Text("Standard uses the project's remembered model. A chosen model overrides it for this card only; the provider, endpoint and key still come from the project's remembered profile. Extra models appear here after Refresh Models in Settings → AI.")
+                .accessibilityLabel("Provider and model for this card")
+                .help("Standard uses the provider and model the project remembers from Create/Edit with AI. Pick another provider/model to override both for this card only.")
+                Text("Standard uses the project's remembered provider and model. A chosen provider & model overrides both for this card only, using that provider's endpoint and saved key. Extra models appear here after Refresh Models in Settings → AI.")
                     .appFont(.caption2)
                     .foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)

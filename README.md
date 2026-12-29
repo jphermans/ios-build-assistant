@@ -74,6 +74,14 @@ That is macOS quarantine, not a corrupted app. After dragging **iOS Build Assist
 
 ## 🆕 What's New
 
+### 🆕 Version 1.14.6 — Kanban card provider & model override actually switches provider and model
+
+- **Kanban card override now switches both provider and model:** previously the card dropdown showed “Provider · model” choices but stored only the model id; the queue kept the provider, endpoint and API key from when the project was created, so choosing another provider/model appeared to still use the project's standard provider/model (and could even fail against the wrong provider). Each choice now stores a compact provider + endpoint + model selection (`KanbanCardModelOverride`, encoded in `modelOverride`); running a card resolves that provider's settings and its own saved API key, so choosing OpenAI/Codex CLI/DeepSeek etc. on a card uses exactly that provider and model for that card only — the project's remembered provider/model stays unchanged for Standard and other cards.
+- **Accurate logs:** the queue log and activity line show `Provider: <chosen provider> · model: <chosen model> (card override)` and CodingAgent logs the same effective provider/model (`Using your selected provider and model: … — no automatic routing or fallback`), instead of the project standard. Auto-fix retries and backups use the same overridden provider/model.
+- **Backward compatible & legacy cards repaired:** cards saved before 1.14.6 with a plain model id (for example `deepseek-flash` chosen from the old “DeepSeek · deepseek-flash” option on a Codex project) now infer the provider from saved AI profiles/settings or the cached model catalogs, so the card runs on DeepSeek instead of sending that model to Codex OAuth (which returned HTTP 400 “The deepseek-flash model is not supported when using Codex with a ChatGPT account”). If no saved/cached provider lists the model, it falls back to a model-only override on the project provider/key. Reopening the editor shows the provider hint with the legacy “current card override” entry. Same model id under two providers is now two distinct choices. Local Codex has a “Codex CLI (local) · default model” choice, and auxiliary `codex-auto-review` models are hidden from the cached catalog.
+- **Editor copy:** “Provider & model” picker explains that Standard uses the project's remembered provider and model while a chosen provider & model overrides both for that card only, using that provider's endpoint and saved key.
+- **Version 1.14.6 (184).**
+
 ### 🆕 Version 1.14.5 — Godot exported Xcode signing conflict fixed (automatic signing archive succeeds)
 
 - **Conflicting provisioning settings fixed:** Godot’s iOS export template writes hardcoded signing settings into the generated Xcode project — `CODE_SIGN_IDENTITY = "Apple Distribution"` in Release, `"Apple Development"` in Debug, and `DEVELOPMENT_TEAM = XXXXXXXXXX`. Archiving that project with `CODE_SIGN_STYLE=Automatic` and the real team produced “OrbTap has conflicting provisioning settings. OrbTap is automatically signed for development, but a conflicting code signing identity Apple Distribution has been manually specified.”
@@ -653,7 +661,7 @@ The built app is at `.build/Build/Products/Release/iOS Build Assistant.app`. You
 The script regenerates the project, builds an Apple Silicon (arm64) Release app (`ARCHS=arm64`, verified arm64-only with `lipo`), ad-hoc signs and verifies the app, stages it with an Applications symlink and volume icon, and creates and verifies:
 
 ```text
-dist/iOS-Build-Assistant-1.14.5.dmg
+dist/iOS-Build-Assistant-1.14.6.dmg
 ```
 
 For a Gatekeeper-clean release, sign with your **Developer ID Application** certificate and notarize the DMG (first store a notarytool profile once with `xcrun notarytool store-credentials AC_PASSWORD`):

@@ -7110,20 +7110,88 @@ func runTests() async {
     do {
         let options = KanbanModelOptions.build(
             current: "legacy-model",
-            saved: [("DeepSeek", "deepseek-chat"), ("OpenAI", "gpt-5")],
+            saved: [("DeepSeek", "https://api.deepseek.com", "deepseek-chat"), ("OpenAI", "https://api.openai.com/v1", "gpt-5"), ("Codex CLI (local)", "codex-cli://local", "")],
             cached: [
-                ("DeepSeek", [ProviderModel(id: "deepseek-chat", name: "DeepSeek Chat"), ProviderModel(id: "deepseek-reasoner", name: "deepseek-reasoner")]),
-                ("OpenAI", [ProviderModel(id: "gpt-5", name: "GPT-5"), ProviderModel(id: "gpt-5-mini", name: "GPT-5 mini")])
+                ("DeepSeek", "https://api.deepseek.com", [ProviderModel(id: "deepseek-chat", name: "DeepSeek Chat"), ProviderModel(id: "deepseek-reasoner", name: "deepseek-reasoner")]),
+                ("OpenAI", "https://api.openai.com/v1", [ProviderModel(id: "gpt-5", name: "GPT-5"), ProviderModel(id: "gpt-5-mini", name: "GPT-5 mini")])
             ]
         )
         check(options.first == .standard, "KanbanModelOptions starts with Standard (project model)")
-        check(options.filter { $0.id == "deepseek-chat" }.count == 1, "KanbanModelOptions dedupes a model present in saved settings and the cached catalog")
-        check(options.contains { $0.id == "deepseek-reasoner" && $0.label == "DeepSeek · deepseek-reasoner" }, "KanbanModelOptions labels cached models whose name equals their id with the provider")
-        check(options.contains { $0.id == "gpt-5-mini" && $0.label == "OpenAI · GPT-5 mini (gpt-5-mini)" }, "KanbanModelOptions labels cached models with name and id")
+        let deepSeekChat = options.filter { $0.label == "DeepSeek · deepseek-chat" }
+        check(deepSeekChat.count == 1, "KanbanModelOptions dedupes a provider/model present in saved settings and the cached catalog")
+        check(options.contains { $0.label == "DeepSeek · deepseek-reasoner" }, "KanbanModelOptions labels cached models whose name equals their id with the provider")
+        check(options.contains { $0.label == "OpenAI · GPT-5 mini (gpt-5-mini)" }, "KanbanModelOptions labels cached models with name and id")
+        check(options.contains { $0.label == "Codex CLI (local) · default model" }, "KanbanModelOptions offers the local Codex default model")
         check(options.contains { $0.id == "legacy-model" && $0.label.contains("current card override") }, "KanbanModelOptions keeps an existing custom override as an option")
+        let openAIMiniOption = options.first { $0.label.contains("gpt-5-mini") }
+        let decodedOpenAI = KanbanCardModelOverride.decode(openAIMiniOption?.id)
+        check(decodedOpenAI?.provider == "OpenAI" && decodedOpenAI?.baseURL == "https://api.openai.com/v1" && decodedOpenAI?.model == "gpt-5-mini", "Kanban options encode the provider, endpoint and model so a card can switch providers")
+        let decodedDeepSeek = KanbanCardModelOverride.decode(deepSeekChat.first?.id)
+        check(decodedDeepSeek?.provider == "DeepSeek" && decodedDeepSeek?.model == "deepseek-chat" && decodedDeepSeek != decodedOpenAI, "Kanban options from different providers carry distinct provider identities even when model labels differ")
+        let sameModelTwoProviders = KanbanModelOptions.build(
+            current: nil,
+            saved: [("DeepSeek", "https://api.deepseek.com", "shared-model"), ("OpenAI", "https://api.openai.com/v1", "shared-model")],
+            cached: []
+        )
+        let shared = sameModelTwoProviders.filter { $0.label.contains("shared-model") }
+        check(shared.count == 2 && Set(shared.map(\.id)).count == 2, "KanbanModelOptions keeps the same model id under two providers as two separate choices")
+        let savedEncoded = openAIMiniOption?.id ?? ""
+        let reopened = KanbanModelOptions.build(current: savedEncoded, saved: [("OpenAI", "https://api.openai.com/v1", "gpt-5-mini")], cached: [])
+        check(reopened.contains { $0.id == savedEncoded && $0.label == "OpenAI · gpt-5-mini" }, "KanbanModelOptions reopens with an encoded card override selected")
         check(options.dropFirst().map(\.label) == options.dropFirst().map(\.label).sorted { $0.localizedCaseInsensitiveCompare($1) == .orderedAscending }, "KanbanModelOptions sorts choices alphabetically after Standard")
         let minimal = KanbanModelOptions.build(current: nil, saved: [], cached: [])
         check(minimal == [.standard], "KanbanModelOptions offers only Standard when nothing is configured")
+        let overrideChoice = KanbanCardModelOverride(provider: "OpenAI", baseURL: "https://api.openai.com/v1/", model: "gpt-5-mini")
+        let roundTrip = KanbanCardModelOverride.decode(overrideChoice.encoded)
+        check(roundTrip == overrideChoice && roundTrip?.baseURL == "https://api.openai.com/v1", "Kanban card override round-trips provider, normalized endpoint and model")
+        let baseResolution = KanbanAgentResolution(
+            settings: AISettings(provider: .deepSeek, baseURL: "https://api.deepseek.com", model: "deepseek-chat"),
+            token: "project-token",
+            externalAgent: nil,
+            profileName: "DeepSeek · deepseek-chat",
+            providerLabel: "DeepSeek",
+            modelLabel: "deepseek-chat"
+        )
+        let overridden = await Task { @MainActor in KanbanQueueRunner.applyingCardOverride(overrideChoice.encoded, to: baseResolution) }.value
+        check(overridden.settings.provider == .openAI && overridden.settings.model == "gpt-5-mini" && overridden.providerLabel == "OpenAI" && overridden.modelLabel == "gpt-5-mini (card override)", "a card provider/model override switches provider, endpoint and model")
+        check(overridden.token != "project-token", "a card provider override looks up the chosen provider's key instead of reusing the project provider's key")
+        let legacyApplied = await Task { @MainActor in KanbanQueueRunner.applyingCardOverride("deepseek-reasoner", to: baseResolution) }.value
+        check(legacyApplied.settings.provider == .deepSeek && legacyApplied.settings.model == "deepseek-reasoner" && legacyApplied.token == "project-token", "a legacy plain model override keeps the project provider and key")
+        let legacyCodexProject = KanbanAgentResolution(
+            settings: AISettings(provider: .codex, baseURL: "codex-cli://local", model: "gpt-6.3-astra"),
+            token: "",
+            externalAgent: nil,
+            profileName: "Codex CLI (local) · gpt-6.3-astra",
+            providerLabel: "Codex CLI (local)",
+            modelLabel: "gpt-6.3-astra"
+        )
+        let inferredSaved = KanbanModelOptions.inferredLegacyOverride(
+            modelID: "deepseek-flash",
+            project: legacyCodexProject.settings,
+            savedMatches: [("DeepSeek", "https://api.deepseek.com")],
+            catalogMatches: []
+        )
+        check(inferredSaved?.provider == "DeepSeek" && inferredSaved?.model == "deepseek-flash" && inferredSaved?.baseURL == "https://api.deepseek.com", "legacy card override infers the saved DeepSeek provider instead of sending deepseek-flash to Codex OAuth")
+        let inferredCatalog = KanbanModelOptions.inferredLegacyOverride(
+            modelID: "deepseek-flash",
+            project: legacyCodexProject.settings,
+            savedMatches: [],
+            catalogMatches: [("DeepSeek", "https://api.deepseek.com")]
+        )
+        check(inferredCatalog?.provider == "DeepSeek", "legacy card override falls back to cached catalog provider matches")
+        let inferredProject = KanbanModelOptions.inferredLegacyOverride(
+            modelID: "gpt-6.3-astra",
+            project: legacyCodexProject.settings,
+            savedMatches: [("OpenAI", "https://api.openai.com/v1")],
+            catalogMatches: [("Codex CLI (local)", "codex-cli://local")]
+        )
+        check(inferredProject?.provider == "Codex CLI (local)", "legacy card override prefers the project provider when it lists the model")
+        let inferredNone = KanbanModelOptions.inferredLegacyOverride(modelID: "unknown-model", project: baseResolution.settings, savedMatches: [], catalogMatches: [])
+        check(inferredNone == nil, "legacy card override without provider matches stays on the project provider")
+        let codexApplied = await Task { @MainActor in KanbanQueueRunner.applyingCardOverride(KanbanCardModelOverride(provider: "Codex CLI (local)", baseURL: "codex-cli://local", model: "").encoded, to: baseResolution) }.value
+        check(codexApplied.settings.provider == .codex && codexApplied.providerLabel == "Codex CLI (local)" && codexApplied.modelLabel == "default model (card override)", "a Codex card override uses the Codex provider with the default model")
+        let untouched = await Task { @MainActor in KanbanQueueRunner.applyingCardOverride(nil, to: baseResolution) }.value
+        check(untouched.providerLabel == baseResolution.providerLabel && untouched.modelLabel == baseResolution.modelLabel && untouched.settings == baseResolution.settings, "Standard leaves the project provider/model untouched")
     }
 
     // MARK: - Godot 4 framework plugin & built-in Godot MCP (feat/godot4-framework-mcp)

@@ -11,6 +11,13 @@ order: 22
 
 The Complete Help PDF includes a hand-drawn Excalidraw-style visual guide page before this topic (and before every other diagrammed topic). It shows recent improvements on one page. Press **Save Complete Help as PDF…** in the Help sidebar or footer to get it.
 
+## Kanban card provider & model override (1.14.6)
+
+- The Kanban task editor’s **Provider & model** dropdown now overrides both the provider and model for that card. Previously it listed provider-qualified choices but stored only the model id and kept the project’s provider, endpoint and key, so another provider/model appeared to use the project standard.
+- Each choice stores provider + endpoint + model; running the card uses that provider’s settings and saved API key (or local Codex CLI/OAuth) for that card only, and logs `Provider: <provider> · model: <model> (card override)`. Standard leaves the project’s remembered provider/model untouched.
+- Legacy cards with a plain model id (e.g. deepseek-flash chosen from the old DeepSeek option on a Codex project) now infer their provider from saved AI profiles/settings or cached catalogs, fixing “Codex OAuth request failed (400): The deepseek-flash model is not supported when using Codex with a ChatGPT account”; if nothing lists that model it stays a model-only override on the project provider. Same model id under two providers is two choices; Codex default model is selectable and auto-review models are hidden. Version 1.14.6 (184).
+
+
 ## Godot exported Xcode signing conflict fixed (1.14.5)
 
 - Godot’s iOS export writes hardcoded `CODE_SIGN_IDENTITY = "Apple Distribution"` (Release), `"Apple Development"` (Debug) and `DEVELOPMENT_TEAM = XXXXXXXXXX` into the generated Xcode project. Archiving with automatic signing and your real team then fails with “conflicting provisioning settings … automatically signed for development, but a conflicting code signing identity Apple Distribution has been manually specified”.

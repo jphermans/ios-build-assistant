@@ -372,7 +372,8 @@ struct KanbanAgentResolution {
     /// card. Kept internal so the real pipeline stays testable.
     func executeWithAI(_ task: KanbanTask) async throws -> KanbanRunOutcome {
         let folder = AgentTerminalSettings.canonicalFolder(projectFolder)
-        let resolution = Self.resolveAgent(folder: folder)
+        let baseResolution = Self.resolveAgent(folder: folder)
+        let resolution = Self.applyingCardOverride(task.modelOverride, to: baseResolution)
         if let problem = resolution.validationError {
             throw KanbanRunError.failed(problem)
         }
@@ -414,18 +415,12 @@ struct KanbanAgentResolution {
             devicePluginIDs: loaded.selectedDevicePluginIDs,
             iphoneDuo: loaded.iphoneDuo
         )
-        var runSettings = resolution.settings
-        var runModelLabel = resolution.modelLabel
-        if resolution.externalAgent == nil, let override = task.modelOverride?.trimmingCharacters(in: .whitespacesAndNewlines), !override.isEmpty {
-            runSettings.model = override
-            runModelLabel = "\(override) (card override)"
-        }
         activePhase = "Asking \(resolution.providerLabel) to implement “\(task.title)”…"
-        append("Provider: \(resolution.providerLabel) · model: \(runModelLabel)")
+        append("Provider: \(resolution.providerLabel) · model: \(resolution.modelLabel)")
         let agentResult = try await CodingAgent.generate(
             request: request,
             prompt: prompt,
-            settings: runSettings,
+            settings: resolution.settings,
             token: resolution.token,
             skills: nil,
             memoryNotes: AgentMemoryStore.notes,
@@ -751,6 +746,104 @@ struct KanbanAgentResolution {
         return excerpt.isEmpty
             ? "Verification build failed: xcodebuild exited with an error."
             : "Verification build failed: \(excerpt)"
+    }
+
+    /// Applies a card's provider/model override to the project-remembered
+    /// resolution. New encoded overrides switch provider, endpoint, model and
+    /// key lookup (so another provider can be used for this card only); older
+    /// plain model ids still override only the model on the project provider.
+    static func applyingCardOverride(_ rawOverride: String?, to resolution: KanbanAgentResolution) -> KanbanAgentResolution {
+        guard let raw = rawOverride?.trimmingCharacters(in: .whitespacesAndNewlines), !raw.isEmpty else {
+            return resolution
+        }
+        if let choice = KanbanCardModelOverride.decode(raw), let settings = choice.settings, let kind = choice.kind {
+            let token = AITokenStore.token(provider: kind, baseURL: choice.baseURL)
+            let displayModel: String
+            if kind == .codex {
+                let normalized = CodexOAuth.generationModelID(settings.trimmedModel)
+                displayModel = normalized.isEmpty ? "default model" : normalized
+            } else {
+                displayModel = settings.trimmedModel.isEmpty ? "default model" : settings.trimmedModel
+            }
+            return KanbanAgentResolution(
+                settings: settings,
+                token: token,
+                externalAgent: nil,
+                profileName: "\(kind.rawValue) · \(displayModel)",
+                providerLabel: kind.rawValue,
+                modelLabel: "\(displayModel) (card override)"
+            )
+        }
+        // Legacy model-only override. Older cards stored only the model id even
+        // though the picker grouped it under a provider; infer that provider
+        // from saved settings/profiles/cached catalogs so a card that chose
+        // "DeepSeek · deepseek-flash" on a Codex project runs on DeepSeek.
+        guard resolution.externalAgent == nil else { return resolution }
+        let global = AISettingsStore.load()
+        let profiles = AIProfileStore.loadOrSeed(from: global)
+        var savedMatches: [(provider: String, baseURL: String)] = []
+        let globalBase = global.trimmedBaseURL.isEmpty ? global.provider.defaultBaseURL : global.trimmedBaseURL
+        if global.trimmedModel.caseInsensitiveCompare(raw) == .orderedSame {
+            savedMatches.append((global.provider.rawValue, globalBase))
+        }
+        for profile in profiles where profile.model.trimmingCharacters(in: .whitespacesAndNewlines).caseInsensitiveCompare(raw) == .orderedSame {
+            savedMatches.append((profile.provider.rawValue, profile.baseURL))
+        }
+        var catalogMatches: [(provider: String, baseURL: String)] = []
+        var seenKeys = Set<String>()
+        let pairs: [(AIProviderKind, String)] = [(global.provider, globalBase)] + profiles.map { ($0.provider, $0.baseURL) }
+        for (provider, base) in pairs {
+            let normalizedBase = KanbanCardModelOverride.normalizedBaseURL(provider: provider.rawValue, baseURL: base)
+            let cacheKey = "\(provider.rawValue)|\(normalizedBase)"
+            guard seenKeys.insert(cacheKey).inserted else { continue }
+            if let lookup = ModelCatalogCache.load(provider: provider, baseURL: normalizedBase),
+               lookup.models.contains(where: { $0.id.caseInsensitiveCompare(raw) == .orderedSame || ($0.name ?? "").caseInsensitiveCompare(raw) == .orderedSame }) {
+                catalogMatches.append((provider.rawValue, normalizedBase))
+            }
+        }
+        if let inferred = KanbanModelOptions.inferredLegacyOverride(
+            modelID: raw,
+            project: resolution.settings,
+            savedMatches: savedMatches,
+            catalogMatches: catalogMatches
+        ), let settings = inferred.settings, let kind = inferred.kind {
+            let sameAsProject = kind == resolution.settings.provider &&
+                KanbanCardModelOverride.normalizedBaseURL(provider: kind.rawValue, baseURL: inferred.baseURL) ==
+                KanbanCardModelOverride.normalizedBaseURL(provider: resolution.settings.provider.rawValue, baseURL: resolution.settings.trimmedBaseURL)
+            let token = sameAsProject ? resolution.token : AITokenStore.token(provider: kind, baseURL: inferred.baseURL)
+            let displayModel: String
+            if kind == .codex {
+                let normalized = CodexOAuth.generationModelID(settings.trimmedModel)
+                displayModel = normalized.isEmpty ? "default model" : normalized
+            } else {
+                displayModel = settings.trimmedModel.isEmpty ? "default model" : settings.trimmedModel
+            }
+            return KanbanAgentResolution(
+                settings: settings,
+                token: token,
+                externalAgent: nil,
+                profileName: "\(kind.rawValue) · \(displayModel)",
+                providerLabel: kind.rawValue,
+                modelLabel: "\(displayModel) (card override)"
+            )
+        }
+        var settings = resolution.settings
+        settings.model = raw
+        let displayModel: String
+        if settings.provider == .codex {
+            let normalized = CodexOAuth.generationModelID(raw)
+            displayModel = normalized.isEmpty ? "default model" : normalized
+        } else {
+            displayModel = raw
+        }
+        return KanbanAgentResolution(
+            settings: settings,
+            token: resolution.token,
+            externalAgent: nil,
+            profileName: "\(settings.provider.rawValue) · \(displayModel)",
+            providerLabel: settings.provider.rawValue,
+            modelLabel: "\(displayModel) (card override)"
+        )
     }
 
     /// Resolves the provider/model/token the project remembers (creation or
