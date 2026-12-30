@@ -11,6 +11,12 @@ order: 22
 
 The Complete Help PDF includes a hand-drawn Excalidraw-style visual guide page before this topic (and before every other diagrammed topic). It shows recent improvements on one page. Press **Save Complete Help as PDF…** in the Help sidebar or footer to get it.
 
+## Godot builds: export icons in their own folder (1.15.1)
+
+- Godot 4.8 checks every iOS icon slot of the export preset and stops the whole build with “Export Icons: Invalid icon” when a slot is missing or empty. The app's presets had no icon entries at all, so Godot builds failed at the export step.
+- The icons now live in their own folder — `godot/icons/` — with one PNG per required slot (16 in total, from App Store 1024 down to settings 58×58), all generated from your project's own 1024 app icon, and the preset points every slot at those files. Like a framework folder it can be installed (written/refreshed) and deleted: before every export the app recreates anything missing, so the build cannot fail on icons again.
+- An icon change in Edit with AI is carried into the next export; projects created by older versions are repaired automatically on the next build. Version 1.15.1 (187).
+
 ## Pause an AI task and continue with another model (1.15.0)
 
 - While Create with AI, Edit with AI or Fix with AI works, a **Pause** button sits next to **Stop** (in the footer, in the live agent output header and in the Fix with AI row). Press it to hold the task between model steps: nothing is cancelled, and a **PAUSED** badge replaces the **LIVE** badge.

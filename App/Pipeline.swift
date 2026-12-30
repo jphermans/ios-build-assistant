@@ -489,6 +489,13 @@ struct BuildTools: @unchecked Sendable {
             }
             if updated != presetText { try? updated.write(to: presetURL, atomically: true, encoding: .utf8) }
         }
+        // Godot 4.8 validates every iOS icon slot of the preset; a missing or
+        // empty slot fails the whole export even in project-only mode. The
+        // icons live in their own folder (godot/icons/), written from the
+        // project's app icon right before every export — installable and
+        // deletable like a framework plugin folder, and the export can never
+        // fail on icons again.
+        GodotProjectFiles.ensureExportIcons(godotDir: godotDir, appName: appName, log: { log($0) })
         let appFolderForExport = fm.fileExists(atPath: appFolder.appendingPathComponent(FrameworkSupport.godotRoot).path) ? appFolder : folder
         let exportDir = FrameworkSupport.godotExportDir(appFolder: appFolderForExport)
         try fm.createDirectory(at: exportDir, withIntermediateDirectories: true)

@@ -295,6 +295,15 @@ struct ProjectCreator {
                 let iconSet = assets.appendingPathComponent("AppIcon.appiconset", isDirectory: true)
                 _ = try AppIconGenerator.writeIconSet(lightPNG: usableIcon, to: iconSet)
                 log("App icon: wrote AppIcon-1024.png (1024×1024 opaque PNG, iOS 26 rules) with Light, Dark and Tinted appearance variants (AppIcon-1024-dark.png, AppIcon-1024-tinted.png) and Contents.json.\n")
+                // The Godot iOS export validates every icon slot; write the
+                // matching set into godot/icons/ from this same icon so the
+                // first build can export without repair.
+                if frameworkPluginID == FrameworkSupport.godotID {
+                    let godotDir = appFolder.appendingPathComponent(FrameworkSupport.godotRoot, isDirectory: true)
+                    if fm.fileExists(atPath: godotDir.appendingPathComponent("export_presets.cfg").path) {
+                        GodotProjectFiles.ensureExportIcons(godotDir: godotDir, appName: request.name, appIconPNG: usableIcon, log: log)
+                    }
+                }
             }
             if hasWidgetExtension {
                 let widgetFolder = folder.appendingPathComponent(widgetName, isDirectory: true)

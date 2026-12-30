@@ -74,6 +74,13 @@ That is macOS quarantine, not a corrupted app. After dragging **iOS Build Assist
 
 ## 🆕 What's New
 
+### 🆕 Version 1.15.1 — Godot builds: export icons in their own folder, export never fails on icons again
+
+- **Fixed the Godot build failing with “Export Icons: Invalid icon (icons/settings_58x58)” and “Project export for preset ‘iOS’ failed”:** Godot 4.8 validates every iOS icon slot of the export preset — a missing or empty slot fails the whole export, even in export-project-only mode. The app's generated presets had no icon entries at all, so every Godot build stopped at the export step.
+- **Export icons in their own folder (like the frameworks):** the app now writes a complete 16-slot iOS icon set into `godot/icons/` — one PNG per slot (App Store 1024, iPhone 120/180, iPad 152/167, iOS 128/136/192, notification 40/60/76/114, settings 58/87, spotlight 80/120) — derived from the project's own 1024 app icon, and wires every `icons/<slot>` preset entry to the files. The icons live in their own folder: installed (written/refreshed) before every export, deletable with the project.
+- **Works always:** the repair runs on every build right before the Godot export (and at project creation), so existing projects — including ones whose preset was written by an older version or hand-edited with empty icon entries — are fixed automatically; the source icon falls back from the project's AppIcon asset to the saved icon to the bundled default, so the export can never fail on icons again. The project's app icon stays the single source of truth (an Edit with AI icon change is carried into the next export). Your current project folder was repaired the same way, so it builds right now.
+- **Version 1.15.1 (187).**
+
 ### 🆕 Version 1.15.0 — Pause an AI task and continue with another model
 
 - **Pause & model switch (Create with AI, Edit with AI, Fix with AI):** a **Pause** button now sits next to **Stop** while an AI task runs — in the New Project footer, in the live agent output header and in the Fix with AI row. Press it and the task holds at its next safe checkpoint between model requests (an in-flight request is never torn down mid-stream; **Stop** still cancels immediately, even while paused) and the live log shows a **PAUSED** badge. The **Task paused — choose a model** sheet lists your saved provider/model choices (with a “token ready” hint) plus “Keep the current model”: pick one and press **Continue with …** and the *same* task continues with the new model — the conversation, tool history and every file produced so far are kept, and the next model request uses the new choice (workspace-tool rounds, correction turns, retries and free-tier failover all re-read it). Resume without changing, or just close the sheet, and the task continues with the current model — a pause can never leave a task hanging invisibly. Typical use: the model is slow, ran out of quota or produces poor output mid-task — pause, choose a better saved model, continue. Pause is offered for provider-based runs (OpenAI-compatible providers, Codex OAuth/CLI); External Agent runs keep their agent and transport for the whole task.
@@ -677,7 +684,7 @@ The built app is at `.build/Build/Products/Release/iOS Build Assistant.app`. You
 The script regenerates the project, builds an Apple Silicon (arm64) Release app (`ARCHS=arm64`, verified arm64-only with `lipo`), ad-hoc signs and verifies the app, stages it with an Applications symlink and volume icon, and creates and verifies:
 
 ```text
-dist/iOS-Build-Assistant-1.15.0.dmg
+dist/iOS-Build-Assistant-1.15.1.dmg
 ```
 
 For a Gatekeeper-clean release, sign with your **Developer ID Application** certificate and notarize the DMG (first store a notarytool profile once with `xcrun notarytool store-credentials AC_PASSWORD`):

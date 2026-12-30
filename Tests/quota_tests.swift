@@ -7251,6 +7251,34 @@ func runTests() async {
             let presetAfter = (try? String(contentsOf: godotDir.appendingPathComponent("export_presets.cfg"), encoding: .utf8)) ?? ""
             let projectAfter = (try? String(contentsOf: godotDir.appendingPathComponent("project.godot"), encoding: .utf8)) ?? ""
             check(updated && presetAfter.contains("iosba/microphone=true") && !presetAfter.contains("iosba/game_center=true") && projectAfter.contains("device_plugins=\"microphone\""), "updateGodotProjectFiles syncs export preset flags and the project.godot marker")
+
+            // Godot 4.8 export icon slots: the template wires every slot and
+            // ensureExportIcons writes the files + repairs broken presets.
+            check(GodotProjectFiles.exportIconSlots.count == 16, "the Godot iOS export icon slot list covers all 16 slots")
+            for slot in GodotProjectFiles.exportIconSlots {
+                check(presetAfter.contains(#"icons/\#(slot.key)="res://icons/\#(slot.key).png""#), "export_presets.cfg wires the \(slot.key) icon slot")
+            }
+            let iconPNG = testPNG(0.25)
+            try? FileManager.default.createDirectory(at: appFolder.appendingPathComponent("Resources/Assets.xcassets/AppIcon.appiconset", isDirectory: true), withIntermediateDirectories: true)
+            try iconPNG.write(to: appFolder.appendingPathComponent("Resources/Assets.xcassets/AppIcon.appiconset/AppIcon-1024.png"))
+            // A preset without any icons entries (pre-1.15.1 projects) plus the
+            // project app icon on disk.
+            let legacyPreset = presetAfter.components(separatedBy: "\n").filter { !$0.trimmingCharacters(in: .whitespaces).hasPrefix("icons/") }.joined(separator: "\n")
+            try legacyPreset.write(to: godotDir.appendingPathComponent("export_presets.cfg"), atomically: true, encoding: .utf8)
+            var repairLines: [String] = []
+            let iconsRepaired = GodotProjectFiles.ensureExportIcons(godotDir: godotDir, appName: "SpaceGame", log: { repairLines.append($0) })
+            check(iconsRepaired && !repairLines.isEmpty, "ensureExportIcons repairs a preset without icon entries")
+            for slot in GodotProjectFiles.exportIconSlots {
+                let iconURL = godotDir.appendingPathComponent("icons/\(slot.key).png")
+                let data = try? Data(contentsOf: iconURL)
+                check(data != nil && GodotProjectFiles.pngPixelSize(of: data ?? Data()) == slot.pixels, "godot/icons/\(slot.key).png is written at the exact \(slot.pixels)px size")
+            }
+            let presetAfterIcons = (try? String(contentsOf: godotDir.appendingPathComponent("export_presets.cfg"), encoding: .utf8)) ?? ""
+            check(presetAfterIcons.contains(#"icons/settings_58x58="res://icons/settings_58x58.png""#), "the repaired preset references the generated settings_58x58 icon")
+            check(GodotProjectFiles.ensureExportIcons(godotDir: godotDir, appName: "SpaceGame") == false, "ensureExportIcons is idempotent — a second run writes nothing")
+            let emptied = presetAfterIcons.replacingOccurrences(of: #"icons/settings_58x58="res://icons/settings_58x58.png""#, with: "icons/settings_58x58=\"\"")
+            let normalized = GodotProjectFiles.presetWithExportIconEntries(emptied)
+            check(normalized.contains(#"icons/settings_58x58="res://icons/settings_58x58.png""#) && !normalized.contains("icons/settings_58x58=\"\""), "an empty icons/settings_58x58 entry is normalized to the generated file")
             // Detection from files when metadata is missing.
             let yml = "name: SpaceGame\noptions:\n  deploymentTarget:\n    iOS: \"16.0\"\ntargets:\n  SpaceGame:\n    settings:\n      base:\n        PRODUCT_BUNDLE_IDENTIFIER: com.example.SpaceGame\n        MARKETING_VERSION: 0.4.0\n        CURRENT_PROJECT_VERSION: 7\n"
             try? yml.write(to: root.appendingPathComponent("project.yml"), atomically: true, encoding: .utf8)

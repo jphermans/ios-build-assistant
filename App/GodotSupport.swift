@@ -1,4 +1,6 @@
 import Foundation
+import CoreGraphics
+import ImageIO
 
 /// Godot 4 toolchain discovery for iOS exports (binary, version, iOS export
 /// templates). No installation is performed by the app; missing tools are
@@ -363,6 +365,174 @@ enum GodotProjectFiles {
         }.joined(separator: "\n")
     }
 
+    /// Godot 4.8's iOS export validates every icon slot of the preset — a
+    /// missing or empty slot fails the whole export with
+    /// "Export Icons: Invalid icon (icons/settings_58x58): ''." even in
+    /// export-project-only mode. The app therefore owns the icon set: exactly
+    /// one PNG per slot, derived from the project's 1024 app icon and written
+    /// into `godot/icons/` — the icons live in their own folder, installed
+    /// (written/refreshed) before every export and deletable with the project,
+    /// exactly like a framework plugin's own folder.
+    static let exportIconSlots: [(key: String, pixels: Int)] = [
+        ("app_store_1024x1024", 1024),
+        ("iphone_120x120", 120),
+        ("iphone_180x180", 180),
+        ("ipad_152x152", 152),
+        ("ipad_167x167", 167),
+        ("ios_128x128", 128),
+        ("ios_136x136", 136),
+        ("ios_192x192", 192),
+        ("notification_40x40", 40),
+        ("notification_60x60", 60),
+        ("notification_76x76", 76),
+        ("notification_114x114", 114),
+        ("settings_58x58", 58),
+        ("settings_87x87", 87),
+        ("spotlight_80x80", 80),
+        ("spotlight_120x120", 120)
+    ]
+
+    /// Renders `sourcePNG` into an opaque sRGB square PNG of exactly `pixels`
+    /// (aspect-fill, center-cropped like the app-icon normalizer).
+    static func exportIconPNG(from sourcePNG: Data, pixels: Int) -> Data? {
+        guard let source = CGImageSourceCreateWithData(sourcePNG as CFData, nil),
+              let image = CGImageSourceCreateImageAtIndex(source, 0, nil) else { return nil }
+        let colorSpace = CGColorSpace(name: CGColorSpace.sRGB) ?? CGColorSpaceCreateDeviceRGB()
+        guard let context = CGContext(
+            data: nil,
+            width: pixels,
+            height: pixels,
+            bitsPerComponent: 8,
+            bytesPerRow: 0,
+            space: colorSpace,
+            bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue
+        ) else { return nil }
+        context.setFillColor(CGColor(colorSpace: colorSpace, components: [1, 1, 1, 1]) ?? CGColor(gray: 1, alpha: 1))
+        context.fill(CGRect(x: 0, y: 0, width: pixels, height: pixels))
+        context.interpolationQuality = .high
+        let srcW = CGFloat(image.width)
+        let srcH = CGFloat(image.height)
+        let scale = max(CGFloat(pixels) / srcW, CGFloat(pixels) / srcH)
+        let drawW = srcW * scale
+        let drawH = srcH * scale
+        context.draw(image, in: CGRect(x: (CGFloat(pixels) - drawW) / 2, y: (CGFloat(pixels) - drawH) / 2, width: drawW, height: drawH))
+        guard let outputImage = context.makeImage() else { return nil }
+        let mutable = NSMutableData()
+        guard let destination = CGImageDestinationCreateWithData(mutable, "public.png" as CFString, 1, nil) else { return nil }
+        CGImageDestinationAddImage(destination, outputImage, nil)
+        CGImageDestinationFinalize(destination)
+        return mutable as Data
+    }
+
+    /// Makes the Godot iOS export pass its icon validation no matter what the
+    /// preset contains: resolves the project's 1024 app icon (app asset, then
+    /// `appIconPNG`, then the bundled default), writes every slot of
+    /// `exportIconSlots` into `godot/icons/` and points the preset's
+    /// `icons/<slot>` entries at the files. The project's app icon stays the
+    /// single source of truth — hand-edited icon entries are normalized to the
+    /// generated set. Returns true when anything was written or repaired.
+    @discardableResult
+    static func ensureExportIcons(godotDir: URL, appName: String, appIconPNG: Data? = nil, fileManager: FileManager = .default, log: ((String) -> Void)? = nil) -> Bool {
+        let fm = fileManager
+        // 1. Resolve the 1024 source icon: the project's AppIcon asset on disk
+        //    (both scaffold layouts), then the passed data (e.g. from the
+        //    database), then the bundled default — the export never fails
+        //    because of a missing source icon.
+        let appIconAsset = "Resources/Assets.xcassets/AppIcon.appiconset/AppIcon-1024.png"
+        var source: Data?
+        for candidate in [
+            godotDir.deletingLastPathComponent().appendingPathComponent(appIconAsset),
+            godotDir.deletingLastPathComponent().appendingPathComponent(appName, isDirectory: true).appendingPathComponent(appIconAsset),
+            godotDir.deletingLastPathComponent().deletingLastPathComponent().appendingPathComponent(appName, isDirectory: true).appendingPathComponent(appIconAsset)
+        ] where source == nil {
+            source = try? Data(contentsOf: candidate)
+        }
+        if source == nil { source = appIconPNG }
+        if source == nil, let bundled = AppIconGenerator.defaultAppIconPNG() { source = bundled }
+        guard let sourcePNG = source else {
+            log?("Godot iOS export icons: no source app icon available — skipped.\n")
+            return false
+        }
+        // 2. Write every slot into godot/icons/ at its exact pixel size
+        //    (skipping files that already match the rendered output).
+        let iconsDir = godotDir.appendingPathComponent("icons", isDirectory: true)
+        var written = 0
+        for slot in exportIconSlots {
+            let url = iconsDir.appendingPathComponent("\(slot.key).png")
+            guard let png = exportIconPNG(from: sourcePNG, pixels: slot.pixels) else { continue }
+            if let existing = try? Data(contentsOf: url), existing == png { continue }
+            do {
+                try fm.createDirectory(at: iconsDir, withIntermediateDirectories: true)
+                try png.write(to: url, options: .atomic)
+                written += 1
+            } catch {
+                log?("Godot iOS export icons: could not write \(slot.key).png — \(error.localizedDescription)\n")
+            }
+        }
+        // 3. Point every icons/<slot> preset entry at the generated files.
+        let presetURL = godotDir.appendingPathComponent("export_presets.cfg")
+        var presetChanged = false
+        if let preset = try? String(contentsOf: presetURL, encoding: .utf8) {
+            let updated = presetWithExportIconEntries(preset)
+            if updated != preset {
+                try? updated.write(to: presetURL, atomically: true, encoding: .utf8)
+                presetChanged = true
+            }
+        }
+        if written > 0 || presetChanged {
+            log?("Godot iOS export icons: wrote \(written) icon\(written == 1 ? "" : "s") into godot/icons/ (all 16 iOS slots from the project app icon) and wired them into the export preset — Godot 4.8 requires every slot.\n")
+        }
+        return written > 0 || presetChanged
+    }
+
+    /// Reads the pixel width==height of a PNG, nil when it is not a decodable PNG.
+    static func pngPixelSize(of data: Data) -> Int? {
+        guard let source = CGImageSourceCreateWithData(data as CFData, nil),
+              let properties = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any],
+              let width = properties[kCGImagePropertyPixelWidth] as? Int,
+              let height = properties[kCGImagePropertyPixelHeight] as? Int, width == height else { return nil }
+        return width
+    }
+
+    /// Ensures every `icons/<slot>="res://icons/<slot>.png"` entry exists in
+    /// the preset's options section, replacing existing (empty or foreign)
+    /// entries. Missing entries are inserted after the last existing icons/
+    /// line, after application/icon_interpolation, or before the section that
+    /// follows [preset.0.options].
+    static func presetWithExportIconEntries(_ preset: String) -> String {
+        var lines = preset.components(separatedBy: "\n")
+        // Replace existing entries in place.
+        for (index, line) in lines.enumerated() {
+            let trimmed = line.trimmingCharacters(in: .whitespaces)
+            guard let slot = exportIconSlots.first(where: { trimmed.hasPrefix("icons/\($0.key)=") }) else { continue }
+            let replacement = #"icons/\#(slot.key)="res://icons/\#(slot.key).png""#
+            if trimmed != replacement {
+                lines[index] = replacement
+            }
+        }
+        // Insert entries that are missing entirely.
+        let missing = exportIconSlots.filter { slot in
+            !lines.contains { $0.trimmingCharacters(in: .whitespaces).hasPrefix("icons/\(slot.key)=") }
+        }
+        guard !missing.isEmpty else { return lines.joined(separator: "\n") }
+        let insertions = missing.map { #"icons/\#($0.key)="res://icons/\#($0.key).png""# }
+        var insertAt: Int
+        if let lastIconIndex = lines.lastIndex(where: { $0.trimmingCharacters(in: .whitespaces).hasPrefix("icons/") }) {
+            insertAt = lastIconIndex + 1
+        } else if let interpolationIndex = lines.firstIndex(where: { $0.trimmingCharacters(in: .whitespaces).hasPrefix("application/icon_interpolation=") }) {
+            insertAt = interpolationIndex + 1
+        } else if let optionsIndex = lines.firstIndex(where: { $0.trimmingCharacters(in: .whitespaces) == "[preset.0.options]" }) {
+            var next = optionsIndex + 1
+            while next < lines.count, !lines[next].trimmingCharacters(in: .whitespaces).hasPrefix("[") { next += 1 }
+            while next > optionsIndex + 1, lines[next - 1].trimmingCharacters(in: .whitespaces).isEmpty { next -= 1 }
+            insertAt = next
+        } else {
+            insertAt = lines.count
+        }
+        lines.insert(contentsOf: insertions, at: min(insertAt, lines.count))
+        return lines.joined(separator: "\n")
+    }
+
     static func exportPresetsCFG(appName: String, bundleID: String, version: String, buildNumber: String, minimumIOS: String, devicePluginIDs: [String]) -> String {
         let selected = selectedPlugins(devicePluginIDs)
         var options: [String] = []
@@ -385,6 +555,11 @@ enum GodotProjectFiles {
         options.append("application/targeted_device_family=0")
         options.append("application/export_angle=0")
         options.append("application/icon_interpolation=4")
+        // Godot 4.8 validates every iOS icon slot; the app writes the matching
+        // PNG set into godot/icons/ (see GodotProjectFiles.ensureExportIcons).
+        for slot in exportIconSlots {
+            options.append("icons/\(slot.key)=\"res://icons/\(slot.key).png\"")
+        }
         options.append("storyboard/use_launch_screen_storyboard=true")
         options.append("storyboard/image_scale_mode=0")
         // Privacy usage descriptions mirrored from the checked native plugins.
