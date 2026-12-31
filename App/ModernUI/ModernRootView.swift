@@ -14,6 +14,9 @@ struct ModernRootView: View {
     @ObservedObject private var router = AppRouter.shared
     @ObservedObject private var backgroundCenter = BackgroundSessionCenter.shared
     @Environment(\.colorScheme) private var systemScheme
+    /// Sidebar fold state driven by the title-bar toggle (a real binding, so
+    /// the NavigationSplitView collapse button works).
+    @State private var columnVisibility: NavigationSplitViewVisibility = .all
     /// Appearance drives the whole window directly on every click. The
     /// `--modern-appearance dark|light|auto` launch argument overrides the
     /// stored choice once, for testing and screenshots.
@@ -33,7 +36,7 @@ struct ModernRootView: View {
     private var canvas: Color { ModernTheme.canvas(for: scheme) }
 
     var body: some View {
-        NavigationSplitView(columnVisibility: .constant(.all)) {
+        NavigationSplitView(columnVisibility: $columnVisibility) {
             sidebar
                 .navigationSplitViewColumnWidth(min: 228, ideal: 246, max: 320)
         } detail: {
