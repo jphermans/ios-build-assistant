@@ -74,6 +74,14 @@ That is macOS quarantine, not a corrupted app. After dragging **iOS Build Assist
 
 ## 🆕 What's New
 
+### 🆕 Version 1.16.0 — compatible providers list with standard LM Studio / Ollama endpoints
+
+- **Choose compatible providers from a saved list:** AI Settings now has a **Compatible providers** chooser right under the Provider dropdown. Picking **LM Studio** fills in its standard endpoint `http://localhost:1234/v1`, picking **Ollama** fills in `http://localhost:11434/v1` — no URL typing needed. Local picks immediately get the localhost tag, the running-server check and the memory-matched settings.
+- **The app starts and stops the local server according to the need:** when a prompt, Test Connection or Refresh Models runs against a stopped LM Studio or Ollama server, iOS Build Assistant starts it itself (LM Studio via its `lms server start` CLI, Ollama via the Ollama app or `ollama serve`) and waits until it answers. AI Settings shows **Start LM Studio / Start Ollama** next to the not-running warning, and **Stop LM Studio / Stop Ollama** while it runs — stopping frees its memory when local models are not needed. Unknown ports and remote providers are never touched automatically.
+- **Saved into the list, choosable afterwards:** every choice is saved into the compatible-providers list (the same list as *OpenAI-compatible providers*), so it appears in the chooser — with its Base URL, default model and saved API key — the next time you open AI Settings, and can be activated with **Use with AI**. Saving a Custom (OpenAI-compatible) endpoint in AI Settings adds it to the list automatically, named after its host (standard local ports get the LM Studio / Ollama names).
+- **More compatible providers can be added:** the list keeps growing — add any OpenAI-compatible server or gateway (vLLM, LiteLLM, llama.cpp, hosted gateways) under *OpenAI-compatible providers*, and it shows up in the AI Settings chooser too. Existing entries can be renamed or deleted without affecting the presets.
+- **Version 1.16.0 (189).**
+
 ### 🆕 Version 1.15.2 — localhost tag after local model names, local server check and memory-matched settings in AI Settings
 
 - **See at a glance which models run on this Mac:** in AI Settings, models served by a local endpoint — localhost, 127.x, ::1 or 0.0.0.0, such as an Ollama or LM Studio server — now show a blue **localhost** tag after the model name. It appears on every row of the model picker (whose header then reads “Models from … · localhost”) and next to each entry under **Saved provider & model choices**; hover the tag to see the exact local endpoint. Remote providers are never tagged.
@@ -691,7 +699,7 @@ The built app is at `.build/Build/Products/Release/iOS Build Assistant.app`. You
 The script regenerates the project, builds an Apple Silicon (arm64) Release app (`ARCHS=arm64`, verified arm64-only with `lipo`), ad-hoc signs and verifies the app, stages it with an Applications symlink and volume icon, and creates and verifies:
 
 ```text
-dist/iOS-Build-Assistant-1.15.2.dmg
+dist/iOS-Build-Assistant-1.16.0.dmg
 ```
 
 For a Gatekeeper-clean release, sign with your **Developer ID Application** certificate and notarize the DMG (first store a notarytool profile once with `xcrun notarytool store-credentials AC_PASSWORD`):

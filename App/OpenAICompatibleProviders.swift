@@ -1,5 +1,42 @@
 import Foundation
 
+/// Standard local model servers that speak the OpenAI-compatible API. They
+/// get their standard endpoint filled in automatically when chosen.
+enum CompatibleProviderPreset: String, CaseIterable, Identifiable {
+    case lmStudio = "LM Studio"
+    case ollama = "Ollama"
+
+    var id: String { rawValue }
+
+    /// The server's standard endpoint on this Mac.
+    var standardBaseURL: String {
+        switch self {
+        case .lmStudio: return "http://localhost:1234/v1"
+        case .ollama: return "http://localhost:11434/v1"
+        }
+    }
+
+    /// The local port the server listens on by default.
+    var standardPort: Int? {
+        switch self {
+        case .lmStudio: return 1234
+        case .ollama: return 11434
+        }
+    }
+
+    /// The preset matching a base URL's host/port (LM Studio and Ollama's
+    /// standard local endpoints), so typed URLs get the right name.
+    static func matching(baseURL: String) -> CompatibleProviderPreset? {
+        var candidate = baseURL.trimmingCharacters(in: .whitespacesAndNewlines)
+        if candidate.isEmpty { return nil }
+        if !candidate.contains("://") { candidate = "http://\(candidate)" }
+        guard let url = URL(string: candidate), let host = url.host?.lowercased() else { return nil }
+        guard host == "localhost" || host == "::1" || host == "0.0.0.0" || host.hasPrefix("127.") else { return nil }
+        let port = url.port
+        return allCases.first { $0.standardPort == port }
+    }
+}
+
 /// A user-defined OpenAI-compatible endpoint (LM Studio, Ollama, vLLM,
 /// LiteLLM, an Azure-style proxy, a gateway, …). Secrets are never stored in
 /// this model: the API key lives in the protected SQLite tokens table under
@@ -102,6 +139,42 @@ enum OpenAICompatibleProviderStore {
     static func match(baseURL: String) -> OpenAICompatibleProvider? {
         let normalized = OpenAICompatibleProvider(id: UUID(), name: "", baseURL: baseURL).normalizedBaseURL
         return load().first { $0.normalizedBaseURL == normalized }
+    }
+
+    /// A name for a compatible endpoint that is not in the list yet: the
+    /// server behind a standard local port gets its standard name (LM Studio
+    /// on 1234, Ollama on 11434), anything else is named after its host.
+    static func defaultName(forBaseURL base: String) -> String {
+        let normalized = OpenAICompatibleProvider(id: UUID(), name: "", baseURL: base).normalizedBaseURL
+        if let preset = CompatibleProviderPreset.matching(baseURL: normalized) {
+            return preset.rawValue
+        }
+        var candidate = normalized
+        if !candidate.contains("://") { candidate = "http://\(candidate)" }
+        guard let url = URL(string: candidate), let host = url.host?.lowercased(), !host.isEmpty else {
+            return normalized
+        }
+        return host
+    }
+
+    /// Saves a compatible endpoint into the list so it can be chosen
+    /// afterwards (AI Settings chooser and Use with AI). An entry with the
+    /// same normalized base URL keeps its saved name and id; the model is
+    /// updated when a non-empty one is given.
+    @discardableResult
+    static func saveEndpoint(baseURL: String, model: String) -> OpenAICompatibleProvider? {
+        let normalized = OpenAICompatibleProvider(id: UUID(), name: "", baseURL: baseURL).normalizedBaseURL
+        guard !normalized.isEmpty else { return nil }
+        var entry = match(baseURL: normalized) ?? OpenAICompatibleProvider(
+            name: defaultName(forBaseURL: normalized),
+            baseURL: normalized,
+            defaultModel: model
+        )
+        entry.baseURL = normalized
+        let trimmedModel = model.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !trimmedModel.isEmpty { entry.defaultModel = trimmedModel }
+        upsert(entry)
+        return match(baseURL: normalized)
     }
 
     /// Retrieves GET {baseURL}/models with the given optional Bearer key and

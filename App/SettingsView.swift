@@ -62,6 +62,11 @@ enum SettingsTab: String, CaseIterable, Identifiable {
     /// nil = not checked yet, true/false = local model server (Ollama/LM Studio)
     /// reachable or not, for the localhost endpoint currently selected above.
     @State private var localServerRunning: Bool? = nil
+    /// Saved OpenAI-compatible providers (LM Studio, Ollama, vLLM, gateways —
+    /// more can be added) so they can be chosen again from the provider card.
+    @State private var compatibleProviders: [OpenAICompatibleProvider] = []
+    /// True while a Start/Stop local server command is running.
+    @State private var localServerBusy = false
     @State private var modelSelectionNote: String?
     @State private var showingModelPicker = false
     @State private var modelSearch = ""
@@ -1037,6 +1042,31 @@ enum SettingsTab: String, CaseIterable, Identifiable {
                 .labelsHidden()
                 .controlSize(.regular)
                 .accessibilityLabel("Provider")
+                aiLabel("Compatible providers")
+                Menu {
+                    ForEach(CompatibleProviderPreset.allCases) { preset in
+                        Button("\(preset.rawValue) — \(preset.standardBaseURL)") {
+                            chooseCompatiblePreset(preset)
+                        }
+                    }
+                    if !compatibleProviders.isEmpty {
+                        Divider()
+                        ForEach(compatibleProviders) { saved in
+                            Button("\(saved.displayName) · \(saved.normalizedBaseURL)") {
+                                chooseSavedCompatibleProvider(saved)
+                            }
+                        }
+                    }
+                } label: {
+                    Label(compatibleProviders.isEmpty
+                          ? "Choose LM Studio, Ollama…"
+                          : "Choose LM Studio, Ollama or a saved compatible provider",
+                          systemImage: "server.rack")
+                }
+                .controlSize(.regular)
+                .fixedSize()
+                .help("LM Studio and Ollama get their standard endpoint filled in; saved compatible providers are filled in with their model and key")
+                aiCaption("Choosing LM Studio or Ollama fills in the standard endpoint (http://localhost:1234/v1 and http://localhost:11434/v1) and saves it into the compatible-providers list, so it can be chosen here and with Use with AI afterwards. Every compatible endpoint you save is added to the list, and you can add more under “OpenAI-compatible providers”.")
                 if provider == .codex {
                     aiLabel("Codex CLI status")
                     Text(CodexOAuth.isConnected() ? CodexOAuth.status().summary : CodexCLI.status().summary)
@@ -1252,9 +1282,13 @@ enum SettingsTab: String, CaseIterable, Identifiable {
         }
         .onAppear {
             refreshCodexWhenOpeningAISettings()
+            compatibleProviders = OpenAICompatibleProviderStore.load()
             if codexOAuthStatus.connected && provider == .codex && models.isEmpty {
                 loadModels(settings: currentSettings, token: trimmedKey, current: model)
             }
+        }
+        .onReceive(NotificationCenter.default.publisher(for: .aiProfilesChanged)) { _ in
+            compatibleProviders = OpenAICompatibleProviderStore.load()
         }
         .sheet(isPresented: $showCodexLoginSheet, onDismiss: {
             codexLoginTask?.cancel()
@@ -1399,6 +1433,43 @@ enum SettingsTab: String, CaseIterable, Identifiable {
         }
     }
 
+    /// Chooses LM Studio or Ollama: fills in the standard endpoint, saves the
+    /// provider into the compatible-providers list so it can be chosen again,
+    /// and starts the local server check + model list load.
+    private func chooseCompatiblePreset(_ preset: CompatibleProviderPreset) {
+        provider = .custom
+        baseURL = preset.standardBaseURL
+        modelSelectionNote = nil
+        let saved = OpenAICompatibleProviderStore.saveEndpoint(baseURL: preset.standardBaseURL, model: model)
+        compatibleProviders = OpenAICompatibleProviderStore.load()
+        status = SettingsStatus(
+            message: "\(preset.rawValue) chosen — Base URL set to its standard endpoint \(preset.standardBaseURL). Press Refresh Models to list its models, then Save."
+                + (saved == nil ? "" : " Saved into the compatible-providers list for next time."),
+            isError: false
+        )
+        loadModels(settings: currentSettings, token: trimmedKey, current: model)
+    }
+
+    /// Chooses an already-saved compatible provider: fills in Base URL, its
+    /// default model and its saved API key.
+    private func chooseSavedCompatibleProvider(_ saved: OpenAICompatibleProvider) {
+        provider = .custom
+        baseURL = saved.normalizedBaseURL
+        modelSelectionNote = nil
+        if !saved.trimmedModel.isEmpty { model = saved.trimmedModel }
+        let key = AITokenStore.token(provider: .custom, baseURL: saved.normalizedBaseURL)
+        apiKey = key
+        loadedKey = key.trimmingCharacters(in: .whitespacesAndNewlines)
+        storedKeyFingerprint = AITokenStore.fingerprint(key)
+        status = SettingsStatus(
+            message: "\(saved.displayName) chosen — Base URL \(saved.normalizedBaseURL)"
+                + (saved.trimmedModel.isEmpty ? "" : " · model \(saved.trimmedModel)")
+                + ". Press Refresh Models or Save.",
+            isError: false
+        )
+        loadModels(settings: currentSettings, token: trimmedKey, current: model)
+    }
+
     /// Activates a saved OpenAI-compatible endpoint as the current provider,
     /// saves it as a profile, and refreshes the AI Settings model list.
     private func useOpenAICompatibleProvider(_ custom: OpenAICompatibleProvider) {
@@ -1513,7 +1584,7 @@ enum SettingsTab: String, CaseIterable, Identifiable {
                     .fixedSize(horizontal: false, vertical: true)
                 if pickerEndpointIsLocalhost {
                     HStack(alignment: .center, spacing: 6) {
-                        if localServerRunning == nil {
+                        if localServerRunning == nil || localServerBusy {
                             ProgressView().controlSize(.mini)
                         } else if localServerRunning == true {
                             Image(systemName: "checkmark.circle.fill")
@@ -1528,6 +1599,20 @@ enum SettingsTab: String, CaseIterable, Identifiable {
                             .font(.system(size: 14 * appFontScale))
                             .foregroundStyle(localServerRunning == false ? Color.orange : Color.secondary)
                             .fixedSize(horizontal: false, vertical: true)
+                        Spacer(minLength: 8)
+                        if let commands = localServerCommands, !localServerBusy {
+                            if localServerRunning == false {
+                                Button("Start \(commands.label)") { startLocalServer() }
+                                    .buttonStyle(.borderedProminent)
+                                    .tint(appAccent)
+                                    .controlSize(.small)
+                                    .help("Start the \(commands.label) server on this Mac and wait until it is ready — prompts and Refresh Models start it automatically too")
+                            } else if localServerRunning == true {
+                                Button("Stop \(commands.label)") { stopLocalServer() }
+                                    .controlSize(.small)
+                                    .help("Stop the \(commands.label) server to free its memory when local models are not needed")
+                            }
+                        }
                     }
                     Text(localModelMemoryAdviceText)
                         .font(.system(size: 13.5 * appFontScale))
@@ -1564,6 +1649,11 @@ enum SettingsTab: String, CaseIterable, Identifiable {
 
     private var localServerStatusText: String {
         let endpoint = localServerProbeKey
+        if localServerBusy {
+            return localServerRunning == true
+                ? "Stopping the local server at \(endpoint)…"
+                : "Starting the local server at \(endpoint)…"
+        }
         if localServerRunning == nil {
             return "Checking the local server at \(endpoint)…"
         }
@@ -1571,6 +1661,57 @@ enum SettingsTab: String, CaseIterable, Identifiable {
             return "Local server running at \(endpoint) — ready to use."
         }
         return "Local server not running at \(endpoint) — start Ollama or LM Studio (or your local model server) first, then press Refresh Models."
+    }
+
+    /// Start/stop commands for the selected local endpoint, when it is a known
+    /// server (LM Studio on 1234, Ollama on 11434).
+    private var localServerCommands: LocalModelServer.ServerCommands? {
+        LocalModelServer.commands(forBaseURL: localServerProbeKey)
+    }
+
+    /// Starts the selected local server (LM Studio / Ollama) and waits until
+    /// it answers, so it can be used immediately.
+    private func startLocalServer() {
+        guard let commands = localServerCommands, !localServerBusy else { return }
+        localServerBusy = true
+        let endpoint = localServerProbeKey
+        Task {
+            let running = await LocalModelServer.ensureRunning(baseURL: endpoint)
+            await MainActor.run {
+                localServerBusy = false
+                localServerRunning = running
+                status = SettingsStatus(
+                    message: running
+                        ? "\(commands.label) server started at \(endpoint) — ready to use."
+                        : "Could not start the \(commands.label) server at \(endpoint). Start it manually (LM Studio: `lms server start`; Ollama: open the Ollama app or run `ollama serve`), then press Refresh Models.",
+                    isError: !running
+                )
+            }
+        }
+    }
+
+    /// Stops the selected local server to free its memory when local models
+    /// are not needed.
+    private func stopLocalServer() {
+        guard let commands = localServerCommands, !localServerBusy else { return }
+        localServerBusy = true
+        let endpoint = localServerProbeKey
+        Task {
+            let stopSucceeded = await LocalModelServer.stop(baseURL: endpoint)
+            let running = await LocalModelServer.isRunning(baseURL: endpoint)
+            await MainActor.run {
+                localServerBusy = false
+                localServerRunning = running
+                status = SettingsStatus(
+                    message: stopSucceeded && !running
+                        ? "\(commands.label) server stopped — its memory is free again. Start it again any time with the Start button or by sending a prompt."
+                        : (running
+                            ? "\(commands.label) server is still running at \(endpoint)."
+                            : "\(commands.label) server appears stopped at \(endpoint)."),
+                    isError: false
+                )
+            }
+        }
     }
 
     /// Correct local-server settings for THIS Mac's memory: model size and
@@ -2028,6 +2169,12 @@ enum SettingsTab: String, CaseIterable, Identifiable {
         modelSelectionNote = nil
         let selectedIsFree = models.first(where: { $0.id == model })?.isFree
         profiles = AIProfileStore.upsert(provider: provider, baseURL: baseURL, model: model, isFree: selectedIsFree)
+        // Every compatible (OpenAI-compatible) endpoint saved here goes into
+        // the compatible-providers list so it can be chosen again afterwards.
+        if provider == .custom, !baseURL.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+           OpenAICompatibleProviderStore.saveEndpoint(baseURL: baseURL, model: model) != nil {
+            compatibleProviders = OpenAICompatibleProviderStore.load()
+        }
         let keyLine: String
         if key.isEmpty {
             keyLine = provider.requiresKey ? "API key: not saved (empty)" : "API key: not required for \(provider.rawValue)"

@@ -11,6 +11,12 @@ order: 22
 
 The Complete Help PDF includes a hand-drawn Excalidraw-style visual guide page before this topic (and before every other diagrammed topic). It shows recent improvements on one page. Press **Save Complete Help as PDF…** in the Help sidebar or footer to get it.
 
+## Compatible providers list with standard LM Studio / Ollama endpoints (1.16.0)
+
+- AI Settings has a **Compatible providers** chooser under the Provider dropdown: picking **LM Studio** fills in the standard endpoint `http://localhost:1234/v1`, picking **Ollama** fills in `http://localhost:11434/v1` — and saves the choice into the compatible-providers list, so it can be chosen again afterwards (with its Base URL, default model and saved API key) and activated with **Use with AI**.
+- The app **starts and stops the local server according to the need**: prompts, Test Connection and Refresh Models start a stopped LM Studio or Ollama server themselves (and wait until it answers), AI Settings has Start/Stop buttons next to the server state, and stopping the server frees its memory for Xcode when local models are not needed.
+- Every compatible endpoint you save joins the list, and more compatible providers can be added under *OpenAI-compatible providers* (vLLM, LiteLLM, llama.cpp, hosted gateways); renaming or deleting an entry never removes the LM Studio and Ollama presets. Local picks automatically get the localhost tag, the server-running check and the memory-matched settings. Version 1.16.0 (189).
+
 ## localhost tag, server check and memory-matched settings (1.15.2)
 
 - In AI Settings, models served by a local endpoint — localhost, 127.x, ::1 or 0.0.0.0, such as an Ollama or LM Studio server — show a blue **localhost** tag after the model name: on every row of the model picker (the header then reads “Models from … · localhost”) and next to each entry under **Saved provider & model choices**. Hover the tag to see the exact local endpoint. Remote providers are never tagged.

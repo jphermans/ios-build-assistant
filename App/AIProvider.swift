@@ -1279,6 +1279,11 @@ final class AgentClient {
     /// errors with exponential backoff and Retry-After, never retries auth,
     /// bad-request or certificate failures, and stops immediately on cancel.
     private func send(_ request: URLRequest, settings: AISettings) async throws -> Data {
+        // Start the local model server (LM Studio / Ollama) when a prompt runs
+        // against a stopped local endpoint, instead of failing the request.
+        if !LocalModelServer.autoStartGloballyDisabled {
+            await LocalModelServer.ensureRunning(baseURL: settings.baseURL, session: session)
+        }
         let maxAttempts = AgentRequestRetry.maxAttempts
         var attempt = 0
         while true {

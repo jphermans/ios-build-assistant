@@ -75,6 +75,11 @@ enum ModelCatalog {
         }
         let key = token.trimmingCharacters(in: .whitespacesAndNewlines)
         let base = settings.trimmedBaseURL.hasSuffix("/") ? String(settings.trimmedBaseURL.dropLast()) : settings.trimmedBaseURL
+        // Start the local model server (LM Studio / Ollama) when refreshing a
+        // stopped local endpoint's model list, instead of failing the fetch.
+        if !LocalModelServer.autoStartGloballyDisabled {
+            await LocalModelServer.ensureRunning(baseURL: base, session: session)
+        }
         guard let baseURL = URL(string: base),
               let scheme = baseURL.scheme?.lowercased(), ["http", "https"].contains(scheme),
               let host = baseURL.host(), !host.isEmpty else {

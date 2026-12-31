@@ -356,10 +356,16 @@ enum PromptAgentCatalog {
     }
 }
 
+/// Runs a command and returns its exit status (-1 when it could not launch).
+/// Injectable for tests.
+typealias LocalServerCommandRunner = ([String]) async -> Int32
+
 /// Reachability of local model servers (Ollama, LM Studio): any HTTP response
 /// means the server is running; a transport error means it is not. AI Settings
 /// probes this whenever a localhost endpoint is selected so a stopped server
 /// is reported immediately instead of surfacing as a request error later.
+/// The app can also start and stop the known servers on demand: LM Studio
+/// through its `lms` CLI and Ollama through the Ollama app (or `ollama serve`).
 enum LocalModelServer {
     /// Recommended model size and context for this Mac's memory (quantized q4
     /// models; macOS, Xcode and the app itself keep a share of the RAM).
@@ -371,6 +377,118 @@ enum LocalModelServer {
         let tightModelB: Int
         /// Suggested context window (Ollama `num_ctx`, LM Studio context length).
         let recommendedContext: Int
+    }
+
+    /// How to start and stop a known local model server.
+    struct ServerCommands: Equatable {
+        let label: String
+        let start: [String]
+        let stop: [String]
+    }
+
+    /// Environment flag the test suite sets to keep automatic server starts
+    /// out of mocked request paths (AIProvider / ModelCatalog).
+    static var autoStartGloballyDisabled: Bool {
+        ProcessInfo.processInfo.environment["IOSBA_DISABLE_LOCAL_SERVER_AUTOSTART"] == "1"
+    }
+
+    /// Start/stop commands for the server behind a base URL, when it is a
+    /// known one: LM Studio on its standard local port (the `lms` CLI) and
+    /// Ollama on its standard local port (the Ollama app, else the binary).
+    /// Other endpoints return nil — nothing to start or stop automatically.
+    static func commands(forBaseURL base: String,
+                         lmStudioCLIPath: String? = nil,
+                         ollamaAppExists: Bool? = nil,
+                         ollamaBinaryPath: String? = nil) -> ServerCommands? {
+        guard let preset = CompatibleProviderPreset.matching(baseURL: base) else { return nil }
+        switch preset {
+        case .lmStudio:
+            let lms = lmStudioCLIPath ?? defaultLMStudioCLI() ?? "lms"
+            return ServerCommands(label: "LM Studio", start: [lms, "server", "start"], stop: [lms, "server", "stop"])
+        case .ollama:
+            let appExists = ollamaAppExists ?? FileManager.default.fileExists(atPath: "/Applications/Ollama.app")
+            if appExists {
+                return ServerCommands(label: "Ollama",
+                                      start: ["open", "-a", "Ollama"],
+                                      stop: ["osascript", "-e", "quit app \"Ollama\""])
+            }
+            let ollama = ollamaBinaryPath ?? defaultOllamaBinary() ?? "ollama"
+            return ServerCommands(label: "Ollama",
+                                  start: ["/bin/bash", "-lc", "nohup \(ollama) serve >/dev/null 2>&1 &"],
+                                  stop: ["pkill", "-x", "ollama"])
+        }
+    }
+
+    /// The LM Studio CLI that ships with LM Studio, when installed.
+    static func defaultLMStudioCLI() -> String? {
+        let home = FileManager.default.homeDirectoryForCurrentUser.path
+        let candidates = ["\(home)/.lmstudio/bin/lms", "/usr/local/bin/lms", "/opt/homebrew/bin/lms"]
+        return candidates.first { FileManager.default.fileExists(atPath: $0) }
+    }
+
+    /// A standalone `ollama` binary, when installed without the app.
+    static func defaultOllamaBinary() -> String? {
+        let candidates = ["/usr/local/bin/ollama", "/opt/homebrew/bin/ollama", "\(FileManager.default.homeDirectoryForCurrentUser.path)/bin/ollama"]
+        return candidates.first { FileManager.default.fileExists(atPath: $0) }
+    }
+
+    /// Default runner: runs the command with Process and returns its exit
+    /// status without blocking the cooperative thread pool.
+    static let defaultRunner: LocalServerCommandRunner = { argv in
+        await runCommand(argv)
+    }
+
+    static func runCommand(_ argv: [String]) async -> Int32 {
+        guard let command = argv.first, !command.isEmpty else { return -1 }
+        let process = Process()
+        process.executableURL = URL(fileURLWithPath: command)
+        process.arguments = Array(argv.dropFirst())
+        process.standardOutput = FileHandle.nullDevice
+        process.standardError = FileHandle.nullDevice
+        do {
+            try process.run()
+        } catch {
+            return -1
+        }
+        while process.isRunning {
+            try? await Task.sleep(nanoseconds: 100_000_000)
+        }
+        return process.terminationStatus
+    }
+
+    /// Makes sure the server behind a localhost base URL is running, starting
+    /// it when it is a known stopped server (LM Studio / Ollama standard
+    /// endpoints) and waiting up to `waitSeconds` for it to answer. Returns
+    /// true when the server is (or now is) running; non-local or unknown
+    /// endpoints always return true — there is nothing to start.
+    @discardableResult
+    static func ensureRunning(baseURL: String,
+                              session: URLSession? = nil,
+                              runner: @escaping LocalServerCommandRunner = defaultRunner,
+                              waitSeconds: Double = 20) async -> Bool {
+        var candidate = baseURL.trimmingCharacters(in: .whitespacesAndNewlines)
+        if candidate.isEmpty { return true }
+        if !candidate.contains("://") { candidate = "http://\(candidate)" }
+        guard AIProfile.isLocalhostBase(candidate),
+              let commands = commands(forBaseURL: candidate) else { return true }
+        if await isRunning(baseURL: candidate, session: session) { return true }
+        guard await runner(commands.start) == 0 else { return false }
+        let deadline = Date().addingTimeInterval(waitSeconds)
+        while Date() < deadline {
+            if await isRunning(baseURL: candidate, session: session) { return true }
+            try? await Task.sleep(nanoseconds: 500_000_000)
+        }
+        return false
+    }
+
+    /// Stops the server behind a localhost base URL (LM Studio / Ollama
+    /// standard endpoints) to free its memory when local models are not
+    /// needed. Returns true when the stop command succeeded.
+    @discardableResult
+    static func stop(baseURL: String, runner: @escaping LocalServerCommandRunner = defaultRunner) async -> Bool {
+        let trimmed = baseURL.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard let commands = commands(forBaseURL: trimmed) else { return false }
+        return await runner(commands.stop) == 0
     }
 
     /// q4-quantized weights need roughly 0.6 GB per B parameters plus context

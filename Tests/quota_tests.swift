@@ -233,6 +233,8 @@ func runTests() async {
     // MARK: Settings SQLite database
     SettingsDatabase.destroyFile()
     SettingsDatabase.resetAll()
+    // Keep automatic local-server starts out of the mocked request paths.
+    setenv("IOSBA_DISABLE_LOCAL_SERVER_AUTOSTART", "1", 1)
     check(SettingsDatabase.fileURL.path.contains("iosba-settings-tests"), "command-line tests use an isolated throwaway settings database")
     check(SettingsDatabase.filePermissions == "0600", "settings SQLite database is owner-only (0600)")
     check(SettingsDatabase.set("hello-settings", forKey: "test.string"), "settings string is written to SQLite")
@@ -354,6 +356,53 @@ func runTests() async {
         check(LocalModelServer.memoryAdvice(totalBytes: gb(128)) == .init(totalGB: 128, comfortableModelB: 120, tightModelB: 235, recommendedContext: 32768), "128 GB Mac: 120B comfortable, 235B tight, 32k context")
         check(LocalModelServer.memoryAdvice(totalBytes: 512 * 1_048_576).totalGB == 1, "sub-GB memory rounds up to at least 1 GB")
         check(LocalModelServer.memoryAdvice().totalGB >= 1 && LocalModelServer.memoryAdvice().comfortableModelB >= 2, "the default advice reads this Mac's actual memory")
+    }
+
+    // Starting and stopping the local model server according to the need.
+    do {
+        let lms = LocalModelServer.commands(forBaseURL: "http://localhost:1234/v1", lmStudioCLIPath: "/opt/lms", ollamaAppExists: false, ollamaBinaryPath: nil)
+        check(lms == .init(label: "LM Studio", start: ["/opt/lms", "server", "start"], stop: ["/opt/lms", "server", "stop"]), "LM Studio's standard endpoint starts/stops through the lms CLI")
+        let ollamaApp = LocalModelServer.commands(forBaseURL: "http://localhost:11434/v1", lmStudioCLIPath: nil, ollamaAppExists: true, ollamaBinaryPath: nil)
+        check(ollamaApp == .init(label: "Ollama", start: ["open", "-a", "Ollama"], stop: ["osascript", "-e", "quit app \"Ollama\""]), "Ollama's app form starts via open -a and stops via quit")
+        let ollamaBinary = LocalModelServer.commands(forBaseURL: "http://127.0.0.1:11434", lmStudioCLIPath: nil, ollamaAppExists: false, ollamaBinaryPath: "/opt/ollama")
+        check(ollamaBinary == .init(label: "Ollama", start: ["/bin/bash", "-lc", "nohup /opt/ollama serve >/dev/null 2>&1 &"], stop: ["pkill", "-x", "ollama"]), "a standalone Ollama binary is served with nohup and stopped with pkill")
+        check(LocalModelServer.commands(forBaseURL: "https://api.example.com/v1", lmStudioCLIPath: nil, ollamaAppExists: true, ollamaBinaryPath: nil) == nil, "remote endpoints have no start/stop commands")
+        check(LocalModelServer.commands(forBaseURL: "http://localhost:9999/v1", lmStudioCLIPath: nil, ollamaAppExists: true, ollamaBinaryPath: nil) == nil, "unknown local ports have no start/stop commands")
+        let remoteStop = await LocalModelServer.stop(baseURL: "https://api.example.com/v1", runner: { _ in 0 })
+        check(remoteStop == false, "stopping a remote endpoint is a no-op")
+        // ensureRunning: only known stopped local servers get started.
+        var startedCommands: [[String]] = []
+        let recordingRunner: LocalServerCommandRunner = { argv in
+            startedCommands.append(argv)
+            return 0
+        }
+        MockURLProtocol.handler = { request in
+            let response = HTTPURLResponse(url: request.url!, statusCode: 200, httpVersion: nil, headerFields: [:])!
+            return (response, Data())
+        }
+        let alreadyRunning = await LocalModelServer.ensureRunning(baseURL: "http://localhost:1234/v1", session: mockSession(), runner: recordingRunner)
+        check(alreadyRunning && startedCommands.isEmpty, "no start command runs when the local server already answers")
+        MockURLProtocol.handler = { _ in throw URLError(.cannotConnectToHost) }
+        let remotePassthrough = await LocalModelServer.ensureRunning(baseURL: "https://api.example.com/v1", session: mockSession(), runner: recordingRunner)
+        check(remotePassthrough && startedCommands.isEmpty, "remote endpoints pass through without starting anything")
+        let unreachablePort = await LocalModelServer.ensureRunning(baseURL: "http://localhost:9999/v1", session: mockSession(), runner: recordingRunner)
+        check(unreachablePort && startedCommands.isEmpty, "unknown local ports pass through without a start command")
+        // Now a failing server that "comes up" after the start command.
+        var probes = 0
+        MockURLProtocol.handler = { _ in
+            probes += 1
+            if probes <= 1 { throw URLError(.cannotConnectToHost) }
+            let response = HTTPURLResponse(url: URL(string: "http://localhost:1234")!, statusCode: 200, httpVersion: nil, headerFields: [:])!
+            return (response, Data())
+        }
+        let started = await LocalModelServer.ensureRunning(baseURL: "http://localhost:1234/v1", session: mockSession(), runner: recordingRunner)
+        check(started && startedCommands.count == 1 && Array(startedCommands[0].dropFirst()) == ["server", "start"], "a stopped LM Studio endpoint is started once and waited for")
+        MockURLProtocol.handler = { _ in throw URLError(.cannotConnectToHost) }
+        let neverStarts = await LocalModelServer.ensureRunning(baseURL: "http://localhost:11434/v1", session: mockSession(), runner: { _ in -1 }, waitSeconds: 0.5)
+        check(!neverStarts, "a failed start command reports the server as not running")
+        MockURLProtocol.handler = nil
+        // The test suite disables automatic starts in request paths.
+        check(LocalModelServer.autoStartGloballyDisabled == true, "the test suite disables automatic local server starts in request paths")
     }
 
     let removed = AIProfileStore.remove(id: openRouterProfile.id)
@@ -828,6 +877,35 @@ func runTests() async {
     AITokenStore.deleteToken(provider: .custom, baseURL: settingsCustomB.baseURL)
     OpenAICompatibleProviderStore.reset()
     ModelCatalogCache.resetAll()
+
+    // MARK: Compatible providers (presets with standard endpoints, saved into the list, more can be added)
+    do {
+        let lmStudio = CompatibleProviderPreset.lmStudio
+        let ollama = CompatibleProviderPreset.ollama
+        check(lmStudio.standardBaseURL == "http://localhost:1234/v1" && ollama.standardBaseURL == "http://localhost:11434/v1", "LM Studio and Ollama presets carry their standard endpoints")
+        check(AIProfile.isLocalhostBase(lmStudio.standardBaseURL) && AIProfile.isLocalhostBase(ollama.standardBaseURL), "the standard LM Studio and Ollama endpoints are localhost endpoints")
+        check(CompatibleProviderPreset.matching(baseURL: "http://localhost:1234/v1") == .lmStudio
+              && CompatibleProviderPreset.matching(baseURL: "127.0.0.1:11434/v1") == .ollama
+              && CompatibleProviderPreset.matching(baseURL: "http://localhost:1235/v1") == nil
+              && CompatibleProviderPreset.matching(baseURL: "https://lmstudio.example.com") == nil, "preset matching maps the standard local ports only")
+        // Choosing a preset / saving a compatible endpoint stores it in the list.
+        let savedLM = OpenAICompatibleProviderStore.saveEndpoint(baseURL: "http://localhost:1234/v1", model: "qwen3:14b")
+        check(savedLM?.name == "LM Studio" && savedLM?.defaultModel == "qwen3:14b", "choosing LM Studio saves it into the compatible-providers list with the standard name")
+        let savedOllama = OpenAICompatibleProviderStore.saveEndpoint(baseURL: "http://localhost:11434/v1", model: "llama3.2")
+        check(savedOllama?.name == "Ollama" && OpenAICompatibleProviderStore.load().count == 2, "choosing Ollama saves it into the list alongside LM Studio")
+        // Saving a typed endpoint adds more compatible providers to the list.
+        let savedGateway = OpenAICompatibleProviderStore.saveEndpoint(baseURL: "https://gateway.example.com/v1/", model: "gpt-oss-120b")
+        check(savedGateway?.name == "gateway.example.com" && savedGateway?.normalizedBaseURL == "https://gateway.example.com/v1" && OpenAICompatibleProviderStore.load().count == 3, "a typed compatible endpoint joins the list, named after its host")
+        // The list can be renamed/extended without losing the preset entries.
+        OpenAICompatibleProviderStore.upsert(OpenAICompatibleProvider(name: "My LM Studio", baseURL: "http://localhost:1234/v1", defaultModel: "mistral-small"))
+        check(OpenAICompatibleProviderStore.load().count == 3 && OpenAICompatibleProviderStore.match(baseURL: "http://localhost:1234/v1")?.name == "My LM Studio", "re-saving the same endpoint keeps one entry and its custom name")
+        check(OpenAICompatibleProviderStore.defaultName(forBaseURL: "http://localhost:1234/v1") == "LM Studio"
+              && OpenAICompatibleProviderStore.defaultName(forBaseURL: "http://127.0.0.1:11434/v1") == "Ollama"
+              && OpenAICompatibleProviderStore.defaultName(forBaseURL: "https://vllm.lan:8000/v1") == "vllm.lan"
+              && OpenAICompatibleProviderStore.defaultName(forBaseURL: "") == "", "default names map standard local ports and fall back to the host")
+        check(OpenAICompatibleProviderStore.saveEndpoint(baseURL: "", model: "x") == nil, "an empty base URL is not saved into the list")
+        OpenAICompatibleProviderStore.reset()
+    }
 
     AppPermissionSelectionStore.save(Set([.camera, .contacts]))
     check(AppPermissionSelectionStore.load() == Set([.camera, .contacts]), "selected permissions are saved in settings.sqlite3 and load back checked")
