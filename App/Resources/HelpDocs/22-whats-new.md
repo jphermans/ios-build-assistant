@@ -11,6 +11,12 @@ order: 22
 
 The Complete Help PDF includes a hand-drawn Excalidraw-style visual guide page before this topic (and before every other diagrammed topic). It shows recent improvements on one page. Press **Save Complete Help as PDF…** in the Help sidebar or footer to get it.
 
+## Agent Zero and Hermes as external agents, the simple way (1.17.0)
+
+- Connecting **Agent Zero** now takes two fields: open Settings → AI → External Agents → the **Agent Zero (Local / VPS)** agent, paste your Agent Zero address (for example `http://192.168.188.110:30080`, or `https://a0.example.com` for a VPS) and its API token, press Test Connection — done. The app starts and stops a small bridge program itself; there is nothing to install, and no terminal or config file. A copied `…/v1/chat/completions` link is trimmed automatically.
+- **More than one Agent Zero?** Add one agent per instance — each Agent Zero server gets its own bridge, so a second machine and a VPS instance can be picked per prompt. Errors say exactly what is wrong (unreachable address, wrong token).
+- **Hermes connects without a bridge:** its OpenAI-compatible API server plugs straight into the HTTP/SSE transport — URL `http://127.0.0.1:8642/v1/chat/completions`, token = your Hermes `API_SERVER_KEY`. On the instances themselves almost nothing is needed: Agent Zero only asks you to copy its MCP/API token from its Settings; Hermes needs its API server enabled once.
+
 ## Compatible providers list with standard LM Studio / Ollama endpoints (1.16.0)
 
 - AI Settings has a **Compatible providers** chooser under the Provider dropdown: picking **LM Studio** fills in the standard endpoint `http://localhost:1234/v1`, picking **Ollama** fills in `http://localhost:11434/v1` — and saves the choice into the compatible-providers list, so it can be chosen again afterwards (with its Base URL, default model and saved API key) and activated with **Use with AI**.

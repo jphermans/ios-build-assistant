@@ -1105,7 +1105,7 @@ func runTests() async {
     check(seededAgents.count == 4 && seededAgents.allSatisfy { $0.builtIn && !$0.enabled }, "the built-in external agent presets (including remote server/VPS) are seeded into external_agents disabled")
     check(seededAgents.contains { $0.name == "Claude Code (CLI)" && $0.transport == .cliSubprocess && $0.executableOrURL == "claude" && $0.arguments == ["-p", "--output-format", "text"] }, "Claude Code built-in preset stores claude with -p --output-format text")
     check(seededAgents.contains { $0.name == "Agent Client Protocol (ACP)" && $0.transport == .acpStdio && $0.executableOrURL == "opencode" && $0.arguments == ["acp"] }, "ACP built-in preset stores opencode acp over acp_stdio")
-    check(seededAgents.contains { $0.name == "Agent Zero / Hermes (Local HTTP)" && $0.transport == .httpEndpoint && $0.executableOrURL == "http://127.0.0.1:50001/v1/chat/completions" }, "Agent Zero / Hermes built-in preset stores the local HTTP chat completions endpoint")
+    check(seededAgents.contains { $0.name == "Agent Zero (Local / VPS)" && $0.transport == .agentZeroBridge && $0.executableOrURL == "http://192.168.188.110:30080" && $0.arguments.isEmpty }, "Agent Zero built-in preset uses the app-managed bridge transport with the Agent Zero server URL")
     check(seededAgents.contains { $0.id == ExternalAgentStore.remotePresetID && $0.name == "Remote Agent (Server / VPS)" && $0.transport == .httpEndpoint && $0.executableOrURL.hasPrefix("https://") && !$0.enabled && $0.builtIn }, "Remote Agent (Server / VPS) built-in preset is seeded disabled with an https endpoint")
     check(SettingsDatabase.bool(forKey: ExternalAgentStore.seededBuiltInsKey, default: false) && SettingsDatabase.bool(forKey: ExternalAgentStore.remoteSeededKey, default: false) && SettingsDatabase.externalAgentCount() == 4, "built-in and remote preset seeding are recorded once in the settings table flags")
     check(ExternalAgentStore.normalizedHTTPEndpoint("https://vps.example.com") == "https://vps.example.com/v1/chat/completions", "remote base URL is normalized to /v1/chat/completions")
@@ -1113,6 +1113,94 @@ func runTests() async {
     check(ExternalAgentStore.normalizedHTTPEndpoint("https://vps.example.com/v1/chat/completions") == "https://vps.example.com/v1/chat/completions", "full remote chat completions URL is kept unchanged")
     ExternalAgentStore.seedBuiltInsIfNeeded()
     check(SettingsDatabase.externalAgentCount() == 4, "seeding again does not duplicate built-in or remote external agents")
+
+    // MARK: Agent Zero (app-managed bridge transport, multiple instances)
+    check(ExternalAgentStore.normalizedAgentZeroServerURL("http://192.168.188.110:30080") == "http://192.168.188.110:30080", "a bare Agent Zero server URL is kept as scheme://host:port")
+    check(ExternalAgentStore.normalizedAgentZeroServerURL("http://192.168.188.110:30080/v1/chat/completions") == "http://192.168.188.110:30080", "a pasted Agent Zero chat-completions URL is reduced to the server address")
+    check(ExternalAgentStore.normalizedAgentZeroServerURL("https://a0.example.com/v1/") == "https://a0.example.com", "a remote VPS Agent Zero /v1 base is reduced to the server address")
+    check(ExternalAgentStore.normalizedAgentZeroServerURL("not a url") == "not a url", "an unparseable Agent Zero URL is returned untouched for validation to reject")
+    check(!ExternalAgentTransport.agentZeroBridge.usesArguments && ExternalAgentTransport.httpEndpoint.usesArguments && ExternalAgentTransport.cliSubprocess.usesArguments, "the Agent Zero transport hides the arguments editor, the others keep it")
+    var a0Agent = ExternalAgentStore.makeCustom(name: "A0 Kitchen", transport: .agentZeroBridge, executableOrURL: "http://192.168.188.110:30081", arguments: [], modelOverride: "codex", workingDirMode: .isolatedTemp, enabled: true)!
+    check(a0Agent.validationError == nil, "an Agent Zero agent with a LAN server URL validates")
+    a0Agent.executableOrURL = "192.168.188.110"
+    check(a0Agent.validationError != nil, "an Agent Zero URL without http(s) is rejected")
+    a0Agent.executableOrURL = ""
+    check(a0Agent.validationError?.contains("Agent Zero URL") == true, "an empty Agent Zero URL names the Agent Zero URL")
+
+    // Migration: legacy http_endpoint Agent Zero profiles become app-managed bridges.
+    SettingsDatabase.set(false, forKey: ExternalAgentStore.agentZeroTransportMigrationKey)
+    let legacyA0 = ExternalAgentStore.makeCustom(name: "Agent Zero Upstairs", transport: .httpEndpoint, executableOrURL: "http://192.168.188.110:30082/v1/chat/completions", arguments: [], modelOverride: "codex", workingDirMode: .isolatedTemp, enabled: true)!
+    _ = ExternalAgentStore.save(legacyA0)
+    let legacyLoopback = ExternalAgentStore.makeCustom(name: "Old Hermes Loopback", transport: .httpEndpoint, executableOrURL: "http://127.0.0.1:50001/v1/chat/completions", arguments: [], modelOverride: nil, workingDirMode: .isolatedTemp, enabled: false)!
+    _ = ExternalAgentStore.save(legacyLoopback)
+    let legacyRemote = ExternalAgentStore.makeCustom(name: "Remote VPS worker", transport: .httpEndpoint, executableOrURL: "https://vps.example.com/v1/chat/completions", arguments: [], modelOverride: nil, workingDirMode: .isolatedTemp, enabled: false)!
+    _ = ExternalAgentStore.save(legacyRemote)
+    let migratedAgents = ExternalAgentStore.all()
+    check(migratedAgents.first(where: { $0.id == legacyA0.id })?.transport == .agentZeroBridge && migratedAgents.first(where: { $0.id == legacyA0.id })?.executableOrURL == "http://192.168.188.110:30082", "a legacy Agent Zero http_endpoint profile migrates to the bridge transport with the server address")
+    check(migratedAgents.first(where: { $0.id == legacyLoopback.id })?.transport == .agentZeroBridge && (migratedAgents.first(where: { $0.id == legacyLoopback.id })?.executableOrURL ?? "-") == "", "the old self-referencing loopback preset URL is cleared so the user is prompted for the Agent Zero address")
+    check(migratedAgents.first(where: { $0.id == legacyRemote.id })?.transport == .httpEndpoint, "a remote VPS http_endpoint profile is not migrated to the Agent Zero transport")
+    check(SettingsDatabase.bool(forKey: ExternalAgentStore.agentZeroTransportMigrationKey, default: false), "the Agent Zero transport migration is recorded once in the settings table")
+    // remove the migration fixtures so later agent-count assertions stay exact
+    _ = ExternalAgentStore.delete(id: legacyA0.id)
+    _ = ExternalAgentStore.delete(id: legacyLoopback.id)
+    _ = ExternalAgentStore.delete(id: legacyRemote.id)
+    check(SettingsDatabase.externalAgentCount() == 4, "migration fixtures are removed again after the migration checks")
+
+    // Bridge instance management: one process per Agent Zero instance, ports
+    // allocated from 50001, reuse by upstream, foreign ports skipped.
+    final class BridgeStateBox {
+        var up: [Int: String] = [:]
+        var foreign: Set<Int> = []
+        var started: [(port: Int, serverURL: String)] = []
+    }
+    let bridgeState = BridgeStateBox()
+    let savedBridgeSession = AgentZeroBridge.healthSession
+    let savedBridgeStarter = AgentZeroBridge.processStarter
+    AgentZeroBridge.healthSession = mockSession()
+    MockURLProtocol.handler = { request in
+        guard let url = request.url, url.path == "/health", let port = url.port else { throw URLError(.cannotConnectToHost) }
+        if bridgeState.foreign.contains(port) {
+            return (HTTPURLResponse(url: url, statusCode: 200, httpVersion: nil, headerFields: ["Content-Type": "application/json"])!, Data("{\"ok\":true}".utf8))
+        }
+        guard let upstream = bridgeState.up[port] else { throw URLError(.cannotConnectToHost) }
+        let payload = "{\"ok\":true,\"bridge\":\"agent-zero-bridge\",\"upstream\":\"\(upstream)\",\"upstream_ok\":true}"
+        return (HTTPURLResponse(url: url, statusCode: 200, httpVersion: nil, headerFields: ["Content-Type": "application/json"])!, Data(payload.utf8))
+    }
+    AgentZeroBridge.processStarter = { port, serverURL, _ in
+        bridgeState.started.append((port, serverURL))
+        bridgeState.up[port] = serverURL
+        return true
+    }
+    let serverKitchen = "http://192.168.188.110:30080"
+    let serverUpstairs = "http://192.168.188.111:30080"
+    do {
+        let urlA = try await AgentZeroBridge.ensureRunning(agentID: "a0-kitchen", serverURL: serverKitchen, apiKey: "key-a")
+        check(urlA.absoluteString == "http://127.0.0.1:50001/v1/chat/completions" && bridgeState.started.count == 1 && bridgeState.started[0].port == 50001, "the first Agent Zero instance starts on port 50001")
+        let urlB = try await AgentZeroBridge.ensureRunning(agentID: "a0-upstairs", serverURL: serverUpstairs, apiKey: "key-b")
+        check(urlB.absoluteString == "http://127.0.0.1:50002/v1/chat/completions" && bridgeState.started.count == 2 && bridgeState.started[1].port == 50002 && bridgeState.started[1].serverURL == serverUpstairs, "a second Agent Zero instance gets its own bridge on the next port")
+        let urlAKitchen2 = try await AgentZeroBridge.ensureRunning(agentID: "a0-kitchen-copy", serverURL: serverKitchen, apiKey: "key-a")
+        check(urlAKitchen2.absoluteString == "http://127.0.0.1:50001/v1/chat/completions" && bridgeState.started.count == 2, "another agent pointing at the same Agent Zero server reuses the running bridge instance")
+        let urlAagain = try await AgentZeroBridge.ensureRunning(agentID: "a0-kitchen", serverURL: serverKitchen, apiKey: "key-a")
+        check(urlAagain == urlA && bridgeState.started.count == 2, "the same agent reuses its assigned healthy instance without restarting")
+        bridgeState.foreign.insert(50003)
+        let urlAchanged = try await AgentZeroBridge.ensureRunning(agentID: "a0-kitchen", serverURL: "http://192.168.188.112:30080", apiKey: "key-a")
+        check(urlAchanged.absoluteString == "http://127.0.0.1:50004/v1/chat/completions" && bridgeState.started.last?.port == 50004, "a changed Agent Zero server starts a new instance and a foreign port is skipped")
+    } catch {
+        check(false, "Agent Zero bridge instance management failed: \(error.localizedDescription)")
+    }
+    setenv("IOSBA_DISABLE_AGENT_ZERO_BRIDGE", "1", 1)
+    do {
+        _ = try await AgentZeroBridge.ensureRunning(agentID: "a0-disabled", serverURL: "http://192.168.188.110:30099", apiKey: "")
+        check(false, "the Agent Zero bridge kill switch should have thrown")
+    } catch {
+        check(true, "the Agent Zero bridge kill switch (IOSBA_DISABLE_AGENT_ZERO_BRIDGE) refuses to start instances")
+    }
+    unsetenv("IOSBA_DISABLE_AGENT_ZERO_BRIDGE")
+    AgentZeroBridge.stopAll()
+    check(AgentZeroBridge.runningInstanceCount == 0, "stopAll stops every managed Agent Zero bridge instance")
+    AgentZeroBridge.processStarter = savedBridgeStarter
+    AgentZeroBridge.healthSession = savedBridgeSession
+    MockURLProtocol.handler = nil
 
     var customAgent = ExternalAgentStore.makeCustom(name: "CLI Test Agent", transport: .cliSubprocess, executableOrURL: "/tmp/mock-cli", arguments: ["--flag", "value"], modelOverride: "test-model", workingDirMode: .isolatedTemp, enabled: true)!
     check(ExternalAgentStore.save(customAgent) && SettingsDatabase.externalAgentCount() == 5, "external agent profile is inserted into the external_agents SQLite table")

@@ -275,7 +275,7 @@ enum HelpDiagramCatalog {
         HelpDiagramDefinition(
             docID: "agents",
             title: "What the AI can use",
-            caption: "Your prompt, skills, project rules and MCP servers give the agent knowledge and tools. Workspace tools, the Agent Terminal and MCP tools are approval-gated; the Agent can also delegate to a read-only subagent.",
+            caption: "Your prompt, skills, project rules and MCP servers give the agent knowledge and tools. Workspace tools, the Agent Terminal and MCP tools are approval-gated; the Agent can also delegate to a read-only subagent. External agents can replace the AI provider entirely: Agent Zero connects through a bridge the app starts and stops itself (URL + token only), Hermes connects directly through its OpenAI-compatible API server.",
             nodes: [
                 .init(id: "prompt", x: 0.02, y: 0.10, width: 0.25, height: 0.15, text: "Your prompt\n+ reference image", color: .blue),
                 .init(id: "skills", x: 0.02, y: 0.33, width: 0.25, height: 0.14, text: "Skills\nreusable instructions", color: .purple),
@@ -285,8 +285,8 @@ enum HelpDiagramCatalog {
                 .init(id: "workspace", x: 0.73, y: 0.07, width: 0.25, height: 0.14, text: "Workspace tools\nread / write / search", color: .blue),
                 .init(id: "terminal", x: 0.73, y: 0.28, width: 0.25, height: 0.14, text: "Agent Terminal\nfolder trust + approvals", color: .red),
                 .init(id: "subagent", x: 0.73, y: 0.49, width: 0.25, height: 0.14, text: "Subagent\ndelegate_subagent", color: .purple),
-                .init(id: "mcptools", x: 0.73, y: 0.70, width: 0.25, height: 0.14, text: "MCP tools & prompts\nopt-in per server", color: .orange),
-                .init(id: "note", x: 0.36, y: 0.86, width: 0.62, height: 0.10, text: "External agents (Claude Code, Codex, HTTP) use their own tools.", color: .gray, shape: .note, fontSize: 8.5)
+                .init(id: "mcptools", x: 0.73, y: 0.70, width: 0.25, height: 0.14, text: "External agents\nA0 bridge · Hermes · CLI", color: .orange),
+                .init(id: "note", x: 0.36, y: 0.86, width: 0.62, height: 0.10, text: "Agent Zero: the app starts one bridge per instance (URL + API token only, multiple servers supported) and stops them on quit. Hermes connects directly via its OpenAI-compatible API server; CLI/ACP agents run locally.", color: .gray, shape: .note, fontSize: 8.5)
             ],
             arrows: [
                 .init(from: "prompt", to: "agent"), .init(from: "skills", to: "agent"),

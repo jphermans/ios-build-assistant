@@ -59,7 +59,7 @@ import SwiftUI
                 VStack(alignment: .leading, spacing: 3) {
                     Text("Bring your own agent — optional")
                         .appFont(.callout, weight: .semibold)
-                    Text("Use a local CLI/ACP agent or a server you already run instead of an API provider. Enabled agents appear in the per-prompt “Provider & model” picker in Create with AI, Edit with AI and Fix with AI. Built-in API providers work without this.")
+                    Text("Use Agent Zero, Hermes, a local CLI/ACP agent or a server you already run instead of an API provider. Enabled agents appear in the per-prompt “Provider & model” picker in Create with AI, Edit with AI and Fix with AI. Built-in API providers work without this.")
                         .appFont(.caption)
                         .foregroundStyle(.secondary)
                         .fixedSize(horizontal: false, vertical: true)
@@ -216,20 +216,27 @@ import SwiftUI
                     }
                     .labelsHidden()
                     fieldLabel(agent.transport.endpointLabel)
-                    TextField(agent.transport == .httpEndpoint ? "https://your-server.example/v1/chat/completions" : "claude", text: binding.executableOrURL)
-                        .textFieldStyle(.roundedBorder)
-                        .font(.system(size: 11 * appFontScale, design: .monospaced))
-                    fieldLabel(agent.transport.argumentsLabel)
-                    TextEditor(text: Binding(
-                        get: { (agents.first(where: { $0.id == agent.id })?.arguments ?? []).joined(separator: "\n") },
-                        set: { text in
-                            guard let index = agents.firstIndex(where: { $0.id == agent.id }) else { return }
-                            agents[index].arguments = text.components(separatedBy: .newlines).map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }.filter { !$0.isEmpty }
-                        }
-                    ))
+                    TextField(
+                        agent.transport == .agentZeroBridge
+                            ? "http://192.168.188.110:30080"
+                            : (agent.transport == .httpEndpoint ? "https://your-server.example/v1/chat/completions" : "claude"),
+                        text: binding.executableOrURL
+                    )
+                    .textFieldStyle(.roundedBorder)
                     .font(.system(size: 11 * appFontScale, design: .monospaced))
-                    .frame(height: 62)
-                    .overlay(RoundedRectangle(cornerRadius: 6).strokeBorder(.primary.opacity(0.14)))
+                    if agent.transport.usesArguments {
+                        fieldLabel(agent.transport.argumentsLabel)
+                        TextEditor(text: Binding(
+                            get: { (agents.first(where: { $0.id == agent.id })?.arguments ?? []).joined(separator: "\n") },
+                            set: { text in
+                                guard let index = agents.firstIndex(where: { $0.id == agent.id }) else { return }
+                                agents[index].arguments = text.components(separatedBy: .newlines).map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }.filter { !$0.isEmpty }
+                            }
+                        ))
+                        .font(.system(size: 11 * appFontScale, design: .monospaced))
+                        .frame(height: 62)
+                        .overlay(RoundedRectangle(cornerRadius: 6).strokeBorder(.primary.opacity(0.14)))
+                    }
                     fieldLabel("Model override (optional)")
                     TextField("e.g. claude-sonnet-4-20250514 or your endpoint model", text: Binding(
                         get: { agents.first(where: { $0.id == agent.id })?.modelOverride ?? "" },
@@ -253,8 +260,11 @@ import SwiftUI
                     } else if agent.transport == .httpEndpoint {
                         Text("Remote server or VPS: enter the full https://host/v1/chat/completions URL — or just https://host or https://host/v1 and /v1/chat/completions is filled in. Arguments are extra HTTP headers as Name: Value lines; a saved token is sent as Authorization: Bearer <token>. For a server behind SSH, forward its port first (for example ssh -L 50001:127.0.0.1:50001 user@vps) and use the local URL.")
                             .appFont(.caption2).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                    } else if agent.transport == .agentZeroBridge {
+                        Text("Paste your Agent Zero address (LAN like http://192.168.188.110:30080, or https://a0.example.com on a VPS — a pasted /v1/chat/completions link is trimmed automatically) and its API token below. iOS Build Assistant starts and stops the little bridge program itself, one per Agent Zero instance; add another agent for a second Agent Zero. Nothing to install or run by hand.")
+                            .appFont(.caption2).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
                     }
-                    fieldLabel("Token / API key (optional)")
+                    fieldLabel(agent.transport == .agentZeroBridge ? "Agent Zero API token" : "Token / API key (optional)")
                     HStack(spacing: 6) {
                         if showTokenInputs.contains(agent.id) {
                             TextField(tokenPlaceholder(agent), text: tokenBinding(agent.id)).textFieldStyle(.roundedBorder)
@@ -292,6 +302,7 @@ import SwiftUI
         case .cliSubprocess: return "terminal"
         case .acpStdio: return "arrow.left.arrow.right"
         case .httpEndpoint: return "globe"
+        case .agentZeroBridge: return "externaldrive.connected.to.line.below"
         }
     }
 
@@ -373,7 +384,7 @@ import SwiftUI
     private var addPanel: some View {
         panel("Add external agent", icon: "plus.circle") {
             VStack(alignment: .leading, spacing: 10) {
-                Text("Add a local CLI subprocess (Claude Code, Gemini CLI, Aider…), an ACP stdio agent (OpenCode ACP), a local HTTP agent (Agent Zero, Hermes) or a remote server / VPS agent at any OpenAI-compatible https:// endpoint. For a remote server, choose Transport “HTTP / SSE agent (local server or remote VPS)”, enter https://your-vps.example/v1/chat/completions (base URLs are normalized), optional headers and the API/bearer token.")
+                Text("Easiest: Agent Zero — choose Transport “Agent Zero (bridge started by the app)”, paste your Agent Zero address (e.g. http://192.168.188.110:30080) and its API token; the app runs the bridge itself and you can add one agent per Agent Zero instance. Hermes needs no bridge: its OpenAI-compatible API server connects directly — Transport “HTTP / SSE agent”, URL http://127.0.0.1:8642/v1/chat/completions, token = your Hermes API_SERVER_KEY. Also supported: local CLI subprocess (Claude Code, Gemini CLI, Aider…), ACP stdio agents (OpenCode) and remote server / VPS agents at any OpenAI-compatible https:// endpoint.")
                     .appFont(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
                 if addingAgent {
                     fieldLabel("Name")
@@ -386,14 +397,21 @@ import SwiftUI
                     }
                     .labelsHidden()
                     fieldLabel(newTransport.endpointLabel)
-                    TextField(newTransport == .httpEndpoint ? "https://your-server.example/v1/chat/completions" : (newTransport == .acpStdio ? "opencode" : "claude"), text: $newExecutable)
-                        .textFieldStyle(.roundedBorder)
-                        .font(.system(size: 11 * appFontScale, design: .monospaced))
-                    fieldLabel(newTransport.argumentsLabel)
-                    TextEditor(text: $newArguments)
-                        .font(.system(size: 11 * appFontScale, design: .monospaced))
-                        .frame(height: 62)
-                        .overlay(RoundedRectangle(cornerRadius: 6).strokeBorder(.primary.opacity(0.14)))
+                    TextField(
+                        newTransport == .agentZeroBridge
+                            ? "http://192.168.188.110:30080"
+                            : (newTransport == .httpEndpoint ? "https://your-server.example/v1/chat/completions" : (newTransport == .acpStdio ? "opencode" : "claude")),
+                        text: $newExecutable
+                    )
+                    .textFieldStyle(.roundedBorder)
+                    .font(.system(size: 11 * appFontScale, design: .monospaced))
+                    if newTransport.usesArguments {
+                        fieldLabel(newTransport.argumentsLabel)
+                        TextEditor(text: $newArguments)
+                            .font(.system(size: 11 * appFontScale, design: .monospaced))
+                            .frame(height: 62)
+                            .overlay(RoundedRectangle(cornerRadius: 6).strokeBorder(.primary.opacity(0.14)))
+                    }
                     fieldLabel("Model override (optional)")
                     TextField("Model identifier", text: $newModel).textFieldStyle(.roundedBorder)
                     fieldLabel("Working directory")
@@ -438,8 +456,10 @@ import SwiftUI
     private var usagePanel: some View {
         panel("How external agents run", icon: "wand.and.stars") {
             VStack(alignment: .leading, spacing: 6) {
+                bullet("Agent Zero: enter only the Agent Zero URL and its API token. The app starts a small bridge program (bundled with the app) for each Agent Zero instance, checks it with Test Connection and stops everything when the app quits. Add one agent per Agent Zero server (LAN or VPS); the address can be a bare host:port or a pasted chat-completions link.")
+                bullet("Hermes: connect directly with the HTTP / SSE transport — Hermes ships an OpenAI-compatible API server (default http://127.0.0.1:8642/v1, token = API_SERVER_KEY). No bridge needed.")
                 bullet("CLI subprocess: the saved executable and arguments run via Process; the combined prompt (system contract, active Skills instructions, selected permissions and ===FILE: path=== output format) is written to stdin. Output streams to Live agent output and Stop cancels/terminates the process.")
-                bullet("ACP (stdio): JSON-RPC 2.0 initialize → session/new → session/prompt over stdin/stdout; streamed session/update chunks appear in Live agent output.")
+                bullet("ACP (stdio): JSON-RPC 2.0 initialize → session/new → session/prompt over stdin/stdout; streamed session/update chunks appear in Live agent output. Works with OpenCode (`opencode acp`) and A0 Lite (`a0lite acp`, installed with its own installer or pip — A0 Lite is a standalone terminal agent with its own model settings).")
                 bullet("HTTP / SSE (local or remote VPS): OpenAI-compatible /chat/completions request with stream:true; base URLs are normalized to /v1/chat/completions. SSE deltas are accumulated and streamed to Live agent output. The optional token is sent as Authorization: Bearer <token>; custom headers go in the arguments field. Remote calls use the app's normal HTTPS URLSession (use https:// for internet servers).")
                 bullet("Responses go through the same validation as built-in providers: ===FILE: path=== blocks are parsed, swiftc -parse is run with one correction turn on syntax errors, files are written, XcodeGen regenerates the project and project files are synced into settings.sqlite3 (projects / project_files).")
                 bullet("Only enabled external agents appear in the “Provider & model for this prompt” picker. Profiles/endpoints are stored in the external_agents table; tokens only in the tokens table under agent.<id>.")

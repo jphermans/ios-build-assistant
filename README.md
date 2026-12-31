@@ -74,6 +74,13 @@ That is macOS quarantine, not a corrupted app. After dragging **iOS Build Assist
 
 ## 🆕 What's New
 
+### 🆕 Version 1.17.0 — Agent Zero and Hermes as external agents, the simple way
+
+- **Connect Agent Zero with two fields:** Settings → AI → External Agents → the **Agent Zero (Local / VPS)** agent now asks for exactly two things — your Agent Zero address (e.g. `http://192.168.188.110:30080`, or `https://a0.example.com` for a VPS) and its API token (the MCP/API token from Agent Zero's settings). No terminal, no config file: iOS Build Assistant starts a small bridge program (bundled with the app) the moment a prompt or Test Connection needs it, streams the agent's answer into Live agent output, and stops the bridge when the app quits. A pasted `…/v1/chat/completions` link is trimmed automatically; a VPS with a self-signed certificate works too.
+- **More than one Agent Zero instance:** add one agent per Agent Zero server — each gets its own bridge on its own local port, so a second machine in the kitchen and a VPS instance can be selected per prompt. The Agent Zero transport replaced the old "Agent Zero / Hermes (Local HTTP)" preset; existing Agent Zero profiles migrate automatically.
+- **Hermes connects directly — no bridge:** Hermes ships an OpenAI-compatible API server, so it plugs into the existing HTTP/SSE transport: URL `http://127.0.0.1:8642/v1/chat/completions`, token = your Hermes `API_SERVER_KEY`. Multiple Hermes instances work the same way (one agent per URL). On the instance side there is almost nothing to do: Agent Zero needs no install — just copy its MCP/API token from Agent Zero's Settings (its built-in `/api/api_message` + `/api/health` routes are used, independent of the web login); Hermes needs its `api_server` platform enabled once with a real `API_SERVER_KEY`. Both machines just have to be reachable from the Mac.
+- **Verified end to end:** Test Connection against a live Agent Zero v2.16 answers `OK - Agent Zero <version> reachable via bridge`; bridge errors surface with their real cause (unreachable host, HTTP 401 wrong token). Unit tests cover the transport, URL normalization, the legacy-profile migration and multi-instance port management (ports 50001+, reuse by upstream, foreign ports skipped, quit cleanup). Version 1.17.0 (190).
+
 ### 🆕 Version 1.16.0 — compatible providers list with standard LM Studio / Ollama endpoints
 
 - **Choose compatible providers from a saved list:** AI Settings now has a **Compatible providers** chooser right under the Provider dropdown. Picking **LM Studio** fills in its standard endpoint `http://localhost:1234/v1`, picking **Ollama** fills in `http://localhost:11434/v1` — no URL typing needed. Local picks immediately get the localhost tag, the running-server check and the memory-matched settings.
@@ -699,7 +706,7 @@ The built app is at `.build/Build/Products/Release/iOS Build Assistant.app`. You
 The script regenerates the project, builds an Apple Silicon (arm64) Release app (`ARCHS=arm64`, verified arm64-only with `lipo`), ad-hoc signs and verifies the app, stages it with an Applications symlink and volume icon, and creates and verifies:
 
 ```text
-dist/iOS-Build-Assistant-1.16.0.dmg
+dist/iOS-Build-Assistant-1.17.0.dmg
 ```
 
 For a Gatekeeper-clean release, sign with your **Developer ID Application** certificate and notarize the DMG (first store a notarytool profile once with `xcrun notarytool store-credentials AC_PASSWORD`):

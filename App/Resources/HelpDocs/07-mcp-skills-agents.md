@@ -87,9 +87,37 @@ Context pulled from MCP is shared across servers and clipped to a modest budget 
 
 ## External Agents
 
-External Agents let you run a different CLI or agent backend from the same New Project and Edit with AI flows. An external agent stores only connection metadata — name, transport, executable or URL, arguments, optional model override and working directory. Any token for it lives in the SQLite `tokens` table, never in drafts or project files.
+External Agents let you run a different agent backend from the same New Project and Edit with AI flows — Agent Zero, Hermes, a local CLI like Claude Code, an ACP agent, or your own server. An external agent stores only connection metadata — name, transport, URL or executable, arguments, optional model override and working directory. Any token for it lives in the SQLite `tokens` table, never in drafts or project files.
 
 From the External Agents card in AI Settings you can add, edit, test and remove agents, then pick one where you would normally pick a provider. Output still has to arrive as `===FILE: path===` blocks, so validation, syntax checks, backup, revert, local Git commits and database sync work exactly the same way as with built-in providers.
+
+### Connect Agent Zero — two fields, nothing to install
+
+Agent Zero does not speak the OpenAI chat format the app uses, so iOS Build Assistant runs a small bridge program for you:
+
+1. Open Settings → AI → External Agents and open the **Agent Zero (Local / VPS)** agent (or press Add agent… and choose Transport **Agent Zero (bridge started by the app)**).
+2. Paste your Agent Zero address into **Agent Zero URL** — for example `http://192.168.188.110:30080` on your network, or `https://a0.example.com` for a server on a VPS. A copied `…/v1/chat/completions` link also works; it is trimmed automatically.
+3. Paste your Agent Zero API token (Agent Zero web UI → Settings → the MCP/API token) into **Agent Zero API token** and press Save.
+4. Press **Test Connection**. You should see `OK - Agent Zero <version> reachable via bridge`.
+
+That is all. When a prompt runs, the app starts the bridge automatically, streams the answer into Live agent output and stops everything when the app quits. **More than one Agent Zero?** Add one agent per instance — each Agent Zero server gets its own bridge on its own local port, and each agent can point at a different machine (one in the kitchen, one on a VPS). Only python3 (already on your Mac with Xcode's command line tools) is required.
+
+If Test Connection fails: `Agent Zero unreachable` means the address is wrong or the machine is off; `HTTP 401` means the API token is missing or wrong; a **self-signed certificate** on a VPS still works — the bridge accepts it.
+
+### Connect Hermes — no bridge needed
+
+Hermes ships its own OpenAI-compatible API server, so it connects directly: choose Transport **HTTP / SSE agent (local server or remote VPS)**, set the URL to your Hermes API server (default `http://127.0.0.1:8642/v1/chat/completions`) and save your Hermes `API_SERVER_KEY` as the token. Press Test Connection and pick Hermes in the prompt picker like any other agent. A second Hermes instance is just a second agent with a different URL and port.
+
+### What to do on the Agent Zero or Hermes machine
+
+- **Agent Zero: nothing to install — one setting to copy.** The app uses Agent Zero's built-in API routes (`/api/api_message` with an API key, `/api/health`), which ship with Agent Zero (verified with v2.16) and work independently of the web login. The only thing to do on the Agent Zero machine: open its web UI → Settings, make sure the **MCP / API token** is set, and copy that token into the app's **Agent Zero API token** field. The machine must be reachable from your Mac: on your network use its IP and the web-UI port (for example `http://192.168.188.110:30080`); on a VPS put it behind https (a self-signed certificate is accepted) or forward a port with SSH (`ssh -L 50002:127.0.0.1:50001 user@vps`, then use `http://127.0.0.1:50002`). If the port is firewalled, allow it inbound.
+- **Hermes: enable its API server once.** In the Hermes gateway config, turn on the `api_server` platform (default `http://127.0.0.1:8642/v1`) and set a real `API_SERVER_KEY`, then restart Hermes — that key is the token you save in the app. Optional: with `direct_model_requests: true` Hermes also honors the model name the app sends; without it Hermes uses its gateway default model, which is fine. For a second Hermes instance or a remote one, the same recipe: its own port, reachable from the Mac, its own key — one external agent per URL.
+
+### CLI, ACP and other servers
+
+- **CLI subprocess (Claude Code, Gemini CLI, Aider…):** enter the executable (it must be installed and on your PATH) and arguments; the combined prompt is written to stdin and output streams back.
+- **ACP (stdio):** JSON-RPC 2.0 agent such as OpenCode (`opencode acp`) or **A0 Lite** (`a0lite acp` — install A0 Lite with `curl -LsSf https://a0lite.agent-zero.ai/install.sh | sh` or `pip install a0lite`, configure its model once inside A0 Lite, then add it here with executable `a0lite` and argument `acp`). A0 Lite is a small standalone terminal agent; it runs locally with its own model settings, so no Agent Zero server is needed for it.
+- **HTTP / SSE (your own server or VPS):** any OpenAI-compatible `https://host/v1/chat/completions` endpoint, with an optional bearer token and extra headers. For a server that only listens on its VPS loopback, forward a port first (`ssh -L 50002:127.0.0.1:50001 user@vps`) and use the local URL.
 
 This is handy when your team already standardizes on a particular local coding agent or wraps a model behind an internal endpoint. The app stays the place where projects, builds, signing and GitHub live.
 

@@ -6,6 +6,9 @@ enum ExternalAgentTransport: String, Codable, CaseIterable, Identifiable {
     case cliSubprocess = "cli_subprocess"
     case acpStdio = "acp_stdio"
     case httpEndpoint = "http_endpoint"
+    /// Agent Zero: the app runs a bundled bridge process itself and the agent
+    /// profile only stores the Agent Zero server URL + API token.
+    case agentZeroBridge = "agent_zero_bridge"
 
     var id: String { rawValue }
 
@@ -14,6 +17,7 @@ enum ExternalAgentTransport: String, Codable, CaseIterable, Identifiable {
         case .cliSubprocess: return "CLI subprocess"
         case .acpStdio: return "ACP (stdio JSON-RPC)"
         case .httpEndpoint: return "HTTP / SSE agent (local server or remote VPS)"
+        case .agentZeroBridge: return "Agent Zero (bridge started by the app)"
         }
     }
 
@@ -22,6 +26,7 @@ enum ExternalAgentTransport: String, Codable, CaseIterable, Identifiable {
         case .cliSubprocess: return "CLI"
         case .acpStdio: return "ACP"
         case .httpEndpoint: return "HTTP"
+        case .agentZeroBridge: return "A0"
         }
     }
 
@@ -30,6 +35,7 @@ enum ExternalAgentTransport: String, Codable, CaseIterable, Identifiable {
         case .cliSubprocess: return "Executable / command"
         case .acpStdio: return "ACP agent executable"
         case .httpEndpoint: return "Server / VPS chat completions URL"
+        case .agentZeroBridge: return "Agent Zero URL"
         }
     }
 
@@ -37,14 +43,18 @@ enum ExternalAgentTransport: String, Codable, CaseIterable, Identifiable {
         switch self {
         case .cliSubprocess, .acpStdio: return "Arguments (one per line)"
         case .httpEndpoint: return "Extra headers (Name: Value, one per line, e.g. for a remote VPS)"
+        case .agentZeroBridge: return "Arguments"
         }
     }
 
-    var usesToken: Bool {
+    var usesToken: Bool { true }
+
+    /// The arguments editor is only meaningful for CLI/ACP (flags) and HTTP
+    /// (extra headers); Agent Zero needs nothing beyond URL + token.
+    var usesArguments: Bool {
         switch self {
-        case .cliSubprocess: return true
-        case .acpStdio: return true
-        case .httpEndpoint: return true
+        case .cliSubprocess, .acpStdio, .httpEndpoint: return true
+        case .agentZeroBridge: return false
         }
     }
 }
@@ -115,16 +125,25 @@ struct ExternalAgent: Codable, Identifiable, Equatable, Hashable {
     }
 
     var endpointSummary: String {
-        let base = transport == .httpEndpoint ? trimmedExecutableOrURL : ([trimmedExecutableOrURL] + arguments).joined(separator: " ")
+        let base = (transport == .httpEndpoint || transport == .agentZeroBridge) ? trimmedExecutableOrURL : ([trimmedExecutableOrURL] + arguments).joined(separator: " ")
         return base.isEmpty ? "(not configured)" : base
     }
 
     var validationError: String? {
         if trimmedName.isEmpty { return "Enter a name for the external agent." }
         if trimmedExecutableOrURL.isEmpty {
+            if transport == .agentZeroBridge {
+                return "Enter the Agent Zero URL for \(trimmedName) (for example http://192.168.188.110:30080)."
+            }
             return "Enter \(transport.endpointLabel.lowercased()) for \(trimmedName)."
         }
         switch transport {
+        case .agentZeroBridge:
+            guard let url = URL(string: ExternalAgentStore.normalizedAgentZeroServerURL(trimmedExecutableOrURL)),
+                  let scheme = url.scheme?.lowercased(), ["http", "https"].contains(scheme),
+                  let host = url.host(), !host.isEmpty else {
+                return "Enter the Agent Zero address for \(trimmedName) — for example http://192.168.188.110:30080 or https://a0.example.com."
+            }
         case .httpEndpoint:
             guard let url = URL(string: ExternalAgentStore.normalizedHTTPEndpoint(trimmedExecutableOrURL)),
                   let scheme = url.scheme?.lowercased(), ["http", "https"].contains(scheme),
@@ -187,9 +206,9 @@ enum ExternalAgentStore {
             ),
             ExternalAgent(
                 id: agentZeroHermesID,
-                name: "Agent Zero / Hermes (Local HTTP)",
-                transport: .httpEndpoint,
-                executableOrURL: "http://127.0.0.1:50001/v1/chat/completions",
+                name: "Agent Zero (Local / VPS)",
+                transport: .agentZeroBridge,
+                executableOrURL: "http://192.168.188.110:30080",
                 arguments: [],
                 modelOverride: nil,
                 workingDirMode: .isolatedTemp,
@@ -235,6 +254,43 @@ enum ExternalAgentStore {
         return components.string ?? trimmed
     }
 
+    /// The Agent Zero server address: accepts a bare base URL or a pasted
+    /// chat-completions / API path and reduces it to scheme://host:port.
+    static func normalizedAgentZeroServerURL(_ raw: String) -> String {
+        let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty, var components = URLComponents(string: trimmed),
+              let scheme = components.scheme?.lowercased(), ["http", "https"].contains(scheme),
+              let host = components.host, !host.isEmpty else { return trimmed }
+        components.path = ""
+        components.query = nil
+        components.fragment = nil
+        return components.string ?? trimmed
+    }
+
+    /// One-time migration: older installs stored Agent Zero as a plain HTTP
+    /// chat-completions agent (which answers 405 on Agent Zero). Converted to
+    /// the app-managed bridge transport; the old self-referencing preset URL
+    /// (the bridge's own loopback address) is cleared so the user is prompted
+    /// to enter their Agent Zero address.
+    static let agentZeroTransportMigrationKey = "externalAgents.agentZeroTransport.v1"
+
+    static func migrateAgentZeroTransportIfNeeded() {
+        guard !SettingsDatabase.bool(forKey: agentZeroTransportMigrationKey, default: false) else { return }
+        for row in SettingsDatabase.allExternalAgents().compactMap(decodeRow) {
+            guard row.transport == .httpEndpoint else { continue }
+            var agent = row
+            let normalized = normalizedHTTPEndpoint(agent.trimmedExecutableOrURL)
+            let loweredName = agent.trimmedName.lowercased()
+            let loopbackBridge = normalized.hasPrefix("http://127.0.0.1:50001") || normalized.hasPrefix("http://localhost:50001")
+            guard loweredName.contains("agent zero") || loopbackBridge else { continue }
+            agent.transport = .agentZeroBridge
+            agent.executableOrURL = loopbackBridge ? "" : normalizedAgentZeroServerURL(agent.trimmedExecutableOrURL)
+            agent.arguments = []
+            _ = save(agent, notify: false)
+        }
+        SettingsDatabase.set(true, forKey: agentZeroTransportMigrationKey)
+    }
+
     /// Seeds the built-in presets once (guarded by a settings-table flag).
     static func seedBuiltInsIfNeeded() {
         if SettingsDatabase.bool(forKey: seededBuiltInsKey, default: false) { return }
@@ -252,6 +308,7 @@ enum ExternalAgentStore {
 
     static func all() -> [ExternalAgent] {
         seedBuiltInsIfNeeded()
+        migrateAgentZeroTransportIfNeeded()
         return SettingsDatabase.allExternalAgents().compactMap(decodeRow).sorted {
             $0.trimmedName.localizedCaseInsensitiveCompare($1.trimmedName) == .orderedAscending
         }
@@ -263,6 +320,7 @@ enum ExternalAgentStore {
 
     static func agent(id: String) -> ExternalAgent? {
         seedBuiltInsIfNeeded()
+        migrateAgentZeroTransportIfNeeded()
         guard let row = SettingsDatabase.externalAgent(id: id) else { return nil }
         return decodeRow(row)
     }

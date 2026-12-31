@@ -57,7 +57,17 @@ enum ExternalAgentRunner {
             return try await runACP(agent: agent, prompt: combined, workingDirectory: workingDirectory, token: ExternalAgentStore.token(for: agent), emit: emit)
         case .httpEndpoint:
             emit("Using external agent \(agent.trimmedName) (HTTP / SSE) · \(ExternalAgentStore.normalizedHTTPEndpoint(agent.trimmedExecutableOrURL)) · model: \(agent.trimmedModelOverride.isEmpty ? "default" : agent.trimmedModelOverride)")
-            return try await runHTTP(agent: agent, prompt: combined, token: ExternalAgentStore.token(for: agent), emit: emit)
+            return try await runHTTP(agent: agent, endpoint: URL(string: ExternalAgentStore.normalizedHTTPEndpoint(agent.trimmedExecutableOrURL))!, prompt: combined, token: ExternalAgentStore.token(for: agent), emit: emit)
+        case .agentZeroBridge:
+            let serverURL = ExternalAgentStore.normalizedAgentZeroServerURL(agent.trimmedExecutableOrURL)
+            emit("Using external agent \(agent.trimmedName) (Agent Zero · app-managed bridge) · \(serverURL) · model: \(agent.trimmedModelOverride.isEmpty ? "default" : agent.trimmedModelOverride)")
+            let bridgeURL = try await AgentZeroBridge.ensureRunning(
+                agentID: agent.id,
+                serverURL: serverURL,
+                apiKey: ExternalAgentStore.token(for: agent),
+                log: { line in emit(line) }
+            )
+            return try await runHTTP(agent: agent, endpoint: bridgeURL, prompt: combined, token: "", emit: emit)
         }
     }
 
@@ -70,7 +80,15 @@ enum ExternalAgentRunner {
         case .acpStdio:
             return try await testACP(agent: agent)
         case .httpEndpoint:
-            return try await testHTTP(agent: agent)
+            return try await testHTTP(agent: agent, endpoint: URL(string: ExternalAgentStore.normalizedHTTPEndpoint(agent.trimmedExecutableOrURL))!)
+        case .agentZeroBridge:
+            let serverURL = ExternalAgentStore.normalizedAgentZeroServerURL(agent.trimmedExecutableOrURL)
+            let bridgeURL = try await AgentZeroBridge.ensureRunning(
+                agentID: agent.id,
+                serverURL: serverURL,
+                apiKey: ExternalAgentStore.token(for: agent)
+            )
+            return try await testHTTP(agent: agent, endpoint: bridgeURL)
         }
     }
 
@@ -626,10 +644,8 @@ enum ExternalAgentRunner {
         return model.isEmpty ? "default" : model
     }
 
-    private static func runHTTP(agent: ExternalAgent, prompt: String, token: String, emit: @escaping @Sendable (String) -> Void) async throws -> String {
-        guard let url = URL(string: ExternalAgentStore.normalizedHTTPEndpoint(agent.trimmedExecutableOrURL)) else {
-            throw AgentError.configuration("Enter a valid http(s) endpoint URL for \(agent.trimmedName).")
-        }
+    private static func runHTTP(agent: ExternalAgent, endpoint: URL, prompt: String, token: String, emit: @escaping @Sendable (String) -> Void) async throws -> String {
+        let url = endpoint
         let model = httpModel(for: agent)
         let body: [String: Any] = [
             "model": model,
@@ -784,10 +800,8 @@ enum ExternalAgentRunner {
         return result.isEmpty ? nil : result
     }
 
-    private static func testHTTP(agent: ExternalAgent) async throws -> String {
-        guard let url = URL(string: ExternalAgentStore.normalizedHTTPEndpoint(agent.trimmedExecutableOrURL)) else {
-            throw AgentError.configuration("Enter a valid http(s) endpoint URL.")
-        }
+    private static func testHTTP(agent: ExternalAgent, endpoint: URL) async throws -> String {
+        let url = endpoint
         let token = ExternalAgentStore.token(for: agent)
         let body: [String: Any] = [
             "model": httpModel(for: agent),

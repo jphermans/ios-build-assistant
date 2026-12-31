@@ -530,6 +530,29 @@ import AppKit
             }
             exit(0)
         }
+        if args.count == 3 && args[1] == "--test-external-agent" {
+            // Runs the same Test Connection path as Settings → External
+            // Agents (including starting an Agent Zero bridge instance).
+            Task { @MainActor in
+                guard let agent = ExternalAgentStore.agent(id: args[2]) else {
+                    print("No external agent with id \(args[2]). Use --print-agents to list ids.")
+                    exit(1)
+                }
+                var candidate = agent
+                candidate.enabled = true
+                do {
+                    let message = try await ExternalAgentRunner.testConnection(agent: candidate)
+                    print(message)
+                    AgentZeroBridge.stopAll()
+                    exit(0)
+                } catch {
+                    print(error.localizedDescription)
+                    AgentZeroBridge.stopAll()
+                    exit(1)
+                }
+            }
+            RunLoop.main.run()
+        }
         if args.count == 3 && args[1] == "--import-skill" {
             do {
                 let imported = try SkillsStore().importSkill(from: URL(fileURLWithPath: args[2]))
