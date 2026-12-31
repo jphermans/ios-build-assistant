@@ -14,7 +14,20 @@ struct ModernRootView: View {
     @ObservedObject private var router = AppRouter.shared
     @ObservedObject private var backgroundCenter = BackgroundSessionCenter.shared
     @Environment(\.colorScheme) private var systemScheme
-    @State private var appearance = ModernAppearanceStore.load()
+    /// Appearance drives the whole window directly on every click. The
+    /// `--modern-appearance dark|light|auto` launch argument overrides the
+    /// stored choice once, for testing and screenshots.
+    @State private var appearance = ModernRootView.initialAppearance()
+
+    static func initialAppearance() -> ModernAppearance {
+        if let index = CommandLine.arguments.firstIndex(of: "--modern-appearance"),
+           index + 1 < CommandLine.arguments.count {
+            let raw = CommandLine.arguments[index + 1]
+            if let forced = ModernAppearance(rawValue: raw.capitalized) { return forced }
+            if raw.lowercased() == "system" { return .system }
+        }
+        return ModernAppearanceStore.load()
+    }
 
     private var scheme: ColorScheme { appearance.colorScheme ?? systemScheme }
     private var canvas: Color { ModernTheme.canvas(for: scheme) }
@@ -27,14 +40,19 @@ struct ModernRootView: View {
             detail
         }
         .frame(minWidth: 1080, minHeight: 680)
+        // React directly: the chosen scheme is injected into the whole subtree
+        // (every embedded page recolors immediately) and pushed onto the
+        // NSWindow so the title bar, materials and popovers follow too.
+        .environment(\.colorScheme, scheme)
         .preferredColorScheme(appearance.colorScheme)
+        .background(ModernWindowAppearance(scheme: scheme))
         // Neutral palette for every embedded page: the midnight canvases are
         // exactly the neutral dark-slate / gray-blue pair, and the accent is
         // the system accent — theme colours no longer reach the modern UI.
         .environment(\.appTheme, .midnight)
         .environment(\.appAccent, Color.accentColor)
         .tint(Color.accentColor)
-        .background(canvas)
+        .background { ModernTheme.canvasBackground(for: scheme) }
         .frameworkInstallFloatingBar()
         .onAppear {
             MenuBarAgentIconController.shared.start()
@@ -144,7 +162,7 @@ struct ModernRootView: View {
             .padding(.bottom, 14)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-        .background(ModernTheme.surface(for: scheme))
+        .background { ModernTheme.panelBackground(for: scheme) }
         .overlay(alignment: .trailing) {
             Rectangle()
                 .fill(ModernTheme.hairline(for: scheme))
@@ -215,7 +233,7 @@ struct ModernRootView: View {
                     AboutView()
                         .padding(.vertical, 18)
                 }
-                .background(canvas)
+                .background { ModernTheme.canvasBackground(for: scheme) }
             }
 
             if router.page == .kanban, let kanbanURL = router.kanbanProjectURL {
@@ -225,6 +243,31 @@ struct ModernRootView: View {
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .background(canvas)
+        .background { ModernTheme.canvasBackground(for: scheme) }
+    }
+}
+
+/// Pushes the chosen scheme onto the hosting NSWindow — the title bar,
+/// materials and AppKit popovers follow Light/Dark/Auto immediately instead
+/// of waiting for SwiftUI's preference round-trip.
+private struct ModernWindowAppearance: NSViewRepresentable {
+    let scheme: ColorScheme
+
+    func makeNSView(context: Context) -> NSView {
+        let view = NSView(frame: .zero)
+        DispatchQueue.main.async { Self.apply(scheme, to: view.window) }
+        return view
+    }
+
+    func updateNSView(_ view: NSView, context: Context) {
+        Self.apply(scheme, to: view.window)
+    }
+
+    private static func apply(_ scheme: ColorScheme, to window: NSWindow?) {
+        guard let window else { return }
+        let name: NSAppearance.Name = scheme == .dark ? .darkAqua : .aqua
+        if window.appearance?.name != name {
+            window.appearance = NSAppearance(named: name)
+        }
     }
 }

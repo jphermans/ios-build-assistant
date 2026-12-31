@@ -26,6 +26,53 @@ enum ModernTheme {
     static func hairline(for scheme: ColorScheme) -> Color {
         scheme == .dark ? Color.white.opacity(0.10) : Color.black.opacity(0.10)
     }
+
+    /// Canvas background with a soft sheen in dark mode — gently lifted at
+    /// the top, settling into the deep slate at the bottom. Light stays the
+    /// flat substantial canvas.
+    @ViewBuilder
+    static func canvasBackground(for scheme: ColorScheme) -> some View {
+        if scheme == .dark {
+            LinearGradient(
+                stops: [
+                    .init(color: Color(red: 23 / 255.0, green: 30 / 255.0, blue: 41 / 255.0), location: 0),
+                    .init(color: Color(red: 15 / 255.0, green: 20 / 255.0, blue: 27 / 255.0), location: 1)
+                ],
+                startPoint: .top, endPoint: .bottom
+            )
+            .overlay(
+                LinearGradient(
+                    colors: [Color.white.opacity(0.05), .clear],
+                    startPoint: .top, endPoint: UnitPoint(x: 0.5, y: 0.3)
+                )
+            )
+        } else {
+            lightCanvas
+        }
+    }
+
+    /// Slightly glossy panel (sidebar, raised cards) for the dark theme: a
+    /// vertical gradient with a specular hairline along the top edge.
+    @ViewBuilder
+    static func panelBackground(for scheme: ColorScheme) -> some View {
+        if scheme == .dark {
+            ZStack(alignment: .top) {
+                LinearGradient(
+                    colors: [
+                        Color(red: 27 / 255.0, green: 35 / 255.0, blue: 46 / 255.0),
+                        Color(red: 19 / 255.0, green: 25 / 255.0, blue: 33 / 255.0)
+                    ],
+                    startPoint: .top, endPoint: .bottom
+                )
+                LinearGradient(
+                    colors: [Color.white.opacity(0.14), .white.opacity(0.0)],
+                    startPoint: .top, endPoint: UnitPoint(x: 0.5, y: 0.1)
+                )
+            }
+        } else {
+            surface(for: scheme)
+        }
+    }
 }
 
 /// Light / Dark / Auto — the only appearance choice in the modern UI.
