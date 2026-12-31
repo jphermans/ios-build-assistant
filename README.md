@@ -74,6 +74,12 @@ That is macOS quarantine, not a corrupted app. After dragging **iOS Build Assist
 
 ## 🆕 What's New
 
+### 🆕 Version 1.18.0 — A0 Lite as a built-in external agent, local or remote
+
+- **A0 Lite joins the agent list:** Settings → AI → External Agents now ships an **A0 Lite (Local / Remote)** preset — A0 Lite is the small standalone terminal agent from the Agent Zero project (github.com/agent0ai/a0lite), and it speaks the Agent Client Protocol natively. Install it (`curl -LsSf https://a0lite.agent-zero.ai/install.sh | sh` or `pip install a0lite`), configure its model once, press Save and Test Connection — executable `a0lite` and argument `acp` are already filled in. Existing installations get the new preset automatically.
+- **Remote over SSH:** install A0 Lite on your server, duplicate the preset, set the executable to `ssh` and the arguments to `user@your-server a0lite acp` — the app then runs the agent on the server and streams answers back through SSH (key login required). One agent per machine, picked per prompt like every other external agent.
+- **Version 1.18.0 (192).**
+
 ### 🆕 Version 1.17.1 — live model chip while the agent runs, external agents easier to find
 
 - **See the model the app is calling with:** the live agent output header now shows a **model chip** (provider · model, or External Agent · name) for every running Create with AI / Edit with AI task, and the Fix with AI row shows the same while a fix runs. When you **pause a task and switch to another saved model**, the chip — and the app itself — switch to the new model from that moment on: the per-prompt picker, the next prompt and the pause sheet all use the new choice.
@@ -712,7 +718,7 @@ The built app is at `.build/Build/Products/Release/iOS Build Assistant.app`. You
 The script regenerates the project, builds an Apple Silicon (arm64) Release app (`ARCHS=arm64`, verified arm64-only with `lipo`), ad-hoc signs and verifies the app, stages it with an Applications symlink and volume icon, and creates and verifies:
 
 ```text
-dist/iOS-Build-Assistant-1.17.1.dmg
+dist/iOS-Build-Assistant-1.18.0.dmg
 ```
 
 For a Gatekeeper-clean release, sign with your **Developer ID Application** certificate and notarize the DMG (first store a notarytool profile once with `xcrun notarytool store-credentials AC_PASSWORD`):

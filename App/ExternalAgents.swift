@@ -176,6 +176,8 @@ enum ExternalAgentStore {
     static let agentZeroHermesID = "agent-zero-hermes-local"
     static let remotePresetID = "remote-agent-vps"
     static let remoteSeededKey = "externalAgents.seededRemoteBuiltIn.v1"
+    static let a0LiteID = "a0lite-local"
+    static let a0LiteSeededKey = "externalAgents.seededA0LiteBuiltIn.v1"
 
     static func tokenAccount(for id: String) -> String { "agent.\(id)" }
 
@@ -210,6 +212,17 @@ enum ExternalAgentStore {
                 transport: .agentZeroBridge,
                 executableOrURL: "http://192.168.188.110:30080",
                 arguments: [],
+                modelOverride: nil,
+                workingDirMode: .isolatedTemp,
+                enabled: false,
+                builtIn: true
+            ),
+            ExternalAgent(
+                id: a0LiteID,
+                name: "A0 Lite (Local / Remote)",
+                transport: .acpStdio,
+                executableOrURL: "a0lite",
+                arguments: ["acp"],
                 modelOverride: nil,
                 workingDirMode: .isolatedTemp,
                 enabled: false,
@@ -306,8 +319,37 @@ enum ExternalAgentStore {
         }
     }
 
+    /// A0 Lite preset, seeded once separately (like the remote preset) so
+    /// existing installations receive it too (opt-in, disabled by default).
+    /// Local: `a0lite acp` on this Mac. Remote: the same agent on a server,
+    /// reached over SSH (key login) — see the settings hint and Help.
+    static var a0LitePreset: ExternalAgent {
+        ExternalAgent(
+            id: a0LiteID,
+            name: "A0 Lite (Local / Remote)",
+            transport: .acpStdio,
+            executableOrURL: "a0lite",
+            arguments: ["acp"],
+            modelOverride: nil,
+            workingDirMode: .isolatedTemp,
+            enabled: false,
+            builtIn: true
+        )
+    }
+
+    /// One-time seed of the A0 Lite preset for installations that already
+    /// consumed the general built-in seeding flag.
+    static func seedA0LiteIfNeeded() {
+        if SettingsDatabase.bool(forKey: a0LiteSeededKey, default: false) { return }
+        if !SettingsDatabase.externalAgentExists(id: a0LiteID) {
+            save(a0LitePreset, notify: false)
+        }
+        SettingsDatabase.set(true, forKey: a0LiteSeededKey)
+    }
+
     static func all() -> [ExternalAgent] {
         seedBuiltInsIfNeeded()
+        seedA0LiteIfNeeded()
         migrateAgentZeroTransportIfNeeded()
         return SettingsDatabase.allExternalAgents().compactMap(decodeRow).sorted {
             $0.trimmedName.localizedCaseInsensitiveCompare($1.trimmedName) == .orderedAscending
@@ -320,6 +362,7 @@ enum ExternalAgentStore {
 
     static func agent(id: String) -> ExternalAgent? {
         seedBuiltInsIfNeeded()
+        seedA0LiteIfNeeded()
         migrateAgentZeroTransportIfNeeded()
         guard let row = SettingsDatabase.externalAgent(id: id) else { return nil }
         return decodeRow(row)

@@ -2,6 +2,12 @@
 
 Complete release history for **iOS Build Assistant**. The latest releases are highlighted in the [README](README.md#-whats-new); the older release notes below are preserved verbatim from the README, newest first.
 
+### 🆕 Version 1.18.0 — A0 Lite as a built-in external agent, local or remote
+
+- **A0 Lite joins the agent list:** new built-in **A0 Lite (Local / Remote)** preset (`ExternalAgentStore.a0LiteID`, seeded for existing installs via `externalAgents.seededA0LiteBuiltIn.v1`) using the ACP stdio transport with executable `a0lite`, argument `acp`. A0 Lite is the standalone terminal agent from github.com/agent0ai/a0lite and speaks ACP natively, so the existing `runACP` path drives it. Install with its installer or `pip install a0lite` and configure its model once; Save + Test Connection work as with every agent (saving auto-enables).
+- **Remote over SSH:** A0 Lite has no server mode, so remote = run it on the server through SSH: duplicate the preset, executable `ssh`, arguments `user@your-server a0lite acp` (key login required). The ACP settings hint and Help → External Agents carry the recipe.
+- **Version 1.18.0 (192).**
+
 ### 🆕 Version 1.17.1 — live model chip while the agent runs, external agents easier to find
 
 - **See the model the app is calling with:** the live agent output header shows a model chip (provider · model, or External Agent · name) for every running Create with AI / Edit with AI task, and the Fix with AI row shows the same while a fix runs. Pausing a task and switching to another saved model updates the chip — and the app itself (per-prompt picker, next prompt, pause sheet) — to the new model from that moment on (`activeRunModelLabel` / `activeFixModelLabel`; `resumeModelSwitch` now applies the chosen profile to the view state, not only the engine gate).

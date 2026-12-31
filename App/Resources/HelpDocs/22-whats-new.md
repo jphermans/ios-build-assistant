@@ -11,6 +11,11 @@ order: 22
 
 The Complete Help PDF includes a hand-drawn Excalidraw-style visual guide page before this topic (and before every other diagrammed topic). It shows recent improvements on one page. Press **Save Complete Help as PDF…** in the Help sidebar or footer to get it.
 
+## A0 Lite as a built-in external agent (1.18.0)
+
+- Settings → AI → External Agents now ships an **A0 Lite (Local / Remote)** preset: A0 Lite is the small standalone terminal agent from the Agent Zero project, and it speaks the Agent Client Protocol natively — executable `a0lite`, argument `acp` are already filled in. Install A0 Lite (`curl -LsSf https://a0lite.agent-zero.ai/install.sh | sh` or `pip install a0lite`), configure its model once, press Save and Test Connection.
+- **Remote:** duplicate the A0 Lite agent, set the executable to `ssh` and the arguments to `user@your-server a0lite acp` — the agent then runs on your server and streams back through SSH (SSH key login required). See Help → External Agents for the full recipe.
+
 ## Live model chip and easier external-agent picking (1.17.1)
 
 - The live agent output header shows a **model chip** — provider · model, or External Agent · name — for every running Create with AI / Edit with AI task, and the Fix with AI row shows the same while a fix runs. Hover it to see what it means.

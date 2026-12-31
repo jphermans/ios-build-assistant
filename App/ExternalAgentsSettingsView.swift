@@ -257,6 +257,9 @@ import SwiftUI
                     if agent.transport == .cliSubprocess {
                         Text("Model override is passed as --model plus IOSBA_AGENT_MODEL; a saved agent.<id> token is injected as environment variable IOSBA_AGENT_TOKEN (never in logs or arguments).")
                             .appFont(.caption2).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                    } else if agent.transport == .acpStdio {
+                        Text("ACP agent over stdio — executable plus arguments, e.g. opencode acp or a0lite acp. A0 Lite remote: duplicate this agent (or edit it), set the executable to ssh and the arguments to user@your-server a0lite acp — A0 Lite then runs on the server and its answers stream back through SSH. SSH key login is required (no password prompts).")
+                            .appFont(.caption2).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
                     } else if agent.transport == .httpEndpoint {
                         Text("Remote server or VPS: enter the full https://host/v1/chat/completions URL — or just https://host or https://host/v1 and /v1/chat/completions is filled in. Arguments are extra HTTP headers as Name: Value lines; a saved token is sent as Authorization: Bearer <token>. For a server behind SSH, forward its port first (for example ssh -L 50001:127.0.0.1:50001 user@vps) and use the local URL.")
                             .appFont(.caption2).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
@@ -390,7 +393,7 @@ import SwiftUI
     private var addPanel: some View {
         panel("Add external agent", icon: "plus.circle") {
             VStack(alignment: .leading, spacing: 10) {
-                Text("Easiest: Agent Zero — choose Transport “Agent Zero (bridge started by the app)”, paste your Agent Zero address (e.g. http://192.168.188.110:30080) and its API token; the app runs the bridge itself and you can add one agent per Agent Zero instance. Hermes needs no bridge: its OpenAI-compatible API server connects directly — Transport “HTTP / SSE agent”, URL http://127.0.0.1:8642/v1/chat/completions, token = your Hermes API_SERVER_KEY. Also supported: local CLI subprocess (Claude Code, Gemini CLI, Aider…), ACP stdio agents (OpenCode) and remote server / VPS agents at any OpenAI-compatible https:// endpoint.")
+                Text("Easiest: Agent Zero — choose Transport “Agent Zero (bridge started by the app)”, paste your Agent Zero address (e.g. http://192.168.188.110:30080) and its API token; the app runs the bridge itself and you can add one agent per Agent Zero instance. Hermes needs no bridge: its OpenAI-compatible API server connects directly — Transport “HTTP / SSE agent”, URL http://127.0.0.1:8642/v1/chat/completions, token = your Hermes API_SERVER_KEY. Also built in: A0 Lite (installed locally with curl -LsSf https://a0lite.agent-zero.ai/install.sh | sh or pip install a0lite, then executable a0lite, argument acp — for a remote server set the executable to ssh and the arguments to user@your-server a0lite acp), local CLI subprocess (Claude Code, Gemini CLI, Aider…), ACP stdio agents (OpenCode) and remote server / VPS agents at any OpenAI-compatible https:// endpoint.")
                     .appFont(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
                 if addingAgent {
                     fieldLabel("Name")

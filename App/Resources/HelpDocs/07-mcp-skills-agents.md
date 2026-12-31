@@ -108,6 +108,16 @@ If Test Connection fails: `Agent Zero unreachable` means the address is wrong or
 
 Hermes ships its own OpenAI-compatible API server, so it connects directly: choose Transport **HTTP / SSE agent (local server or remote VPS)**, set the URL to your Hermes API server (default `http://127.0.0.1:8642/v1/chat/completions`) and save your Hermes `API_SERVER_KEY` as the token. Press Test Connection and pick Hermes in the prompt picker like any other agent. A second Hermes instance is just a second agent with a different URL and port.
 
+### Connect A0 Lite — local or over SSH
+
+A0 Lite (github.com/agent0ai/a0lite) is a small standalone terminal agent — Agent Zero's extension system and code execution rebuilt as a tiny local agent. It speaks the Agent Client Protocol natively, so the app's ACP transport drives it directly.
+
+1. Install A0 Lite on this Mac: `curl -LsSf https://a0lite.agent-zero.ai/install.sh | sh` (or `pip install a0lite`), then configure its model once by running `a0lite` and choosing a provider.
+2. Open Settings → AI → External Agents → the **A0 Lite (Local / Remote)** agent — executable `a0lite`, argument `acp` are already filled in — and press Save.
+3. Press **Test Connection**; you should see `ACP initialize OK — … · protocol 1`.
+
+**Remote (A0 Lite on a server or VPS):** install A0 Lite there, make sure you can log in with an SSH key (`ssh user@your-server` must not ask for a password), then duplicate the A0 Lite agent and set the executable to `ssh` and the arguments to `user@your-server a0lite acp`. The app starts `a0lite acp` on the server through SSH and streams the answers back exactly like the local variant. A0 Lite keeps its own provider and model settings on the machine it runs on.
+
 ### What to do on the Agent Zero or Hermes machine
 
 - **Agent Zero: nothing to install — one setting to copy.** The app uses Agent Zero's built-in API routes (`/api/api_message` with an API key, `/api/health`), which ship with Agent Zero (verified with v2.16) and work independently of the web login. The only thing to do on the Agent Zero machine: open its web UI → Settings, make sure the **MCP / API token** is set, and copy that token into the app's **Agent Zero API token** field. The machine must be reachable from your Mac: on your network use its IP and the web-UI port (for example `http://192.168.188.110:30080`); on a VPS put it behind https (a self-signed certificate is accepted) or forward a port with SSH (`ssh -L 50002:127.0.0.1:50001 user@vps`, then use `http://127.0.0.1:50002`). If the port is firewalled, allow it inbound.
