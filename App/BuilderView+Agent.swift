@@ -252,6 +252,7 @@ extension BuilderView {
         // External Agent run keeps its agent/transport for the whole task.
         let fixModelSwitchController: AgentModelSwitchGate? = chosenExternal == nil ? AgentModelSwitchGate() : nil
         fixModelSwitchGate = fixModelSwitchController
+        activeFixModelLabel = chosenExternal != nil ? providerLabel : "\(providerLabel) · \(modelLabel)"
         let errors = buildErrors
         let isCompilerFailure = !errors.isEmpty
         fixingWithAI = true
@@ -447,6 +448,7 @@ extension BuilderView {
         fixModelSwitchGate?.resume()
         fixModelSwitchGate = nil
         showingFixModelPause = false
+        activeFixModelLabel = ""
     }
 
     /// Pauses the running Fix with AI task at its next model step and shows
@@ -476,6 +478,7 @@ extension BuilderView {
                 token: profile.token,
                 label: "\(profile.provider.rawValue) · \(profile.model)"
             ))
+            activeFixModelLabel = "\(profile.provider.rawValue) · \(profile.model)"
             appendFixOutput("Resuming the fix with \(profile.provider.rawValue) · \(profile.model) — the conversation so far is kept.")
         } else {
             gate.resume()

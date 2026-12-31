@@ -74,6 +74,12 @@ That is macOS quarantine, not a corrupted app. After dragging **iOS Build Assist
 
 ## 🆕 What's New
 
+### 🆕 Version 1.17.1 — live model chip while the agent runs, external agents easier to find
+
+- **See the model the app is calling with:** the live agent output header now shows a **model chip** (provider · model, or External Agent · name) for every running Create with AI / Edit with AI task, and the Fix with AI row shows the same while a fix runs. When you **pause a task and switch to another saved model**, the chip — and the app itself — switch to the new model from that moment on: the per-prompt picker, the next prompt and the pause sheet all use the new choice.
+- **External agents are easier to find:** in the **Provider & model for this prompt** picker of Create with AI, Edit with AI and Fix with AI, an orange hint now says when external agents exist but are disabled and where to enable them. And **saving an agent in Settings → AI → External Agents enables it automatically**, so a configured Agent Zero or Hermes shows up in the picker right away instead of staying hidden.
+- **Version 1.17.1 (191).**
+
 ### 🆕 Version 1.17.0 — Agent Zero and Hermes as external agents, the simple way
 
 - **Connect Agent Zero with two fields:** Settings → AI → External Agents → the **Agent Zero (Local / VPS)** agent now asks for exactly two things — your Agent Zero address (e.g. `http://192.168.188.110:30080`, or `https://a0.example.com` for a VPS) and its API token (the MCP/API token from Agent Zero's settings). No terminal, no config file: iOS Build Assistant starts a small bridge program (bundled with the app) the moment a prompt or Test Connection needs it, streams the agent's answer into Live agent output, and stops the bridge when the app quits. A pasted `…/v1/chat/completions` link is trimmed automatically; a VPS with a self-signed certificate works too.
@@ -706,7 +712,7 @@ The built app is at `.build/Build/Products/Release/iOS Build Assistant.app`. You
 The script regenerates the project, builds an Apple Silicon (arm64) Release app (`ARCHS=arm64`, verified arm64-only with `lipo`), ad-hoc signs and verifies the app, stages it with an Applications symlink and volume icon, and creates and verifies:
 
 ```text
-dist/iOS-Build-Assistant-1.17.0.dmg
+dist/iOS-Build-Assistant-1.17.1.dmg
 ```
 
 For a Gatekeeper-clean release, sign with your **Developer ID Application** certificate and notarize the DMG (first store a notarytool profile once with `xcrun notarytool store-credentials AC_PASSWORD`):

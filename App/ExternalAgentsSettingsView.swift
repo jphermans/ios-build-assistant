@@ -328,6 +328,12 @@ import SwiftUI
             statusIsError = true
             return
         }
+        // A valid agent the user bothers to save should be usable right away:
+        // enable it so it shows up in the "Provider & model for this prompt"
+        // picker of Create/Edit/Fix with AI instead of staying hidden.
+        if !agents[index].enabled {
+            agents[index].enabled = true
+        }
         guard ExternalAgentStore.save(agents[index]) else {
             statusMessage = "Could not save \(agents[index].name) to settings.sqlite3."
             statusIsError = true
@@ -343,7 +349,7 @@ import SwiftUI
             tokenInputs[id] = ""
         }
         reload()
-        statusMessage = "\(agents[index].name) saved in settings.sqlite3. Token: \(ExternalAgentStore.tokenStatus(for: agents[index]))."
+        statusMessage = "\(agents[index].name) saved and enabled — available in the “Provider & model for this prompt” picker of Create with AI, Edit with AI and Fix with AI. Token: \(ExternalAgentStore.tokenStatus(for: agents[index]))."
         statusIsError = false
     }
 

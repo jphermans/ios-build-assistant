@@ -73,6 +73,11 @@ extension Notification.Name {
 
     @State var modelPauseCurrentLabel = ""
 
+    /// The provider/model (or External Agent) the current run is calling with
+    /// right now — updated when a paused task switches to another model, shown
+    /// as a chip in the live agent output header.
+    @State var activeRunModelLabel = ""
+
     @State var lottiePreviewFile: LottieAnimationUpload?
 
     @State var promptFileError: String?

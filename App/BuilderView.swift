@@ -224,6 +224,10 @@ import UniformTypeIdentifiers
 
     @State var fixModelPauseCurrentLabel = ""
 
+    /// The provider/model (or External Agent) the running Fix with AI is
+    /// calling with right now — updated when a paused fix switches models.
+    @State var activeFixModelLabel = ""
+
     @State var fixStartedAt: Date?
 
     @State var fixActivity: String?

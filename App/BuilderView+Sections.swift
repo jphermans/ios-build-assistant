@@ -584,6 +584,14 @@ extension BuilderView {
                             Text("Fixing with AI…")
                                 .appFont(.caption, weight: .semibold)
                                 .foregroundStyle(.orange)
+                            if !activeFixModelLabel.isEmpty {
+                                Text(activeFixModelLabel)
+                                    .font(.system(size: 9.5 * appFontScale, weight: .semibold, design: .monospaced))
+                                    .foregroundStyle(.secondary)
+                                    .lineLimit(1)
+                                    .truncationMode(.middle)
+                                    .help("The provider/model this fix is calling with right now\(fixModelSwitchGate != nil ? ". Pause → Choose Model… switches it for the rest of the fix" : "").")
+                            }
                             if let gate = fixModelSwitchGate {
                                 if gate.isPaused {
                                     Button("Choose Model…") { showingFixModelPause = true }

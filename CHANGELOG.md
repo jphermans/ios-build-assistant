@@ -2,6 +2,12 @@
 
 Complete release history for **iOS Build Assistant**. The latest releases are highlighted in the [README](README.md#-whats-new); the older release notes below are preserved verbatim from the README, newest first.
 
+### 🆕 Version 1.17.1 — live model chip while the agent runs, external agents easier to find
+
+- **See the model the app is calling with:** the live agent output header shows a model chip (provider · model, or External Agent · name) for every running Create with AI / Edit with AI task, and the Fix with AI row shows the same while a fix runs. Pausing a task and switching to another saved model updates the chip — and the app itself (per-prompt picker, next prompt, pause sheet) — to the new model from that moment on (`activeRunModelLabel` / `activeFixModelLabel`; `resumeModelSwitch` now applies the chosen profile to the view state, not only the engine gate).
+- **External agents are easier to find:** the "Provider & model for this prompt" picker shows an orange hint when external agents exist but are disabled, and saving an agent in Settings → AI → External Agents enables it automatically so it appears in the picker of Create/Edit/Fix with AI right away.
+- **Version 1.17.1 (191).**
+
 ### 🆕 Version 1.17.0 — Agent Zero and Hermes as external agents, the simple way
 
 - **Connect Agent Zero with two fields:** Settings → AI → External Agents → the **Agent Zero (Local / VPS)** agent now asks for exactly two things — your Agent Zero address (e.g. `http://192.168.188.110:30080`, or `https://a0.example.com` for a VPS) and its API token (the MCP/API token from Agent Zero's settings). No terminal, no config file: iOS Build Assistant starts a small bridge program (bundled at `App/Resources/agent_zero_bridge.py`, managed by `AgentZeroBridge` in App/AgentZeroBridge.swift) the moment a prompt or Test Connection needs it, streams the agent's answer into Live agent output, and stops every instance when the app quits. A pasted `…/v1/chat/completions` link is trimmed automatically (`ExternalAgentStore.normalizedAgentZeroServerURL`); a VPS with a self-signed certificate works too. The bridge translates the app's OpenAI chat-completions/SSE wire format to Agent Zero's `POST /api/api_message` (X-API-KEY) and answers Test Connection fast by probing Agent Zero's `/api/health`.

@@ -1174,6 +1174,7 @@ extension NewProjectView {
         // External Agent run keeps its agent/transport for the whole task.
         let modelSwitchController: AgentModelSwitchGate? = selectedAgent == nil ? AgentModelSwitchGate() : nil
         modelSwitchGate = modelSwitchController
+        activeRunModelLabel = selectedAgent.map { "External Agent · \($0.trimmedName)" } ?? "\(settings.provider.rawValue) · \(settings.trimmedModel)"
         let active = activeSkills
         let adaptPermissions = effectivePermissions
         let adaptCapabilities = Array(selectedCapabilities)
@@ -1787,6 +1788,7 @@ extension NewProjectView {
         // External Agent run keeps its agent/transport for the whole task.
         let modelSwitchController: AgentModelSwitchGate? = selectedAgent == nil ? AgentModelSwitchGate() : nil
         modelSwitchGate = modelSwitchController
+        activeRunModelLabel = selectedAgent.map { "External Agent · \($0.trimmedName)" } ?? "\(settings.provider.rawValue) · \(settings.trimmedModel)"
         if let command = activeSlashExpansion.command {
             appendAgentOutput("Slash command /\(command.name) expanded\(activeSlashExpansion.arguments.isEmpty ? "" : " with arguments: \(activeSlashExpansion.arguments)") — prompt now \(idea.count) characters.")
         }

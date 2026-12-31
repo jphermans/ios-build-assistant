@@ -1036,6 +1036,15 @@ extension NewProjectView {
                 .controlSize(.small)
                 .frame(maxWidth: 460, alignment: .leading)
                 .help("Choose which saved provider/model or enabled External Agent this prompt uses. Nothing is routed automatically.")
+                let disabledAgentCount = externalAgents.filter { !$0.enabled }.count
+                if promptAgentChoices.compactMap(\.externalAgent).isEmpty && disabledAgentCount > 0 {
+                    Text(disabledAgentCount == 1
+                         ? "1 external agent is disabled — enable it in Settings → AI → External Agents and it appears here."
+                         : "\(disabledAgentCount) external agents are disabled — enable them in Settings → AI → External Agents and they appear here.")
+                        .appFont(.caption2)
+                        .foregroundStyle(.orange)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
             }
         }
         .animation(.easeInOut(duration: 0.18), value: promptAgentChoices)
@@ -1276,6 +1285,14 @@ extension NewProjectView {
                             .padding(.vertical, 2)
                             .background(agentOutputStatusColor.opacity(0.12), in: Capsule())
                             .overlay(Capsule().strokeBorder(agentOutputStatusColor.opacity(0.26)))
+                    }
+                    if busy, !activeRunModelLabel.isEmpty {
+                        Text(activeRunModelLabel)
+                            .font(.system(size: 9.5 * appFontScale, weight: .semibold, design: .monospaced))
+                            .foregroundStyle(Color(red: 0.62, green: 0.80, blue: 0.98).opacity(0.92))
+                            .lineLimit(1)
+                            .truncationMode(.middle)
+                            .help("The provider/model this run is calling with right now\(modelSwitchGate != nil ? ". Pause → Choose Model… switches it for the rest of the task" : "").")
                     }
                     Spacer(minLength: 4)
                     if busy, let started = agentStartedAt {
@@ -1646,6 +1663,7 @@ extension NewProjectView {
         modelSwitchGate?.resume()
         modelSwitchGate = nil
         showingModelPause = false
+        activeRunModelLabel = ""
     }
 
     /// Pauses the running AI task at its next model step (an in-flight request
@@ -1676,6 +1694,13 @@ extension NewProjectView {
                 token: profile.token,
                 label: "\(profile.provider.rawValue) · \(profile.model)"
             ))
+            // Reflect the switch in the app itself: the live model chip, the
+            // per-prompt picker and the next prompt all use the new model.
+            aiSettings = profile.settings
+            aiKey = profile.token
+            selectedExternalAgentID = nil
+            selectedProfileID = profile.id
+            activeRunModelLabel = "\(profile.provider.rawValue) · \(profile.model)"
             appendAgentOutput("Resuming the task with \(profile.provider.rawValue) · \(profile.model) — the conversation so far is kept.")
         } else {
             gate.resume()

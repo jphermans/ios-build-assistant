@@ -89,7 +89,7 @@ Context pulled from MCP is shared across servers and clipped to a modest budget 
 
 External Agents let you run a different agent backend from the same New Project and Edit with AI flows — Agent Zero, Hermes, a local CLI like Claude Code, an ACP agent, or your own server. An external agent stores only connection metadata — name, transport, URL or executable, arguments, optional model override and working directory. Any token for it lives in the SQLite `tokens` table, never in drafts or project files.
 
-From the External Agents card in AI Settings you can add, edit, test and remove agents, then pick one where you would normally pick a provider. Output still has to arrive as `===FILE: path===` blocks, so validation, syntax checks, backup, revert, local Git commits and database sync work exactly the same way as with built-in providers.
+From the External Agents card in AI Settings you can add, edit, test and remove agents, then pick one where you would normally pick a provider — in the **Provider & model for this prompt** picker of Create with AI, Edit with AI and Fix with AI. Only **enabled** agents appear there; **saving an agent enables it automatically**, and the picker says in orange when agents exist but are still disabled. Output still has to arrive as `===FILE: path===` blocks, so validation, syntax checks, backup, revert, local Git commits and database sync work exactly the same way as with built-in providers.
 
 ### Connect Agent Zero — two fields, nothing to install
 

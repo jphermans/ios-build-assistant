@@ -11,6 +11,12 @@ order: 22
 
 The Complete Help PDF includes a hand-drawn Excalidraw-style visual guide page before this topic (and before every other diagrammed topic). It shows recent improvements on one page. Press **Save Complete Help as PDF…** in the Help sidebar or footer to get it.
 
+## Live model chip and easier external-agent picking (1.17.1)
+
+- The live agent output header shows a **model chip** — provider · model, or External Agent · name — for every running Create with AI / Edit with AI task, and the Fix with AI row shows the same while a fix runs. Hover it to see what it means.
+- **Pause and switch a model, and the app follows:** when you pause a task, choose another saved model and continue, the chip switches to the new model from that moment on — and so do the **Provider & model for this prompt** picker, the next prompt and the pause sheet.
+- External agents are easier to find: the **Provider & model for this prompt** picker (in the prompt panel of Create with AI, Edit with AI and Fix with AI) lists every **enabled** external agent — and it now says in orange when agents exist but are disabled and where to enable them. **Saving an agent in Settings → AI → External Agents enables it automatically**, so a configured Agent Zero or Hermes appears in the picker right away.
+
 ## Agent Zero and Hermes as external agents, the simple way (1.17.0)
 
 - Connecting **Agent Zero** now takes two fields: open Settings → AI → External Agents → the **Agent Zero (Local / VPS)** agent, paste your Agent Zero address (for example `http://192.168.188.110:30080`, or `https://a0.example.com` for a VPS) and its API token, press Test Connection — done. The app starts and stops a small bridge program itself; there is nothing to install, and no terminal or config file. A copied `…/v1/chat/completions` link is trimmed automatically.
