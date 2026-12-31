@@ -16,6 +16,7 @@ enum AppTheme: String, CaseIterable, Identifiable, Codable {
     case lavender = "Lavender"
     case graphite = "Graphite"
     case gruvbox = "Gruvbox"
+    case openMaus = "OpenMaus"
 
     var id: String { rawValue }
     var title: String { rawValue }
@@ -29,6 +30,7 @@ enum AppTheme: String, CaseIterable, Identifiable, Codable {
         case .lavender: return "Deep aubergine · violet accent"
         case .graphite: return "Neutral gray · crimson accent"
         case .gruvbox: return "Retro gruvbox · charcoal dark & warm parchment light"
+        case .openMaus: return "OpenMausBot Midnight & Daylight · blue accent"
         }
     }
 
@@ -41,6 +43,7 @@ enum AppTheme: String, CaseIterable, Identifiable, Codable {
         case .lavender: return "sparkles"
         case .graphite: return "circle.hexagongrid.fill"
         case .gruvbox: return "circle.lefthalf.filled"
+        case .openMaus: return "bubble.left.and.bubble.right.fill"
         }
     }
 
@@ -55,6 +58,7 @@ enum AppTheme: String, CaseIterable, Identifiable, Codable {
         case .lavender: return Color(red: 124 / 255.0, green: 58 / 255.0, blue: 237 / 255.0)
         case .graphite: return Color(red: 220 / 255.0, green: 38 / 255.0, blue: 38 / 255.0)
         case .gruvbox: return Color(red: 175 / 255.0, green: 58 / 255.0, blue: 3 / 255.0)
+        case .openMaus: return Color(red: 16 / 255.0, green: 132 / 255.0, blue: 254 / 255.0)
         }
     }
 
@@ -79,6 +83,8 @@ enum AppTheme: String, CaseIterable, Identifiable, Codable {
         case (.graphite, false): return (185, 28, 28)
         case (.gruvbox, true): return (250, 189, 47)
         case (.gruvbox, false): return (157, 0, 6)
+        case (.openMaus, true): return (127, 192, 255)
+        case (.openMaus, false): return (11, 105, 204)
         }
     }
 
@@ -111,6 +117,7 @@ enum AppTheme: String, CaseIterable, Identifiable, Codable {
         case .lavender: return Color(red: 33 / 255.0, green: 20 / 255.0, blue: 63 / 255.0)
         case .graphite: return Color(red: 44 / 255.0, green: 48 / 255.0, blue: 54 / 255.0)
         case .gruvbox: return Color(red: 40 / 255.0, green: 40 / 255.0, blue: 40 / 255.0)
+        case .openMaus: return Color(red: 18 / 255.0, green: 18 / 255.0, blue: 18 / 255.0)
         }
     }
 
@@ -123,6 +130,7 @@ enum AppTheme: String, CaseIterable, Identifiable, Codable {
         case .lavender: return Color(red: 233 / 255.0, green: 219 / 255.0, blue: 250 / 255.0)
         case .graphite: return Color(red: 225 / 255.0, green: 227 / 255.0, blue: 230 / 255.0)
         case .gruvbox: return Color(red: 251 / 255.0, green: 241 / 255.0, blue: 199 / 255.0)
+        case .openMaus: return Color(red: 255 / 255.0, green: 255 / 255.0, blue: 255 / 255.0)
         }
     }
 

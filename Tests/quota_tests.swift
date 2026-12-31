@@ -642,7 +642,7 @@ func runTests() async {
     SettingsDatabase.set("NotATheme", forKey: AppThemeStore.storageKey)
     check(AppThemeStore.load() == .midnight, "unknown stored theme falls back safely to Midnight")
     check(AppTheme.allCases.count >= 6 && AppTheme.ocean.darkCanvas != AppTheme.forest.darkCanvas && AppTheme.ocean.accentColor != AppTheme.sunrise.accentColor, "multiple distinct themes are available with dark/light canvases and accents")
-    check(AppTheme.allCases.map(\.rawValue).contains("Gruvbox") && AppTheme.allCases.count == 7, "Gruvbox is a single combined theme (8 cases collapsed to 7)")
+    check(AppTheme.allCases.map(\.rawValue).contains("Gruvbox") && AppTheme.allCases.map(\.rawValue).contains("OpenMaus") && AppTheme.allCases.count == 8, "Gruvbox is a single combined theme (8 cases collapsed to 7) and OpenMaus (the OpenMausBot Midnight/Daylight palette) is the eighth")
     check(AppTheme.gruvbox.title == "Gruvbox" && AppTheme.gruvbox.subtitle.contains("charcoal dark") && AppTheme.gruvbox.subtitle.contains("parchment light"), "Gruvbox describes its dark charcoal and light parchment palettes")
     SettingsDatabase.set("Gruvbox Dark", forKey: AppThemeStore.storageKey)
     let migratedDark = AppThemeStore.load()

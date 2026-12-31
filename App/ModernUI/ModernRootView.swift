@@ -40,21 +40,24 @@ struct ModernRootView: View {
             detail
         }
         .frame(minWidth: 1080, minHeight: 680)
-        // React directly: the chosen scheme is injected into the whole subtree
-        // (every embedded page recolors immediately) and pushed onto the
-        // NSWindow so the title bar, materials and popovers follow too.
-        .environment(\.colorScheme, scheme)
-        .preferredColorScheme(appearance.colorScheme)
-        .background(ModernWindowAppearance(scheme: scheme))
-        // Neutral palette for every embedded page: the midnight canvases are
-        // exactly the neutral dark-slate / gray-blue pair, and the accent is
-        // the system accent — theme colours no longer reach the modern UI.
-        .environment(\.appTheme, .midnight)
-        .environment(\.appAccent, Color.accentColor)
-        .tint(Color.accentColor)
+        // One source of truth: NSApp.appearance, the engine's own appearance
+        // path (AppearanceStore — the same one the classic Settings picker
+        // uses). Light/Dark/Auto applies app-wide in one step, so the title
+        // bar, materials, every embedded page and the painted chrome can
+        // never disagree. No per-window override and no preferredColorScheme:
+        // both fight the scene and end up half light, half dark.
+        // OpenMausBot's palette everywhere: its Midnight/Daylight canvases for
+        // every embedded page (AppTheme.openMaus) and its blue accent, which
+        // replaces the system accent in the modern UI.
+        .environment(\.appTheme, .openMaus)
+        .environment(\.appAccent, ModernTheme.accent(for: scheme))
+        .tint(ModernTheme.accent(for: scheme))
         .background { ModernTheme.canvasBackground(for: scheme) }
         .frameworkInstallFloatingBar()
         .onAppear {
+            // Re-assert the modern appearance (also covers the
+            // --modern-appearance launch flag overriding the stored value).
+            AppearanceStore.apply(appearance.appAppearance)
             MenuBarAgentIconController.shared.start()
             backgroundCenter.configure()
             AgentAutomationScheduler.shared.start()
@@ -186,7 +189,7 @@ struct ModernRootView: View {
             .padding(.vertical, 7)
             .background(
                 selected
-                    ? Color.primary.opacity(0.09)
+                    ? ModernTheme.raised(for: scheme)
                     : Color.clear,
                 in: RoundedRectangle(cornerRadius: 8, style: .continuous)
             )
@@ -244,30 +247,5 @@ struct ModernRootView: View {
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background { ModernTheme.canvasBackground(for: scheme) }
-    }
-}
-
-/// Pushes the chosen scheme onto the hosting NSWindow — the title bar,
-/// materials and AppKit popovers follow Light/Dark/Auto immediately instead
-/// of waiting for SwiftUI's preference round-trip.
-private struct ModernWindowAppearance: NSViewRepresentable {
-    let scheme: ColorScheme
-
-    func makeNSView(context: Context) -> NSView {
-        let view = NSView(frame: .zero)
-        DispatchQueue.main.async { Self.apply(scheme, to: view.window) }
-        return view
-    }
-
-    func updateNSView(_ view: NSView, context: Context) {
-        Self.apply(scheme, to: view.window)
-    }
-
-    private static func apply(_ scheme: ColorScheme, to window: NSWindow?) {
-        guard let window else { return }
-        let name: NSAppearance.Name = scheme == .dark ? .darkAqua : .aqua
-        if window.appearance?.name != name {
-            window.appearance = NSAppearance(named: name)
-        }
     }
 }
