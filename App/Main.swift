@@ -884,9 +884,9 @@ struct IOSBuildAssistant: App {
     }
 
     var body: some Scene {
-        Window("iOS Build Assistant", id: "main") { AppPreferencesHost { AppRootView() } }
+        Window("iOS Build Assistant", id: "main") { AppPreferencesHost { ModernRootView() } }
             .defaultSize(width: AppWindowMetrics.width, height: AppWindowMetrics.height)
-            .windowResizability(.contentSize)
+            .windowResizability(.contentMinSize)
             .commands {
                 CommandGroup(replacing: .newItem) {
                     Button("New iOS Project…") { AppWindows.showNewProject() }
