@@ -11,6 +11,11 @@ order: 22
 
 The Complete Help PDF includes a hand-drawn Excalidraw-style visual guide page before this topic (and before every other diagrammed topic). It shows recent improvements on one page. Press **Save Complete Help as PDF…** in the Help sidebar or footer to get it.
 
+## localhost tag, server check and memory-matched settings (1.15.2)
+
+- In AI Settings, models served by a local endpoint — localhost, 127.x, ::1 or 0.0.0.0, such as an Ollama or LM Studio server — show a blue **localhost** tag after the model name: on every row of the model picker (the header then reads “Models from … · localhost”) and next to each entry under **Saved provider & model choices**. Hover the tag to see the exact local endpoint. Remote providers are never tagged.
+- Selecting a local model checks that the server is actually running: the state appears live under the model field (green when running, orange with a “start Ollama or LM Studio first” warning when not), and below it the recommended local-server settings for this Mac's memory — the largest quantized model size that fits, the context to set (Ollama `num_ctx` / LM Studio context length), one request at a time, and closing large apps while the model works. Version 1.15.2 (188).
+
 ## Godot builds: export icons in their own folder (1.15.1)
 
 - Godot 4.8 checks every iOS icon slot of the export preset and stops the whole build with “Export Icons: Invalid icon” when a slot is missing or empty. The app's presets had no icon entries at all, so Godot builds failed at the export step.

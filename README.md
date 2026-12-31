@@ -74,6 +74,13 @@ That is macOS quarantine, not a corrupted app. After dragging **iOS Build Assist
 
 ## 🆕 What's New
 
+### 🆕 Version 1.15.2 — localhost tag after local model names, local server check and memory-matched settings in AI Settings
+
+- **See at a glance which models run on this Mac:** in AI Settings, models served by a local endpoint — localhost, 127.x, ::1 or 0.0.0.0, such as an Ollama or LM Studio server — now show a blue **localhost** tag after the model name. It appears on every row of the model picker (whose header then reads “Models from … · localhost”) and next to each entry under **Saved provider & model choices**; hover the tag to see the exact local endpoint. Remote providers are never tagged.
+- **The local server is checked when you select a local model:** whenever a localhost endpoint is active (or a local model is chosen from the picker), AI Settings probes the server and reports the state live under the model field — “Local server running at http://localhost:11434 — ready to use”, or an orange warning “Local server not running — start Ollama or LM Studio first, then press Refresh Models” instead of a connection error at the next AI request. Any HTTP response counts as running; the check is re-run whenever the endpoint changes.
+- **Correct local-server settings for this Mac's memory:** below the server state, AI Settings shows the recommended configuration for the memory this Mac actually has — “This Mac has 32 GB memory — comfortable with quantized (q4) models up to 14B; 32B fits when the Mac is otherwise idle. Set the context to 8k or less (Ollama: num_ctx; LM Studio: context length), run one request at a time (OLLAMA_NUM_PARALLEL=1), and close large apps such as Xcode while the model works.” The tiers cover 4 GB up to 128 GB+.
+- **Version 1.15.2 (188).**
+
 ### 🆕 Version 1.15.1 — Godot builds: export icons in their own folder, export never fails on icons again
 
 - **Fixed the Godot build failing with “Export Icons: Invalid icon (icons/settings_58x58)” and “Project export for preset ‘iOS’ failed”:** Godot 4.8 validates every iOS icon slot of the export preset — a missing or empty slot fails the whole export, even in export-project-only mode. The app's generated presets had no icon entries at all, so every Godot build stopped at the export step.
@@ -684,7 +691,7 @@ The built app is at `.build/Build/Products/Release/iOS Build Assistant.app`. You
 The script regenerates the project, builds an Apple Silicon (arm64) Release app (`ARCHS=arm64`, verified arm64-only with `lipo`), ad-hoc signs and verifies the app, stages it with an Applications symlink and volume icon, and creates and verifies:
 
 ```text
-dist/iOS-Build-Assistant-1.15.1.dmg
+dist/iOS-Build-Assistant-1.15.2.dmg
 ```
 
 For a Gatekeeper-clean release, sign with your **Developer ID Application** certificate and notarize the DMG (first store a notarytool profile once with `xcrun notarytool store-credentials AC_PASSWORD`):

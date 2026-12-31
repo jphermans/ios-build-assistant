@@ -59,6 +59,9 @@ enum SettingsTab: String, CaseIterable, Identifiable {
     @State private var models: [ProviderModel] = []
     @State private var loadingModels = false
     @State private var modelsError: String?
+    /// nil = not checked yet, true/false = local model server (Ollama/LM Studio)
+    /// reachable or not, for the localhost endpoint currently selected above.
+    @State private var localServerRunning: Bool? = nil
     @State private var modelSelectionNote: String?
     @State private var showingModelPicker = false
     @State private var modelSearch = ""
@@ -104,6 +107,35 @@ enum SettingsTab: String, CaseIterable, Identifiable {
 
     private var currentSettings: AISettings {
         AISettings(provider: provider, baseURL: baseURL.trimmingCharacters(in: .whitespacesAndNewlines), model: model.trimmingCharacters(in: .whitespacesAndNewlines))
+    }
+
+    /// True when the endpoint currently edited above (or its provider default)
+    /// points at this Mac — Ollama, LM Studio and other local model servers.
+    /// The model picker then tags every model with "localhost".
+    private var pickerEndpointIsLocalhost: Bool {
+        let trimmed = baseURL.trimmingCharacters(in: .whitespacesAndNewlines)
+        return AIProfile.isLocalhostBase(trimmed.isEmpty ? provider.defaultBaseURL : trimmed)
+    }
+
+    /// The local endpoint to probe ("" when the selected endpoint is remote).
+    private var localServerProbeKey: String {
+        guard pickerEndpointIsLocalhost else { return "" }
+        let trimmed = baseURL.trimmingCharacters(in: .whitespacesAndNewlines)
+        return AIProfile.normalizedBase(trimmed.isEmpty ? provider.defaultBaseURL : trimmed)
+    }
+
+    /// Checks whether the selected localhost server (Ollama, LM Studio…) is
+    /// actually running, so selecting a local model reports a stopped server
+    /// immediately instead of failing at the next AI request.
+    private func probeLocalServer() async {
+        let key = localServerProbeKey
+        guard !key.isEmpty else {
+            localServerRunning = nil
+            return
+        }
+        localServerRunning = nil
+        let running = await LocalModelServer.isRunning(baseURL: key)
+        if localServerProbeKey == key { localServerRunning = running }
     }
 
     private var trimmedKey: String { apiKey.trimmingCharacters(in: .whitespacesAndNewlines) }
@@ -1420,6 +1452,14 @@ enum SettingsTab: String, CaseIterable, Identifiable {
                                     HStack(spacing: 6) {
                                         Text(profile.displayName)
                                             .font(.system(size: 15 * appFontScale, weight: .semibold))
+                                        if profile.isLocalhostBaseURL {
+                                            Text("localhost")
+                                                .font(.system(size: 9.5 * appFontScale, weight: .bold))
+                                                .padding(.horizontal, 5).padding(.vertical, 2)
+                                                .background(Color.blue.opacity(0.14), in: Capsule())
+                                                .foregroundStyle(Color.blue)
+                                                .help("This model runs on this Mac (local endpoint \(profile.normalizedBaseURL))")
+                                        }
                                         if profile.isFreeTierModel {
                                             Text("FREE")
                                                 .font(.system(size: 9.5 * appFontScale, weight: .bold))
@@ -1471,6 +1511,30 @@ enum SettingsTab: String, CaseIterable, Identifiable {
                     .font(.system(size: 14.5 * appFontScale))
                     .foregroundStyle(modelsError != nil ? Color.orange : Color.primary.opacity(0.78))
                     .fixedSize(horizontal: false, vertical: true)
+                if pickerEndpointIsLocalhost {
+                    HStack(alignment: .center, spacing: 6) {
+                        if localServerRunning == nil {
+                            ProgressView().controlSize(.mini)
+                        } else if localServerRunning == true {
+                            Image(systemName: "checkmark.circle.fill")
+                                .foregroundStyle(.green)
+                                .font(.system(size: 12 * appFontScale, weight: .semibold))
+                        } else {
+                            Image(systemName: "exclamationmark.triangle.fill")
+                                .foregroundStyle(.orange)
+                                .font(.system(size: 12 * appFontScale, weight: .semibold))
+                        }
+                        Text(localServerStatusText)
+                            .font(.system(size: 14 * appFontScale))
+                            .foregroundStyle(localServerRunning == false ? Color.orange : Color.secondary)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                    Text(localModelMemoryAdviceText)
+                        .font(.system(size: 13.5 * appFontScale))
+                        .foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .help("Recommended model size and context for this Mac's memory")
+                }
                 if !models.isEmpty, !trimmedModelInput.isEmpty, !models.contains(where: { $0.id == trimmedModelInput }) {
                     Text("Not in the loaded list — you can still save this model ID or press Refresh Models.")
                         .font(.system(size: 14 * appFontScale))
@@ -1493,6 +1557,28 @@ enum SettingsTab: String, CaseIterable, Identifiable {
                 .help("Fetch this provider's live model list and update the cache")
             }
         }
+        .task(id: localServerProbeKey) {
+            await probeLocalServer()
+        }
+    }
+
+    private var localServerStatusText: String {
+        let endpoint = localServerProbeKey
+        if localServerRunning == nil {
+            return "Checking the local server at \(endpoint)…"
+        }
+        if localServerRunning == true {
+            return "Local server running at \(endpoint) — ready to use."
+        }
+        return "Local server not running at \(endpoint) — start Ollama or LM Studio (or your local model server) first, then press Refresh Models."
+    }
+
+    /// Correct local-server settings for THIS Mac's memory: model size and
+    /// context that fit, next to macOS and Xcode keeping their share.
+    private var localModelMemoryAdviceText: String {
+        let advice = LocalModelServer.memoryAdvice()
+        let context = advice.recommendedContext >= 1024 ? "\(advice.recommendedContext / 1024)k" : "\(advice.recommendedContext)"
+        return "This Mac has \(advice.totalGB) GB memory — comfortable with quantized (q4) models up to \(advice.comfortableModelB)B; \(advice.tightModelB)B fits when the Mac is otherwise idle. Set the context to \(context) or less (Ollama: num_ctx; LM Studio: context length), run one request at a time (OLLAMA_NUM_PARALLEL=1), and close large apps such as Xcode while the model works."
     }
 
     private var modelPlaceholder: String {
@@ -1556,7 +1642,7 @@ enum SettingsTab: String, CaseIterable, Identifiable {
 
     private var modelPickerPopover: some View {
         VStack(alignment: .leading, spacing: 8) {
-            Text("Models from \(provider.rawValue)")
+            Text("Models from \(provider.rawValue)\(pickerEndpointIsLocalhost ? " · localhost" : "")")
                 .font(.system(size: 15 * appFontScale, weight: .bold))
             Text("\(models.count) loaded · \(models.filter { $0.isFree == true }.count) free · \(visibleModels.count) shown")
                 .font(.system(size: 13 * appFontScale))
@@ -1622,6 +1708,14 @@ enum SettingsTab: String, CaseIterable, Identifiable {
                     }
                 }
                 Spacer(minLength: 6)
+                if pickerEndpointIsLocalhost {
+                    Text("localhost")
+                        .font(.system(size: 9.5 * appFontScale, weight: .bold))
+                        .padding(.horizontal, 5).padding(.vertical, 2)
+                        .background(Color.blue.opacity(0.14), in: Capsule())
+                        .foregroundStyle(Color.blue)
+                        .help("This model runs on this Mac (local endpoint)")
+                }
                 if let isFree = item.isFree {
                     Text(isFree ? "FREE" : "PAID")
                         .font(.system(size: 9.5 * appFontScale, weight: .bold))
@@ -1645,6 +1739,11 @@ enum SettingsTab: String, CaseIterable, Identifiable {
         modelSelectionNote = nil
         if let item = models.first(where: { $0.id == id }), item.isFree == true {
             alertIfFreeTierHasNoToken(provider: provider)
+        }
+        // Selecting a local (Ollama/LM Studio) model re-checks that the server
+        // is actually running right now.
+        if pickerEndpointIsLocalhost {
+            Task { await probeLocalServer() }
         }
         status = SettingsStatus(message: "Model selected: \(id). Press Save to keep this provider & model choice.", isError: false)
     }

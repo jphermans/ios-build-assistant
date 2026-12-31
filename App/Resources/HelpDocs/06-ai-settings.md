@@ -16,7 +16,7 @@ iOS Build Assistant doesn't ship an AI subscription or route your prompts throug
 - **AI provider & model** — choose a provider, optionally override the base URL, pick a model (or type a model ID) and paste an API key. A **Get a … API key** link sits beside the key field.
 - **OpenAI-compatible providers** — add any OpenAI-compatible server or gateway with its own name, Base URL and API key, retrieve its model list and activate it with one click. See the dedicated section below.
 - **Codex / ChatGPT subscription** — sign in with ChatGPT and read your Codex usage windows; usage refreshes automatically when AI Settings opens.
-- **Saved provider & model choices** — every provider/model combination you save appears here with its endpoint and key status. Edit or remove a choice at any time.
+- **Saved provider & model choices** — every provider/model combination you save appears here with its endpoint and key status. Edit or remove a choice at any time. Choices whose endpoint runs on this Mac (localhost, 127.0.0.1, ::1 — an Ollama or LM Studio server, for example) show a blue **localhost** tag after the model name.
 
 Keys live only in the `tokens` table inside the protected SQLite settings database. The full key is never shown again; only the last four characters appear in summaries.
 
@@ -48,7 +48,11 @@ Fallback triggers only on retryable failures: request timeouts, rate limits, con
 
 ## Models and caching
 
-Live model lists are fetched only when you press **Refresh Models**. Every successful list is cached in `settings.sqlite3`, keyed by provider and base URL, so opening AI Settings does not make network requests. The picker supports search, type filters, a **Free only** checkbox and FREE badges.
+Live model lists are fetched only when you press **Refresh Models**. Every successful list is cached in `settings.sqlite3`, keyed by provider and base URL, so opening AI Settings does not make network requests. The picker supports search, type filters, a **Free only** checkbox and FREE badges; when the endpoint is on this Mac, every model is tagged **localhost** and the header reads “Models from … · localhost”.
+
+## Local model servers (Ollama, LM Studio)
+
+When the selected endpoint runs on this Mac, AI Settings checks that the server is actually up and shows the state under the model field: **Local server running at … — ready to use**, or an orange warning to start Ollama or LM Studio first (the check re-runs when the endpoint or the chosen model changes; any HTTP response counts as running). Below it you get the settings that fit this Mac's memory, for example: *This Mac has 32 GB memory — comfortable with quantized (q4) models up to 14B; 32B fits when the Mac is otherwise idle. Set the context to 8k or less (Ollama: num_ctx; LM Studio: context length), run one request at a time (OLLAMA_NUM_PARALLEL=1), and close large apps such as Xcode while the model works.* The rule of thumb: a q4-quantized model needs roughly 0.6 GB per billion parameters plus context memory, and macOS/Xcode keep a share of the RAM.
 
 Only models that can answer a chat completion are listed for providers where the distinction matters (for example, NVIDIA NIM hides embedding and safety models). Custom endpoints are not filtered.
 

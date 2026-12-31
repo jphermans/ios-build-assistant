@@ -44,6 +44,19 @@ struct AIProfile: Codable, Identifiable, Equatable, Hashable {
         return base == provider.defaultBaseURL ? "Default endpoint" : base
     }
 
+    /// True when the endpoint host is this machine (localhost, 127.x, ::1,
+    /// 0.0.0.0) — a local model server such as Ollama or LM Studio. The AI
+    /// settings show a "localhost" tag after the model name for these.
+    static func isLocalhostBase(_ value: String) -> Bool {
+        var candidate = value.trimmingCharacters(in: .whitespacesAndNewlines)
+        if candidate.isEmpty { return false }
+        if !candidate.contains("://") { candidate = "http://\(candidate)" }
+        guard let url = URL(string: candidate), let host = url.host?.lowercased() else { return false }
+        return host == "localhost" || host == "::1" || host == "0.0.0.0" || host.hasPrefix("127.")
+    }
+
+    var isLocalhostBaseURL: Bool { Self.isLocalhostBase(normalizedBaseURL) }
+
     /// Whether this choice is a free-tier model. Uses the saved model-list
     /// FREE flag first, then obvious free markers (":free", "-free", "auto:free"
     /// and providers whose catalog is free like NVIDIA NIM / Zhipu Flash).
@@ -340,5 +353,59 @@ enum PromptAgentCatalog {
             return .profile(loose)
         }
         return nil
+    }
+}
+
+/// Reachability of local model servers (Ollama, LM Studio): any HTTP response
+/// means the server is running; a transport error means it is not. AI Settings
+/// probes this whenever a localhost endpoint is selected so a stopped server
+/// is reported immediately instead of surfacing as a request error later.
+enum LocalModelServer {
+    /// Recommended model size and context for this Mac's memory (quantized q4
+    /// models; macOS, Xcode and the app itself keep a share of the RAM).
+    struct MemoryAdvice: Equatable {
+        let totalGB: Int
+        /// Largest quantized model (B parameters) that runs comfortably.
+        let comfortableModelB: Int
+        /// Largest that still fits when the Mac is otherwise idle.
+        let tightModelB: Int
+        /// Suggested context window (Ollama `num_ctx`, LM Studio context length).
+        let recommendedContext: Int
+    }
+
+    /// q4-quantized weights need roughly 0.6 GB per B parameters plus context
+    /// memory; leaving room for macOS/Xcode gives these tiers.
+    static func memoryAdvice(totalBytes: UInt64 = ProcessInfo.processInfo.physicalMemory) -> MemoryAdvice {
+        let gb = max(1, Int((Double(totalBytes) / 1_073_741_824).rounded()))
+        switch gb {
+        case ..<8: return MemoryAdvice(totalGB: gb, comfortableModelB: 2, tightModelB: 4, recommendedContext: 2048)
+        case 8..<12: return MemoryAdvice(totalGB: gb, comfortableModelB: 4, tightModelB: 7, recommendedContext: 4096)
+        case 12..<16: return MemoryAdvice(totalGB: gb, comfortableModelB: 7, tightModelB: 12, recommendedContext: 4096)
+        case 16..<24: return MemoryAdvice(totalGB: gb, comfortableModelB: 8, tightModelB: 14, recommendedContext: 8192)
+        case 24..<32: return MemoryAdvice(totalGB: gb, comfortableModelB: 12, tightModelB: 22, recommendedContext: 8192)
+        case 32..<48: return MemoryAdvice(totalGB: gb, comfortableModelB: 14, tightModelB: 32, recommendedContext: 8192)
+        case 48..<64: return MemoryAdvice(totalGB: gb, comfortableModelB: 32, tightModelB: 70, recommendedContext: 16384)
+        case 64..<96: return MemoryAdvice(totalGB: gb, comfortableModelB: 70, tightModelB: 120, recommendedContext: 16384)
+        default: return MemoryAdvice(totalGB: gb, comfortableModelB: 120, tightModelB: 235, recommendedContext: 32768)
+        }
+    }
+
+    /// Probes the base URL with a short GET. A server that answers with any
+    /// HTTP status (even 404) counts as running; connection refused/timeout
+    /// counts as not running. `session` is injectable for tests.
+    static func isRunning(baseURL: String, timeout: TimeInterval = 3, session: URLSession? = nil) async -> Bool {
+        var candidate = baseURL.trimmingCharacters(in: .whitespacesAndNewlines)
+        if candidate.isEmpty { return false }
+        if !candidate.contains("://") { candidate = "http://\(candidate)" }
+        guard let url = URL(string: candidate) else { return false }
+        var request = URLRequest(url: url)
+        request.httpMethod = "GET"
+        request.timeoutInterval = timeout
+        do {
+            let (_, response) = try await (session ?? .shared).data(for: request)
+            return (response as? HTTPURLResponse) != nil
+        } catch {
+            return false
+        }
     }
 }

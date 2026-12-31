@@ -304,6 +304,58 @@ func runTests() async {
     let keyless = AIProfile(provider: .kilo, baseURL: AIProviderKind.kilo.defaultBaseURL, model: "some-model")
     check(keyless.hasKey && keyless.keySource == "Keyless" && keyless.validationError() == nil, "keyless provider profile validates without a key")
 
+    // Localhost endpoint detection — AI settings tag these models with "localhost".
+    check(AIProfile.isLocalhostBase("http://localhost:11434/v1") && AIProfile.isLocalhostBase("http://LOCALHOST:11434/v1"), "localhost base URLs are detected (case-insensitive)")
+    check(AIProfile.isLocalhostBase("http://127.0.0.1:1234/v1") && AIProfile.isLocalhostBase("http://127.8.8.4/v1"), "127.x base URLs are local")
+    check(AIProfile.isLocalhostBase("http://[::1]:8080/v1") && AIProfile.isLocalhostBase("http://0.0.0.0:1234/v1"), "IPv6 loopback and 0.0.0.0 base URLs are local")
+    check(AIProfile.isLocalhostBase("localhost:11434/v1") && AIProfile.isLocalhostBase("  http://127.0.0.1:11434  "), "scheme-less and padded local base URLs are detected")
+    check(!AIProfile.isLocalhostBase("https://api.openai.com/v1") && !AIProfile.isLocalhostBase("https://openrouter.ai/api/v1") && !AIProfile.isLocalhostBase(""), "remote and empty base URLs are not local")
+    check(!AIProfile.isLocalhostBase("http://localhost.evil.com/v1"), "a domain that merely starts with localhost is not local")
+    let ollamaProfile = AIProfile(provider: .custom, baseURL: "http://localhost:11434/v1", model: "qwen3:14b")
+    check(ollamaProfile.isLocalhostBaseURL && ollamaProfile.normalizedBaseURL == "http://localhost:11434/v1", "a profile with a local endpoint reports isLocalhostBaseURL")
+    check(!AIProfile(provider: .groq, baseURL: AIProviderKind.groq.defaultBaseURL, model: "llama-3.3-70b-versatile").isLocalhostBaseURL, "a default remote provider profile is not local")
+
+    // Local model server reachability probe (AI Settings checks it when a
+    // localhost model is selected): any HTTP response counts as running.
+    do {
+        MockURLProtocol.handler = { request in
+            let response = HTTPURLResponse(url: request.url!, statusCode: 200, httpVersion: nil, headerFields: [:])!
+            return (response, Data("Ollama is running".utf8))
+        }
+        let running200 = await LocalModelServer.isRunning(baseURL: "http://localhost:11434", session: mockSession())
+        check(running200, "a localhost server that answers 200 is running")
+        MockURLProtocol.handler = { request in
+            let response = HTTPURLResponse(url: request.url!, statusCode: 404, httpVersion: nil, headerFields: [:])!
+            return (response, Data())
+        }
+        let running404 = await LocalModelServer.isRunning(baseURL: "http://localhost:1234/v1", session: mockSession())
+        check(running404, "a localhost server that answers 404 is still running (it responded)")
+        MockURLProtocol.handler = { _ in throw URLError(.cannotConnectToHost) }
+        let refused = await LocalModelServer.isRunning(baseURL: "http://localhost:11434/v1", session: mockSession())
+        check(!refused, "a connection error means the local server is not running")
+        MockURLProtocol.handler = { _ in throw URLError(.timedOut) }
+        let timedOut = await LocalModelServer.isRunning(baseURL: "127.0.0.1:11434", session: mockSession())
+        check(!timedOut, "a timeout means the local server is not running (scheme-less URL is probed)")
+        let emptyBase = await LocalModelServer.isRunning(baseURL: "", session: mockSession())
+        check(!emptyBase, "an empty base URL is not running")
+        MockURLProtocol.handler = nil
+    }
+
+    // Local model server settings matched to the Mac's memory.
+    do {
+        let gb = { (n: UInt64) in UInt64(n) * 1_073_741_824 }
+        check(LocalModelServer.memoryAdvice(totalBytes: gb(4)) == .init(totalGB: 4, comfortableModelB: 2, tightModelB: 4, recommendedContext: 2048), "4 GB Mac: 2B comfortable, 4B tight, 2k context")
+        check(LocalModelServer.memoryAdvice(totalBytes: gb(8)) == .init(totalGB: 8, comfortableModelB: 4, tightModelB: 7, recommendedContext: 4096), "8 GB Mac: 4B comfortable, 7B tight, 4k context")
+        check(LocalModelServer.memoryAdvice(totalBytes: gb(16)) == .init(totalGB: 16, comfortableModelB: 8, tightModelB: 14, recommendedContext: 8192), "16 GB Mac: 8B comfortable, 14B tight, 8k context")
+        check(LocalModelServer.memoryAdvice(totalBytes: gb(24)) == .init(totalGB: 24, comfortableModelB: 12, tightModelB: 22, recommendedContext: 8192), "24 GB Mac: 12B comfortable, 22B tight, 8k context")
+        check(LocalModelServer.memoryAdvice(totalBytes: gb(32)) == .init(totalGB: 32, comfortableModelB: 14, tightModelB: 32, recommendedContext: 8192), "32 GB Mac: 14B comfortable, 32B tight, 8k context")
+        check(LocalModelServer.memoryAdvice(totalBytes: gb(48)) == .init(totalGB: 48, comfortableModelB: 32, tightModelB: 70, recommendedContext: 16384), "48 GB Mac: 32B comfortable, 70B tight, 16k context")
+        check(LocalModelServer.memoryAdvice(totalBytes: gb(64)) == .init(totalGB: 64, comfortableModelB: 70, tightModelB: 120, recommendedContext: 16384), "64 GB Mac: 70B comfortable, 120B tight, 16k context")
+        check(LocalModelServer.memoryAdvice(totalBytes: gb(128)) == .init(totalGB: 128, comfortableModelB: 120, tightModelB: 235, recommendedContext: 32768), "128 GB Mac: 120B comfortable, 235B tight, 32k context")
+        check(LocalModelServer.memoryAdvice(totalBytes: 512 * 1_048_576).totalGB == 1, "sub-GB memory rounds up to at least 1 GB")
+        check(LocalModelServer.memoryAdvice().totalGB >= 1 && LocalModelServer.memoryAdvice().comfortableModelB >= 2, "the default advice reads this Mac's actual memory")
+    }
+
     let removed = AIProfileStore.remove(id: openRouterProfile.id)
     check(removed.count == 2 && !removed.contains(where: { $0.id == openRouterProfile.id }), "removing a saved profile deletes only that choice")
     AIProfileStore.reset()
