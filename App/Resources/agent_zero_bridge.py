@@ -268,6 +268,30 @@ def call_agent_zero(message, box):
     box["result"] = obj
     box["context_id"] = obj.get("context_id") if isinstance(obj, dict) else None
     box["ms"] = int((time.time() - started) * 1000)
+    delete_agent_chat(box["context_id"])
+
+
+def delete_agent_chat(context_id):
+    """Best-effort removal of the chat this request created in the Agent Zero
+    UI (POST /api/api_terminate_chat). Every bridge request opens a fresh
+    Agent Zero chat, so without cleanup one app task leaves one chat per
+    round. Disable with AGENT_ZERO_DELETE_CHATS=0."""
+    if not context_id:
+        return
+    if os.environ.get("AGENT_ZERO_DELETE_CHATS", "1").strip().lower() in ("0", "false", "no"):
+        return
+    try:
+        status, _ = http_request(
+            "POST", normalized_base(CFG["agent_zero_url"]) + "/api/api_terminate_chat",
+            {"Content-Type": "application/json", "Accept": "application/json",
+             **({"X-API-KEY": CFG["api_key"]} if CFG["api_key"] else {})},
+            json.dumps({"context_id": context_id}).encode("utf-8"), 30)
+        if 200 <= status < 300:
+            print(f"chat {context_id} deleted in Agent Zero UI", flush=True)
+        else:
+            print(f"chat {context_id} could not be deleted (HTTP {status})", flush=True)
+    except Exception as exc:  # noqa: BLE001
+        print(f"chat {context_id} could not be deleted: {exc}", flush=True)
 
 
 def extract_response(obj, depth=0):

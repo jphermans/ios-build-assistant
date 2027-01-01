@@ -1122,6 +1122,18 @@ func runTests() async {
     let sseDoneOnly = ExternalAgentRunner.parseSSEEvent(eventData: ["[DONE]"])
     check(sseDoneOnly.delta.isEmpty && sseDoneOnly.errors.isEmpty, "[DONE] payload yields nothing")
 
+    // File-reference replies (Agent Zero §§include) are rejected with an
+    // actionable paste-the-contents message (the 1.18.2 fix).
+    var includeReferenceRejected = false
+    do {
+        _ = try CodingAgent.validateFilesForTesting([AgentFile(path: "Components/DesignTokens.swift", contents: "§§include(/a0/usr/workdir/documents/journal-polish/v2/Components/DesignTokens.swift)")], appName: "Journal", adapting: true)
+    } catch { includeReferenceRejected = true }
+    check(includeReferenceRejected, "file-reference replies (§§include) are rejected instead of being parsed as app sources")
+    let adaptContract = CodingAgent.adaptSystemPromptForTesting(
+        NewProjectRequest(name: "Journal", organization: "com.example", minimum: "18.0", devices: .phone, destination: URL(fileURLWithPath: "/tmp")),
+        context: ProjectAdaptContext(appName: "Journal", bundleID: "com.example.Journal", minimum: "18.0", devices: "iPhone", files: [], frameworkPluginID: nil, selectedDevicePluginIDs: []))
+    check(adaptContract.contains("Paste the complete Swift source INSIDE each ===FILE: block"), "adapt contract tells the agent to paste full file contents inside the blocks")
+
     let seededAgents = ExternalAgentStore.all()
     check(seededAgents.count == 5 && seededAgents.allSatisfy { $0.builtIn && !$0.enabled }, "the built-in external agent presets (including remote server/VPS and A0 Lite) are seeded into external_agents disabled")
     check(seededAgents.contains { $0.name == "Claude Code (CLI)" && $0.transport == .cliSubprocess && $0.executableOrURL == "claude" && $0.arguments == ["-p", "--output-format", "text"] }, "Claude Code built-in preset stores claude with -p --output-format text")

@@ -2,6 +2,12 @@
 
 Complete release history for **iOS Build Assistant**. The latest releases are highlighted in the [README](README.md#-whats-new); the older release notes below are preserved verbatim from the README, newest first.
 
+### 🆕 Version 1.18.2 — Agent Zero: chats cleaned up, file contents inlined
+
+- **Bridge (`agent_zero_bridge.py`) deletes the Agent Zero chat after each answer** via `POST /api/api_terminate_chat` (verified against a live instance: chat created → answered → deleted → terminate returns not-found). Each request opens a fresh chat; NEED_FILES and repair rounds used to leave one chat per round in the Agent Zero UI. Escape hatch: `AGENT_ZERO_DELETE_CHATS=0`.
+- **File-reference replies (§§include):** the agent contract for create, edit-with-AI and repair now requires the complete Swift source pasted inside each `===FILE:` block — no path references, no include directives, no files written only to the agent's workspace. `CodingAgent.validateFiles` rejects file-reference replies with a concrete paste-the-contents message (regression tests added) so the automatic repair round can correct them instead of failing with "unsafe file path".
+- **Version 1.18.2 (194).**
+
 ### 🆕 Version 1.18.1 — Agent Zero long-run fix
 
 - **Bug:** Agent Zero runs that take a few minutes failed with `Agent Zero returned no text in the HTTP stream` although Agent Zero had answered (e.g. `NEED_FILES: …`). Root cause (reproduced end-to-end): the app's SSE reader flushed events only on blank separator lines, and `URLSession.bytes.lines` does not deliver those on the bridge's HTTP/1.0 stream — the role chunk, content, finish and `[DONE]` events merged into one payload, the JSON parse failed silently and the reply was dropped. Fix: `ExternalAgentRunner.parseSSEEvent(eventData:)` completes each event when the next `data:` line starts and falls back to per-line parsing for merged payloads; regression tests cover role-only, content, error, `[DONE]` and the exact merged bridge wire.

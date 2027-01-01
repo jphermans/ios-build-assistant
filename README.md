@@ -74,6 +74,12 @@ That is macOS quarantine, not a corrupted app. After dragging **iOS Build Assist
 
 ## 🆕 What's New
 
+### 🆕 Version 1.18.2 — Agent Zero chats cleaned up, file contents inlined
+
+- **Bridge auto-deletes the Agent Zero chat it created** right after the answer is delivered. One app task can use several Agent Zero rounds (NEED_FILES retry, syntax repair), and each round previously left a chat in the Agent Zero UI — the chat list stays clean now (opt out with `AGENT_ZERO_DELETE_CHATS=0` on the bridge). Verified live: chat created, answered, deleted.
+- **File-reference replies fixed:** Agent Zero answered with `§§include(...)` paths into its own workspace instead of pasted source, which the app rejected as "unsafe file path". The create/edit/repair contracts now demand the complete Swift source inside each `===FILE:` block, and a file-reference reply is rejected with an actionable paste-the-contents message so the repair round fixes it.
+- **Version 1.18.2 (194).**
+
 ### 🆕 Version 1.18.1 — Agent Zero long-run fix
 
 - **The bug:** an Agent Zero run that takes a few minutes failed with "Agent Zero returned no text in the HTTP stream" even though Agent Zero had answered (e.g. with `NEED_FILES: …`). Root cause: the app's SSE reader relied on blank separator lines between events, which `URLSession.bytes.lines` does not deliver on the bridge's stream — the reply arrived but was merged into one unparseable payload and dropped. Fixed by completing events on the next `data:` line and recovering merged payloads (`ExternalAgentRunner.parseSSEEvent`), verified end-to-end against a replayed 200-second bridge run.
@@ -725,7 +731,7 @@ The built app is at `.build/Build/Products/Release/iOS Build Assistant.app`. You
 The script regenerates the project, builds an Apple Silicon (arm64) Release app (`ARCHS=arm64`, verified arm64-only with `lipo`), ad-hoc signs and verifies the app, stages it with an Applications symlink and volume icon, and creates and verifies:
 
 ```text
-dist/iOS-Build-Assistant-1.18.1.dmg
+dist/iOS-Build-Assistant-1.18.2.dmg
 ```
 
 For a Gatekeeper-clean release, sign with your **Developer ID Application** certificate and notarize the DMG (first store a notarytool profile once with `xcrun notarytool store-credentials AC_PASSWORD`):

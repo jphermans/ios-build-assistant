@@ -11,6 +11,11 @@ order: 22
 
 The Complete Help PDF includes a hand-drawn Excalidraw-style visual guide page before this topic (and before every other diagrammed topic). It shows recent improvements on one page. Press **Save Complete Help as PDF…** in the Help sidebar or footer to get it.
 
+## Agent Zero: chats cleaned up, file contents inlined (1.18.2)
+
+- **The bridge now deletes the Agent Zero chat it created** as soon as the answer is delivered — every request to Agent Zero opens a fresh chat, and one app task can use several rounds (NEED_FILES retry, repair rounds), which previously left one chat per round in the Agent Zero UI. After this release the chat list stays clean; the app's Agent output keeps the full transcript. Disable with `AGENT_ZERO_DELETE_CHATS=0` on the bridge if you want to keep the chats.
+- **File-reference replies are fixed.** Agent Zero answered with `§§include(...)` references to files in its own workspace instead of pasted source, and the run failed with "must define struct ContentView" / "unsafe file path". The create, edit and repair contracts now explicitly require the complete Swift source INSIDE each `===FILE:` block (never include directives, never files written only to the agent's own workspace), and a file-reference reply is rejected with a concrete paste-the-contents instruction so the automatic repair round can fix it.
+
 ## Agent Zero long runs fixed (1.18.1)
 
 - **Long Agent Zero answers no longer fail with "returned no text in the HTTP stream".** The app's SSE reader assumed the server's blank lines between events always arrive; on the Agent Zero bridge stream they don't, so the agent's whole reply (arriving after several minutes of agent work) was merged into one unparseable payload and silently dropped. The reader now completes each event when the next `data:` line starts and recovers merged events — the reply, including a `NEED_FILES:` request, arrives and the automatic include-and-retry runs.

@@ -2141,6 +2141,11 @@ enum CodingAgent {
             guard !path.isEmpty else {
                 throw AgentError.invalidResponse("The model returned a file with an empty path.")
             }
+            let trimmedContents = file.contents.trimmingCharacters(in: .whitespacesAndNewlines)
+            if path.contains("§§include") || trimmedContents.contains("§§include(")
+                || trimmedContents.hasPrefix("§§") || trimmedContents.range(of: #"^(§§|@)?\s*include\s*\(.+\)\s*$"#, options: .regularExpression) != nil {
+                throw AgentError.invalidResponse("\(path.isEmpty ? "The reply" : path): a file was referenced instead of pasted. The app cannot read files from your workspace or documents folder — paste the complete Swift source inside each ===FILE: block (no §§include, @include or path references).")
+            }
             guard !path.hasPrefix("/"), !path.hasPrefix("~"), !path.contains("\\") else {
                 throw AgentError.invalidResponse("The model returned an unsafe file path: \(path).")
             }
@@ -2387,7 +2392,7 @@ enum CodingAgent {
         ===FILE: Models/Example.swift===
         ...raw Swift source...
         ===END FILE===
-        Each file must start with a line exactly `===FILE: <relative path>===` and end with `===END FILE===`. Write raw Swift source inside each block without escaping quotes or newlines. Include App/ContentView.swift, at least 4 files in total using Models/, Views/, Components/ or Store/, and never include App/\(appName)App.swift or any @main entry point.
+        Each file must start with a line exactly `===FILE: <relative path>===` and end with `===END FILE===`. Write raw Swift source inside each block without escaping quotes or newlines. Paste the complete source INSIDE the blocks — never reference files by path, never use include directives (§§include, @include) and never write files only to your own workspace: the app reads file contents exclusively from these blocks. Include App/ContentView.swift, at least 4 files in total using Models/, Views/, Components/ or Store/, and never include App/\(appName)App.swift or any @main entry point.
         """
     }
 
@@ -2421,6 +2426,7 @@ enum CodingAgent {
         - Start with a short <plan>...</plan> block with 3-6 concise bullet lines: what you will add, which existing files you will update, and the new files you will create. It is shown in Agent output and is never saved.
         - Then return ONLY files that are new or changed in the exact block format below. Do not re-send unchanged files. Do not add commentary after the files.
         - Each changed file must be returned in full (complete file contents, not a diff). The files you return replace the existing files at the same relative paths; new paths are created.
+        - Paste the complete Swift source INSIDE each ===FILE: block. Never reference files by path, never use include/link directives (§§include, @include, file:// links) and never write files only to your own workspace or documents folder: the app reads file contents exclusively from the ===FILE: blocks in your reply and cannot access any files you saved elsewhere.
         - The returned files are checked with swiftc -parse before they are written; if a syntax error comes back, repair it in the next reply.
 
         Return format (plain text only, no JSON, no Markdown fences, no commentary outside blocks):
@@ -2580,6 +2586,7 @@ enum CodingAgent {
         Format rules:
         - Every file starts with a line exactly `===FILE: <relative path>===` and ends with `===END FILE===`.
         - Write raw Swift source inside each block exactly as it should be saved. Do not escape quotes or newlines and do not wrap the source in Markdown fences.
+        - Paste the complete source INSIDE the blocks. Never reference files by path, never use include directives (§§include, @include) and never write files only to your own workspace or documents folder: the app reads file contents exclusively from these blocks and cannot access files saved elsewhere.
         - Use paths relative to the app source root (the folder containing App/, Models/, Views/, Components/, Store/), no `..`, and only `.swift` files. When unit tests are enabled, test files live directly under \(UnitTestSupport.testTargetName(for: request.name))/ (for example \(UnitTestSupport.testTargetName(for: request.name))/\(request.name)Tests.swift) and are returned in the same ===FILE: path=== format.
 
         The generated project already has this exact scaffold:
