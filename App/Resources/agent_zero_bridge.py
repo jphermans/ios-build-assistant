@@ -182,9 +182,15 @@ def http_request(method, url, headers, data, timeout):
                 raise RuntimeError(f"curl failed: {err or 'exit %d' % proc.returncode}")
             body, _, code = out.rpartition("\n")
             try:
-                return int(code.strip() or 0), body
+                status = int(code.strip() or 0)
             except ValueError:
-                return 502, body
+                status = 502
+            if status == 0:
+                # curl could not get any HTTP response (connection refused,
+                # upstream down, network unreachable). Report the curl error
+                # so "Agent Zero HTTP 0:" with no detail never appears.
+                return 503, f"connection failed: {err or 'no HTTP response from the Agent Zero server'}"
+            return status, body
         finally:
             try:
                 os.unlink(cfg_path)
@@ -250,7 +256,9 @@ def call_agent_zero(message, box):
         hint = ""
         if status in (401, 403):
             hint = " (check the api_key in config.json - the Agent Zero MCP/API token)"
-        box["error"] = (status, f"Agent Zero HTTP {status}: {body[:400]}{hint}")
+        elif status == 503:
+            hint = " - is the Agent Zero server still running? Restart it and retry."
+        box["error"] = (status, f"{body[:400]}{hint}")
         return
     try:
         obj = json.loads(body)

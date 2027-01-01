@@ -11,6 +11,12 @@ order: 22
 
 The Complete Help PDF includes a hand-drawn Excalidraw-style visual guide page before this topic (and before every other diagrammed topic). It shows recent improvements on one page. Press **Save Complete Help as PDF…** in the Help sidebar or footer to get it.
 
+## Agent Zero long runs fixed (1.18.1)
+
+- **Long Agent Zero answers no longer fail with "returned no text in the HTTP stream".** The app's SSE reader assumed the server's blank lines between events always arrive; on the Agent Zero bridge stream they don't, so the agent's whole reply (arriving after several minutes of agent work) was merged into one unparseable payload and silently dropped. The reader now completes each event when the next `data:` line starts and recovers merged events — the reply, including a `NEED_FILES:` request, arrives and the automatic include-and-retry runs.
+- **External-agent runs get 60 minutes** instead of the previous 300-second cap (Agent Zero tasks routinely take 3–10+ minutes; keepalives keep the stream alive meanwhile).
+- **Clearer bridge errors:** an unreachable or stopped Agent Zero server now reports "connection failed … is the Agent Zero server still running? Restart it and retry." instead of the empty "Agent Zero HTTP 0:".
+
 ## A0 Lite as a built-in external agent (1.18.0)
 
 - Settings → AI → External Agents now ships an **A0 Lite (Local / Remote)** preset: A0 Lite is the small standalone terminal agent from the Agent Zero project, and it speaks the Agent Client Protocol natively — executable `a0lite`, argument `acp` are already filled in. Install A0 Lite (`curl -LsSf https://a0lite.agent-zero.ai/install.sh | sh` or `pip install a0lite`), configure its model once, press Save and Test Connection.

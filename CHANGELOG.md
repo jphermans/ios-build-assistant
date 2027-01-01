@@ -2,6 +2,13 @@
 
 Complete release history for **iOS Build Assistant**. The latest releases are highlighted in the [README](README.md#-whats-new); the older release notes below are preserved verbatim from the README, newest first.
 
+### 🆕 Version 1.18.1 — Agent Zero long-run fix
+
+- **Bug:** Agent Zero runs that take a few minutes failed with `Agent Zero returned no text in the HTTP stream` although Agent Zero had answered (e.g. `NEED_FILES: …`). Root cause (reproduced end-to-end): the app's SSE reader flushed events only on blank separator lines, and `URLSession.bytes.lines` does not deliver those on the bridge's HTTP/1.0 stream — the role chunk, content, finish and `[DONE]` events merged into one payload, the JSON parse failed silently and the reply was dropped. Fix: `ExternalAgentRunner.parseSSEEvent(eventData:)` completes each event when the next `data:` line starts and falls back to per-line parsing for merged payloads; regression tests cover role-only, content, error, `[DONE]` and the exact merged bridge wire.
+- **External-agent HTTP timeout raised** from 300 s to 3600 s resource cap (request idle 300 s, reset by the bridge's 15 s keepalives) — long agentic runs no longer die at 5 minutes.
+- **Bridge (`agent_zero_bridge.py`):** curl status 0 now reports `503 connection failed: <curl error> … is the Agent Zero server still running? Restart it and retry.` instead of the empty `Agent Zero HTTP 0:`; removed the doubled `Agent Zero HTTP <status>:` prefix in stream error events.
+- **Version 1.18.1 (193).**
+
 ### 🆕 Version 1.18.0 — A0 Lite as a built-in external agent, local or remote
 
 - **A0 Lite joins the agent list:** new built-in **A0 Lite (Local / Remote)** preset (`ExternalAgentStore.a0LiteID`, seeded for existing installs via `externalAgents.seededA0LiteBuiltIn.v1`) using the ACP stdio transport with executable `a0lite`, argument `acp`. A0 Lite is the standalone terminal agent from github.com/agent0ai/a0lite and speaks ACP natively, so the existing `runACP` path drives it. Install with its installer or `pip install a0lite` and configure its model once; Save + Test Connection work as with every agent (saving auto-enables).

@@ -1101,6 +1101,27 @@ func runTests() async {
     let appSupportFolder = fm.urls(for: .applicationSupportDirectory, in: .userDomainMask).first?.appendingPathComponent("iOS Build Assistant", isDirectory: true)
     let appSupportBefore = Set((appSupportFolder.flatMap { try? fm.contentsOfDirectory(atPath: $0.path) }) ?? [])
     ExternalAgentStore.seedBuiltInsIfNeeded()
+
+    // SSE event parsing — including the Agent Zero bridge case where
+    // URLSession.bytes.lines delivers no empty separator lines, so several
+    // data: events arrive merged into one payload (the 1.18.1 fix).
+    let sseRoleChunk = #"data: {"id":"chatcmpl-bridge-1","object":"chat.completion.chunk","created":1798781166,"model":"agent-zero","choices":[{"index":0,"delta":{"role":"assistant"},"finish_reason":null}]}"#
+    let sseContentChunk = #"data: {"id":"chatcmpl-bridge-2","object":"chat.completion.chunk","created":1798781166,"model":"agent-zero","choices":[{"index":0,"delta":{"content":"NEED_FILES: Components/DesignTokens.swift, Components/EntryRow.swift"},"finish_reason":null}]}"#
+    let sseFinishChunk = #"data: {"id":"chatcmpl-bridge-3","object":"chat.completion.chunk","created":1798781166,"model":"agent-zero","choices":[{"index":0,"delta":{},"finish_reason":"stop"}]}"#
+    let sseDone = #"data: [DONE]"#
+    let roleEventOnly = ExternalAgentRunner.parseSSEEvent(eventData: [String(sseRoleChunk.dropFirst(5))])
+    check(roleEventOnly.delta.isEmpty && roleEventOnly.errors.isEmpty, "SSE role-only chunk yields no delta and no error")
+    let contentEvent = ExternalAgentRunner.parseSSEEvent(eventData: [String(sseContentChunk.dropFirst(5))])
+    check(contentEvent.delta == "NEED_FILES: Components/DesignTokens.swift, Components/EntryRow.swift", "SSE content chunk yields its delta text")
+    let mergedBridgeWire = ExternalAgentRunner.parseSSEEvent(eventData: [
+        String(sseRoleChunk.dropFirst(5)), String(sseContentChunk.dropFirst(5)), String(sseFinishChunk.dropFirst(5)), String(sseDone.dropFirst(5)),
+    ])
+    check(mergedBridgeWire.delta == "NEED_FILES: Components/DesignTokens.swift, Components/EntryRow.swift" && mergedBridgeWire.errors.isEmpty, "merged SSE events without blank separators (Agent Zero bridge wire) still yield every content delta")
+    let sseErrorEvent = ExternalAgentRunner.parseSSEEvent(eventData: [#"{"error":{"message":"Agent Zero HTTP 503: connection failed","type":"bridge_error"}}"#])
+    check(sseErrorEvent.delta.isEmpty && sseErrorEvent.errors == ["Agent Zero HTTP 503: connection failed"], "SSE error event surfaces its message")
+    let sseDoneOnly = ExternalAgentRunner.parseSSEEvent(eventData: ["[DONE]"])
+    check(sseDoneOnly.delta.isEmpty && sseDoneOnly.errors.isEmpty, "[DONE] payload yields nothing")
+
     let seededAgents = ExternalAgentStore.all()
     check(seededAgents.count == 5 && seededAgents.allSatisfy { $0.builtIn && !$0.enabled }, "the built-in external agent presets (including remote server/VPS and A0 Lite) are seeded into external_agents disabled")
     check(seededAgents.contains { $0.name == "Claude Code (CLI)" && $0.transport == .cliSubprocess && $0.executableOrURL == "claude" && $0.arguments == ["-p", "--output-format", "text"] }, "Claude Code built-in preset stores claude with -p --output-format text")

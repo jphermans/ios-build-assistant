@@ -74,6 +74,13 @@ That is macOS quarantine, not a corrupted app. After dragging **iOS Build Assist
 
 ## 🆕 What's New
 
+### 🆕 Version 1.18.1 — Agent Zero long-run fix
+
+- **The bug:** an Agent Zero run that takes a few minutes failed with "Agent Zero returned no text in the HTTP stream" even though Agent Zero had answered (e.g. with `NEED_FILES: …`). Root cause: the app's SSE reader relied on blank separator lines between events, which `URLSession.bytes.lines` does not deliver on the bridge's stream — the reply arrived but was merged into one unparseable payload and dropped. Fixed by completing events on the next `data:` line and recovering merged payloads (`ExternalAgentRunner.parseSSEEvent`), verified end-to-end against a replayed 200-second bridge run.
+- **External-agent HTTP runs now allow 60 minutes** (was 300 s) — long agentic tasks no longer hit the cap; the bridge's 15-second keepalives keep the stream open.
+- **Bridge errors made readable:** a stopped or unreachable Agent Zero server now says "connection failed … is the Agent Zero server still running? Restart it and retry." instead of "Agent Zero HTTP 0:".
+- **Version 1.18.1 (193).**
+
 ### 🆕 Version 1.18.0 — A0 Lite as a built-in external agent, local or remote
 
 - **A0 Lite joins the agent list:** Settings → AI → External Agents now ships an **A0 Lite (Local / Remote)** preset — A0 Lite is the small standalone terminal agent from the Agent Zero project (github.com/agent0ai/a0lite), and it speaks the Agent Client Protocol natively. Install it (`curl -LsSf https://a0lite.agent-zero.ai/install.sh | sh` or `pip install a0lite`), configure its model once, press Save and Test Connection — executable `a0lite` and argument `acp` are already filled in. Existing installations get the new preset automatically.
@@ -718,7 +725,7 @@ The built app is at `.build/Build/Products/Release/iOS Build Assistant.app`. You
 The script regenerates the project, builds an Apple Silicon (arm64) Release app (`ARCHS=arm64`, verified arm64-only with `lipo`), ad-hoc signs and verifies the app, stages it with an Applications symlink and volume icon, and creates and verifies:
 
 ```text
-dist/iOS-Build-Assistant-1.18.0.dmg
+dist/iOS-Build-Assistant-1.18.1.dmg
 ```
 
 For a Gatekeeper-clean release, sign with your **Developer ID Application** certificate and notarize the DMG (first store a notarytool profile once with `xcrun notarytool store-credentials AC_PASSWORD`):

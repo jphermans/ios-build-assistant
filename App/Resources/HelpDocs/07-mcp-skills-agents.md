@@ -104,6 +104,8 @@ That is all. When a prompt runs, the app starts the bridge automatically, stream
 
 If Test Connection fails: `Agent Zero unreachable` means the address is wrong or the machine is off; `HTTP 401` means the API token is missing or wrong; a **self-signed certificate** on a VPS still works — the bridge accepts it.
 
+**During a run:** Agent Zero answers can take several minutes (it works with its own tools and subagents); the app keeps the stream alive with keepalives for up to 60 minutes. If a run fails with *connection failed — is the Agent Zero server still running?*, the Agent Zero server stopped mid-run (host reachable, port closed): restart Agent Zero on that machine and run the prompt again. A run that ends with *returned no text in the HTTP stream* means the stream closed before any answer arrived — the same remedy applies.
+
 ### Connect Hermes — no bridge needed
 
 Hermes ships its own OpenAI-compatible API server, so it connects directly: choose Transport **HTTP / SSE agent (local server or remote VPS)**, set the URL to your Hermes API server (default `http://127.0.0.1:8642/v1/chat/completions`) and save your Hermes `API_SERVER_KEY` as the token. Press Test Connection and pick Hermes in the prompt picker like any other agent. A second Hermes instance is just a second agent with a different URL and port.

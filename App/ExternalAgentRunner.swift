@@ -624,6 +624,57 @@ enum ExternalAgentRunner {
 
     // MARK: - HTTP / SSE OpenAI-compatible mode
 
+    /// Outcome of one completed SSE event: concatenated content deltas plus
+    /// any error objects found in the payload.
+    struct SSEEventOutcome {
+        var delta: String = ""
+        var errors: [String] = []
+    }
+
+    /// Parses one completed SSE event from its accumulated `data:` lines.
+    ///
+    /// `URLSession.bytes.lines` does not reliably deliver the empty lines
+    /// that separate SSE events on every server (observed with the Agent
+    /// Zero bridge's HTTP/1.0 stream): consecutive events can end up merged
+    /// into one payload. When the joined payload is not valid JSON, each
+    /// accumulated line is parsed on its own so merged single-line events
+    /// still yield their deltas — the Agent Zero run that "returned no text
+    /// in the HTTP stream" lost its reply exactly here.
+    static func parseSSEEvent(eventData: [String]) -> SSEEventOutcome {
+        var outcome = SSEEventOutcome()
+        func parse(_ payload: String) {
+            guard !payload.isEmpty, payload != "[DONE]",
+                  let data = payload.data(using: .utf8),
+                  let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else { return }
+            if let error = object["error"] as? [String: Any], let message = error["message"] as? String {
+                outcome.errors.append(message)
+            } else if let error = object["error"] as? String {
+                outcome.errors.append(error)
+            }
+            if let choices = object["choices"] as? [[String: Any]], let first = choices.first {
+                if let deltaObj = first["delta"] as? [String: Any], let content = deltaObj["content"] as? String {
+                    outcome.delta += content
+                } else if let message = first["message"] as? [String: Any], let content = message["content"] as? String {
+                    outcome.delta += content
+                }
+            } else if let outputText = object["output_text"] as? String {
+                outcome.delta += outputText
+            }
+        }
+        let joined = eventData.joined(separator: "\n").trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !joined.isEmpty, joined != "[DONE]" else { return outcome }
+        if let data = joined.data(using: .utf8),
+           (try? JSONSerialization.jsonObject(with: data) as? [String: Any]) != nil {
+            parse(joined)
+        } else {
+            // Merged events (missing blank-line separators): parse each line.
+            for line in eventData {
+                parse(line.trimmingCharacters(in: .whitespacesAndNewlines))
+            }
+        }
+        return outcome
+    }
+
     private static func httpHeaders(for agent: ExternalAgent, token: String) -> [String: String] {
         var headers = ["Content-Type": "application/json", "Accept": "text/event-stream", "User-Agent": "iOSBuildAssistant/1.0"]
         for raw in agent.arguments {
@@ -656,13 +707,16 @@ enum ExternalAgentRunner {
         var request = URLRequest(url: url)
         request.httpMethod = "POST"
         request.httpBody = bodyData
-        request.timeoutInterval = AgentClient.defaultResourceTimeout
+        // Idle timeout: SSE keepalives (the bridge pings every 15 s) reset it.
+        request.timeoutInterval = 300
         for (name, value) in httpHeaders(for: agent, token: token) {
             request.setValue(value, forHTTPHeaderField: name)
         }
         let config = URLSessionConfiguration.ephemeral
-        config.timeoutIntervalForRequest = AgentClient.defaultResourceTimeout
-        config.timeoutIntervalForResource = AgentClient.defaultResourceTimeout
+        config.timeoutIntervalForRequest = 300
+        // External agent runs are agentic and can take many minutes (Agent
+        // Zero routinely needs 3–10+); the bridge itself allows 3600 s.
+        config.timeoutIntervalForResource = 3600
         let session = URLSession(configuration: config)
         defer { session.invalidateAndCancel() }
 
@@ -702,27 +756,12 @@ enum ExternalAgentRunner {
         var emittedChars = 0
         func flushEvent() async throws {
             guard !eventData.isEmpty else { return }
-            let payload = eventData.joined(separator: "\n").trimmingCharacters(in: .whitespacesAndNewlines)
+            let outcome = parseSSEEvent(eventData: eventData)
             eventData.removeAll()
-            guard !payload.isEmpty, payload != "[DONE]" else { return }
-            guard let data = payload.data(using: .utf8),
-                  let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else { return }
-            if let error = object["error"] as? [String: Any], let message = error["message"] as? String {
+            if let message = outcome.errors.first {
                 throw AgentError.http("\(agent.trimmedName) stream error: \(message)")
             }
-            if let error = object["error"] as? String {
-                throw AgentError.http("\(agent.trimmedName) stream error: \(error)")
-            }
-            let delta: String
-            if let choices = object["choices"] as? [[String: Any]], let first = choices.first {
-                if let deltaObj = first["delta"] as? [String: Any], let content = deltaObj["content"] as? String {
-                    delta = content
-                } else if let message = first["message"] as? [String: Any], let content = message["content"] as? String {
-                    delta = content
-                } else { delta = "" }
-            } else if let outputText = object["output_text"] as? String {
-                delta = outputText
-            } else { delta = "" }
+            let delta = outcome.delta
             guard !delta.isEmpty else { return }
             full += delta
             pendingShown += delta
@@ -744,6 +783,11 @@ enum ExternalAgentRunner {
                 if line.isEmpty {
                     try await flushEvent()
                 } else if line.hasPrefix("data:") {
+                    // `bytes.lines` does not always deliver the empty lines
+                    // that separate SSE events, so a new `data:` line also
+                    // completes the previous event (events on these streams
+                    // are single `data:` lines).
+                    if !eventData.isEmpty { try await flushEvent() }
                     eventData.append(String(line.dropFirst(5)).trimmingCharacters(in: .whitespaces))
                 } else if line.hasPrefix(":") {
                     continue
@@ -760,7 +804,7 @@ enum ExternalAgentRunner {
         let remainder = pendingShown.trimmingCharacters(in: .whitespacesAndNewlines)
         if !remainder.isEmpty { emit("http: " + clipped(remainder)) }
         guard !full.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
-            throw AgentError.invalidResponse("\(agent.trimmedName) returned no text in the HTTP stream.")
+            throw AgentError.invalidResponse("\(agent.trimmedName) returned no text in the HTTP stream — the stream ended before any text arrived. If the agent server or its bridge stopped mid-run, restart it and try again; a slow agent answer is kept alive by keepalives and is not the cause.")
         }
         emit("http: response received — \(full.count) characters")
         return full
