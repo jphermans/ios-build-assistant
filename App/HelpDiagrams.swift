@@ -319,12 +319,12 @@ enum HelpDiagramCatalog {
             caption: "Describe or upload an icon, preview it with the iOS squircle mask, then Use icon. The app writes Light, Dark and Tinted 1024×1024 PNG variants plus Contents.json.",
             nodes: [
                 .init(id: "desc", x: 0.03, y: 0.07, width: 0.28, height: 0.17, text: "Describe the icon\nflat vector, subject first", color: .blue),
-                .init(id: "service", x: 0.36, y: 0.07, width: 0.28, height: 0.17, text: "Pollinations image\nFlux with key / Sana free", color: .yellow),
+                .init(id: "service", x: 0.36, y: 0.07, width: 0.28, height: 0.17, text: "Free image generator\nNano Banana / Pollinations", color: .yellow),
                 .init(id: "preview", x: 0.69, y: 0.07, width: 0.28, height: 0.17, text: "Preview on dark\nand light tiles", color: .green),
                 .init(id: "use", x: 0.69, y: 0.42, width: 0.28, height: 0.16, text: "Use icon\naccept + save", color: .purple),
                 .init(id: "png", x: 0.36, y: 0.42, width: 0.28, height: 0.16, text: "Light / Dark / Tinted\n1024×1024 PNG set", color: .orange),
                 .init(id: "upload", x: 0.03, y: 0.42, width: 0.28, height: 0.16, text: "Or upload your own\nPNG / JPG / HEIC", color: .blue, shape: .note, fontSize: 8.9),
-                .init(id: "note", x: 0.03, y: 0.70, width: 0.94, height: 0.20, text: "Keyless Sana follows style words poorly. Save a Pollinations API key in Settings → AI for Flux (best match). If the free service is busy, AI Horde renders 512×512 and the app upscales to 1024. Regenerate for a new variation.", color: .gray, shape: .note, fontSize: 8.7)
+                .init(id: "note", x: 0.03, y: 0.70, width: 0.94, height: 0.20, text: "Auto picks Nano Banana (Google's Gemini image model, best prompt adherence) when a free Google AI Studio key is saved in Settings → AI; otherwise keyless Pollinations Sana. Save a Pollinations key for Flux. If a service is busy, the app falls back: Nano Banana → Pollinations → AI Horde. Regenerate for a new variation.", color: .gray, shape: .note, fontSize: 8.7)
             ],
             arrows: [
                 .init(from: "desc", to: "service"), .init(from: "service", to: "preview"),

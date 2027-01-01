@@ -126,6 +126,10 @@ extension Notification.Name {
 
     @State var generateIcon = false
 
+    /// Which free image service creates the icon (Auto uses Nano Banana when
+    /// a free Google AI Studio key is saved, else keyless Pollinations).
+    @AppStorage("iconGeneratorChoice") var iconGeneratorChoice: IconGeneratorChoice = .auto
+
     @State var includeTests = false
 
     @State var iconPreviewPNG: Data?

@@ -11,6 +11,10 @@ order: 22
 
 The Complete Help PDF includes a hand-drawn Excalidraw-style visual guide page before this topic (and before every other diagrammed topic). It shows recent improvements on one page. Press **Save Complete Help as PDF…** in the Help sidebar or footer to get it.
 
+## Nano Banana icons (1.18.3)
+
+- **The app icon can now be generated with Nano Banana** — Google's Gemini image model — using the **free** Google AI Studio tier. Create a free key at aistudio.google.com (no credit card) and save it in Settings → AI under the Google Gemini provider. A picker next to **Preview icon** chooses the generator: **Auto** uses Nano Banana when a key is saved (it follows icon descriptions much more closely than the free alternatives), **Nano Banana** forces it, **Pollinations (free)** stays keyless. If Nano Banana fails or its free quota is exhausted, the app automatically falls back to Pollinations and then AI Horde.
+
 ## Agent Zero: chats cleaned up, file contents inlined (1.18.2)
 
 - **The bridge now deletes the Agent Zero chat it created** as soon as the answer is delivered — every request to Agent Zero opens a fresh chat, and one app task can use several rounds (NEED_FILES retry, repair rounds), which previously left one chat per round in the Agent Zero UI. After this release the chat list stays clean; the app's Agent output keeps the full transcript. Disable with `AGENT_ZERO_DELETE_CHATS=0` on the bridge if you want to keep the chats.

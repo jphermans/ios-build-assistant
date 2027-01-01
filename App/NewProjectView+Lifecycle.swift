@@ -340,7 +340,7 @@ extension NewProjectView {
         Task { @MainActor in
             defer { iconGenerating = false }
             do {
-                let generated = try await AppIconGenerator.generate(description: description, appName: appName, seedOverride: seed, onProgress: { line in
+                let generated = try await AppIconGenerator.generate(description: description, appName: appName, seedOverride: seed, generator: iconGeneratorChoice, onProgress: { line in
                     Task { @MainActor in appendAgentOutput(line) }
                 })
                 guard let image = NSImage(data: generated.pngData) else {

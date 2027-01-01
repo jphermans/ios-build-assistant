@@ -591,7 +591,7 @@ extension NewProjectView {
                 Toggle("Generate app icon with the image generator", isOn: $generateIcon)
                     .toggleStyle(.switch)
                     .controlSize(.small)
-                    .help("Use Pollinations to create an iOS 26+ app icon from your description. Keyless uses the free Sana model (1 image per 45 s); a saved Pollinations API key in Settings → AI uses Flux for closer prompt adherence.")
+                    .help("Use a free image generator to create an iOS 26+ app icon from your description. Auto uses Nano Banana (Google's Gemini image model) when a free Google AI Studio key is saved in Settings → AI, otherwise keyless Pollinations; you can also pick the generator explicitly.")
                 if generateIcon && iconSource == .upload {
                     Label("Using an uploaded app icon", systemImage: "photo.badge.plus")
                         .appFont(.callout, weight: .semibold)
@@ -622,11 +622,21 @@ extension NewProjectView {
                             .accessibilityLabel("App icon description")
                             .focused($focusedField, equals: .iconDescription)
                             .help("Describe the app icon — a bold centered symbol, colours and mood, no text. The free generator turns this into a 1024×1024 icon; you can preview and approve it before anything is saved.")
-                        Text("Image generator (Pollinations.ai). Keyless uses the free Sana model (1 image per 45 s); save a Pollinations API key in Settings → AI to generate with Flux for much closer prompt adherence. Produces a 1024×1024 opaque PNG. Preview first; nothing is saved until you choose Use icon. Without a custom icon the bundled default app icon is used.")
+                        Text("Free image generators. Nano Banana (Google's Gemini image model) follows icon descriptions much more closely and can use your free Google AI Studio key saved in Settings → AI (provider Google Gemini, no credit card). Pollinations works without any key (free Sana model, 1 image per 45 s; a saved Pollinations API key uses Flux). Both produce a 1024×1024 opaque PNG. Preview first; nothing is saved until you choose Use icon. Without a custom icon the bundled default app icon is used.")
                             .appFont(.caption)
                             .foregroundStyle(.secondary)
                             .fixedSize(horizontal: false, vertical: true)
                         HStack(spacing: 8) {
+                            Picker("Icon generator", selection: $iconGeneratorChoice) {
+                                ForEach(IconGeneratorChoice.allCases) { choice in
+                                    Text(choice.displayName).tag(choice)
+                                }
+                            }
+                            .pickerStyle(.menu)
+                            .controlSize(.small)
+                            .labelsHidden()
+                            .frame(maxWidth: 190)
+                            .help("Auto uses Nano Banana when a free Google AI Studio key is saved, else keyless Pollinations. Nano Banana requires the Google Gemini key from Settings → AI. Pollinations needs no key. If Nano Banana fails or its free quota is exhausted, the app automatically falls back to Pollinations.")
                             Button { generateIconPreview() } label: {
                                 Label(iconGenerating ? "Generating preview…" : (iconPreviewImage == nil ? "Preview icon" : "Generate another preview"), systemImage: iconPreviewImage == nil ? "eye" : "arrow.triangle.2.circlepath")
                             }
@@ -1008,7 +1018,7 @@ extension NewProjectView {
                 Toggle("Generate a replacement icon with the free image generator", isOn: $generateIcon)
                     .toggleStyle(.switch)
                     .controlSize(.small)
-                    .help("Use Pollinations to create a new 1024×1024 app icon for this existing project. Keyless uses the free Sana model (1 image per 45 s); a saved Pollinations API key uses Flux for closer prompt adherence. Nothing changes until you accept the preview and press Apply Changes.")
+                    .help("Use a free image generator to create a new 1024×1024 app icon for this existing project. Auto uses Nano Banana (Google's Gemini image model) when a free Google AI Studio key is saved in Settings → AI, otherwise keyless Pollinations. Nothing changes until you accept the preview and press Apply Changes.")
                 if generateIcon && iconSource == .upload {
                     Label("Using an uploaded replacement icon", systemImage: "photo.badge.plus")
                         .appFont(.callout, weight: .semibold)
@@ -1038,11 +1048,21 @@ extension NewProjectView {
                             .accessibilityLabel("New app icon description")
                             .focused($focusedField, equals: .iconDescription)
                             .help("Describe the replacement icon — symbol, colours and mood, without text. The free generator produces a 1024×1024 opaque PNG.")
-                        Text("Free image generator (Pollinations.ai). Keyless uses the free Sana model with a 45-second limit; save a Pollinations API key in Settings → AI to generate with Flux for much closer prompt adherence. Preview it on the right, choose Use icon, then press Apply Changes to replace the project's AppIcon-1024.png.")
+                        Text("Free image generators. Nano Banana (Google's Gemini image model) follows icon descriptions much more closely and uses your free Google AI Studio key saved in Settings → AI (provider Google Gemini). Pollinations works without any key (free Sana model; a saved Pollinations API key uses Flux). Preview it on the right, choose Use icon, then press Apply Changes to replace the project's AppIcon-1024.png.")
                             .appFont(.caption)
                             .foregroundStyle(.secondary)
                             .fixedSize(horizontal: false, vertical: true)
                         HStack(spacing: 8) {
+                            Picker("Icon generator", selection: $iconGeneratorChoice) {
+                                ForEach(IconGeneratorChoice.allCases) { choice in
+                                    Text(choice.displayName).tag(choice)
+                                }
+                            }
+                            .pickerStyle(.menu)
+                            .controlSize(.small)
+                            .labelsHidden()
+                            .frame(maxWidth: 190)
+                            .help("Auto uses Nano Banana when a free Google AI Studio key is saved, else keyless Pollinations. Nano Banana requires the Google Gemini key from Settings → AI. Pollinations needs no key. If Nano Banana fails or its free quota is exhausted, the app automatically falls back to Pollinations.")
                             Button { generateIconPreview() } label: {
                                 Label(iconGenerating ? "Generating preview…" : (iconPreviewImage == nil ? "Preview icon" : "Generate another preview"), systemImage: iconPreviewImage == nil ? "eye" : "arrow.triangle.2.circlepath")
                             }

@@ -11,6 +11,27 @@ struct GeneratedAppIcon {
     let provider: String
 }
 
+/// Which free image service creates the app icon.
+enum IconGeneratorChoice: String, CaseIterable, Identifiable {
+    /// Nano Banana when a free Google AI Studio key is saved, else Pollinations.
+    case auto
+    /// Google Gemini image model ("Nano Banana") — needs the free Google AI
+    /// Studio key saved under Settings → AI → Google Gemini.
+    case nanoBanana
+    /// Keyless Pollinations (Sana) or Flux with a saved Pollinations key.
+    case pollinations
+
+    var id: String { rawValue }
+
+    var displayName: String {
+        switch self {
+        case .auto: return "Auto (best free)"
+        case .nanoBanana: return "Nano Banana (Gemini)"
+        case .pollinations: return "Pollinations (free)"
+        }
+    }
+}
+
 enum AppIconGeneratorError: LocalizedError {
     case missingDescription
     case invalidPromptURL
@@ -56,10 +77,15 @@ enum AppIconGenerator {
     static let authenticatedEndpoint = "https://gen.pollinations.ai/image/"
     static let pollinationsProviderName = "Pollinations (free Sana, keyless)"
     static let pollinationsFluxProviderName = "Pollinations Flux (saved API key)"
+    static let nanoBananaProviderName = "Nano Banana (Gemini free tier)"
     static let aiHordeProviderName = "AI Horde (free fallback)"
     static let aiHordeSubmitURL = URL(string: "https://aihorde.net/api/v2/generate/async")!
     static let aiHordeAnonymousKey = "0000000000"
-    static let aiHordeClientAgent = "iOSBuildAssistant:1.18.2:https://github.com/jphermans/ios-build-assistant"
+    static let aiHordeClientAgent = "iOSBuildAssistant:1.18.3:https://github.com/jphermans/ios-build-assistant"
+    /// Google Gemini image model ids tried in order; the older id stays first
+    /// so existing installs keep working, and newer Nano Banana ids are used
+    /// only when the older one is retired (HTTP 404).
+    static let geminiImageModels = ["gemini-2.5-flash-image", "gemini-nano-banana-2.1", "gemini-nano-banana-3"]
 
     /// Builds a prompt that follows Apple's Icon Composer / iOS 26 guidance:
     /// a bold, centered, full-bleed symbol without baked-in text, borders or
@@ -104,6 +130,58 @@ enum AppIconGenerator {
         return key.trimmingCharacters(in: .whitespacesAndNewlines)
     }
 
+    /// Resolves the Google Gemini API key saved in AI Settings (Settings → AI,
+    /// provider Google Gemini). A free key from aistudio.google.com is enough
+    /// for the Nano Banana free tier.
+    static func storedGeminiKey() -> String {
+        let key = AITokenStore.token(provider: .google, baseURL: AIProviderKind.google.defaultBaseURL)
+        return key.trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    /// POST body for the Gemini generateContent image request (Nano Banana).
+    static func geminiImagePayload(prompt: String) -> Data {
+        let body: [String: Any] = [
+            "contents": [["parts": [["text": prompt]]]],
+            "generationConfig": ["responseModalities": ["TEXT", "IMAGE"]]
+        ]
+        return (try? JSONSerialization.data(withJSONObject: body)) ?? Data()
+    }
+
+    /// Request for the Gemini image model; the key travels in the standard
+    /// `x-goog-api-key` header and never in the URL.
+    static func geminiImageRequest(model: String, prompt: String, apiKey: String) throws -> URLRequest {
+        guard let url = URL(string: "https://generativelanguage.googleapis.com/v1beta/models/\(model):generateContent") else {
+            throw AppIconGeneratorError.invalidPromptURL
+        }
+        var request = URLRequest(url: url)
+        request.httpMethod = "POST"
+        request.timeoutInterval = 120
+        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        request.setValue(apiKey, forHTTPHeaderField: "x-goog-api-key")
+        request.httpBody = geminiImagePayload(prompt: prompt)
+        return request
+    }
+
+    /// Extracts the generated PNG from a Gemini generateContent response
+    /// (base64 `inlineData.data` in the first candidate's parts). Returns nil
+    /// when the response carries no image (text-only answer, error payload).
+    static func parseGeminiImageResponse(_ data: Data) -> Data? {
+        guard let object = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] else { return nil }
+        guard let candidates = object["candidates"] as? [[String: Any]],
+              let content = candidates.first?["content"] as? [String: Any],
+              let parts = content["parts"] as? [[String: Any]] else { return nil }
+        for part in parts {
+            if let inline = part["inlineData"] as? [String: Any],
+               let base64 = inline["data"] as? String,
+               let mimeType = inline["mimeType"] as? String,
+               mimeType.hasPrefix("image/"),
+               let decoded = Data(base64Encoded: base64), !decoded.isEmpty {
+                return decoded
+            }
+        }
+        return nil
+    }
+
     /// Lower-budget anonymous AI Horde request. 512×512 / 10 steps with a
     /// community SDXL/SD model fits the anonymous kudos allowance; larger
     /// Flux requests are rejected with KudosUpfront and 1024×1024 is produced
@@ -142,15 +220,18 @@ enum AppIconGenerator {
     }
 
     /// Downloads a free generated icon and normalizes it to an opaque 1024×1024
-    /// PNG. Pollinations is tried first (free and keyless, no AI tokens); when it
-    /// fails or is rate-limited, the anonymous AI Horde free image service is
-    /// used as a fallback so no configured provider token is ever needed.
+    /// PNG. Nano Banana (the Gemini image model) is used when chosen — or
+    /// automatically when a free Google AI Studio key is saved — and falls back
+    /// to Pollinations (free and keyless) and the anonymous AI Horde service,
+    /// so no configured provider token is ever strictly required.
     static func generate(
         description: String,
         appName: String,
         seedOverride: UInt64? = nil,
         session: URLSession? = nil,
         pollinationsKey: String? = nil,
+        geminiKey: String? = nil,
+        generator: IconGeneratorChoice = .auto,
         onProgress: (@Sendable (String) -> Void)? = nil
     ) async throws -> GeneratedAppIcon {
         let trimmed = description.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -159,8 +240,36 @@ enum AppIconGenerator {
         let iconSeed = seedOverride ?? seed(for: appName + "|" + trimmed)
         let activeSession = try makeSession(session)
         let resolvedKey = (pollinationsKey ?? storedPollinationsKey()).trimmingCharacters(in: .whitespacesAndNewlines)
+        let resolvedGeminiKey = (geminiKey ?? storedGeminiKey()).trimmingCharacters(in: .whitespacesAndNewlines)
+        let wantsNanoBanana: Bool
+        switch generator {
+        case .auto: wantsNanoBanana = !resolvedGeminiKey.isEmpty
+        case .nanoBanana: wantsNanoBanana = true
+        case .pollinations: wantsNanoBanana = false
+        }
+        if wantsNanoBanana {
+            if resolvedGeminiKey.isEmpty {
+                throw AppIconGeneratorError.serviceError("Nano Banana needs your free Google AI Studio key — save it in Settings → AI under the Google Gemini provider (aistudio.google.com, no credit card), or switch the icon generator back to Pollinations (free).")
+            }
+            do {
+                onProgress?("Generating the icon with Nano Banana (Gemini free tier)…")
+                return try await generateWithNanoBanana(prompt: prompt, apiKey: resolvedGeminiKey, session: activeSession)
+            } catch let nanoBananaError {
+                onProgress?("Nano Banana failed (\(nanoBananaError.localizedDescription)) — falling back to the free Pollinations service…")
+                do {
+                    return try await generateWithPollinations(prompt: prompt, seed: iconSeed, session: activeSession, apiKey: resolvedKey.isEmpty ? "" : resolvedKey, onProgress: onProgress)
+                } catch let pollinationsError {
+                    do {
+                        onProgress?("Free image service unavailable — trying the anonymous AI Horde fallback…")
+                        return try await generateWithAIHorde(prompt: prompt, session: activeSession)
+                    } catch let fallbackError {
+                        throw AppIconGeneratorError.serviceError("Nano Banana failed (\(nanoBananaError.localizedDescription)), Pollinations failed (\(pollinationsError.localizedDescription)) and the free AI Horde fallback also failed (\(fallbackError.localizedDescription)).")
+                    }
+                }
+            }
+        }
         do {
-            return try await generateWithPollinations(prompt: prompt, seed: iconSeed, session: activeSession, apiKey: resolvedKey, onProgress: onProgress)
+            return try await generateWithPollinations(prompt: prompt, seed: iconSeed, session: activeSession, apiKey: resolvedKey.isEmpty ? "" : resolvedKey, onProgress: onProgress)
         } catch let primaryError {
             do {
                 onProgress?("Free image service unavailable — trying the anonymous AI Horde fallback…")
@@ -247,6 +356,54 @@ enum AppIconGenerator {
             } catch {
                 lastError = AppIconGeneratorError.serviceError(error.localizedDescription)
                 if attempt == 0 { try? await Task.sleep(nanoseconds: 1_500_000_000); continue }
+            }
+        }
+        throw lastError
+    }
+
+    /// Nano Banana (Google's Gemini image model) via the Gemini API free tier.
+    /// Tries the model ids in `geminiImageModels` in order so a retired id
+    /// falls through to its successor; any other failure (bad key, quota
+    /// exhausted, network) propagates so `generate` can fall back to the free
+    /// Pollinations service.
+    private static func generateWithNanoBanana(
+        prompt: String,
+        apiKey: String,
+        session: URLSession
+    ) async throws -> GeneratedAppIcon {
+        let geminiBase = URL(string: "https://generativelanguage.googleapis.com")!
+        var lastError: Error = AppIconGeneratorError.serviceError("no response")
+        for model in geminiImageModels {
+            let request = try geminiImageRequest(model: model, prompt: prompt, apiKey: apiKey)
+            do {
+                let (data, response) = try await session.data(for: request)
+                guard let http = response as? HTTPURLResponse else {
+                    lastError = AppIconGeneratorError.invalidImage("the service returned a non-HTTP response")
+                    continue
+                }
+                if http.statusCode == 400 || http.statusCode == 404 {
+                    // Model retired or unavailable for this key — try the next id.
+                    lastError = AppIconGeneratorError.serviceError("Gemini model \(model) is unavailable (HTTP \(http.statusCode))")
+                    continue
+                }
+                guard (200..<300).contains(http.statusCode) else {
+                    let snippet = String(decoding: data.prefix(240), as: UTF8.self)
+                    var hint = ""
+                    if http.statusCode == 429 { hint = " — the free Nano Banana quota may be exhausted for now; the icon will fall back to Pollinations." }
+                    if http.statusCode == 401 || http.statusCode == 403 { hint = " — the Google Gemini key in Settings → AI was rejected; create a fresh free key at aistudio.google.com." }
+                    throw AppIconGeneratorError.serviceError("Gemini returned HTTP \(http.statusCode)\(snippet.isEmpty ? "" : " — \(snippet)")\(hint)")
+                }
+                guard let image = parseGeminiImageResponse(data), image.count > 100 else {
+                    throw AppIconGeneratorError.invalidImage("Gemini returned no image (text-only response)")
+                }
+                let png = try normalizeIcon(image)
+                return GeneratedAppIcon(pngData: png, prompt: prompt, generatorURL: request.url ?? geminiBase, provider: nanoBananaProviderName)
+            } catch let error as AppIconGeneratorError {
+                lastError = error
+                break
+            } catch {
+                lastError = AppIconGeneratorError.serviceError(error.localizedDescription)
+                break
             }
         }
         throw lastError

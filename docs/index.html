@@ -84,7 +84,7 @@
       <div class="container-wide hero-content">
         <div class="eyebrow reveal">
           <span class="pulse-dot" aria-hidden="true"></span>
-          Native macOS <span class="sep">·</span> Apple Silicon <span class="sep">·</span> <span data-release-version>v1.18.2</span>
+          Native macOS <span class="sep">·</span> Apple Silicon <span class="sep">·</span> <span data-release-version>v1.18.3</span>
         </div>
         <h1 class="hero-title">
           <span class="line"><span>Build iOS apps.</span></span>
@@ -99,7 +99,7 @@
           <a class="btn btn-primary btn-lg shine" data-download href="https://github.com/jphermans/ios-build-assistant/releases/latest" target="_blank" rel="noopener">
             <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3v12m0 0 5-5m-5 5-5-5M5 20h14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>
             Download for macOS
-            <span class="btn-note" data-release-version>v1.18.2</span>
+            <span class="btn-note" data-release-version>v1.18.3</span>
           </a>
           <a class="btn btn-ghost btn-lg" href="#features">
             Explore features
@@ -609,7 +609,7 @@
       <div class="container">
         <div class="section-head reveal">
           <span class="kicker">Release notes</span>
-          <h2>What’s new in <span class="grad-text" data-release-version>v1.18.2</span></h2>
+          <h2>What’s new in <span class="grad-text" data-release-version>v1.18.3</span></h2>
           <p>Every release is published on GitHub with a DMG and full notes. The latest release details below stay in sync with GitHub.</p>
         </div>
 
@@ -618,11 +618,12 @@
             <div class="release-glow" aria-hidden="true"></div>
             <div class="release-head">
               <span class="release-badge">Latest release</span>
-              <span class="release-version" data-release-version>v1.18.2</span>
+              <span class="release-version" data-release-version>v1.18.3</span>
             </div>
             <h3 id="latest-release-title">Agent Zero and Hermes as external agents, the simple way</h3>
-            <p class="release-date" id="latest-release-date">December 2026 · iOS Build Assistant 1.18.2 (194)</p>
+            <p class="release-date" id="latest-release-date">December 2026 · iOS Build Assistant 1.18.3 (195)</p>
             <ul class="release-list" id="latest-release-highlights">
+              <li><strong>Nano Banana app icons (1.18.3)</strong> — the app icon can be generated with Google's Gemini image model on the free Google AI Studio tier: save a free key in Settings → AI under Google Gemini, and Auto uses Nano Banana for icons that follow your description closely (keyless Pollinations and AI Horde remain the fallback chain).</li>
               <li><strong>Agent Zero chats cleaned up &amp; file contents inlined (1.18.2)</strong> — the bridge deletes the Agent Zero chat it created right after the answer is delivered (a task with NEED_FILES and repair rounds used to leave one chat per round in the Agent Zero UI; opt out with <code>AGENT_ZERO_DELETE_CHATS=0</code>), and the agent contracts now require the complete Swift source pasted inside each <code>===FILE:</code> block — Agent Zero's <code>§§include(...)</code> workspace references are rejected with an actionable message and repaired automatically.</li>
               <li><strong>Agent Zero long-run fix (1.18.1)</strong> — an Agent Zero answer that takes a few minutes no longer fails with "returned no text in the HTTP stream": the SSE reader now completes events on the next <code>data:</code> line and recovers merged payloads (verified against a replayed 200-second bridge run), external-agent runs get 60 minutes instead of 300 seconds, and a stopped Agent Zero server reports a readable "connection failed — restart it" error instead of "Agent Zero HTTP 0".</li>
               <li><strong>A0 Lite as a built-in external agent (1.18.0)</strong> — Settings → AI → External Agents ships an <strong>A0 Lite (Local / Remote)</strong> preset: A0 Lite is the small standalone terminal agent from the Agent Zero project and speaks the Agent Client Protocol natively, so <code>a0lite acp</code> plugs straight into the app (install with <code>curl -LsSf https://a0lite.agent-zero.ai/install.sh | sh</code> or <code>pip install a0lite</code>, configure its model once, Save, Test Connection). Remote: duplicate the preset with executable <code>ssh</code> and arguments <code>user@your-server a0lite acp</code> — the agent runs on the server and streams back through SSH. Existing installations get the preset automatically.</li>
@@ -944,7 +945,7 @@ keeping the existing game and screens unchanged.</pre>
               <div class="download-top">
                 <div>
                   <span class="mini-label">Latest release</span>
-                  <h3>iOS Build Assistant <span class="version-chip" data-release-version>v1.18.2</span></h3>
+                  <h3>iOS Build Assistant <span class="version-chip" data-release-version>v1.18.3</span></h3>
                   <p>Apple Silicon (arm64) · macOS 14+ · Free &amp; open source</p>
                 </div>
                 <a class="btn btn-primary btn-lg shine" data-download href="https://github.com/jphermans/ios-build-assistant/releases/latest" target="_blank" rel="noopener">
@@ -1164,7 +1165,7 @@ IOS_BUILD_ASSISTANT_NOTARY_PROFILE="AC_PASSWORD" \
           <a class="btn btn-primary btn-lg shine" data-download href="https://github.com/jphermans/ios-build-assistant/releases/latest" target="_blank" rel="noopener">
             <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3v12m0 0 5-5m-5 5-5-5M5 20h14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>
             Download for macOS
-            <span class="btn-note" data-release-version>v1.18.2</span>
+            <span class="btn-note" data-release-version>v1.18.3</span>
           </a>
           <a class="btn btn-ghost btn-lg" href="https://github.com/jphermans/ios-build-assistant" target="_blank" rel="noopener">
             <svg viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M12 .6a11.4 11.4 0 0 0-3.6 22.2c.6.1.8-.2.8-.6v-2c-3.3.7-4-1.4-4-1.4-.5-1.3-1.2-1.7-1.2-1.7-1-.7.1-.7.1-.7 1.1.1 1.7 1.2 1.7 1.2 1 1.7 2.7 1.2 3.3.9.1-.7.4-1.2.7-1.5-2.6-.3-5.4-1.3-5.4-5.8 0-1.3.5-2.3 1.2-3.2-.1-.3-.5-1.5.1-3.1 0 0 1-.3 3.3 1.2a11 11 0 0 1 6 0c2.3-1.5 3.3-1.2 3.3-1.2.6 1.6.2 2.8.1 3.1.7.9 1.2 1.9 1.2 3.2 0 4.5-2.8 5.5-5.4 5.8.4.4.8 1.1.8 2.2v3.3c0 .4.2.7.8.6A11.4 11.4 0 0 0 12 .6Z"/></svg>
@@ -1223,7 +1224,7 @@ IOS_BUILD_ASSISTANT_NOTARY_PROFILE="AC_PASSWORD" \
     </div>
     <div class="container-wide footer-bottom">
       <span>© <span id="year">2026</span> JPHsystems · Built with SwiftUI · MIT License</span>
-      <span class="footer-status"><span class="pulse-dot tiny" aria-hidden="true"></span> Latest release: <span data-release-version>v1.18.2</span></span>
+      <span class="footer-status"><span class="pulse-dot tiny" aria-hidden="true"></span> Latest release: <span data-release-version>v1.18.3</span></span>
     </div>
   </footer>
 

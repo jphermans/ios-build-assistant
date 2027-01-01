@@ -1509,15 +1509,74 @@ func runTests() async {
             let ok = HTTPURLResponse(url: request.url!, statusCode: 200, httpVersion: nil, headerFields: ["Content-Type": "image/png"])!
             return (ok, defaultLight)
         }
-        let keyedIcon = try? await AppIconGenerator.generate(description: "a red apple, flat vector", appName: "Demo", seedOverride: 3, session: mockSession(), pollinationsKey: "synthetic-icon-key")
+        let keyedIcon = try? await AppIconGenerator.generate(description: "a red apple, flat vector", appName: "Demo", seedOverride: 3, session: mockSession(), pollinationsKey: "synthetic-icon-key", geminiKey: "")
         check(iconAuthCounter.value == 1 && keyedIcon?.provider == AppIconGenerator.pollinationsFluxProviderName && keyedIcon.map { AppIconGenerator.isUsableIconPNG($0.pngData) } == true, "saved Pollinations key generates a usable Flux icon")
         MockURLProtocol.handler = { request in
             check(request.url?.host == "image.pollinations.ai" && request.url?.absoluteString.contains("model=sana") == true && request.value(forHTTPHeaderField: "Authorization") == nil, "keyless icon generation stays on the free Sana endpoint without auth")
             let ok = HTTPURLResponse(url: request.url!, statusCode: 200, httpVersion: nil, headerFields: ["Content-Type": "image/png"])!
             return (ok, defaultLight)
         }
-        let freeIcon = try? await AppIconGenerator.generate(description: "a red apple, flat vector", appName: "Demo", seedOverride: 3, session: mockSession(), pollinationsKey: "")
+        let freeIcon = try? await AppIconGenerator.generate(description: "a red apple, flat vector", appName: "Demo", seedOverride: 3, session: mockSession(), pollinationsKey: "", geminiKey: "")
         check(freeIcon?.provider == AppIconGenerator.pollinationsProviderName && freeIcon.map { AppIconGenerator.isUsableIconPNG($0.pngData) } == true, "keyless icon generation returns a usable normalized icon")
+
+        // Nano Banana (Gemini image model) icon generation (the 1.18.3 feature).
+        check(IconGeneratorChoice.allCases.count == 3 && IconGeneratorChoice(rawValue: "nanoBanana") != nil, "icon generator choice offers auto, Nano Banana and Pollinations")
+        let geminiRequestBody: [String: Any] = [
+            "candidates": [[
+                "content": [
+                    "parts": [
+                        ["text": "Here is your icon."],
+                        ["inlineData": ["mimeType": "image/png", "data": defaultLight.base64EncodedString()]]
+                    ]
+                ]
+            ]]
+        ]
+        let geminiResponseData = (try? JSONSerialization.data(withJSONObject: geminiRequestBody)) ?? Data()
+        check(AppIconGenerator.parseGeminiImageResponse(geminiResponseData) == defaultLight, "Gemini image parser extracts the base64 inline image after a text part")
+        check(AppIconGenerator.parseGeminiImageResponse(Data("{\"candidates\":[{\"content\":{\"parts\":[{\"text\":\"no image here\"}]}}]}".utf8)) == nil, "Gemini image parser returns nil for a text-only response")
+        check(AppIconGenerator.parseGeminiImageResponse(Data("{\"error\":{\"code\":429,\"message\":\"quota\"}}".utf8)) == nil, "Gemini image parser returns nil for an error payload")
+        do {
+            let request = try AppIconGenerator.geminiImageRequest(model: "gemini-2.5-flash-image", prompt: "test prompt", apiKey: "synthetic-gemini-key")
+            let body = (try? JSONSerialization.jsonObject(with: request.httpBody ?? Data())) as? [String: Any]
+            let config = body?["generationConfig"] as? [String: Any]
+            let modalities = config?["responseModalities"] as? [String] ?? []
+            check(request.url?.host == "generativelanguage.googleapis.com"
+                && request.url?.path == "/v1beta/models/gemini-2.5-flash-image:generateContent"
+                && request.value(forHTTPHeaderField: "x-goog-api-key") == "synthetic-gemini-key"
+                && request.value(forHTTPHeaderField: "Content-Type") == "application/json"
+                && modalities.contains("IMAGE"),
+                  "Nano Banana request posts to the Gemini image model with the key in the x-goog-api-key header")
+        } catch {
+            check(false, "Nano Banana request builds for the Gemini image model")
+        }
+        let geminiRequestCounter = RequestCounter()
+        MockURLProtocol.handler = { request in
+            geminiRequestCounter.value += 1
+            check(request.url?.host == "generativelanguage.googleapis.com" && request.value(forHTTPHeaderField: "x-goog-api-key") == "synthetic-gemini-key", "Nano Banana generation posts the Gemini key in the header")
+            let ok = HTTPURLResponse(url: request.url!, statusCode: 200, httpVersion: nil, headerFields: ["Content-Type": "application/json"])!
+            return (ok, geminiResponseData)
+        }
+        let nanoBananaIcon = try? await AppIconGenerator.generate(description: "a red apple, flat vector", appName: "Demo", seedOverride: 3, session: mockSession(), pollinationsKey: "", geminiKey: "synthetic-gemini-key", generator: .nanoBanana)
+        check(geminiRequestCounter.value == 1 && nanoBananaIcon?.provider == AppIconGenerator.nanoBananaProviderName && nanoBananaIcon.map { AppIconGenerator.isUsableIconPNG($0.pngData) } == true, "Nano Banana generates a usable normalized icon from the Gemini response")
+        let autoNanoBananaIcon = try? await AppIconGenerator.generate(description: "a red apple, flat vector", appName: "Demo", seedOverride: 3, session: mockSession(), pollinationsKey: "", geminiKey: "synthetic-gemini-key")
+        check(geminiRequestCounter.value == 2 && autoNanoBananaIcon?.provider == AppIconGenerator.nanoBananaProviderName, "auto mode prefers Nano Banana when a Gemini key is saved")
+        var nanoBananaWithoutKeyFailed = false
+        do {
+            _ = try await AppIconGenerator.generate(description: "a red apple, flat vector", appName: "Demo", seedOverride: 3, session: mockSession(), pollinationsKey: "", geminiKey: "", generator: .nanoBanana)
+        } catch {
+            nanoBananaWithoutKeyFailed = error.localizedDescription.contains("Google AI Studio key")
+        }
+        check(nanoBananaWithoutKeyFailed, "Nano Banana without a key explains how to save the free Google AI Studio key")
+        MockURLProtocol.handler = { request in
+            if request.url?.host == "generativelanguage.googleapis.com" {
+                let quota = HTTPURLResponse(url: request.url!, statusCode: 429, httpVersion: nil, headerFields: ["Content-Type": "application/json"])!
+                return (quota, Data("{\"error\":{\"code\":429,\"message\":\"RESOURCE_EXHAUSTED\"}}".utf8))
+            }
+            let ok = HTTPURLResponse(url: request.url!, statusCode: 200, httpVersion: nil, headerFields: ["Content-Type": "image/png"])!
+            return (ok, defaultLight)
+        }
+        let quotaFallbackIcon = try? await AppIconGenerator.generate(description: "a red apple, flat vector", appName: "Demo", seedOverride: 3, session: mockSession(), pollinationsKey: "", geminiKey: "synthetic-gemini-key", generator: .nanoBanana)
+        check(quotaFallbackIcon?.provider == AppIconGenerator.pollinationsProviderName, "exhausted Nano Banana quota falls back to the free Pollinations service")
         MockURLProtocol.handler = nil
         check(contents.contains("\"appearance\" : \"luminosity\"") && contents.contains("\"value\" : \"dark\"") && contents.contains("\"value\" : \"tinted\""), "AppIcon Contents.json declares Dark and Tinted luminosity appearances")
         check(contents.contains(AppIconGenerator.iconFileName) && contents.contains(AppIconGenerator.darkIconFileName) && contents.contains(AppIconGenerator.tintedIconFileName), "AppIcon Contents.json references Light, Dark and Tinted PNG filenames")

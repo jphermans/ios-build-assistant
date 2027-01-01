@@ -2,6 +2,11 @@
 
 Complete release history for **iOS Build Assistant**. The latest releases are highlighted in the [README](README.md#-whats-new); the older release notes below are preserved verbatim from the README, newest first.
 
+### 🆕 Version 1.18.3 — Nano Banana app icons
+
+- **Nano Banana icon generation** (`AppIconGenerator`): a picker next to Preview icon in New Project and Edit with AI selects the free image service — **Auto** (Nano Banana when a free Google AI Studio key is saved under the Google Gemini provider, else keyless Pollinations), **Nano Banana (Gemini)** and **Pollinations (free)**; the choice is remembered via `@AppStorage`. Gemini image requests post to `models/gemini-2.5-flash-image:generateContent` (with `gemini-nano-banana-2.1`/`-3` as automatic successors when Google retires the id) with the key in the `x-goog-api-key` header, parse the base64 `inlineData` response and reuse the existing 1024×1024 opaque-PNG normalization. Quota exhaustion (HTTP 429) or failures fall back to the existing Pollinations → AI Horde chain, so icon generation never hard-fails. Help (12-app-icon), the icon help diagram, What's New, README and the website document the feature; 9 regression tests cover the request shape, response parsing, auto preference, the missing-key message and the quota fallback.
+- **Version 1.18.3 (195).**
+
 ### 🆕 Version 1.18.2 — Agent Zero: chats cleaned up, file contents inlined
 
 - **Bridge (`agent_zero_bridge.py`) deletes the Agent Zero chat after each answer** via `POST /api/api_terminate_chat` (verified against a live instance: chat created → answered → deleted → terminate returns not-found). Each request opens a fresh chat; NEED_FILES and repair rounds used to leave one chat per round in the Agent Zero UI. Escape hatch: `AGENT_ZERO_DELETE_CHATS=0`.
