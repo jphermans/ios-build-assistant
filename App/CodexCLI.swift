@@ -232,7 +232,8 @@ enum CodexCLI {
                     continuation.resume(throwing: AgentError.configuration("Could not start Codex CLI: \(error.localizedDescription)"))
                     return
                 }
-                DispatchQueue.global(qos: .userInitiated).async {
+                Task.detached(priority: .userInitiated) {
+
                     let data = Data(prompt.utf8)
                     do {
                         try stdinPipe.fileHandleForWriting.write(contentsOf: data)

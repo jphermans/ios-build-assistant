@@ -69,7 +69,7 @@ enum AgentCheckpointStore {
         if let data = try? JSONEncoder().encode(trimmed) {
             SettingsDatabase.set(data, forKey: storageKey)
         }
-        DispatchQueue.main.async { NotificationCenter.default.post(name: .agentCheckpointAdded, object: nil) }
+        Task { @MainActor in NotificationCenter.default.post(name: .agentCheckpointAdded, object: nil) }
     }
 
     static func list(projectFolder: URL) -> [AgentCheckpoint] {
@@ -94,7 +94,7 @@ enum AgentCheckpointStore {
 
     static func reset() {
         SettingsDatabase.remove(forKey: storageKey)
-        DispatchQueue.main.async { NotificationCenter.default.post(name: .agentCheckpointAdded, object: nil) }
+        Task { @MainActor in NotificationCenter.default.post(name: .agentCheckpointAdded, object: nil) }
     }
 
     static let maxPerProject = 20

@@ -63,25 +63,7 @@ enum AgentDoctor {
 
     private static func toolOutput(_ executable: String, _ arguments: [String], timeout: TimeInterval = 8) -> String? {
         guard let path = ExternalAgentRunner.resolveExecutable(executable) else { return nil }
-        let process = Process()
-        process.executableURL = URL(fileURLWithPath: path)
-        process.arguments = arguments
-        process.standardInput = FileHandle.nullDevice
-        let pipe = Pipe()
-        process.standardOutput = pipe
-        process.standardError = pipe
-        do { try process.run() } catch { return nil }
-        let deadline = Date().addingTimeInterval(timeout)
-        while process.isRunning && Date() < deadline {
-            Thread.sleep(forTimeInterval: 0.05)
-        }
-        if process.isRunning {
-            process.terminate()
-            return nil
-        }
-        let data = pipe.fileHandleForReading.readDataToEndOfFile()
-        let text = String(decoding: data, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines)
-        return text.isEmpty ? nil : text
+        return ProcessOutput.run(executable: path, arguments: arguments, timeout: timeout)
     }
 
     static func firstLine(_ text: String?) -> String {

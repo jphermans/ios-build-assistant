@@ -667,11 +667,13 @@ extension BuilderView {
         let folder = project.deletingLastPathComponent().standardizedFileURL
         fixError = nil
         appendFixOutput("Reverting the last AI fix…")
-        DispatchQueue.global(qos: .userInitiated).async {
+        Task.detached(priority: .userInitiated) {
+
             let outcome = Result {
-                try ProjectAdapter.revertLastEdit(forProjectFolder: folder, log: { text in DispatchQueue.main.async { appendFixOutput(text) } })
+                try ProjectAdapter.revertLastEdit(forProjectFolder: folder, log: { text in Task { @MainActor in appendFixOutput(text) } })
             }
-            DispatchQueue.main.async {
+            Task { @MainActor in
+
                 switch outcome {
                 case .success(let result):
                     fixAppliedSummary = nil
@@ -736,11 +738,13 @@ extension BuilderView {
         failure = false
         status = "Reverting last AI edit…"
         if !log.isEmpty, !log.hasSuffix("\n") { log += "\n" }
-        DispatchQueue.global(qos: .userInitiated).async {
+        Task.detached(priority: .userInitiated) {
+
             let outcome = Result {
-                try ProjectAdapter.revertLastEdit(forProjectFolder: folder, log: { text in DispatchQueue.main.async { log += text + "\n" } })
+                try ProjectAdapter.revertLastEdit(forProjectFolder: folder, log: { text in Task { @MainActor in log += text + "\n" } })
             }
-            DispatchQueue.main.async {
+            Task { @MainActor in
+
                 switch outcome {
                 case .success(let result):
                     status = "Reverted last AI edit — restored \(result.restoredFiles.count) file\(result.restoredFiles.count == 1 ? "" : "s")" + (result.removedFiles.isEmpty ? "" : " and removed \(result.removedFiles.count) new file\(result.removedFiles.count == 1 ? "" : "s")")
@@ -759,9 +763,11 @@ extension BuilderView {
         simulatorActionBusy = true
         let folder = info.folder
         status = "Capturing Simulator screenshot…"
-        DispatchQueue.global(qos: .userInitiated).async {
+        Task.detached(priority: .userInitiated) {
+
             let outcome = Result { try SimulatorQuickActions.screenshot(udid: udid, outputFolder: folder) }
-            DispatchQueue.main.async {
+            Task { @MainActor in
+
                 simulatorActionBusy = false
                 switch outcome {
                 case .success(let url):
@@ -790,9 +796,11 @@ extension BuilderView {
         simulatorActionBusy = true
         status = "Capturing Simulator screenshot for Edit with AI…"
         let folder = info.folder
-        DispatchQueue.global(qos: .userInitiated).async {
+        Task.detached(priority: .userInitiated) {
+
             let outcome = Result { try SimulatorQuickActions.captureScreenshotFile(udid: udid, outputDirectory: folder) }
-            DispatchQueue.main.async {
+            Task { @MainActor in
+
                 simulatorActionBusy = false
                 switch outcome {
                 case .success(let url):
@@ -832,9 +840,11 @@ extension BuilderView {
         guard let info = lastBuild, let udid = info.simulatorUDID, let bundle = info.bundleID, !simulatorActionBusy else { return }
         simulatorActionBusy = true
         status = "Locating the app data container…"
-        DispatchQueue.global(qos: .userInitiated).async {
+        Task.detached(priority: .userInitiated) {
+
             let outcome = Result { try SimulatorQuickActions.dataContainerURL(udid: udid, bundleID: bundle) }
-            DispatchQueue.main.async {
+            Task { @MainActor in
+
                 simulatorActionBusy = false
                 switch outcome {
                 case .success(let url):
@@ -856,9 +866,11 @@ extension BuilderView {
         uiVerificationError = nil
         status = "Resetting the Simulator app to a clean install…"
         let folder = info.folder
-        DispatchQueue.global(qos: .userInitiated).async {
+        Task.detached(priority: .userInitiated) {
+
             let outcome = Result { try SimulatorQuickActions.resetApp(udid: udid, bundleID: bundle, buildFolder: folder) }
-            DispatchQueue.main.async {
+            Task { @MainActor in
+
                 simulatorActionBusy = false
                 switch outcome {
                 case .success(let message):

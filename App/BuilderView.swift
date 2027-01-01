@@ -801,7 +801,7 @@ import UniformTypeIdentifiers
                     onRerun: { entry in
                         showingBuildHistory = false
                         applyBuildHistory(entry)
-                        DispatchQueue.main.asyncAfter(deadline: .now() + 0.15) { startBuild() }
+                        Task { @MainActor in try? await Task.sleep(nanoseconds: UInt64((0.15) * 1_000_000_000)); startBuild() }
                     },
                     onReuse: { entry in
                         showingBuildHistory = false
@@ -879,7 +879,8 @@ struct LogView: NSViewRepresentable {
             }
             field.scrollToEndOfDocument(nil)
             if followTail {
-                DispatchQueue.main.async {
+                Task { @MainActor in
+
                     guard field.string == text else { return }
                     field.scrollToEndOfDocument(nil)
                 }

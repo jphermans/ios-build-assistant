@@ -259,7 +259,8 @@ enum FrameworkScaffold {
             cases.append("""
                     case "haptics":
                         let style = (body["style"] as? String ?? "light").lowercased()
-                        DispatchQueue.main.async {
+                        Task { @MainActor in
+
                             switch style {
                             case "success": UINotificationFeedbackGenerator().notificationOccurred(.success)
                             case "warning": UINotificationFeedbackGenerator().notificationOccurred(.warning)
@@ -279,7 +280,8 @@ enum FrameworkScaffold {
                         var items: [Any] = []
                         if let text = body["text"] as? String, !text.isEmpty { items.append(text) }
                         if let urlString = body["url"] as? String, let url = URL(string: urlString) { items.append(url) }
-                        DispatchQueue.main.async {
+                        Task { @MainActor in
+
                             guard !items.isEmpty, let root = Self.topViewController() else { return }
                             let controller = UIActivityViewController(activityItems: items, applicationActivities: nil)
                             if let popover = controller.popoverPresentationController {
@@ -309,7 +311,7 @@ enum FrameworkScaffold {
                     case "clipboard":
                         let operation = (body["operation"] as? String ?? "read").lowercased()
                         if operation == "write" {
-                            DispatchQueue.main.async { UIPasteboard.general.string = body["text"] as? String ?? "" }
+                            Task { @MainActor in UIPasteboard.general.string = body["text"] as? String ?? "" }
                         } else {
                             let text = UIPasteboard.general.string ?? ""
                             sendCallback(body: body, payload: ["text": text])
@@ -398,7 +400,7 @@ enum FrameworkScaffold {
                     let idData = (try? JSONEncoder().encode(requestID)) ?? Data("\\"\\"".utf8)
                     let idJSON = String(data: idData, encoding: .utf8) ?? "\\"\\""
                     let script = "window.__nativeBridgeCallback && window.__nativeBridgeCallback(\\(idJSON), \\(json));"
-                    DispatchQueue.main.async { [weak self] in
+                    Task { @MainActor in [weak self] in
                         self?.webView?.evaluateJavaScript(script, completionHandler: nil)
                     }
                 }

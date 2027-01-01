@@ -239,7 +239,7 @@ struct AgentLiveConsoleView: View {
                 .contentShape(Rectangle())
                 .simultaneousGesture(TapGesture().onEnded { toggleSize() })
                 .onAppear {
-                    DispatchQueue.main.async { proxy.scrollTo("bottom", anchor: .bottom) }
+                    Task { @MainActor in proxy.scrollTo("bottom", anchor: .bottom) }
                 }
                 .onChange(of: lines) { _, _ in
                     guard !lines.isEmpty else { return }
@@ -247,12 +247,15 @@ struct AgentLiveConsoleView: View {
                 }
                 .onChange(of: busy) { _, working in
                     if working { isEnlarged = false }
-                    DispatchQueue.main.async {
+                    Task { @MainActor in
+
                         withAnimation(.easeOut(duration: 0.15)) { proxy.scrollTo("bottom", anchor: .bottom) }
                     }
                 }
                 .onChange(of: isEnlarged) { _, _ in
-                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.22) {
+                    Task { @MainActor in
+                        try? await Task.sleep(nanoseconds: UInt64((0.22) * 1_000_000_000))
+
                         withAnimation(.easeOut(duration: 0.15)) { proxy.scrollTo("bottom", anchor: .bottom) }
                     }
                 }

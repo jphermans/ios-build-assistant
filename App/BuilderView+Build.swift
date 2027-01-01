@@ -44,9 +44,11 @@ extension BuilderView {
         testFlightUploadError = nil
         status = "Uploading to TestFlight…"
         let uploader = tools()
-        DispatchQueue.global(qos: .userInitiated).async {
+        Task.detached(priority: .userInitiated) {
+
             let outcome = Result { try uploader.uploadToTestFlight(ipa: ipa, credentials: credentials) }
-            DispatchQueue.main.async {
+            Task { @MainActor in
+
                 uploadingToTestFlight = false
                 switch outcome {
                 case .success:
@@ -62,7 +64,7 @@ extension BuilderView {
     }
 
     nonisolated func tools(_ cancellation: BuildCancellation? = nil) -> BuildTools {
-        var tools = BuildTools(log: { text in DispatchQueue.main.async { log += text } }, stage: { name in DispatchQueue.main.async { status = name } })
+        var tools = BuildTools(log: { text in Task { @MainActor in log += text } }, stage: { name in Task { @MainActor in status = name } })
         tools.cancellation = cancellation
         return tools
     }
@@ -154,14 +156,16 @@ extension BuilderView {
         showingWizard = false
         log += "\n\n=== Unit Tests ===\n"
         status = "Preparing unit tests…"
-        DispatchQueue.global(qos: .userInitiated).async {
+        Task.detached(priority: .userInitiated) {
+
             var udid = preferredUDID
             if udid.isEmpty {
                 let simulators = (try? DeviceManager.loadSimulators()) ?? []
                 udid = simulators.first(where: \.isBooted)?.udid ?? simulators.first?.udid ?? ""
             }
             if udid.isEmpty {
-                DispatchQueue.main.async {
+                Task { @MainActor in
+
                     runningTests = false
                     status = "No iOS Simulator is available for unit tests"
                     log += "Cannot run unit tests: no available iOS Simulator was found. Install an iOS Simulator runtime in Xcode › Settings › Components.\n"
@@ -169,7 +173,8 @@ extension BuilderView {
                 return
             }
             let outcome = Result { try tools().runTests(project: project, scheme: schemeName, simulatorUDID: udid) }
-            DispatchQueue.main.async {
+            Task { @MainActor in
+
                 runningTests = false
                 switch outcome {
                 case .success(let summary):
@@ -276,7 +281,8 @@ extension BuilderView {
         activeBuildSessionID = sessionID
         let frameworkFolder = projectFolderForFramework
         let minimumText = request.minimum
-        DispatchQueue.global(qos: .userInitiated).async {
+        Task.detached(priority: .userInitiated) {
+
             var request = request
             var detectedFrameworkID: String?
             // The framework pre-flight and the Swift source check run in the
@@ -290,13 +296,15 @@ extension BuilderView {
                 if let frameworkID {
                     request.frameworkPluginID = frameworkID
                     let report = FrameworkRequirements.check(frameworkID: frameworkID, minimumIOS: minimumText)
-                    DispatchQueue.main.async {
+                    Task { @MainActor in
+
                         frameworkReportID = frameworkID
                         frameworkReport = report
                     }
                     if !report.ready {
                         let blockedLog = "\n=== Framework pre-flight ===\n\(report.summaryText)\nInstall the missing tools from the Framework panel above or Settings → Frameworks, then build again.\n"
-                        DispatchQueue.main.async {
+                        Task { @MainActor in
+
                             busy = false
                             buildCancellation = nil
                             activeBuildSessionID = nil
@@ -329,15 +337,16 @@ extension BuilderView {
                 prunedUnusedFiles = pruneResult.removed
                 if !pruneMessages.isEmpty {
                     let message = "\n=== Swift source check ===\n" + pruneMessages
-                    DispatchQueue.main.async { log += message }
+                    Task { @MainActor in log += message }
                 }
             }
             if !prunedUnusedFiles.isEmpty {
-                _ = try? ProjectCreator.regenerateXcodeProject(in: buildRoot, log: { line in DispatchQueue.main.async { log += line + "\n" } })
+                _ = try? ProjectCreator.regenerateXcodeProject(in: buildRoot, log: { line in Task { @MainActor in log += line + "\n" } })
                 _ = try? ProjectFileStore.syncProject(folder: buildRoot)
             }
             let details = Result { try tools(cancellation).build(request) }
-            DispatchQueue.main.async {
+            Task { @MainActor in
+
                 busy = false
                 buildCancellation = nil
                 activeBuildSessionID = nil

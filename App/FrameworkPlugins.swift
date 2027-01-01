@@ -353,21 +353,7 @@ enum FrameworkRequirements {
     }
 
     static func commandOutput(executable: String, arguments: [String], timeout: TimeInterval = 10, environment: [String: String]? = nil) -> String? {
-        let process = Process()
-        process.executableURL = URL(fileURLWithPath: executable)
-        process.arguments = arguments
-        process.standardInput = FileHandle.nullDevice
-        let pipe = Pipe()
-        process.standardOutput = pipe
-        process.standardError = pipe
-        process.environment = environment ?? environmentWithToolchain()
-        do { try process.run() } catch { return nil }
-        let deadline = Date().addingTimeInterval(timeout)
-        while process.isRunning && Date() < deadline { Thread.sleep(forTimeInterval: 0.03) }
-        if process.isRunning { process.terminate(); return nil }
-        let data = pipe.fileHandleForReading.readDataToEndOfFile()
-        let text = String(decoding: data, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines)
-        return text.isEmpty ? nil : text
+        ProcessOutput.run(executable: executable, arguments: arguments, timeout: timeout, environment: environment ?? environmentWithToolchain())
     }
 
     static func versionString(_ text: String?) -> String? {

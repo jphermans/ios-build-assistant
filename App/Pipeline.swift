@@ -529,6 +529,7 @@ struct BuildTools: @unchecked Sendable {
 
     func build(_ request: BuildRequest) throws -> URL {
         try cancellation?.check()
+        AppLog.build.info("Build started: scheme \(request.scheme, privacy: .public), \(request.target == .simulator ? "simulator" : "device", privacy: .public), project \(request.project.lastPathComponent, privacy: .public)")
         guard request.minimum.range(of: #"^[0-9]+\.[0-9]+(\.[0-9]+)?$"#, options: .regularExpression) != nil else { throw BuildError("Enter an iOS version such as 18.0.") }
         guard request.team.isEmpty || request.team.range(of: #"^[A-Z0-9]{10}$"#, options: .regularExpression) != nil else { throw BuildError("Team ID must be exactly 10 uppercase letters or digits.") }
         if request.target != .simulator, request.export == .appStore, request.installID != nil { throw BuildError("App Store Connect exports cannot be installed directly.") }

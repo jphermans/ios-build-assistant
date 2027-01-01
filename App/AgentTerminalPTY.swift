@@ -174,7 +174,9 @@ final class AgentTerminalPTYSession {
         }
         if shouldKill, childPID > 0 {
             kill(-childPID, SIGTERM)
-            DispatchQueue.global(qos: .utility).asyncAfter(deadline: .now() + 0.35) {
+            Task.detached(priority: .utility) {
+                try? await Task.sleep(nanoseconds: UInt64((0.35) * 1_000_000_000))
+
                 kill(-childPID, SIGKILL)
                 waitpid(childPID, nil, WNOHANG)
             }

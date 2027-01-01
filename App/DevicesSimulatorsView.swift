@@ -1060,7 +1060,8 @@ final class LogLineBatcher: @unchecked Sendable {
         if shouldSchedule { scheduled = true }
         lock.unlock()
         if shouldSchedule {
-            DispatchQueue.main.asyncAfter(deadline: .now() + 0.12) { [weak self] in
+            Task { @MainActor [weak self] in
+                try? await Task.sleep(nanoseconds: UInt64(0.12 * 1_000_000_000))
                 self?.flush()
             }
         }
@@ -1078,7 +1079,8 @@ final class LogLineBatcher: @unchecked Sendable {
         lock.unlock()
         guard !batch.isEmpty else { return }
         let callback = onFlush
-        DispatchQueue.main.async {
+        Task { @MainActor in
+
             callback?(batch)
         }
     }

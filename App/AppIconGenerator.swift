@@ -81,7 +81,7 @@ enum AppIconGenerator {
     static let aiHordeProviderName = "AI Horde (free fallback)"
     static let aiHordeSubmitURL = URL(string: "https://aihorde.net/api/v2/generate/async")!
     static let aiHordeAnonymousKey = "0000000000"
-    static let aiHordeClientAgent = "iOSBuildAssistant:1.18.3:https://github.com/jphermans/ios-build-assistant"
+    static let aiHordeClientAgent = "iOSBuildAssistant:1.19.0:https://github.com/jphermans/ios-build-assistant"
     /// Google Gemini image model ids tried in order; the older id stays first
     /// so existing installs keep working, and newer Nano Banana ids are used
     /// only when the older one is retired (HTTP 404).

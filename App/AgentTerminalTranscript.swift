@@ -695,9 +695,9 @@ struct AgentTerminalTranscriptPanel: View {
         let work = {
             withAnimation(.easeOut(duration: 0.12)) { proxy.scrollTo("agentTerminalBottom", anchor: .bottom) }
         }
-        DispatchQueue.main.async { work() }
+        Task { @MainActor in work() }
         if delay > 0 {
-            DispatchQueue.main.asyncAfter(deadline: .now() + delay) { work() }
+            Task { @MainActor in try? await Task.sleep(nanoseconds: UInt64((delay) * 1_000_000_000)); work() }
         }
     }
 

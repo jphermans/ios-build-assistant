@@ -490,7 +490,8 @@ private func spawnTerminalProcess(argv: [String], environment: [String: String],
 }
 
 private func reapTerminalProcess(_ pid: pid_t) {
-    DispatchQueue.global(qos: .utility).async {
+    Task.detached(priority: .utility) {
+
         var status: Int32 = 0
         waitpid(pid, &status, 0)
     }
@@ -1085,7 +1086,8 @@ final class AgentTerminalSession {
     }
 
     private func startShellReader(pid: pid_t, outputFD: Int32) {
-        DispatchQueue.global(qos: .utility).async { [weak self] in
+        Task.detached(priority: .utility) { [weak self] in
+
             var chunk = [UInt8](repeating: 0, count: 4096)
             while true {
                 let count = read(outputFD, &chunk, chunk.count)
@@ -1334,7 +1336,8 @@ final class AgentTerminalSession {
     }
 
     private func startBackgroundReader(_ session: TerminalBackgroundSession) {
-        DispatchQueue.global(qos: .utility).async { [weak self] in
+        Task.detached(priority: .utility) { [weak self] in
+
             var chunk = [UInt8](repeating: 0, count: 4096)
             while true {
                 let count = read(session.outputFD, &chunk, chunk.count)

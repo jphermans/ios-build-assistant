@@ -206,7 +206,8 @@ struct InteractiveTerminalSheet: View {
         transcript.bind(to: folder)
         do {
             let newSession = try AgentTerminalPTYSession(folder: folder) { chunk in
-                DispatchQueue.main.async {
+                Task { @MainActor in
+
                     let combined = SecretRedactor.redactAppText(output + chunk)
                     output = combined.count > 80_000 ? String(combined.suffix(80_000)) : combined
                 }

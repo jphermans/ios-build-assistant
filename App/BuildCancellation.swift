@@ -74,7 +74,9 @@ final class BuildCancellation: @unchecked Sendable {
         let descendants = descendantPIDs(of: pid)
         process.terminate()
         for child in descendants { kill(child, SIGTERM) }
-        DispatchQueue.global(qos: .utility).asyncAfter(deadline: .now() + 1.0) {
+        Task.detached(priority: .utility) {
+            try? await Task.sleep(nanoseconds: UInt64((1.0) * 1_000_000_000))
+
             if process.isRunning, pid > 0 { kill(pid, SIGKILL) }
             for child in descendants where child > 0 {
                 if kill(child, 0) == 0 { kill(child, SIGKILL) }

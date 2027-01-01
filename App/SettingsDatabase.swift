@@ -292,7 +292,9 @@ enum SettingsDatabase {
         guard sqlite3_prepare_v2(db, sql, -1, &statement, nil) == SQLITE_OK, let statement else { return }
         defer { sqlite3_finalize(statement) }
         sqlite3_bind_text(statement, 1, key, -1, settingsSQLiteTransient)
-        stepWrite(statement)
+        if !stepWrite(statement) {
+            AppLog.store.error("Settings key-value write did not complete for key \(key, privacy: .public)")
+        }
     }
 
     static func keys() -> [String] {
@@ -413,7 +415,9 @@ enum SettingsDatabase {
         guard sqlite3_prepare_v2(db, sql, -1, &statement, nil) == SQLITE_OK, let statement else { return }
         defer { sqlite3_finalize(statement) }
         sqlite3_bind_text(statement, 1, account, -1, settingsSQLiteTransient)
-        stepWrite(statement)
+        if !stepWrite(statement) {
+            AppLog.store.error("Token write did not complete for account \(account, privacy: .public)")
+        }
     }
 
     /// Replaces the whole tokens table inside one transaction (used when
@@ -422,7 +426,10 @@ enum SettingsDatabase {
     static func replaceTokens(_ tokens: [String: String]) -> Bool {
         lock.lock(); defer { lock.unlock() }
         guard let db = openIfNeeded() else { return false }
-        guard execRetrying(db, "BEGIN IMMEDIATE;") else { return false }
+        guard execRetrying(db, "BEGIN IMMEDIATE;") else {
+            AppLog.store.error("Could not begin the SQLite write transaction after retries")
+            return false
+        }
         guard sqlite3_exec(db, "DELETE FROM tokens;", nil, nil, nil) == SQLITE_OK else {
             sqlite3_exec(db, "ROLLBACK;", nil, nil, nil)
             return false
@@ -520,7 +527,9 @@ enum SettingsDatabase {
         guard sqlite3_prepare_v2(db, sql, -1, &statement, nil) == SQLITE_OK, let statement else { return }
         defer { sqlite3_finalize(statement) }
         sqlite3_bind_text(statement, 1, id, -1, settingsSQLiteTransient)
-        stepWrite(statement)
+        if !stepWrite(statement) {
+            AppLog.store.error("External-agent row write did not complete for id \(id, privacy: .public)")
+        }
     }
 
     static var skillCount: Int {
@@ -1371,7 +1380,10 @@ enum SettingsDatabase {
         guard !updates.isEmpty else { return true }
         lock.lock(); defer { lock.unlock() }
         guard let db = openIfNeeded() else { return false }
-        guard execRetrying(db, "BEGIN IMMEDIATE;") else { return false }
+        guard execRetrying(db, "BEGIN IMMEDIATE;") else {
+            AppLog.store.error("Could not begin the SQLite write transaction after retries")
+            return false
+        }
         var ok = true
         for update in updates {
             var statement: OpaquePointer?

@@ -334,9 +334,11 @@ extension BuilderView {
         importingProject = true
         failure = false
         status = "Importing \(url.lastPathComponent) into the database…"
-        DispatchQueue.global(qos: .userInitiated).async {
+        Task.detached(priority: .userInitiated) {
+
             let result = Result { try ProjectFileStore.importProject(from: url) }
-            DispatchQueue.main.async {
+            Task { @MainActor in
+
                 importingProject = false
                 switch result {
                 case .success(let sync):
@@ -376,9 +378,11 @@ extension BuilderView {
         materializingProjectFile = true
         failure = false
         status = "Loading project from database…"
-        DispatchQueue.global(qos: .userInitiated).async {
-            let opened = Result { try ProjectFileStore.materialize(projectID: id, log: { text in DispatchQueue.main.async { if !log.isEmpty, !log.hasSuffix("\n") { log += "\n" }; log += text } }) }
-            DispatchQueue.main.async {
+        Task.detached(priority: .userInitiated) {
+
+            let opened = Result { try ProjectFileStore.materialize(projectID: id, log: { text in Task { @MainActor in if !log.isEmpty, !log.hasSuffix("\n") { log += "\n" }; log += text } }) }
+            Task { @MainActor in
+
                 materializingProjectFile = false
                 switch opened {
                 case .success(let details):
@@ -420,7 +424,8 @@ extension BuilderView {
         status = "Reading schemes…"; failure = false
         let root = url.deletingLastPathComponent()
         loadProjectSigningSettings(root: root)
-        DispatchQueue.global(qos: .userInitiated).async {
+        Task.detached(priority: .userInitiated) {
+
             var repairLog = ""
             let repaired = (try? ProjectCreator.repairAppIconSetup(in: root, log: { repairLog += $0 })) ?? false
             if repaired {
@@ -434,7 +439,8 @@ extension BuilderView {
             } ?? ProjectVersionResolver.read(in: root, xcodeProject: url)
             let hasTests = UnitTestSupport.hasTestTarget(in: root)
             let details = Result { try tools().schemes(url) }
-            DispatchQueue.main.async {
+            Task { @MainActor in
+
                 guard project == url else { return }
                 loadingSchemes = false
                 projectVersion = versionInfo
@@ -474,9 +480,11 @@ extension BuilderView {
         let destination = target
         let previous = device
         device = ""; devices = []; loadingDevices = true
-        DispatchQueue.global(qos: .userInitiated).async {
+        Task.detached(priority: .userInitiated) {
+
             let details = Result { try tools().devices(destination) }
-            DispatchQueue.main.async {
+            Task { @MainActor in
+
                 guard target == destination else { return }
                 loadingDevices = false
                 switch details {

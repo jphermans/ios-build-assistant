@@ -1491,7 +1491,7 @@ extension NewProjectView {
                     .contentShape(Rectangle())
                     .simultaneousGesture(TapGesture().onEnded { toggleAgentOutputSize() })
                     .onAppear {
-                        DispatchQueue.main.async { proxy.scrollTo("agentBottom", anchor: .bottom) }
+                        Task { @MainActor in proxy.scrollTo("agentBottom", anchor: .bottom) }
                     }
                     .onChange(of: agentOutput) { _, _ in
                         guard !agentOutput.isEmpty else { return }
@@ -1499,12 +1499,15 @@ extension NewProjectView {
                     }
                     .onChange(of: busy) { _, working in
                         let _ = working
-                        DispatchQueue.main.async {
+                        Task { @MainActor in
+
                             withAnimation(.easeOut(duration: 0.15)) { proxy.scrollTo("agentBottom", anchor: .bottom) }
                         }
                     }
                     .onChange(of: agentOutputEnlarged) { _, _ in
-                        DispatchQueue.main.asyncAfter(deadline: .now() + 0.22) {
+                        Task { @MainActor in
+                            try? await Task.sleep(nanoseconds: UInt64((0.22) * 1_000_000_000))
+
                             withAnimation(.easeOut(duration: 0.15)) { proxy.scrollTo("agentBottom", anchor: .bottom) }
                         }
                     }

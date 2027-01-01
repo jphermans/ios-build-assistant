@@ -267,8 +267,10 @@ enum AgentZeroBridge {
         installQuitObserver()
         do {
             try process.run()
+            AppLog.agent.info("Agent Zero bridge started on port \(port, privacy: .public) for \(serverURL, privacy: .public)")
         } catch {
             processes.removeValue(forKey: port)
+            AppLog.agent.error("Could not launch the Agent Zero bridge on port \(port, privacy: .public): \(error.localizedDescription, privacy: .public)")
             throw AgentError.configuration("Could not launch the Agent Zero bridge (python3): \(error.localizedDescription)")
         }
     }

@@ -163,9 +163,11 @@ struct WorkspaceToolsSettingsView: View {
         guard !doctorRunning else { return }
         doctorRunning = true
         doctorNotice = target.map { "Checking \($0.title)…" } ?? "Checking all app types…"
-        DispatchQueue.global(qos: .userInitiated).async {
+        Task.detached(priority: .userInitiated) {
+
             let report = target.map { AgentDoctor.run(target: $0) } ?? AgentDoctor.run()
-            DispatchQueue.main.async {
+            Task { @MainActor in
+
                 lastDoctorReport = report
                 doctorReport = report.text
                 doctorNotice = target.map { "Doctor check completed (\($0.title))." } ?? "Doctor check completed (all app types)."

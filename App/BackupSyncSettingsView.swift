@@ -628,7 +628,8 @@ import UniformTypeIdentifiers
         let url = chosen.pathExtension.lowercased() == SetupSync.backupExtension ? chosen : chosen.appendingPathExtension(SetupSync.backupExtension)
         busy = true
         clearStatus()
-        DispatchQueue.main.async {
+        Task { @MainActor in
+
             do {
                 let data = try SetupSync.makeBackup(includeSecrets: includeSecrets, passphrase: pass)
                 try data.write(to: url, options: .atomic)
@@ -663,7 +664,8 @@ import UniformTypeIdentifiers
         guard let pass = validatedPassphrase() else { return }
         busy = true
         clearStatus()
-        DispatchQueue.main.async {
+        Task { @MainActor in
+
             do {
                 let url = try SetupSync.saveToICloudDrive(includeSecrets: includeSecrets, passphrase: pass)
                 setStatus("Saved setup backup to iCloud Drive: \(url.path). Wait for iCloud to finish syncing, then import on the other Mac.")
@@ -678,7 +680,8 @@ import UniformTypeIdentifiers
     private func importFromICloud() {
         busy = true
         clearStatus()
-        DispatchQueue.main.async {
+        Task { @MainActor in
+
             do {
                 let data = try SetupSync.loadBackupFromICloudDrive()
                 busy = false
@@ -694,7 +697,8 @@ import UniformTypeIdentifiers
         let pass = passphrase.trimmingCharacters(in: .whitespacesAndNewlines)
         busy = true
         clearStatus()
-        DispatchQueue.main.async {
+        Task { @MainActor in
+
             do {
                 let contents = try SetupSync.inspectBackup(data: data, passphrase: pass)
                 let confirm = NSAlert()
@@ -724,7 +728,9 @@ import UniformTypeIdentifiers
         task.executableURL = URL(fileURLWithPath: "/usr/bin/open")
         task.arguments = ["-n", Bundle.main.bundlePath]
         try? task.run()
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.7) {
+        Task { @MainActor in
+            try? await Task.sleep(nanoseconds: UInt64((0.7) * 1_000_000_000))
+
             NSApp.terminate(nil)
         }
     }

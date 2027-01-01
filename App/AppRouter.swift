@@ -289,7 +289,9 @@ private struct WindowSizeLock: NSViewRepresentable {
 
     private func schedule(_ view: NSView) {
         for delay in Self.delays {
-            DispatchQueue.main.asyncAfter(deadline: .now() + delay) {
+            Task { @MainActor in
+                try? await Task.sleep(nanoseconds: UInt64((delay) * 1_000_000_000))
+
                 apply(to: view.window)
             }
         }

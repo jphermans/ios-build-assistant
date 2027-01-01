@@ -74,6 +74,15 @@ That is macOS quarantine, not a corrupted app. After dragging **iOS Build Assist
 
 ## 🆕 What's New
 
+### 🆕 Version 1.19.0 — Apple-grade code structure (internal quality)
+
+- **Six god files split into 22 focused files** (CodingAgent, SettingsView, MCPServers, ProjectCreator and the New Project extensions) — no behaviour change, Debug/Release builds and the full suite verify it.
+- **Safer tool probes**: `ProcessOutput` drains pipes concurrently and kills timeouts with SIGTERM → 1 s → SIGKILL.
+- **Unified `os.Logger` logging** (subsystem `io.jphsystems.iosbuildassistant`, 7 categories) for launch, builds, bridges, probes and store writes — viewable in Console.app.
+- **88 GCD dispatch sites converted** to structured concurrency; 199+ Task sites and actor isolation unchanged.
+- **Test suite split** from one 8,111-line file into 8 topical files + an ordered runner (same 2,070 checks).
+- **Version 1.19.0 (196).**
+
 ### 🆕 Version 1.18.3 — Nano Banana app icons
 
 - **App icon generation with Nano Banana** (Google's Gemini image model) on the **free** Google AI Studio tier: save a free key from aistudio.google.com in Settings → AI under Google Gemini, and the icon picker's **Auto** mode uses Nano Banana — it follows icon descriptions much more closely than the keyless alternatives. Force it with **Nano Banana (Gemini)** or stay keyless with **Pollinations (free)**; the fallback chain is Nano Banana → Pollinations → AI Horde. The key travels in the `x-goog-api-key` header only.
@@ -736,7 +745,7 @@ The built app is at `.build/Build/Products/Release/iOS Build Assistant.app`. You
 The script regenerates the project, builds an Apple Silicon (arm64) Release app (`ARCHS=arm64`, verified arm64-only with `lipo`), ad-hoc signs and verifies the app, stages it with an Applications symlink and volume icon, and creates and verifies:
 
 ```text
-dist/iOS-Build-Assistant-1.18.3.dmg
+dist/iOS-Build-Assistant-1.19.0.dmg
 ```
 
 For a Gatekeeper-clean release, sign with your **Developer ID Application** certificate and notarize the DMG (first store a notarytool profile once with `xcrun notarytool store-credentials AC_PASSWORD`):

@@ -479,7 +479,7 @@ final class SimulatorLogStream {
                 self.flushBuffer()
                 let wasStopped = self.stopped
                 if !wasStopped {
-                    DispatchQueue.main.async { self.onExit(proc.terminationStatus) }
+                    Task { @MainActor in self.onExit(proc.terminationStatus) }
                 }
             }
         }
@@ -497,7 +497,7 @@ final class SimulatorLogStream {
             let lineData = buffer[..<newline]
             let line = String(decoding: lineData, as: UTF8.self)
             buffer.removeSubrange(...newline)
-            DispatchQueue.main.async { self.onLine(line) }
+            Task { @MainActor in self.onLine(line) }
         }
     }
 
@@ -506,7 +506,7 @@ final class SimulatorLogStream {
         let line = String(decoding: buffer, as: UTF8.self)
         buffer.removeAll(keepingCapacity: true)
         if !line.isEmpty {
-            DispatchQueue.main.async { self.onLine(line) }
+            Task { @MainActor in self.onLine(line) }
         }
     }
 

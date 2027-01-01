@@ -479,9 +479,11 @@ struct SimulatorEventSheet: View {
         let pushBody = body
         let pushCustom = customJSON
         let label = sourceName ?? pushTitle
-        DispatchQueue.global(qos: .userInitiated).async {
+        Task.detached(priority: .userInitiated) {
+
             let outcome = Result { try SimulatorQuickActions.sendPushNotification(udid: targetUDID, bundleID: targetBundle, title: pushTitle, body: pushBody, badge: badge, customJSON: pushCustom, buildFolder: buildFolder) }
-            DispatchQueue.main.async {
+            Task { @MainActor in
+
                 sendingPush = false
                 switch outcome {
                 case .success(let message):
@@ -523,9 +525,11 @@ struct SimulatorEventSheet: View {
         let buildFolder = buildFolder
         let targetBundle = bundleID
         let label = sourceName ?? targetURL
-        DispatchQueue.global(qos: .userInitiated).async {
+        Task.detached(priority: .userInitiated) {
+
             let outcome = Result { try SimulatorQuickActions.openURL(udid: targetUDID, urlString: targetURL, bundleID: targetBundle, buildFolder: buildFolder) }
-            DispatchQueue.main.async {
+            Task { @MainActor in
+
                 openingURL = false
                 switch outcome {
                 case .success(let message):

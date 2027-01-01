@@ -1092,9 +1092,11 @@ extension NewProjectView {
     }
 
     func refreshSigningTeams() {
-        DispatchQueue.global(qos: .userInitiated).async {
+        Task.detached(priority: .userInitiated) {
+
             let info = XcodeSigningReader.scan()
-            DispatchQueue.main.async {
+            Task { @MainActor in
+
                 xcodeTeams = info.teams
                 if extraSigningTeam.isEmpty, let defaultTeam = info.defaultTeamID {
                     extraSigningTeam = defaultTeam

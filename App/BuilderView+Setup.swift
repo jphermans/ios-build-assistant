@@ -272,9 +272,11 @@ extension BuilderView {
             status = "Checking tools…"
             failure = false
         }
-        DispatchQueue.global(qos: .userInitiated).async {
+        Task.detached(priority: .userInitiated) {
+
             let report = SetupChecker.check()
-            DispatchQueue.main.async {
+            Task { @MainActor in
+
                 setup = report
                 checkingSetup = false
                 if !report.requiredReady { setupExpanded = true }
@@ -373,9 +375,11 @@ extension BuilderView {
     func runSetupTask(label: String, executable: String, arguments: [String], completion: @escaping (CommandOutput) -> Void) {
         setupBusy = label
         setupError = nil
-        DispatchQueue.global(qos: .userInitiated).async {
+        Task.detached(priority: .userInitiated) {
+
             let result = SetupChecker.runCommand(executable, arguments)
-            DispatchQueue.main.async {
+            Task { @MainActor in
+
                 setupBusy = nil
                 completion(result)
             }
@@ -487,9 +491,11 @@ extension BuilderView {
             return
         }
         loadingXcodeSigning = true
-        DispatchQueue.global(qos: .userInitiated).async {
+        Task.detached(priority: .userInitiated) {
+
             let info = XcodeSigningReader.scan()
-            DispatchQueue.main.async {
+            Task { @MainActor in
+
                 xcodeTeams = info.teams
                 installedProfiles = info.profiles
                 loadingXcodeSigning = false

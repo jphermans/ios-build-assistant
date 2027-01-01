@@ -504,402 +504,11 @@ struct ProjectCreator {
         return changed
     }
 
-    /// True when project.yml has an empty `ASSETCATALOG_COMPILER_APPICON_NAME`
-    /// (older generated projects) or is missing the setting entirely.
-    static func appIconSettingNeedsRepair(_ yml: String) -> Bool {
-        let pattern = #"(?m)^[ \t]*ASSETCATALOG_COMPILER_APPICON_NAME:[ \t]*(?:\"\"|'')?[ \t]*$"#
-        if yml.range(of: #"(?m)^[ \t]*ASSETCATALOG_COMPILER_APPICON_NAME:[ \t]*AppIcon[ \t]*$"#, options: .regularExpression) != nil {
-            return false
-        }
-        if yml.range(of: pattern, options: .regularExpression) != nil { return true }
-        return yml.range(of: #"(?m)^[ \t]*ASSETCATALOG_COMPILER_APPICON_NAME:"#, options: .regularExpression) == nil
-    }
-
-    /// Ensures project.yml points at the AppIcon asset catalog set. Returns
-    /// true when the file was changed (caller regenerates the Xcode project).
-    @discardableResult
-    static func enableAppIconSetting(in folder: URL, log: (String) -> Void = { _ in }) throws -> Bool {
-        let fm = FileManager.default
-        let ymlURL = folder.appendingPathComponent("project.yml")
-        guard fm.fileExists(atPath: ymlURL.path),
-              var text = try? String(contentsOf: ymlURL, encoding: .utf8) else { return false }
-        guard appIconSettingNeedsRepair(text) else { return false }
-        let emptyPattern = #"(?m)^[ \t]*ASSETCATALOG_COMPILER_APPICON_NAME:[ \t]*(?:\"\"|'')?[ \t]*$"#
-        if let range = text.range(of: emptyPattern, options: .regularExpression) {
-            text.replaceSubrange(range, with: "        ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon")
-        } else if let anchor = text.range(of: #"(?m)^[ \t]*ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME:.*$"#, options: .regularExpression) {
-            let insertion = "\n        ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon"
-            text.insert(contentsOf: insertion, at: anchor.upperBound)
-        } else if let scheme = text.range(of: #"(?m)^[ \t]*scheme:"#, options: .regularExpression) {
-            text.insert(contentsOf: "        ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon\n", at: scheme.lowerBound)
-        } else {
-            if !text.hasSuffix("\n") { text += "\n" }
-            text += "        ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon\n"
-        }
-        try text.write(to: ymlURL, atomically: true, encoding: .utf8)
-        log("App icon: enabled ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon in project.yml\n")
-        return true
-    }
-
-    /// Finds the app's Assets.xcassets (prefers one that already contains an
-    /// AppIcon set, then the shallowest path). Build/hidden folders are skipped.
-    static func assetsCatalogURL(in folder: URL) -> URL? {
-        let fm = FileManager.default
-        let skipped: Set<String> = [".build", "build", "DerivedData", ".git"]
-        var found: [URL] = []
-        if let enumerator = fm.enumerator(at: folder, includingPropertiesForKeys: [.isDirectoryKey], options: [.skipsHiddenFiles]) {
-            for case let url as URL in enumerator {
-                let name = url.lastPathComponent
-                if skipped.contains(name) || name.hasSuffix(".xcodeproj") || name.hasSuffix(".xcworkspace") {
-                    enumerator.skipDescendants()
-                    continue
-                }
-                if name == "Assets.xcassets" {
-                    var isDir: ObjCBool = false
-                    if fm.fileExists(atPath: url.path, isDirectory: &isDir), isDir.boolValue {
-                        found.append(url.standardizedFileURL)
-                        enumerator.skipDescendants()
-                    }
-                }
-            }
-        }
-        return found.sorted { a, b in
-            let ai = fm.fileExists(atPath: a.appendingPathComponent("AppIcon.appiconset").path)
-            let bi = fm.fileExists(atPath: b.appendingPathComponent("AppIcon.appiconset").path)
-            if ai != bi { return ai && !bi }
-            return a.path.count < b.path.count
-        }.first
-    }
-
-    /// Repairs icon setup for existing/generated projects loaded into the app:
-    /// writes the bundled standard app icon when an AppIcon set is missing or
-    /// invalid, and enables ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon in
-    /// project.yml when it was cleared/missing. Never touches a valid custom icon.
-    @discardableResult
-    static func repairAppIconSetup(in folder: URL, log: (String) -> Void = { _ in }) throws -> Bool {
-        let fm = FileManager.default
-        let ymlURL = folder.appendingPathComponent("project.yml")
-        guard fm.fileExists(atPath: ymlURL.path) else { return false }
-        var changed = false
-        if let assets = assetsCatalogURL(in: folder) {
-            let iconSet = assets.appendingPathComponent("AppIcon.appiconset", isDirectory: true)
-            let iconFile = iconSet.appendingPathComponent(AppIconGenerator.iconFileName)
-            let existing = try? Data(contentsOf: iconFile)
-            let usable = existing.map { AppIconGenerator.isUsableIconPNG($0) } ?? false
-            if !usable, let existingFile = AppIconGenerator.existingAppIconFile(in: iconSet),
-               let existingData = try? Data(contentsOf: existingFile),
-               let normalized = try? AppIconGenerator.usableIconPNG(from: existingData) {
-                // Never replace a repository's custom icon with the standard
-                // fallback just because it uses another filename (AppIcon.png)
-                // or an older size/alpha shape. Normalize and keep the artwork.
-                try AppIconGenerator.writeIconSet(lightPNG: normalized, to: iconSet)
-                let catalogContents = assets.appendingPathComponent("Contents.json")
-                if !fm.fileExists(atPath: catalogContents.path) {
-                    try "{\n  \"info\" : {\n    \"author\" : \"xcode\",\n    \"version\" : 1\n  }\n}\n".write(to: catalogContents, atomically: true, encoding: .utf8)
-                }
-                changed = true
-                if existingFile.standardizedFileURL != iconFile.standardizedFileURL {
-                    log("App icon: loaded the existing repository icon \(existingFile.lastPathComponent) as AppIcon-1024.png with Light, Dark and Tinted iOS 26 appearance variants in \(iconSet.path)\n")
-                } else {
-                    log("App icon: normalized the existing icon \(existingFile.lastPathComponent) to a 1024×1024 opaque AppIcon-1024.png with Light, Dark and Tinted iOS 26 appearance variants in \(iconSet.path)\n")
-                }
-            } else if !usable, let fallback = AppIconGenerator.defaultAppIconPNG(), AppIconGenerator.isUsableIconPNG(fallback) {
-                try AppIconGenerator.writeIconSet(lightPNG: fallback, to: iconSet)
-                let catalogContents = assets.appendingPathComponent("Contents.json")
-                if !fm.fileExists(atPath: catalogContents.path) {
-                    try "{\n  \"info\" : {\n    \"author\" : \"xcode\",\n    \"version\" : 1\n  }\n}\n".write(to: catalogContents, atomically: true, encoding: .utf8)
-                }
-                changed = true
-                log("App icon: wrote the bundled standard app icon (DefaultAppIcon.png) with Light, Dark and Tinted iOS 26 appearance variants to \(iconSet.path)\n")
-            } else if usable, try AppIconGenerator.ensureIconSetAppearances(in: iconSet) {
-                changed = true
-                log("App icon: added missing iOS 26 Dark/Tinted appearance variants or Contents.json appearances to \(iconSet.path)\n")
-            }
-            if fm.fileExists(atPath: iconFile.path) {
-                if try enableAppIconSetting(in: folder, log: log) { changed = true }
-            }
-        } else if try enableAppIconSetting(in: folder, log: log) {
-            // No catalog found: only enable the setting if the project already has an icon asset referenced.
-            changed = true
-        }
-        return changed
-    }
-
-    private static func resolvedXcodeProject(in folder: URL, xcodeProject: URL?) -> URL? {
-        let fm = FileManager.default
-        if let xcodeProject, xcodeProject.pathExtension.lowercased() == "xcodeproj" { return xcodeProject }
-        if let xcodeProject, xcodeProject.pathExtension.lowercased() == "xcworkspace" {
-            let sibling = xcodeProject.deletingPathExtension().appendingPathExtension("xcodeproj")
-            if fm.fileExists(atPath: sibling.path) { return sibling }
-        }
-        return (try? fm.contentsOfDirectory(at: folder, includingPropertiesForKeys: nil, options: [.skipsHiddenFiles]))?.first { $0.pathExtension.lowercased() == "xcodeproj" }
-    }
-
-    /// Writes the marketing version to project.yml when present, otherwise
-    /// updates MARKETING_VERSION in the generated Xcode project's build settings.
-    @discardableResult
-    static func setMarketingVersion(in folder: URL, xcodeProject: URL?, version: String, log: (String) -> Void = { _ in }) throws -> Bool {
-        let changed: Bool
-        if FileManager.default.fileExists(atPath: folder.appendingPathComponent("project.yml").path) {
-            changed = try syncMarketingVersion(in: folder, version: version, log: log)
-        } else {
-            changed = try setMarketingVersionInPBXProj(in: folder, xcodeProject: xcodeProject, version: version, log: log)
-        }
-        // The framework carriers must follow the new version as well.
-        if let yml = try? String(contentsOf: folder.appendingPathComponent("project.yml"), encoding: .utf8) {
-            let build = ProjectVersionResolver.projectYMLVersion(in: yml).build ?? "1"
-            _ = ProjectVersionSync.syncFrameworkFiles(
-                in: folder,
-                appName: UnitTestSupport.projectName(inProjectYML: yml),
-                version: ProjectVersionSync.Version(marketing: version, build: build),
-                log: log
-            )
-        }
-        return changed
-    }
-
-    /// Directly updates every MARKETING_VERSION in project.pbxproj. Used for
-    /// projects without project.yml and as a fallback when XcodeGen is not installed.
-    @discardableResult
-    static func setMarketingVersionInPBXProj(in folder: URL, xcodeProject: URL?, version: String, log: (String) -> Void = { _ in }) throws -> Bool {
-        let fm = FileManager.default
-        guard let xcodeproj = resolvedXcodeProject(in: folder, xcodeProject: xcodeProject) else { return false }
-        let pbxURL = xcodeproj.appendingPathComponent("project.pbxproj")
-        guard fm.fileExists(atPath: pbxURL.path), var text = try? String(contentsOf: pbxURL, encoding: .utf8) else { return false }
-        let trimmed = version.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard trimmed.range(of: #"^[0-9]+(?:\.[0-9]+){1,2}$"#, options: .regularExpression) != nil else { return false }
-        let pattern = #"MARKETING_VERSION\s*=\s*\"?([0-9]+(?:\.[0-9]+){1,2})\"?\s*;"#
-        guard let regex = try? NSRegularExpression(pattern: pattern) else { return false }
-        let ns = text as NSString
-        let matches = regex.matches(in: text, range: NSRange(location: 0, length: ns.length))
-        let oldValues = matches.compactMap { match -> String? in
-            match.numberOfRanges > 1 && match.range(at: 1).location != NSNotFound ? ns.substring(with: match.range(at: 1)) : nil
-        }
-        guard !oldValues.isEmpty, oldValues.contains(where: { $0 != trimmed }) else { return false }
-        text = regex.stringByReplacingMatches(in: text, range: NSRange(location: 0, length: ns.length), withTemplate: "MARKETING_VERSION = \(trimmed);")
-        try text.write(to: pbxURL, atomically: true, encoding: .utf8)
-        log("App version: updated project.pbxproj MARKETING_VERSION to \(trimmed) (was \(Set(oldValues).sorted().joined(separator: ", "))).\n")
-        return true
-    }
-
-    /// Synchronizes CURRENT_PROJECT_VERSION in project.yml (all targets).
-    @discardableResult
-    static func syncBuildNumber(in folder: URL, build: String, log: (String) -> Void = { _ in }) throws -> Bool {
-        let trimmed = build.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard trimmed.range(of: #"^[0-9]+$"#, options: .regularExpression) != nil else { return false }
-        let ymlURL = folder.appendingPathComponent("project.yml")
-        guard FileManager.default.fileExists(atPath: ymlURL.path),
-              var text = try? String(contentsOf: ymlURL, encoding: .utf8) else { return false }
-        let pattern = #"(?m)^([ \t]*)CURRENT_PROJECT_VERSION:[ \t]*"?([^"\n]+?)"?[ \t]*$"#
-        guard let regex = try? NSRegularExpression(pattern: pattern) else { return false }
-        let ns = text as NSString
-        let matches = regex.matches(in: text, range: NSRange(location: 0, length: ns.length))
-        guard !matches.isEmpty else { return false }
-        let oldValues = matches.compactMap { match -> String? in
-            match.numberOfRanges > 2 && match.range(at: 2).location != NSNotFound ? ns.substring(with: match.range(at: 2)).trimmingCharacters(in: .whitespacesAndNewlines) : nil
-        }
-        guard oldValues.contains(where: { $0 != trimmed }) else { return false }
-        let mutable = NSMutableString(string: text)
-        for match in matches.reversed() {
-            let indent = ns.substring(with: match.range(at: 1))
-            mutable.replaceCharacters(in: match.range, with: "\(indent)CURRENT_PROJECT_VERSION: \(trimmed)")
-        }
-        text = mutable as String
-        try text.write(to: ymlURL, atomically: true, encoding: .utf8)
-        log("Build number: updated project.yml CURRENT_PROJECT_VERSION to \(trimmed) (was \(Set(oldValues).sorted().joined(separator: ", "))).\n")
-        return true
-    }
-
-    /// Directly updates every CURRENT_PROJECT_VERSION in project.pbxproj. Used
-    /// for projects without project.yml and when XcodeGen is not installed.
-    @discardableResult
-    static func setBuildNumberInPBXProj(in folder: URL, xcodeProject: URL?, build: String, log: (String) -> Void = { _ in }) throws -> Bool {
-        let fm = FileManager.default
-        guard let xcodeproj = resolvedXcodeProject(in: folder, xcodeProject: xcodeProject) else { return false }
-        let pbxURL = xcodeproj.appendingPathComponent("project.pbxproj")
-        guard fm.fileExists(atPath: pbxURL.path), var text = try? String(contentsOf: pbxURL, encoding: .utf8) else { return false }
-        let trimmed = build.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard trimmed.range(of: #"^[0-9]+$"#, options: .regularExpression) != nil else { return false }
-        let pattern = #"CURRENT_PROJECT_VERSION\s*=\s*"?([0-9]+)"?\s*;"#
-        guard let regex = try? NSRegularExpression(pattern: pattern) else { return false }
-        let ns = text as NSString
-        let matches = regex.matches(in: text, range: NSRange(location: 0, length: ns.length))
-        let oldValues = matches.compactMap { match -> String? in
-            match.numberOfRanges > 1 && match.range(at: 1).location != NSNotFound ? ns.substring(with: match.range(at: 1)) : nil
-        }
-        guard !oldValues.isEmpty, oldValues.contains(where: { $0 != trimmed }) else { return false }
-        text = regex.stringByReplacingMatches(in: text, range: NSRange(location: 0, length: ns.length), withTemplate: "CURRENT_PROJECT_VERSION = \(trimmed);")
-        try text.write(to: pbxURL, atomically: true, encoding: .utf8)
-        log("Build number: updated project.pbxproj CURRENT_PROJECT_VERSION to \(trimmed) (was \(Set(oldValues).sorted().joined(separator: ", "))).\n")
-        return true
-    }
-
-    private static func applyVersionChange(
-        in folder: URL,
-        xcodeProject: URL?,
-        marketingVersion: String?,
-        buildNumber: String?,
-        log: (String) -> Void
-    ) throws -> (changedYML: Bool, changedPBX: Bool, regenerated: Bool) {
-        let fm = FileManager.default
-        let ymlURL = folder.appendingPathComponent("project.yml")
-        var changedYML = false
-        var changedPBX = false
-        var regenerated = false
-        if fm.fileExists(atPath: ymlURL.path) {
-            if let buildNumber { changedYML = try syncBuildNumber(in: folder, build: buildNumber, log: log) || changedYML }
-            if let marketingVersion { changedYML = try syncMarketingVersion(in: folder, version: marketingVersion, log: log) || changedYML }
-            if changedYML {
-                regenerated = try regenerateXcodeProject(in: folder, log: log)
-            }
-        }
-        // Also patch project.pbxproj directly when there is no project.yml or
-        // when XcodeGen is unavailable (regenerateXcodeProject returned false).
-        if let buildNumber { changedPBX = try setBuildNumberInPBXProj(in: folder, xcodeProject: xcodeProject, build: buildNumber, log: log) || changedPBX }
-        if let marketingVersion { changedPBX = try setMarketingVersionInPBXProj(in: folder, xcodeProject: xcodeProject, version: marketingVersion, log: log) || changedPBX }
-        // Keep the framework carriers (Godot export preset + project.godot,
-        // Capacitor package.json, Tauri Cargo.toml + tauri.conf.json) on the
-        // same version as the project, so the app never reports a version the
-        // project does not have.
-        if let marketingVersion {
-            _ = ProjectVersionSync.syncFrameworkFiles(
-                in: folder,
-                appName: UnitTestSupport.projectName(inProjectYML: (try? String(contentsOf: folder.appendingPathComponent("project.yml"), encoding: .utf8)) ?? ""),
-                version: ProjectVersionSync.Version(
-                    marketing: marketingVersion,
-                    build: buildNumber ?? ProjectVersionSync.canonical(in: folder)?.build ?? "1"
-                ),
-                log: log
-            )
-        }
-        return (changedYML, changedPBX, regenerated)
-    }
-
-    /// Increments CURRENT_PROJECT_VERSION by one, updating project.yml and
-    /// regenerating the Xcode project (or project.pbxproj when no project.yml).
-    @discardableResult
-    static func bumpBuildNumber(in folder: URL, xcodeProject: URL? = nil, log: (String) -> Void = { _ in }) throws -> ProjectVersionUpdate {
-        guard let previous = ProjectVersionSync.canonical(in: folder, xcodeProject: xcodeProject) else {
-            throw BuildError("Could not read MARKETING_VERSION and CURRENT_PROJECT_VERSION from project.yml or the Xcode project. Open the project once, then try again.")
-        }
-        let previousInfo = ProjectVersionInfo(marketingVersion: previous.marketing, buildNumber: previous.build)
-        guard let currentBuild = Int(previous.build), currentBuild >= 0 else {
-            throw BuildError("The current build number \(previous.build) is not a number, so it cannot be incremented.")
-        }
-        let updatedBuild = String(currentBuild + 1)
-        let applied = try applyVersionChange(in: folder, xcodeProject: xcodeProject, marketingVersion: nil, buildNumber: updatedBuild, log: log)
-        guard applied.changedYML || applied.changedPBX else {
-            throw BuildError("Could not update CURRENT_PROJECT_VERSION — no CURRENT_PROJECT_VERSION setting was found in project.yml or project.pbxproj.")
-        }
-        let updated = ProjectVersionSync.canonical(in: folder, xcodeProject: xcodeProject).map { ProjectVersionInfo(marketingVersion: $0.marketing, buildNumber: $0.build) } ?? ProjectVersionInfo(marketingVersion: previousInfo.marketingVersion, buildNumber: updatedBuild)
-        log("Build number bumped: \(previous.build) → \(updated.buildNumber).\n")
-        return ProjectVersionUpdate(previous: previousInfo, updated: updated, changedProjectYML: applied.changedYML, changedXcodeProject: applied.regenerated || applied.changedPBX, regeneratedXcodeProject: applied.regenerated)
-    }
-
-    /// Bumps MARKETING_VERSION by patch, minor or major, updating project.yml
-    /// and regenerating the Xcode project (or project.pbxproj when absent).
-    @discardableResult
-    static func bumpMarketingVersion(in folder: URL, xcodeProject: URL? = nil, bump: ProjectVersionBump, log: (String) -> Void = { _ in }) throws -> ProjectVersionUpdate {
-        guard let previousCanonical = ProjectVersionSync.canonical(in: folder, xcodeProject: xcodeProject) else {
-            throw BuildError("Could not read MARKETING_VERSION and CURRENT_PROJECT_VERSION from project.yml or the Xcode project. Open the project once, then try again.")
-        }
-        let previous = ProjectVersionInfo(marketingVersion: previousCanonical.marketing, buildNumber: previousCanonical.build)
-        let nextVersion = ProjectVersionResolver.bump(previous.marketingVersion, by: bump)
-        guard nextVersion != previous.marketingVersion else {
-            throw BuildError("The current app version \(previous.marketingVersion) cannot be bumped by \(bump.label).")
-        }
-        let applied = try applyVersionChange(in: folder, xcodeProject: xcodeProject, marketingVersion: nextVersion, buildNumber: nil, log: log)
-        guard applied.changedYML || applied.changedPBX else {
-            throw BuildError("Could not update MARKETING_VERSION — no MARKETING_VERSION setting was found in project.yml or project.pbxproj.")
-        }
-        let updated = ProjectVersionSync.canonical(in: folder, xcodeProject: xcodeProject).map { ProjectVersionInfo(marketingVersion: $0.marketing, buildNumber: $0.build) } ?? ProjectVersionInfo(marketingVersion: nextVersion, buildNumber: previous.buildNumber)
-        log("App version bumped: \(previous.marketingVersion) → \(updated.marketingVersion) (\(bump.label)).\n")
-        return ProjectVersionUpdate(previous: previous, updated: updated, changedProjectYML: applied.changedYML, changedXcodeProject: applied.regenerated || applied.changedPBX, regeneratedXcodeProject: applied.regenerated)
-    }
-
-    /// Synchronizes project.yml MARKETING_VERSION to the project's current
-    /// version (read from the existing Xcode project / loaded project) so an
-    /// XcodeGen regeneration never downgrades it to a stale 0.1.0.
-    @discardableResult
-    static func syncMarketingVersion(in folder: URL, version: String, log: (String) -> Void = { _ in }) throws -> Bool {
-        let trimmed = version.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard trimmed.range(of: #"^[0-9]+(?:\.[0-9]+){1,2}$"#, options: .regularExpression) != nil else { return false }
-        let ymlURL = folder.appendingPathComponent("project.yml")
-        guard FileManager.default.fileExists(atPath: ymlURL.path),
-              var text = try? String(contentsOf: ymlURL, encoding: .utf8) else { return false }
-        let pattern = #"(?m)^([ \t]*)MARKETING_VERSION:[ \t]*"?([^"\n]+?)"?[ \t]*$"#
-        guard let regex = try? NSRegularExpression(pattern: pattern) else { return false }
-        let ns = text as NSString
-        let matches = regex.matches(in: text, range: NSRange(location: 0, length: ns.length))
-        guard !matches.isEmpty else { return false }
-        let currentValues = matches.compactMap { match -> String? in
-            match.numberOfRanges > 2 && match.range(at: 2).location != NSNotFound ? ns.substring(with: match.range(at: 2)).trimmingCharacters(in: .whitespacesAndNewlines) : nil
-        }
-        guard currentValues.contains(where: { $0 != trimmed }) else { return false }
-        let mutable = NSMutableString(string: text)
-        for match in matches.reversed() {
-            let indent = ns.substring(with: match.range(at: 1))
-            mutable.replaceCharacters(in: match.range, with: "\(indent)MARKETING_VERSION: \(trimmed)")
-        }
-        text = mutable as String
-        try text.write(to: ymlURL, atomically: true, encoding: .utf8)
-        log("App version: kept current version \(trimmed) in project.yml (was \(Set(currentValues).sorted().joined(separator: ", "))).\n")
-        return true
-    }
-
-    /// Runs `xcodegen generate` when the project has a `project.yml`, so newly
-    /// added Swift files are picked up by the `.xcodeproj`. Returns true when
-    /// XcodeGen ran. Throws when generation fails so the caller can roll back.
-    @discardableResult
-    static func regenerateXcodeProject(in folder: URL, log: (String) -> Void = { _ in }) throws -> Bool {
-        let fm = FileManager.default
-        guard fm.fileExists(atPath: folder.appendingPathComponent("project.yml").path) else { return false }
-        guard SetupChecker.xcodegenVersion() != nil else {
-            log("XcodeGen is not installed — source files were updated, but new files may need to be added to the Xcode project manually.")
-            return false
-        }
-        log("$ xcodegen generate")
-        let result = SetupChecker.runCommand("/usr/bin/env", ["xcodegen", "generate"], currentDirectory: folder)
-        if !result.output.isEmpty { log(result.output.trimmingCharacters(in: .whitespacesAndNewlines)) }
-        guard result.succeeded else {
-            let reason = xcodegenFailureReason(from: result.output)
-            throw BuildError("XcodeGen could not refresh the Xcode project: \(reason). Your files were restored.")
-        }
-        return true
-    }
-
-    /// Turns raw XcodeGen output into a readable error reason. XcodeGen often
-    /// ends with an indented caret line (`^`) pointing at the offending YAML
-    /// column, which used to leave the error message blank.
-    static func xcodegenFailureReason(from output: String) -> String {
-        let rawLines = output.split(whereSeparator: \.isNewline).map { String($0).trimmingCharacters(in: .whitespaces) }
-        let useful = rawLines.filter { line in
-            guard !line.isEmpty else { return false }
-            let stripped = line.filter { $0 != " " && $0 != "\t" }
-            if stripped.isEmpty { return false }
-            if stripped.allSatisfy({ $0 == "^" || $0 == "~" || $0 == "|" }) { return false }
-            return true
-        }
-        let errorLines = useful.filter { line in
-            line.localizedCaseInsensitiveContains("error:") || line.localizedCaseInsensitiveContains("failed") || line.localizedCaseInsensitiveContains("Decoding failed")
-        }
-        var chosen = errorLines.isEmpty ? Array(useful.suffix(2)) : Array(errorLines.suffix(2))
-        if chosen.isEmpty { chosen = ["XcodeGen failed."] }
-        // Include the offending YAML line immediately after a parser error when available.
-        if let lastErrorIndex = useful.lastIndex(where: { $0.localizedCaseInsensitiveContains("error:") || $0.localizedCaseInsensitiveContains("Parsing project spec failed") }),
-           lastErrorIndex + 1 < useful.count,
-           !chosen.contains(useful[lastErrorIndex + 1]) {
-            chosen.append(useful[lastErrorIndex + 1])
-        }
-        let message = chosen.joined(separator: " · ")
-        return message.count > 500 ? String(message.prefix(500)) + "…" : message
-    }
-
-    private func write(_ text: String, to url: URL) throws {
+    func write(_ text: String, to url: URL) throws {
         try text.write(to: url, atomically: true, encoding: .utf8)
     }
 
-    private func swiftLiteral(_ value: String) -> String {
+    func swiftLiteral(_ value: String) -> String {
         let escaped = value
             .replacingOccurrences(of: "\\", with: "\\\\")
             .replacingOccurrences(of: "\"", with: "\\\"")
@@ -907,539 +516,7 @@ struct ProjectCreator {
         return "\"\(escaped)\""
     }
 
-    /// Generates the Swift capability integration starter files written into
-    /// `<AppName>/Capabilities/`. They make the selected Apple capabilities
-    /// visible in the generated project code and compile out of the box.
-    private func capabilityStarterFiles(_ request: NewProjectRequest, capabilities: [AppleCapability]) -> [(name: String, contents: String)] {
-        let expanded = AppleCapability.expanded(selected: Set(capabilities))
-        guard !expanded.isEmpty else { return [] }
-        var files: [(name: String, contents: String)] = [
-            ("AppCapabilities.swift", capabilityManifestStarter(request, capabilities: expanded))
-        ]
-        for capability in AppleCapability.allCases where expanded.contains(capability) {
-            switch capability {
-            case .iCloud:
-                files.append(("CloudSyncService.swift", cloudSyncServiceStarter(request)))
-            case .pushNotifications:
-                files.append(("PushNotificationService.swift", pushNotificationServiceStarter(request)))
-            case .appGroups:
-                files.append(("SharedGroupStore.swift", sharedGroupStoreStarter(request)))
-            case .signInWithApple:
-                files.append(("AppleSignInService.swift", appleSignInServiceStarter(request)))
-            case .healthKit:
-                files.append(("HealthKitService.swift", healthKitServiceStarter(request)))
-            case .associatedDomains:
-                files.append(("UniversalLinkService.swift", universalLinkServiceStarter(request)))
-            case .inAppPurchase:
-                files.append(("StoreKitService.swift", storeKitServiceStarter(request)))
-            case .widgets:
-                files.append(("WidgetRefreshService.swift", widgetRefreshServiceStarter(request)))
-            case .liveActivities:
-                files.append(("LiveActivityController.swift", liveActivityControllerStarter(request)))
-            case .camera:
-                files.append(("CameraAccessService.swift", cameraAccessServiceStarter(request)))
-            case .photoLibrary:
-                files.append(("PhotoLibraryAccessService.swift", photoLibraryAccessServiceStarter(request)))
-            case .location:
-                files.append(("LocationAccessService.swift", locationAccessServiceStarter(request)))
-            case .notifications:
-                files.append(("NotificationPermissionService.swift", notificationPermissionServiceStarter(request)))
-            case .faceID:
-                files.append(("FaceIDAccessService.swift", faceIDAccessServiceStarter(request)))
-            }
-        }
-        return files
-    }
-
-    struct CapabilityInstallFile {
-        let relativePath: String
-        let contents: Data
-    }
-
-    /// Capability files to install into an existing project when Edit with AI
-    /// adds capabilities. Existing service files are preserved by the caller;
-    /// the manifest and missing files are generated from the current set.
-    func capabilityInstallFiles(request: NewProjectRequest, capabilities: [AppleCapability], appFolderRelativePath: String, existingWidget: Bool) -> [CapabilityInstallFile] {
-        let expanded = AppleCapability.expanded(selected: Set(capabilities))
-        guard !expanded.isEmpty else { return [] }
-        var files: [CapabilityInstallFile] = []
-        let base = appFolderRelativePath.trimmingCharacters(in: CharacterSet(charactersIn: "/"))
-        for file in capabilityStarterFiles(request, capabilities: expanded) {
-            let prefix = base.isEmpty ? "" : base + "/"
-            files.append(CapabilityInstallFile(relativePath: prefix + "Capabilities/" + file.name, contents: Data(file.contents.utf8)))
-        }
-        let widgetName = AppleCapability.widgetTargetName(for: request.name)
-        let live = expanded.contains(.liveActivities)
-        if !existingWidget {
-            files.append(CapabilityInstallFile(relativePath: "\(widgetName)/\(widgetName).swift", contents: Data(widgetStarter(request, liveActivities: live).utf8)))
-            let assetsBase = "\(widgetName)/Assets.xcassets"
-            files.append(CapabilityInstallFile(relativePath: "\(assetsBase)/Contents.json", contents: Data(assetsContents.utf8)))
-            files.append(CapabilityInstallFile(relativePath: "\(assetsBase)/AccentColor.colorset/Contents.json", contents: Data(emptyColorSetContents.utf8)))
-            files.append(CapabilityInstallFile(relativePath: "\(assetsBase)/WidgetBackground.colorset/Contents.json", contents: Data(emptyColorSetContents.utf8)))
-        }
-        if live {
-            files.append(CapabilityInstallFile(relativePath: "Shared/\(request.name)LiveActivityAttributes.swift", contents: Data(liveActivityAttributesStarter(request).utf8)))
-            files.append(CapabilityInstallFile(relativePath: "\(widgetName)/\(widgetName)LiveActivity.swift", contents: Data(liveActivityWidgetStarter(request).utf8)))
-        }
-        return files
-    }
-
-    private func capabilityManifestStarter(_ request: NewProjectRequest, capabilities: [AppleCapability]) -> String {
-        let allCases = AppleCapability.allCases
-        let caseLines = allCases.map { "    case \($0.rawValue)" }.joined(separator: "\n")
-        let titleLines = allCases.map { "        case .\($0.rawValue): return \(swiftLiteral($0.displayName))" }.joined(separator: "\n")
-        let enabledLine = allCases.filter { capabilities.contains($0) }.map { ".\($0.rawValue)" }.joined(separator: ", ")
-        let appGroup = capabilities.contains(.appGroups) ? swiftLiteral("group.\(request.bundleID)") : "nil"
-        let iCloudContainer = "nil"
-        let usesICloudKeyValue = capabilities.contains(.iCloud) ? "true" : "false"
-        let associatedDomain = capabilities.contains(.associatedDomains)
-            ? swiftLiteral(AppleCapability.associatedDomainPlaceholder(organization: request.organization))
-            : "nil"
-        return """
-        import Foundation
-
-        /// Apple capabilities selected in New Project → Capabilities & Services for \(request.name).
-        /// Service wrappers in this folder show where each enabled capability is integrated.
-        enum AppCapability: String, CaseIterable, Identifiable, Codable {
-        \(caseLines)
-
-            var id: String { rawValue }
-
-            var title: String {
-                switch self {
-        \(titleLines)
-                }
-            }
-        }
-
-        enum AppCapabilityConfiguration {
-            /// Capabilities enabled when this project was created.
-            static let enabled: [AppCapability] = [\(enabledLine)]
-            static let appBundleIdentifier = \(swiftLiteral(request.bundleID))
-            static let appGroupIdentifier: String? = \(appGroup)
-            static let iCloudContainerIdentifier: String? = \(iCloudContainer)
-            static let usesICloudKeyValueStore: Bool = \(usesICloudKeyValue)
-            static let associatedDomain: String? = \(associatedDomain)
-        }
-        """
-        + "\n"
-    }
-
-    private func cloudSyncServiceStarter(_ request: NewProjectRequest) -> String {
-        """
-        import Foundation
-
-        /// iCloud Key-Value sync for \(request.name) using NSUbiquitousKeyValueStore.
-        /// This works with the ubiquity-kvstore-identifier entitlement only and
-        /// needs no CloudKit container or Developer portal container setup.
-        final class CloudSyncService {
-            static let shared = CloudSyncService()
-            let store = NSUbiquitousKeyValueStore.default
-
-            var isAvailable: Bool {
-                FileManager.default.ubiquityIdentityToken != nil
-            }
-
-            @discardableResult
-            func synchronize() -> Bool {
-                store.synchronize()
-            }
-
-            func save(_ value: String, forKey key: String) {
-                store.set(value, forKey: key)
-                store.synchronize()
-            }
-
-            func save(_ data: Data, forKey key: String) {
-                store.set(data, forKey: key)
-                store.synchronize()
-            }
-
-            func string(forKey key: String) -> String? {
-                store.string(forKey: key)
-            }
-
-            func data(forKey key: String) -> Data? {
-                store.data(forKey: key)
-            }
-
-            func removeValue(forKey key: String) {
-                store.removeObject(forKey: key)
-                store.synchronize()
-            }
-        }
-        """
-        + "\n"
-    }
-
-    private func pushNotificationServiceStarter(_ request: NewProjectRequest) -> String {
-        """
-        import UIKit
-        import UserNotifications
-
-        /// Push Notifications registration for \(request.name).
-        final class PushNotificationService {
-            static let shared = PushNotificationService()
-
-            func requestAuthorization() async throws -> Bool {
-                try await UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .badge, .sound])
-            }
-
-            @MainActor
-            func registerForRemoteNotifications() {
-                UIApplication.shared.registerForRemoteNotifications()
-            }
-        }
-        """
-        + "\n"
-    }
-
-    private func sharedGroupStoreStarter(_ request: NewProjectRequest) -> String {
-        """
-        import Foundation
-
-        /// App Groups shared storage for \(request.name) (group.\(request.bundleID)).
-        final class SharedGroupStore {
-            static let shared = SharedGroupStore()
-            let appGroupIdentifier: String
-            private let defaults: UserDefaults
-
-            init(appGroupIdentifier: String = "group.\(request.bundleID)") {
-                self.appGroupIdentifier = appGroupIdentifier
-                self.defaults = UserDefaults(suiteName: appGroupIdentifier) ?? .standard
-            }
-
-            func set(_ value: String, forKey key: String) {
-                defaults.set(value, forKey: key)
-            }
-
-            func string(forKey key: String) -> String? {
-                defaults.string(forKey: key)
-            }
-        }
-        """
-        + "\n"
-    }
-
-    private func appleSignInServiceStarter(_ request: NewProjectRequest) -> String {
-        """
-        import AuthenticationServices
-        import UIKit
-
-        /// Sign in with Apple integration for \(request.name).
-        final class AppleSignInService: NSObject, ASAuthorizationControllerDelegate, ASAuthorizationControllerPresentationContextProviding {
-            static let shared = AppleSignInService()
-            private var continuation: CheckedContinuation<ASAuthorizationAppleIDCredential, Error>?
-
-            @MainActor
-            func signIn() async throws -> ASAuthorizationAppleIDCredential {
-                let request = ASAuthorizationAppleIDProvider().createRequest()
-                request.requestedScopes = [.fullName, .email]
-                let controller = ASAuthorizationController(authorizationRequests: [request])
-                controller.delegate = self
-                controller.presentationContextProvider = self
-                return try await withCheckedThrowingContinuation { continuation in
-                    self.continuation = continuation
-                    controller.performRequests()
-                }
-            }
-
-            func authorizationController(controller: ASAuthorizationController, didCompleteWithAuthorization authorization: ASAuthorization) {
-                defer { continuation = nil }
-                guard let credential = authorization.credential as? ASAuthorizationAppleIDCredential else {
-                    continuation?.resume(throwing: NSError(domain: "AppleSignInService", code: -1, userInfo: [NSLocalizedDescriptionKey: "Unexpected authorization credential."]))
-                    return
-                }
-                continuation?.resume(returning: credential)
-            }
-
-            func authorizationController(controller: ASAuthorizationController, didCompleteWithError error: Error) {
-                defer { continuation = nil }
-                continuation?.resume(throwing: error)
-            }
-
-            @MainActor
-            func presentationAnchor(for controller: ASAuthorizationController) -> ASPresentationAnchor {
-                UIApplication.shared.connectedScenes
-                    .compactMap { $0 as? UIWindowScene }
-                    .flatMap(\\.windows)
-                    .first { $0.isKeyWindow } ?? ASPresentationAnchor()
-            }
-        }
-        """
-        + "\n"
-    }
-
-    private func healthKitServiceStarter(_ request: NewProjectRequest) -> String {
-        """
-        import Foundation
-        import HealthKit
-
-        /// HealthKit authorization and sample queries for \(request.name).
-        final class HealthKitService {
-            static let shared = HealthKitService()
-            let store = HKHealthStore()
-
-            var isAvailable: Bool { HKHealthStore.isHealthDataAvailable() }
-
-            func requestAuthorization() async throws {
-                guard HKHealthStore.isHealthDataAvailable(),
-                      let stepCount = HKObjectType.quantityType(forIdentifier: .stepCount),
-                      let heartRate = HKObjectType.quantityType(forIdentifier: .heartRate) else { return }
-                let readTypes = Set<HKObjectType>([stepCount, heartRate])
-                try await store.requestAuthorization(toShare: Set<HKSampleType>(), read: readTypes)
-            }
-
-            func latestStepCount() async throws -> Double? {
-                guard let stepCount = HKObjectType.quantityType(forIdentifier: .stepCount) else { return nil }
-                let predicate = HKQuery.predicateForSamples(withStart: Date().addingTimeInterval(-24 * 60 * 60), end: Date(), options: .strictStartDate)
-                return try await withCheckedThrowingContinuation { continuation in
-                    let query = HKStatisticsQuery(quantityType: stepCount, quantitySamplePredicate: predicate, options: .cumulativeSum) { _, statistics, error in
-                        if let error {
-                            continuation.resume(throwing: error)
-                            return
-                        }
-                        continuation.resume(returning: statistics?.sumQuantity()?.doubleValue(for: .count()))
-                    }
-                    store.execute(query)
-                }
-            }
-        }
-        """
-        + "\n"
-    }
-
-    private func universalLinkServiceStarter(_ request: NewProjectRequest) -> String {
-        """
-        import SwiftUI
-
-        /// Associated Domains / universal link handling for \(request.name).
-        final class UniversalLinkService: ObservableObject {
-            static let shared = UniversalLinkService()
-            @Published private(set) var lastOpenedURL: URL?
-
-            @discardableResult
-            func handle(_ url: URL) -> Bool {
-                guard url.scheme == "https" else { return false }
-                lastOpenedURL = url
-                return true
-            }
-        }
-
-        extension View {
-            func onUniversalLink(_ handler: @escaping (URL) -> Bool) -> some View {
-                onOpenURL { url in _ = handler(url) }
-            }
-        }
-        """
-        + "\n"
-    }
-
-    private func storeKitServiceStarter(_ request: NewProjectRequest) -> String {
-        """
-        import StoreKit
-
-        /// StoreKit 2 in-app purchase integration for \(request.name). StoreKit needs no entitlement.
-        final class StoreKitService {
-            static let shared = StoreKitService()
-
-            enum PurchaseOutcome {
-                case purchased(String)
-                case pending
-                case cancelled
-            }
-
-            func products(for productIdentifiers: [String]) async throws -> [Product] {
-                try await Product.products(for: productIdentifiers)
-            }
-
-            func purchase(_ product: Product) async throws -> PurchaseOutcome {
-                let result = try await product.purchase()
-                switch result {
-                case .success(let verification):
-                    switch verification {
-                    case .verified(let transaction):
-                        await transaction.finish()
-                        return .purchased(product.id)
-                    case .unverified(_, let error):
-                        throw error
-                    }
-                case .userCancelled:
-                    return .cancelled
-                case .pending:
-                    return .pending
-                @unknown default:
-                    return .pending
-                }
-            }
-
-            func ownedProductIdentifiers() async -> [String] {
-                var owned: [String] = []
-                for await result in Transaction.currentEntitlements {
-                    if case .verified(let transaction) = result {
-                        owned.append(transaction.productID)
-                    }
-                }
-                return owned
-            }
-        }
-        """
-        + "\n"
-    }
-
-    private func widgetRefreshServiceStarter(_ request: NewProjectRequest) -> String {
-        """
-        import WidgetKit
-
-        /// WidgetKit timeline refresh helper for \(request.name). The widget extension lives in \(request.name)Widget.
-        enum WidgetRefreshService {
-            static func reloadAllTimelines() {
-                WidgetCenter.shared.reloadAllTimelines()
-            }
-
-            static func reloadTimelines(ofKind kind: String) {
-                WidgetCenter.shared.reloadTimelines(ofKind: kind)
-            }
-        }
-        """
-        + "\n"
-    }
-
-    private func liveActivityControllerStarter(_ request: NewProjectRequest) -> String {
-        """
-        import ActivityKit
-
-        /// Live Activities (ActivityKit) controller for \(request.name).
-        @MainActor
-        final class LiveActivityController {
-            static let shared = LiveActivityController()
-            typealias Attributes = \(request.name)LiveActivityAttributes
-
-            @discardableResult
-            func start(title: String, detail: String) throws -> Activity<Attributes>? {
-                guard ActivityAuthorizationInfo().areActivitiesEnabled else { return nil }
-                let content = ActivityContent(state: Attributes.ContentState(title: title, detail: detail), staleDate: nil)
-                if #available(iOS 18.0, *) {
-                    return try Activity.request(attributes: Attributes(name: "\(request.name)"), content: content, pushType: nil, style: .standard)
-                } else {
-                    return try Activity.request(attributes: Attributes(name: "\(request.name)"), content: content, pushType: nil)
-                }
-            }
-
-            func update(_ activity: Activity<Attributes>, title: String, detail: String) async {
-                let content = ActivityContent(state: Attributes.ContentState(title: title, detail: detail), staleDate: nil)
-                await activity.update(content)
-            }
-
-            func end(_ activity: Activity<Attributes>, title: String, detail: String) async {
-                let content = ActivityContent(state: Attributes.ContentState(title: title, detail: detail), staleDate: nil)
-                await activity.end(content, dismissalPolicy: .default)
-            }
-        }
-        """
-        + "\n"
-    }
-
-    private func cameraAccessServiceStarter(_ request: NewProjectRequest) -> String {
-        """
-        import AVFoundation
-
-        /// Camera permission helper for \(request.name).
-        enum CameraAccessService {
-            static func requestAccess() async -> Bool {
-                switch AVCaptureDevice.authorizationStatus(for: .video) {
-                case .authorized:
-                    return true
-                case .notDetermined:
-                    return await AVCaptureDevice.requestAccess(for: .video)
-                default:
-                    return false
-                }
-            }
-        }
-        """
-        + "\n"
-    }
-
-    private func photoLibraryAccessServiceStarter(_ request: NewProjectRequest) -> String {
-        """
-        import Photos
-
-        /// Photo Library permission helper for \(request.name).
-        enum PhotoLibraryAccessService {
-            static func requestAccess() async -> PHAuthorizationStatus {
-                await PHPhotoLibrary.requestAuthorization(for: .readWrite)
-            }
-        }
-        """
-        + "\n"
-    }
-
-    private func locationAccessServiceStarter(_ request: NewProjectRequest) -> String {
-        """
-        import CoreLocation
-
-        /// Location permission helper for \(request.name).
-        final class LocationAccessService: NSObject, CLLocationManagerDelegate {
-            static let shared = LocationAccessService()
-            private let manager = CLLocationManager()
-            private var continuation: CheckedContinuation<CLAuthorizationStatus, Never>?
-
-            @MainActor
-            func requestWhenInUseAuthorization() async -> CLAuthorizationStatus {
-                guard manager.authorizationStatus == .notDetermined else { return manager.authorizationStatus }
-                return await withCheckedContinuation { continuation in
-                    self.continuation = continuation
-                    manager.delegate = self
-                    manager.requestWhenInUseAuthorization()
-                }
-            }
-
-            func locationManagerDidChangeAuthorization(_ manager: CLLocationManager) {
-                guard manager.authorizationStatus != .notDetermined else { return }
-                continuation?.resume(returning: manager.authorizationStatus)
-                continuation = nil
-            }
-        }
-        """
-        + "\n"
-    }
-
-    private func notificationPermissionServiceStarter(_ request: NewProjectRequest) -> String {
-        """
-        import UserNotifications
-
-        /// Local notification permission helper for \(request.name).
-        enum NotificationPermissionService {
-            static func requestAuthorization() async throws -> Bool {
-                try await UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .badge, .sound])
-            }
-        }
-        """
-        + "\n"
-    }
-
-    private func faceIDAccessServiceStarter(_ request: NewProjectRequest) -> String {
-        """
-        import LocalAuthentication
-
-        /// Face ID / biometric authentication helper for \(request.name).
-        enum FaceIDAccessService {
-            static func authenticate(reason: String) async throws -> Bool {
-                let context = LAContext()
-                var error: NSError?
-                guard context.canEvaluatePolicy(.deviceOwnerAuthenticationWithBiometrics, error: &error) else {
-                    if let error { throw error }
-                    return false
-                }
-                return try await context.evaluatePolicy(.deviceOwnerAuthenticationWithBiometrics, localizedReason: reason)
-            }
-        }
-        """
-        + "\n"
-    }
-
-    private func templateSpec(_ request: NewProjectRequest, hasIcon: Bool = false, permissions: [AppPermission] = [], capabilities: [AppleCapability] = [], hasEntitlements: Bool = false, hasWidgetExtension: Bool = false, hasWidgetEntitlements: Bool = false, hasLiveActivities: Bool = false, packages: [SwiftPackageDependency] = [], includeTests: Bool = false, frameworkID: String? = nil, devicePluginIDs: [String] = []) -> String {
+    func templateSpec(_ request: NewProjectRequest, hasIcon: Bool = false, permissions: [AppPermission] = [], capabilities: [AppleCapability] = [], hasEntitlements: Bool = false, hasWidgetExtension: Bool = false, hasWidgetEntitlements: Bool = false, hasLiveActivities: Bool = false, packages: [SwiftPackageDependency] = [], includeTests: Bool = false, frameworkID: String? = nil, devicePluginIDs: [String] = []) -> String {
         let widgetName = AppleCapability.widgetTargetName(for: request.name)
         let appEntitlementsFile = "\(request.name).entitlements"
         var packageBlock = SwiftPackageDependency.projectYMLBlock(for: packages)
@@ -1616,7 +693,7 @@ struct ProjectCreator {
         return lines.joined(separator: "\n") + "\n"
     }
 
-    private func selectedXcodeVersion() -> String? {
+    func selectedXcodeVersion() -> String? {
         let result = SetupChecker.runCommand("/usr/bin/xcodebuild", ["-version"])
         guard result.succeeded,
               let first = result.output.split(whereSeparator: \.isNewline).first.map(String.init),
@@ -1625,7 +702,7 @@ struct ProjectCreator {
         return version.isEmpty ? nil : version
     }
 
-    private func starterApp(_ request: NewProjectRequest) -> String {
+    func starterApp(_ request: NewProjectRequest) -> String {
         """
         import SwiftUI
 
@@ -1641,159 +718,7 @@ struct ProjectCreator {
         + "\n"
     }
 
-    private func widgetStarter(_ request: NewProjectRequest, liveActivities: Bool) -> String {
-        let name = request.name
-        let widget = AppleCapability.widgetTargetName(for: name)
-        let bundleItems = liveActivities
-            ? "        \(widget)()\n        \(widget)LiveActivity()"
-            : "        \(widget)()"
-        return """
-        import WidgetKit
-        import SwiftUI
-
-        struct \(widget)Entry: TimelineEntry {
-            let date: Date
-            let greeting: String
-        }
-
-        struct \(widget)Provider: TimelineProvider {
-            func placeholder(in context: Context) -> \(widget)Entry {
-                \(widget)Entry(date: Date(), greeting: "Hello from \(name)!")
-            }
-
-            func getSnapshot(in context: Context, completion: @escaping (\(widget)Entry) -> Void) {
-                completion(\(widget)Entry(date: Date(), greeting: "Hello from \(name)!"))
-            }
-
-            func getTimeline(in context: Context, completion: @escaping (Timeline<\(widget)Entry>) -> Void) {
-                let now = Date()
-                let entry = \(widget)Entry(date: now, greeting: "Hello from \(name)!")
-                let refresh = Calendar.current.date(byAdding: .minute, value: 30, to: now) ?? now.addingTimeInterval(1800)
-                completion(Timeline(entries: [entry], policy: .after(refresh)))
-            }
-        }
-
-        struct \(widget)EntryView: View {
-            var entry: \(widget)Provider.Entry
-
-            var body: some View {
-                VStack(spacing: 8) {
-                    Image(systemName: "hand.wave.fill")
-                        .font(.title2)
-                        .foregroundStyle(.tint)
-                    Text(entry.greeting)
-                        .font(.headline)
-                        .multilineTextAlignment(.center)
-                    Text(entry.date, style: .time)
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                }
-            }
-        }
-
-        struct \(widget): Widget {
-            let kind: String = "\(widget)"
-
-            var body: some WidgetConfiguration {
-                StaticConfiguration(kind: kind, provider: \(widget)Provider()) { entry in
-                    if #available(iOS 17.0, *) {
-                        \(widget)EntryView(entry: entry)
-                            .containerBackground(.fill.tertiary, for: .widget)
-                    } else {
-                        \(widget)EntryView(entry: entry)
-                            .padding()
-                            .background()
-                    }
-                }
-                .configurationDisplayName("\(name) Widget")
-                .description("A friendly hello and the current time.")
-                .supportedFamilies([.systemSmall, .systemMedium])
-            }
-        }
-
-        @main
-        struct \(widget)Bundle: WidgetBundle {
-            var body: some Widget {
-        \(bundleItems)
-            }
-        }
-        """
-        + "\n"
-    }
-
-    private func liveActivityAttributesStarter(_ request: NewProjectRequest) -> String {
-        let attrs = "\(request.name)LiveActivityAttributes"
-        return """
-        import ActivityKit
-        import Foundation
-
-        struct \(attrs): ActivityAttributes {
-            public struct ContentState: Codable, Hashable {
-                var title: String
-                var detail: String
-            }
-
-            var name: String
-        }
-        """
-        + "\n"
-    }
-
-    private func liveActivityWidgetStarter(_ request: NewProjectRequest) -> String {
-        let name = request.name
-        let widget = AppleCapability.widgetTargetName(for: name)
-        let attrs = "\(name)LiveActivityAttributes"
-        let liveActivity = "\(widget)LiveActivity"
-        return """
-        import ActivityKit
-        import WidgetKit
-        import SwiftUI
-
-        struct \(liveActivity): Widget {
-            var body: some WidgetConfiguration {
-                ActivityConfiguration(for: \(attrs).self) { context in
-                    VStack(spacing: 4) {
-                        Text(context.attributes.name)
-                            .font(.headline)
-                        Text(context.state.title)
-                            .font(.subheadline)
-                        Text(context.state.detail)
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
-                    }
-                    .padding()
-                    .activityBackgroundTint(Color.accentColor.opacity(0.25))
-                    .activitySystemActionForegroundColor(Color.primary)
-                } dynamicIsland: { context in
-                    DynamicIsland {
-                        DynamicIslandExpandedRegion(.leading) {
-                            Text(context.attributes.name)
-                                .font(.caption)
-                        }
-                        DynamicIslandExpandedRegion(.trailing) {
-                            Text(context.state.detail)
-                                .font(.caption)
-                        }
-                        DynamicIslandExpandedRegion(.bottom) {
-                            Text(context.state.title)
-                                .font(.headline)
-                        }
-                    } compactLeading: {
-                        Image(systemName: "bolt.horizontal.circle")
-                    } compactTrailing: {
-                        Text(context.state.detail)
-                            .font(.caption2)
-                    } minimal: {
-                        Image(systemName: "bolt.horizontal.circle")
-                    }
-                }
-            }
-        }
-        """
-        + "\n"
-    }
-
-    private func swiftStringLiteral(_ value: String) -> String {
+    func swiftStringLiteral(_ value: String) -> String {
         value
             .replacingOccurrences(of: "\\", with: "\\\\")
             .replacingOccurrences(of: "\"", with: "\\\"")
@@ -1804,7 +729,7 @@ struct ProjectCreator {
     /// Writes the saved developer identity into every created app: an About
     /// view with the exact developer name (canonical "JPHsystems") plus the
     /// bundled DeveloperLogo imageset when a logo is saved.
-    private func writeDeveloperIdentity(_ identity: DeveloperIdentity, appFolder: URL, assets: URL) throws {
+    func writeDeveloperIdentity(_ identity: DeveloperIdentity, appFolder: URL, assets: URL) throws {
         let fm = FileManager.default
         var wroteLogo = false
         if identity.hasLogo, let logo = identity.logoPNG,
@@ -1822,23 +747,23 @@ struct ProjectCreator {
         log("Developer identity: included \(identity.hasName ? nameLabel : "logo only") in Components/DeveloperAboutView.swift\(wroteLogo ? " and bundled DeveloperLogo.imageset" : "").\n")
     }
 
-    private func developerAboutView(_ identity: DeveloperIdentity) -> String {
+    func developerAboutView(_ identity: DeveloperIdentity) -> String {
         let nameLiteral = identity.hasName ? "\"\(swiftStringLiteral(identity.name))\"" : "nil"
         return """
         import SwiftUI
 
         /// Developer credit bundled automatically with this app by iOS Build Assistant.
         struct DeveloperAboutView: View {
-            private let developerName: String? = \(nameLiteral)
-            private let hasDeveloperLogo = \(identity.hasLogo ? "true" : "false")
+            let developerName: String? = \(nameLiteral)
+            let hasDeveloperLogo = \(identity.hasLogo ? "true" : "false")
 
-            private var appName: String {
+            var appName: String {
                 (Bundle.main.object(forInfoDictionaryKey: "CFBundleDisplayName") as? String)
                     ?? (Bundle.main.object(forInfoDictionaryKey: "CFBundleName") as? String)
                     ?? "This App"
             }
 
-            private var version: String {
+            var version: String {
                 let short = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "1.0"
                 let build = Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? "1"
                 return "\\(short) (\\(build))"
@@ -1881,7 +806,7 @@ struct ProjectCreator {
         + "\n"
     }
 
-    private let developerLogoContents = """
+    let developerLogoContents = """
     {
       "images" : [
         {
@@ -1906,9 +831,9 @@ struct ProjectCreator {
 
     """
 
-    private func contentView(_ request: NewProjectRequest, developerIdentity: DeveloperIdentity? = nil) -> String {
+    func contentView(_ request: NewProjectRequest, developerIdentity: DeveloperIdentity? = nil) -> String {
         let hasIdentity = developerIdentity?.isAvailable == true
-        let stateLine = hasIdentity ? "\n            @State private var showDeveloperAbout = false" : ""
+        let stateLine = hasIdentity ? "\n            @State var showDeveloperAbout = false" : ""
         let aboutButton = hasIdentity ? """
 
                         Button {
@@ -1938,7 +863,7 @@ struct ProjectCreator {
         import SwiftUI
 
         struct ContentView: View {
-            @Environment(\\.horizontalSizeClass) private var horizontalSizeClass\(stateLine)
+            @Environment(\\.horizontalSizeClass) var horizontalSizeClass\(stateLine)
 
             var body: some View {
                 VStack(spacing: 14) {
@@ -1965,7 +890,7 @@ struct ProjectCreator {
         + "\n"
     }
 
-    private let emptyColorSetContents = """
+    let emptyColorSetContents = """
     {
       "colors" : [
         {
@@ -1980,7 +905,7 @@ struct ProjectCreator {
 
     """
 
-    private let gitignore = """
+    let gitignore = """
     .DS_Store
     build/
     .build/
@@ -1994,7 +919,7 @@ struct ProjectCreator {
     .swiftpm/
     """
 
-    private let assetsContents = """
+    let assetsContents = """
     {
       "info" : {
         "author" : "xcode",
@@ -2004,7 +929,7 @@ struct ProjectCreator {
 
     """
 
-    private let accentContents = """
+    let accentContents = """
     {
       "colors" : [
         {

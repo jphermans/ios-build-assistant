@@ -11,6 +11,15 @@ order: 22
 
 The Complete Help PDF includes a hand-drawn Excalidraw-style visual guide page before this topic (and before every other diagrammed topic). It shows recent improvements on one page. Press **Save Complete Help as PDF…** in the Help sidebar or footer to get it.
 
+## Code quality: Apple-grade structure (1.19.0)
+
+An internal-quality release with no visible UI changes — the codebase was restructured the way Apple organizes its own apps:
+- **The six largest files were split** into focused, single-topic files (CodingAgent into engine + Parsing + Validation + Prompts; SettingsView into core + App tab + AI models; MCPServers into store + clients + context provider; ProjectCreator into core + Versioning + Capabilities + Templates; the New Project view extensions into Icons, Adapt, Create/Adapt/Icon panels).
+- **Subprocess tool probes are safer**: output pipes are drained while the tool runs (more than 64 KB of output can no longer make a tool look "missing") and timeouts escalate SIGTERM → SIGKILL so nothing is leaked.
+- **Unified logging**: the app now logs to the system log (Console.app, subsystem `io.jphsystems.iosbuildassistant`) — app launch, build starts, bridge starts, tool-probe failures and SQLite write issues are traceable in the field.
+- **Concurrency modernized**: 88 Grand-Central-Dispatch hops were converted to structured concurrency (`Task` / `@MainActor` / `Task.detached`); serial dispatch queues remain only where they are the right synchronization tool.
+- **The 8,100-line test suite was split** into eight topical test files with an ordered runner — the same 2,070 checks, now navigable per feature.
+
 ## Nano Banana icons (1.18.3)
 
 - **The app icon can now be generated with Nano Banana** — Google's Gemini image model — using the **free** Google AI Studio tier. Create a free key at aistudio.google.com (no credit card) and save it in Settings → AI under the Google Gemini provider. A picker next to **Preview icon** chooses the generator: **Auto** uses Nano Banana when a key is saved (it follows icon descriptions much more closely than the free alternatives), **Nano Banana** forces it, **Pollinations (free)** stays keyless. If Nano Banana fails or its free quota is exhausted, the app automatically falls back to Pollinations and then AI Horde.

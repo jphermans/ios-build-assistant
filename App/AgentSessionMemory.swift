@@ -99,7 +99,7 @@ enum AgentLessonStore {
     }
 
     private static func notifyChanged() {
-        DispatchQueue.main.async { NotificationCenter.default.post(name: .agentLessonsChanged, object: nil) }
+        Task { @MainActor in NotificationCenter.default.post(name: .agentLessonsChanged, object: nil) }
     }
 
     static func load() -> [AgentLesson] {

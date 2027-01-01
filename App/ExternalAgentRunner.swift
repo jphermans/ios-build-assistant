@@ -218,7 +218,8 @@ enum ExternalAgentRunner {
                     continuation.resume(throwing: AgentError.configuration("Could not start \(agent.trimmedName): \(error.localizedDescription)"))
                     return
                 }
-                DispatchQueue.global(qos: .userInitiated).async {
+                Task.detached(priority: .userInitiated) {
+
                     do {
                         try stdinPipe.fileHandleForWriting.write(contentsOf: Data(prompt.utf8))
                         try stdinPipe.fileHandleForWriting.close()
@@ -229,7 +230,9 @@ enum ExternalAgentRunner {
             }
         } onCancel: {
             if process.isRunning { process.terminate() }
-            DispatchQueue.global(qos: .userInitiated).asyncAfter(deadline: .now() + 1.0) {
+            Task.detached(priority: .userInitiated) {
+                try? await Task.sleep(nanoseconds: UInt64((1.0) * 1_000_000_000))
+
                 if process.isRunning { kill(process.processIdentifier, SIGKILL) }
             }
         }
@@ -270,7 +273,8 @@ enum ExternalAgentRunner {
             process.environment = env
             do { try process.run() } catch { continuation.resume(returning: nil); return }
             let deadline = Date().addingTimeInterval(4)
-            DispatchQueue.global(qos: .utility).async {
+            Task.detached(priority: .utility) {
+
                 while process.isRunning && Date() < deadline { Thread.sleep(forTimeInterval: 0.03) }
                 if process.isRunning { process.terminate() }
                 let data = out.fileHandleForReading.readDataToEndOfFile()
@@ -372,7 +376,7 @@ enum ExternalAgentRunner {
             onUpdate: { _ in }
         )
         defer { connection.stop() }
-        DispatchQueue.global(qos: .utility).asyncAfter(deadline: .now() + 12) { connection.cancel() }
+        Task.detached(priority: .utility) { try? await Task.sleep(nanoseconds: UInt64((12) * 1_000_000_000)); connection.cancel() }
         let result = try await connection.request(method: "initialize", params: [
             "protocolVersion": 1,
             "clientCapabilities": ["fs": ["readTextFile": false, "writeTextFile": false], "terminal": false],
@@ -529,7 +533,9 @@ enum ExternalAgentRunner {
             stderrPipe.fileHandleForReading.readabilityHandler = nil
             if process.isRunning { process.terminate() }
             let pid = process.processIdentifier
-            DispatchQueue.global(qos: .userInitiated).asyncAfter(deadline: .now() + 1.0) {
+            Task.detached(priority: .userInitiated) {
+                try? await Task.sleep(nanoseconds: UInt64((1.0) * 1_000_000_000))
+
                 if self.process.isRunning { kill(pid, SIGKILL) }
             }
         }

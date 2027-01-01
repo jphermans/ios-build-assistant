@@ -791,10 +791,12 @@ import AppKit
 
 struct IOSBuildAssistant: App {
     init() {
+        AppLog.general.info("iOS Build Assistant launched (version \\(AppWindows.marketingVersion, privacy: .public) build \\(AppWindows.buildNumber, privacy: .public))")
         AppearanceStore.applyCurrent()
         // Quitting the app must not leave a running xcodebuild / cargo / npm
         // behind: terminate every tracked build child process first.
         NotificationCenter.default.addObserver(forName: NSApplication.willTerminateNotification, object: nil, queue: .main) { _ in
+            AppLog.general.info("App terminating: cancelling tracked build processes")
             BuildProcessRegistry.shared.cancelAll()
         }
         Task { @MainActor in
@@ -858,7 +860,9 @@ struct IOSBuildAssistant: App {
                 AppWindows.showSettings(tab: .build)
             }
         } else if args.contains("--show-tools-settings") {
-            DispatchQueue.main.asyncAfter(deadline: .now() + 1.2) {
+            Task { @MainActor in
+                try? await Task.sleep(nanoseconds: UInt64((1.2) * 1_000_000_000))
+
                 AppWindows.showSettings(tab: .tools)
             }
         } else if args.contains("--show-automation-settings") {
